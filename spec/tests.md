@@ -11,7 +11,7 @@ This authored verification inventory integrates FR-001 and SP-D1 through
 SP-D9 (FR-002 through FR-010) from IR-527, FR-011 from IR-616, FR-012 for
 the downstream cache component, FR-013 for the process plugin host, and FR-014
 for the CLI package boundary, and planned FR-015 for admitted monitor program
-preparation. It covers FR-001 through FR-028 and TC-001 through TC-050.
+preparation. It covers FR-001 through FR-029 and TC-001 through TC-052.
 Discrete FR and TC artifacts remain authoritative;
 this matrix is their index, not a computed implementation-coverage report.
 
@@ -155,6 +155,8 @@ verification; they do not substitute for IR-528 acceptance evidence.
 | TC-049 | List every accepted option in root and per-verb help | Integration | FR-002-AC-24..FR-002-AC-26, FR-002-AC-28, FR-002-AC-30..FR-002-AC-32 | ✅ See the FR-002-AC-24 row. |
 | FR-028 | FR-028-AC-1..FR-028-AC-9 | TC-050 | 🚧 `fsl-cli/tests/request_discovery.rs` runs the `fsl` binary: AC-1 to AC-4, AC-7 and AC-9 against FSL's `request_example` and refusal entries, AC-5 over the five request verbs, and the export syntax-error refusal prints its source position. AC-8 (each refusal equals the document of the FSL entry the driver calls) has no test yet (QSL-2986). AC-6 is withdrawn. |
 | TC-050 | Print a request example and name every request defect | Integration | FR-028-AC-1..FR-028-AC-9 | 🚧 See the FR-028 row. |
+| FR-029 | FR-029-AC-1..FR-029-AC-5 | TC-052 | 🚧 Host-archive Darwin journey gate and local candidate run are specified; implementation and Mac evidence pending (QSL-3278). |
+| TC-052 | Run the released alpha journey on macOS from an explicit archive | Integration | FR-029-AC-1..FR-029-AC-5 | 🚧 See the FR-029 row. |
 
 ## Test Case Summary
 
