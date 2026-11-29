@@ -3650,8 +3650,24 @@ fn two_nested_guards_keep_outermost_first_order_in_the_requirement_and_roots() {
         .map(|guard| guard.holds())
         .collect::<Vec<_>>();
     assert_eq!(holds, [true, false], "FSL records outermost-first");
-    let outer = resolve_node(&driven, record.path_condition()[0].occurrence().node());
-    let inner = resolve_node(&driven, record.path_condition()[1].occurrence().node());
+    let outer = resolve_node(
+        &driven,
+        record
+            .path_condition()
+            .get(0)
+            .expect("guard 0")
+            .occurrence()
+            .node(),
+    );
+    let inner = resolve_node(
+        &driven,
+        record
+            .path_condition()
+            .get(1)
+            .expect("guard 1")
+            .occurrence()
+            .node(),
+    );
     assert_ne!(outer, inner, "the two guards are distinct nodes");
 
     // The projected requirement carries that order.
@@ -4085,7 +4101,7 @@ fn expected_requirement(
         conversion_context: record
             .conversion_context()
             .map(|conversion| expected_occurrence(driven, conversion)),
-        path_condition: expected_guards(driven, record.path_condition()),
+        path_condition: expected_guards(driven, &record.path_condition().to_vec()),
     }
 }
 
