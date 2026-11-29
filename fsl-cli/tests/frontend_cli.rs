@@ -155,7 +155,7 @@ fn invalid_invocations_exit_20_and_the_next_valid_call_runs() {
                 ),
                 (
                     &["parse", MISSING_SOURCE, "--format"],
-                    "--format requires text, json, or dot",
+                    "--format requires text or json",
                 ),
                 (
                     &["parse", MISSING_SOURCE, "--format", "bogus"],
@@ -177,7 +177,7 @@ fn invalid_invocations_exit_20_and_the_next_valid_call_runs() {
                 ),
                 (
                     &["format", MISSING_SOURCE, "--format"],
-                    "--format requires text, json, or dot",
+                    "--format requires text or json",
                 ),
                 (
                     &["format", MISSING_SOURCE, "--format", "bogus"],
@@ -196,7 +196,7 @@ fn invalid_invocations_exit_20_and_the_next_valid_call_runs() {
                 (&["compile", MISSING_SOURCE, "extra"], "usage: fsl compile "),
                 (
                     &["compile", MISSING_SOURCE, "--format"],
-                    "--format requires text, json, or dot",
+                    "--format requires text or json",
                 ),
                 (
                     &["compile", MISSING_SOURCE, "--format", "bogus"],
@@ -215,7 +215,7 @@ fn invalid_invocations_exit_20_and_the_next_valid_call_runs() {
                 (&["run", MISSING_SOURCE, "yes", "extra"], "usage: fsl run "),
                 (
                     &["run", MISSING_SOURCE, "--format"],
-                    "--format requires text, json, or dot",
+                    "--format requires text or json",
                 ),
                 (
                     &["run", MISSING_SOURCE, "--format", "bogus"],

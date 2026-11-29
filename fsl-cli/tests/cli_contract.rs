@@ -2434,8 +2434,7 @@ fn root_help_selectors_print_the_same_informative_help_without_an_operation() {
         let help = std::str::from_utf8(&output.stdout).expect("help is UTF-8");
         for required in [
             "Usage: fsl <command>",
-            "--format text|json|dot",
-            "dot is accepted only for inspect",
+            "--format text|json",
             "--version, -V",
         ] {
             assert!(help.contains(required), "missing {required:?} in {help:?}");
@@ -2458,6 +2457,10 @@ fn root_help_identifies_current_command_availability_and_text_restrictions() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
     let help = std::str::from_utf8(&output.stdout).expect("help is UTF-8");
+    assert!(
+        help.contains("--format text|json") && !help.contains("dot"),
+        "root help advertises text|json and no dot value: {help}"
+    );
     let command_line = |command| {
         help.lines()
             .find(|line| line.split_whitespace().next() == Some(command))
@@ -2482,10 +2485,8 @@ fn root_help_identifies_current_command_availability_and_text_restrictions() {
     let replay_line = command_line("replay");
     assert!(replay_line.contains("native-replay/1"), "{replay_line}");
     assert!(command_line("inspect").contains("--handoff"));
-    for command in ["prove", "generate", "inspect", "render"] {
-        if command != "inspect" {
-            assert!(command_line(command).contains("unsupported_operation"));
-        }
+    for command in ["prove", "generate"] {
+        assert!(command_line(command).contains("unsupported_operation"));
         let unavailable = Command::new(FSL)
             .args([command, "--format", "json"])
             .output()
@@ -2510,7 +2511,7 @@ fn informative_help_does_not_replace_invalid_command_or_format_refusals() {
         ),
         (
             &["check", "--format", "dot"][..],
-            "the `dot` format is available only for `inspect`",
+            "unknown output format `dot` (--format accepts text or json)",
             true,
         ),
     ] {
@@ -2952,7 +2953,7 @@ fn inspect_handoff_verifies_the_package_and_sidecar() {
         let output = run_fsl(&full);
         assert_eq!(output.status.code(), Some(20), "{full:?}: {output:?}");
         if full.contains(&OsStr::new("dot")) {
-            // `dot` encodes no outcome: the refusal is its text rendering on stdout.
+            // `dot` is an unsupported --format value: the root refusal is text on stdout.
             let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(
                 stdout.starts_with("inspect: refusal (exit 20)")
@@ -2985,18 +2986,22 @@ fn inspect_handoff_verifies_the_package_and_sidecar() {
             .expect("restore read permission");
     }
 
-    // Step 7: without `--handoff` the form stays not routed.
-    let unrouted = run_fsl(&[
+    // Step 7: without `--handoff` the form refuses naming it (FR-029-AC-3).
+    let refused = run_fsl(&[
         OsStr::new("inspect"),
         h,
         OsStr::new("--format"),
         OsStr::new("json"),
     ]);
-    assert_eq!(unrouted.status.code(), Some(21), "{unrouted:?}");
-    let value: serde_json::Value = serde_json::from_slice(&unrouted.stdout).expect("document");
-    assert_eq!(value["category"], "unsupported");
-    assert_eq!(value["diagnostics"][0]["cause"], "operation-not-routed");
-    assert_eq!(value["diagnostics"][0]["detail"]["verb"], "inspect");
+    assert_eq!(refused.status.code(), Some(20), "{refused:?}");
+    let value: serde_json::Value = serde_json::from_slice(&refused.stdout).expect("document");
+    assert_eq!(value["operation"], "inspect");
+    assert_eq!(value["category"], "refusal");
+    assert_eq!(value["diagnostics"][0]["code"], "invalid-request");
+    assert!(value["diagnostics"][0]["message"]
+        .as_str()
+        .expect("message")
+        .contains("--handoff"));
 }
 
 /// QSL-2649 / FSL FR-866: the `missing_import` refusal names

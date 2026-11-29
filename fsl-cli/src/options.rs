@@ -226,7 +226,7 @@ fn limit() -> OptionSpec {
 }
 
 fn format() -> OptionSpec {
-    OptionSpec::valued(FORMAT, FORMAT_VALUE, "text, json, or dot")
+    OptionSpec::valued(FORMAT, FORMAT_VALUE, "text or json")
 }
 
 fn example() -> OptionSpec {
@@ -356,7 +356,7 @@ fn build() -> Vec<VerbEntry> {
             usage: vec!["inspect [options] --handoff <directory>"],
             options: vec![
                 OptionSpec::valued(HANDOFF, "<directory>", "a directory operand"),
-                OptionSpec::valued(FORMAT, "text|json|dot", "text, json, or dot"),
+                OptionSpec::valued(FORMAT, FORMAT_VALUE, "text or json"),
             ],
         },
     ]
@@ -379,11 +379,6 @@ pub fn unrouted_entry(verb: &str) -> Option<&'static VerbEntry> {
                 VerbEntry {
                     verb: "generate",
                     usage: vec!["generate [options]"],
-                    options: vec![format()],
-                },
-                VerbEntry {
-                    verb: "render",
-                    usage: vec!["render [options]"],
                     options: vec![format()],
                 },
             ]
@@ -542,7 +537,7 @@ impl Scanned {
 #[must_use]
 pub fn root_help(entries: &[VerbEntry], commands: &[(&str, &str)]) -> String {
     let mut help = String::from(concat!(
-        "Usage: fsl <command> [arguments] [--format text|json|dot]\n",
+        "Usage: fsl <command> [arguments] [--format text|json]\n",
         "       fsl --help|-h|help\n",
         "       fsl --version|-V\n\n",
         "Commands:\n",
@@ -561,8 +556,7 @@ pub fn root_help(entries: &[VerbEntry], commands: &[(&str, &str)]) -> String {
     }
     help.push_str(concat!(
         "\nOptions:\n",
-        "  --format text|json|dot  Select output format (default: text).\n",
-        "                         dot is accepted only for inspect.\n",
+        "  --format text|json      Select output format (default: text).\n",
         "  --version, -V           Show the package version.\n",
         "  --help, -h, help        Show this help without running an operation.\n",
         "                         After a verb, --help or -h shows that verb's usage and options.\n",
