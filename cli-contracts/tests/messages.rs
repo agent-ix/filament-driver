@@ -3,6 +3,7 @@
 //! real binary.
 
 use fsl_cli_contracts::{Captured, CliCase};
+use ix_trace_rs::trace;
 
 const VERBS: &str =
     "parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect";
@@ -306,7 +307,7 @@ fn help_with_a_non_verb_or_extra_words_refuses_on_stderr() -> Result<(), Box<dyn
     Ok(())
 }
 
-/// Trace: TC-049 FR-002-AC-33
+#[trace("TC-049", "FR-002-AC-33")]
 #[test]
 fn render_is_an_unknown_verb_with_no_suggestion_in_every_spelling(
 ) -> Result<(), Box<dyn std::error::Error>> {

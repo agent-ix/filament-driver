@@ -16,6 +16,9 @@ tempfile = "=3.27.0"
 thiserror = "=2.0.20"
 rustix = { version = "1.1.6", features = ["fs", "event", "process"] }
 
+[dev-dependencies]
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"

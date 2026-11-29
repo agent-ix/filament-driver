@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-052: `fsl inspect` takes a handoff directory only (FR-029). Every
 //! expected value is written from the specification, not from product output.
+use ix_trace_rs::trace;
+
 use super::*;
 
 const MISSING_HANDOFF_TEXT: &str =
@@ -21,7 +23,7 @@ fn refusal_text(output: &Captured, named: &[&str]) -> String {
     printed
 }
 
-/// Trace: TC-052 FR-029-AC-1
+#[trace("TC-052", "FR-029-AC-1")]
 #[test]
 fn ac1_a_handoff_directory_verifies_as_json_and_as_text() -> Result<(), ContractError> {
     let case = handoff("handoff")?;
@@ -35,7 +37,7 @@ fn ac1_a_handoff_directory_verifies_as_json_and_as_text() -> Result<(), Contract
     Ok(())
 }
 
-/// Trace: TC-052 FR-029-AC-2
+#[trace("TC-052", "FR-029-AC-2")]
 #[test]
 fn ac2_an_absent_directory_and_a_missing_sidecar_are_handoff_read_refusals(
 ) -> Result<(), ContractError> {
@@ -57,7 +59,8 @@ fn ac2_an_absent_directory_and_a_missing_sidecar_are_handoff_read_refusals(
     Ok(())
 }
 
-/// Trace: TC-052 FR-029-AC-3 FR-029-AC-9
+#[trace("TC-052", "FR-029-AC-3")]
+#[trace("TC-052", "FR-029-AC-9")]
 #[test]
 fn ac3_without_handoff_every_form_refuses_naming_it_and_reads_nothing() -> Result<(), ContractError>
 {
@@ -92,7 +95,7 @@ fn ac3_without_handoff_every_form_refuses_naming_it_and_reads_nothing() -> Resul
     Ok(())
 }
 
-/// Trace: TC-052 FR-029-AC-4
+#[trace("TC-052", "FR-029-AC-4")]
 #[test]
 fn ac4_the_package_file_is_not_a_handoff_directory() -> Result<(), ContractError> {
     let case = handoff("handoff")?;
@@ -107,7 +110,7 @@ fn ac4_the_package_file_is_not_a_handoff_directory() -> Result<(), ContractError
     Ok(())
 }
 
-/// Trace: TC-052 FR-029-AC-5
+#[trace("TC-052", "FR-029-AC-5")]
 #[test]
 fn ac5_format_accepts_text_and_json_only() -> Result<(), ContractError> {
     let case = handoff("handoff")?;
@@ -116,7 +119,7 @@ fn ac5_format_accepts_text_and_json_only() -> Result<(), ContractError> {
     Ok(())
 }
 
-/// Trace: TC-052 FR-029-AC-6
+#[trace("TC-052", "FR-029-AC-6")]
 #[test]
 fn ac6_dot_is_refused_on_every_inspect_form() -> Result<(), ContractError> {
     let case = handoff("handoff")?;
@@ -131,7 +134,8 @@ fn ac6_dot_is_refused_on_every_inspect_form() -> Result<(), ContractError> {
     Ok(())
 }
 
-/// Trace: TC-052 FR-029-AC-7 FR-029-AC-10
+#[trace("TC-052", "FR-029-AC-7")]
+#[trace("TC-052", "FR-029-AC-10")]
 #[test]
 fn ac7_ac10_help_names_no_dot_and_lists_inspect_as_executing() -> Result<(), ContractError> {
     let case = CliCase::from_environment()?;
@@ -152,7 +156,7 @@ fn ac7_ac10_help_names_no_dot_and_lists_inspect_as_executing() -> Result<(), Con
     Ok(())
 }
 
-/// Trace: TC-052 FR-029-AC-8
+#[trace("TC-052", "FR-029-AC-8")]
 #[test]
 fn ac8_no_node_view_or_unknown_option_is_offered() -> Result<(), ContractError> {
     let case = handoff("handoff")?;
@@ -185,7 +189,7 @@ fn ac8_no_node_view_or_unknown_option_is_offered() -> Result<(), ContractError> 
     Ok(())
 }
 
-/// Trace: TC-052 FR-029-AC-9
+#[trace("TC-052", "FR-029-AC-9")]
 #[test]
 fn ac9_inspect_exits_zero_or_twenty_and_never_names_operation_not_routed(
 ) -> Result<(), ContractError> {
