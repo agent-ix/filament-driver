@@ -130,18 +130,19 @@ fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
 }
 
 // The settings FSL FR-255 "Lifecycle caller-limit coverage" gives `analyze`
-// and `monitor`, written out by hand from that section as FSL PR #4251
-// (QSL-3716) restates it, one stage per row. The section gives no listing order,
-// so the listing is compared as a set. `smt.*` and `smt_encoding.*` are left
-// out: the section says neither verb accepts them yet.
+// and `monitor`, written out by hand from that section (checked against FSL PR
+// #4251 at a40e67f2f0, QSL-3716), one stage per row. The section gives no
+// listing order, so the listing is compared as a set. `smt.*` is left out: the
+// section says neither verb accepts it yet.
 //
 // One rule for both verbs: the listing names every setting the section gives the
 // request ("The listing of the settings `analyze` and `monitor` accept names
 // every one of them"). `analyze` takes the analysis-item settings as a verb
 // (FR-255-AC-49). `monitor` takes them only beside provider-routed `items`, so
-// its request has `items`. Its request has no `target`: without one
-// `monitor.max_activations` is operation-unavailable, and with one it is a
-// required caller value with no default for the listing to name.
+// its request has `items`. Its request has no `target`, so
+// `monitor.max_activations` is operation-unavailable. With a target it is a
+// required caller value with no published default, and the section does not say
+// how a listing names it before the caller sets it.
 
 /// The source, package, admission, evidence and accounting settings both
 /// verbs accept.
@@ -172,6 +173,7 @@ const ANALYSIS_ITEM_SETTINGS: &[(&str, &str)] = &[
     ("analysis", "retained_bytes"),
     ("schedule", "max_demand_points"),
     ("hybrid", "max_solver_steps max_solver_time"),
+    ("smt_encoding", "max_constants max_applications max_monitor_atoms max_monitor_states max_candidates max_script_bytes"),
     ("certificate_check", "max_certificate_edges max_certificate_bytes max_working_bytes max_rank"),
 ];
 
