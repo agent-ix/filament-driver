@@ -20,24 +20,30 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
 
+/// Locates the Cargo-built process fixture test target. The classic layout puts
+/// it beside the unit-test executable in `target/<profile>/deps`; the
+/// per-package build-directory layout puts each test target under
+/// `target/<profile>/build/<package>/<hash>/out`, so the sibling hash
+/// directories are searched too.
 #[cfg(test)]
 pub(crate) fn fixture_executable() -> std::path::PathBuf {
     let executable = std::env::current_exe().expect("test executable");
-    let target_dir = executable
+    let own_dir = executable
         .parent()
-        .and_then(Path::parent)
-        .expect("test executable is under target/debug/deps");
-    let direct = target_dir.join("fsl-cli-process-fixture");
-    if direct.is_file() {
-        return direct;
+        .expect("test executable has a directory");
+    let mut directories = vec![own_dir.to_path_buf()];
+    if let Some(package_dir) = own_dir.parent().and_then(Path::parent) {
+        directories.extend(
+            std::fs::read_dir(package_dir)
+                .expect("Cargo package build directory exists")
+                .filter_map(Result::ok)
+                .map(|entry| entry.path().join("out")),
+        );
     }
-    let deps_dir = target_dir.join("deps");
-    let direct_deps = deps_dir.join("fsl-cli-process-fixture");
-    if direct_deps.is_file() {
-        return direct_deps;
-    }
-    std::fs::read_dir(deps_dir)
-        .expect("Cargo test target directory exists")
+    directories
+        .iter()
+        .filter_map(|directory| std::fs::read_dir(directory).ok())
+        .flatten()
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .find(|path| {
