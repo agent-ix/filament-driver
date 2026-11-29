@@ -92,4 +92,5 @@ FSL=/absolute/path/to/fsl CARGO_TARGET_DIR="$PWD/cli-contracts/target" \
 
 The directory operand remains authoritative when stdin contains other bytes.
 The supported handoff form accepts text and JSON; `dot` with `--handoff`
-refuses, and the separate bare-path form remains explicitly unsupported.
+refuses, and an `inspect` without `--handoff` refuses `invalid-request`
+naming `--handoff`, exit 20 (FR-029-AC-3).

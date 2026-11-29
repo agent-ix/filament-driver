@@ -1,12 +1,12 @@
 ---
 id: TC-052
-title: "Show a checked package with fsl inspect"
+title: "Refuse every fsl inspect form except --handoff"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-driver/FR-029
     type: verifies
 ---
-# TC-052: Show a checked package with fsl inspect
+# TC-052: Refuse every fsl inspect form except --handoff
 
 ## Description
 
@@ -14,7 +14,7 @@ Verify that `fsl inspect` takes a handoff directory only, writes the
 verification document with exit 0 or 20 and never exit 21, refuses a missing
 `--handoff` naming it, refuses `--format dot` and any other unlisted value,
 offers no node or view selector, and does not advertise `dot`. Scope:
-FR-029-AC-1 to FR-029-AC-8. The byte equality of the document with FSL's
+FR-029-AC-1 to FR-029-AC-10. The byte equality of the document with FSL's
 `inspect_handoff` stays with TC-048.
 
 ## Test Procedure
@@ -43,7 +43,7 @@ Test: `cli-contracts/tests/inspect.rs` (`inspect_cases`) and
 
 - Step 2: first run: stdout is one JSON document with `operation` `inspect`,
   `category` `success`, `items` `[]`, `diagnostics` `[]`, `result` null,
-  `last_stage` null; stderr empty; exit 0. Second run: the text form, exit 0.
+  `last_stage` null; stderr empty; exit 0. Second run: stdout is the line `inspect: success (exit 0)` (FSL FR-865 rule 1; no stage ran since `last_stage` is null), exit 0.
 - Step 3: `absent`: `category` `refusal`, one diagnostic, `code`
   `handoff-read`, `locus` `{"kind":"input","member":null,"operand":"absent","pointer":null}`,
   exit 20. `H1`: code `handoff-read`, `member` `selection.json`, exit 20.
@@ -59,4 +59,4 @@ Test: `cli-contracts/tests/inspect.rs` (`inspect_cases`) and
   `--format` value.
 - Step 8: each: `invalid-request`, exit 20, naming `--node`, `--view` and
   `--bogus` in turn; no file read.
-- Step 9: every status is 0 or 20, none is 21.
+- Step 9: every status is 0 or 20, none is 21; root help lists `inspect` among the verbs that execute operations.

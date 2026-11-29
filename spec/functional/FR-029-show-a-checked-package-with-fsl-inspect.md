@@ -1,6 +1,6 @@
 ---
 id: FR-029
-title: "Show a checked package and its nodes with fsl inspect"
+title: "Take only a checked-package handoff in fsl inspect"
 type: FR
 relationships:
   - target: ix://agent-ix/filament-driver/US-001
@@ -18,7 +18,7 @@ relationships:
   - target: ix://agent-ix/filament-specification/FR-301
     type: depends_on
 ---
-# FR-029: Show a checked package and its nodes with fsl inspect
+# FR-029: Take only a checked-package handoff in fsl inspect
 
 ## Description
 
@@ -28,17 +28,16 @@ operation `inspect` (FSL ADR-029 maps the library operations inspect and
 render to the one CLI verb `inspect`; FSpec FR-301 lists no `render` verb).
 FSL FR-297 defines six typed views (package, node, outcome, counterexample,
 trace, state graph) and FSL FR-298 limits DOT to the trace and state-graph
-views. Serialized JSON and rendered text do not establish the authority a
-package or node view needs (FSL FR-297 Inputs), and the CLI reads only a
-handoff directory, so the one input form the CLI can serve is the handoff
-directory written by `fsl compile` (FSL FR-665). The result for it is the
-verification document of FSL FR-665: the package read back by the strict
-reader and checked against its selection sidecar. FSL FR-665 states that
-this form settles one input form of `inspect` and leaves its other views to
-their own requirements; this requirement invents no package, node, trace or
-state-graph document and gives the CLI no selector for one. When FSL
-specifies a document form for the package and node views, a later
-requirement adds it here.
+views. FSL FR-665 states that the handoff form "settles one input form of
+`inspect` and leaves its other views to their own requirements", and FSL
+specifies no CLI document for the package or node views. So the one input the
+CLI serves is the handoff directory written by `fsl compile`, and its result
+is FSL FR-665's verification document: the package read back by the strict
+reader and checked against its selection sidecar. This requirement invents no
+package, node, trace or state-graph document and gives the CLI no selector for
+one. QSL-3698 ("fsl inspect: no CLI form for the package and node views
+(FR-297): specify or declare none") tracks the follow-up: FSL specifies a
+document form first, and a later requirement then adds it here.
 
 ## Inputs
 
@@ -51,7 +50,8 @@ requirement adds it here.
 ## Outputs
 
 - One `filament-outcome/1` document with operation `inspect`, written as
-  FSL's FR-865 text form or as JSON, and exit 0 or 20.
+  FSL's FR-865 text form or as JSON, and exit 0 or 20, or 30 for an internal
+  failure (FR-002).
 - `inspect` never exits 21: it is routed in every form.
 
 ## Behavior
@@ -80,14 +80,16 @@ requirement adds it here.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-029-AC-1 | Over a handoff directory `H` written by `fsl compile` from FSL FR-665-AC-1's request, `fsl inspect --handoff H --format json` writes exactly one `filament-outcome/1` document with `operation` `inspect`, `category` `success`, empty `items`, empty `diagnostics`, `result` null and `last_stage` null, writes nothing to stderr and exits 0; `fsl inspect --handoff H` writes the FSL FR-865 text form of that document and exits 0. | Test (TC-052) |
+| FR-029-AC-1 | Over a handoff directory `H` written by `fsl compile` from FSL FR-665-AC-1's request, `fsl inspect --handoff H --format json` writes exactly one `filament-outcome/1` document with `operation` `inspect`, `category` `success`, empty `items`, empty `diagnostics`, `result` null and `last_stage` null, writes nothing to stderr and exits 0; `fsl inspect --handoff H` writes the FSL FR-865 text form of that document, the line `inspect: success (exit 0)`, and exits 0. | Test (TC-052) |
 | FR-029-AC-2 | `fsl inspect --handoff absent --format json`, with no such path, writes one document with `operation` `inspect`, `category` `refusal`, one diagnostic whose `code` is `handoff-read` and whose `locus` is `{"kind": "input", "member": null, "operand": "absent", "pointer": null}`, nothing to stderr, exit 20; over a copy of `H` with `selection.json` removed the diagnostic code is `handoff-read` with `member` `selection.json`, exit 20. | Test (TC-052) |
 | FR-029-AC-3 | Each of `fsl inspect`, `fsl inspect --format json`, `fsl inspect --format text`, `fsl inspect H` and `fsl inspect H/checked-package.json` refuses `invalid-request`, `operation` `inspect`, exit 20, with a diagnostic message that names `--handoff`, writes the refusal as the only stdout result in the selected format (text without `--format`), writes nothing to stderr, and reads no file; none of them exits 21. | Test (TC-052) |
 | FR-029-AC-4 | `fsl inspect --handoff H/checked-package.json --format json`, naming the package file rather than its directory, refuses with `category` `refusal`, one diagnostic with `code` `handoff-read` and `locus` `operand` `H/checked-package.json`, `member` null, exit 20: the file is not accepted as an input. | Test (TC-052) |
 | FR-029-AC-5 | `--format` on `inspect` accepts `text` and `json` and defaults to `text`; `fsl inspect --handoff H --format bogus` refuses `invalid-request`, exit 20, naming `--format` and `bogus`, as text on stdout, before reading any file. | Test (TC-052) |
-| FR-029-AC-6 | `fsl inspect --handoff H --format dot`, `fsl inspect --handoff missing --format dot` and `fsl inspect --format dot` each refuse `invalid-request`, `operation` `inspect`, exit 20, naming `--format` and `dot`, as text on stdout, before reading any file; root help and `fsl inspect --help` name no `dot` value for `--format`. | Test (TC-052) |
-| FR-029-AC-7 | `fsl inspect --handoff H --node X`, `fsl inspect --handoff H --view package` and `fsl inspect --handoff H --bogus` each refuse `invalid-request`, exit 20, naming the option and reading no file: the CLI offers no node or view selector. | Test (TC-052) |
-| FR-029-AC-8 | Every `inspect` invocation of AC-1 to AC-7 exits 0 or 20; no `inspect` form writes `operation-not-routed` or exits 21, and root help lists `inspect` among the verbs that execute operations. | Test (TC-052) |
+| FR-029-AC-6 | `fsl inspect --handoff H --format dot`, `fsl inspect --handoff missing --format dot` and `fsl inspect --format dot` each refuse `invalid-request`, `operation` `inspect`, exit 20, naming `--format` and `dot`, as text on stdout, before reading any file. | Test (TC-052) |
+| FR-029-AC-7 | Root help and `fsl inspect --help` name no `dot` value for `--format`. | Test (TC-052) |
+| FR-029-AC-8 | `fsl inspect --handoff H --node X`, `fsl inspect --handoff H --view package` and `fsl inspect --handoff H --bogus` each refuse `invalid-request`, exit 20, naming the option and reading no file: the CLI offers no node or view selector. | Test (TC-052) |
+| FR-029-AC-9 | Each `inspect` invocation of AC-1 to AC-8 exits 0 or 20, and no `inspect` form writes `operation-not-routed` or exits 21. | Test (TC-052) |
+| FR-029-AC-10 | Root help lists `inspect` among the verbs that execute operations. | Test (TC-052) |
 
 ## Dependencies
 

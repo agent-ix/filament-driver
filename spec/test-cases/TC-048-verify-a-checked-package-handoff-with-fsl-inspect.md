@@ -48,7 +48,7 @@ Test: `fsl-cli/tests/cli_contract.rs` `inspect_handoff_verifies_the_package_and_
 ## Expected Results
 
 - Step 2: operation `inspect`, category success, byte-equal to FSL's
-  document, exit 0. Fails today: `inspect` is not routed and exits 21.
+  document, exit 0.
 - Step 3: the text form of the same document, exit 0.
 - Step 4: `H1` refuses with the `SelectionRefusal` naming that count's axis,
   `H2` with the strict reader's typed refusal; each byte-equal to FSL's
@@ -60,6 +60,6 @@ Test: `fsl-cli/tests/cli_contract.rs` `inspect_handoff_verifies_the_package_and_
   missing operand, the missing operand (`--format` is an `inspect` option, so
   it is not taken as the directory), `extra`, `--handoff`, `--format` with
   `dot`, `--bogus` and `--bogus` (the unknown option refuses before the
-  not-routed result); no stdout document carries a read failure for `H`,
+  missing-`--handoff` refusal); no stdout document carries a read failure for `H`,
   because none of these reads it.
 - Step 7: `invalid-request`, operation `inspect`, naming `--handoff`, exit 20.
