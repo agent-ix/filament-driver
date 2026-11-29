@@ -67,9 +67,7 @@ impl Graph {
             String::from_utf8_lossy(&output.stderr)
         );
         let metadata: Value = serde_json::from_slice(&output.stdout).expect("metadata is JSON");
-        let metadata_packages = metadata["packages"]
-            .as_array()
-            .expect("packages");
+        let metadata_packages = metadata["packages"].as_array().expect("packages");
         for package in metadata_packages {
             let package_name = package["name"].as_str().expect("package name");
             let dependencies = package["dependencies"]
@@ -209,10 +207,10 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
     let graph = Graph::load();
     assert_eq!(graph.package(&graph.root).name, "filament-driver");
 
-    // §6.1 driver row: FSL layer crates, filament-exact (FSL's caller-owned
-    // Cancel API), CG, IR's model crate (E5's reader and `CheckedNodeId`),
+    // §6.1 driver row: FSL layer crates, filament-exact
+    // (FSL's caller-owned Cancel API), CG, IR's model crate (E5's reader and `CheckedNodeId`),
     // RT (retained native program/arena types), FSV (shared catalog owner types), serde, serde_json (FR-331 bounds
-    // projection) and thiserror. Never the
+    // projection), the compile-time `ix-trace-rs` attributes and thiserror. Never the
     // FSL root crate.
     let direct: BTreeSet<&str> = graph
         .deps_of(&graph.root)
@@ -229,6 +227,7 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         "filament-contract-codegen",
         "filament-contract-model",
         "filament-contract-runtime",
+        "ix-trace-rs",
         "quire-canonical",
         "filament-observation",
         "filament-semantic-value",
@@ -241,13 +240,9 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
     assert_eq!(direct, expected);
     assert_eq!(
         graph.driver_dev_dependencies,
-        [
-            "ix-trace-rs".to_owned(),
-            "fsl-semantics".to_owned(),
-            "filament-checked".to_owned()
-        ]
-        .into_iter()
-        .collect()
+        ["fsl-semantics".to_owned(), "filament-checked".to_owned()]
+            .into_iter()
+            .collect()
     );
     assert!(
         graph.reachable_from(&graph.root).iter().all(|id| !matches!(
@@ -257,7 +252,7 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         "the filament-driver transitive dependency closure reaches a downstream implementation crate"
     );
     let driver_fsl: Vec<&Package> = graph.deps_of(&graph.root).filter(|p| p.is_fsl()).collect();
-    assert_eq!(driver_fsl.len(), 6, "six FSL edges, by source");
+    assert_eq!(driver_fsl.len(), 6, "six FSL layer edges, by source");
     assert!(driver_fsl.iter().all(|p| p.name != FSL_ROOT));
 
     let runtime = graph.ids_named("filament-contract-runtime");

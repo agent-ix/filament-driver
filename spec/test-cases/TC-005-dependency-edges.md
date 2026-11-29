@@ -29,7 +29,8 @@ FR-014-AC-2 and FR-014-AC-3.
    `git+https://github.com/agent-ix/filament-spec-language`. Compare the driver's
    complete direct normal/build inventory and its separate direct development
    inventory with exact-set equality. Retain exactly six normal FSL layer
-   edges; `fsl-analyze` is a normal edge ([FR-019](../functional/FR-019-prepare-the-complete-monitor-program-under-one-budget.md) Dependencies).
+   edges. `fsl-replay` owns the default parser context; `fsl-analyze` is a normal edge
+   ([FR-019](../functional/FR-019-prepare-the-complete-monitor-program-under-one-budget.md) Dependencies).
 2. Traverse the complete normal/build dependency closure from `filament-driver`.
    Identify `filament-cache` and inspect its direct dependency edges. Existing
    `tests/dependency_edges.rs` coverage verifies the driver/cache boundary and
@@ -50,7 +51,7 @@ Test: `tests/dependency_edges.rs`, `tc_005_driver_edges_match_the_adr_011_allow_
 - The driver's normal and build dependencies are exactly `fsl-analyze`,
   `fsl-foundation`, `fsl-package`, `fsl-replay`, `fsl-route`, `fsl-semantics`,
   `filament-exact`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`,
-  `quire-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`. `serde_json` is a
+  `ix-trace-rs`, `quire-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`. `ix-trace-rs` compiles production `implements` attributes; `serde_json` is a
   normal edge for production projection of FR-331's retained optional
   `bounds` member. The direct `filament-semantic-value` normal edge supplies
   existing shared catalog owner types after their ownership moved out of
@@ -62,8 +63,8 @@ Test: `tests/dependency_edges.rs`, `tc_005_driver_edges_match_the_adr_011_allow_
   `filament-plugin-host` is not in the driver's normal or build dependency
   closure. No package in the driver's transitive normal/build dependency
   closure is `filament-cache`.
-- The driver's direct development dependencies are exactly `ix-trace-rs`,
-  and `filament-checked`. `fsl-analyze` is not a development edge: FR-019 takes
+- The driver's direct development dependencies are exactly `fsl-semantics`
+  and `filament-checked`. `fsl-semantics` enables `test-support`; `fsl-analyze` is not a development edge: FR-019 takes
   it as a normal dependency for `PlanRoot` and `AdmittedPlanAuthority`.
   `filament-observation` is a normal edge because FR-019's request field
   `progress` has type `filament_observation::authority::progress::View`, issued

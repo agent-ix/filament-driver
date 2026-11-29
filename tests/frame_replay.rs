@@ -16,8 +16,8 @@ use filament_exact::{Cancel, Origin, Role};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{default_accounting, DependencyInput, RequestClocks, SpineLimits};
 use fsl_replay::{
-    call_site, ClaimedChange, ClauseName, DocumentRef, Identifier, OperationName, ReplayLimits,
-    SelectedObject,
+    CallSiteContext, ClaimedChange, ClauseName, DocumentRef, Identifier, OperationName,
+    ReplayLimits, SelectedObject,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -106,26 +106,26 @@ impl Fixture {
             GenerationInput::default(),
         )
         .unwrap();
-        let located = call_site(
-            &fsl_cst::ParserContext::new(),
-            source(),
-            fsl_replay::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
-            [domain.as_slice()],
-            &DependencyInput::default(),
-            &RequestClocks::default(),
-            &operation("touch"),
-        )
-        .unwrap();
-        let clause = call_site(
-            &fsl_cst::ParserContext::new(),
-            source(),
-            fsl_replay::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
-            [domain.as_slice()],
-            &DependencyInput::default(),
-            &RequestClocks::default(),
-            &ClauseName(Identifier::new("Holds").unwrap()),
-        )
-        .unwrap();
+        let located = CallSiteContext::new()
+            .call_site(
+                source(),
+                fsl_replay::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
+                [domain.as_slice()],
+                &DependencyInput::default(),
+                &RequestClocks::default(),
+                &operation("touch"),
+            )
+            .unwrap();
+        let clause = CallSiteContext::new()
+            .call_site(
+                source(),
+                fsl_replay::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
+                [domain.as_slice()],
+                &DependencyInput::default(),
+                &RequestClocks::default(),
+                &ClauseName(Identifier::new("Holds").unwrap()),
+            )
+            .unwrap();
         let package = driven.checked();
         let mut keys = fsl_semantics::check::wire_id::StructuralKeys::default();
         let clause_node = package
@@ -360,16 +360,16 @@ fn frame_projection_rejects_missing_changed_and_caller_populated_associations() 
 #[test]
 fn frame_projection_preserves_fsl_refusal_before_any_join_or_codegen_check() {
     let fixture = Fixture::new(false);
-    let expected = call_site(
-        &fsl_cst::ParserContext::new(),
-        source(),
-        fsl_replay::CallSiteUnit::new("frame", "frame", fixture.unit.as_bytes()),
-        [fixture.domain.as_slice()],
-        &DependencyInput::default(),
-        &RequestClocks::default(),
-        &operation("missing"),
-    )
-    .unwrap_err();
+    let expected = CallSiteContext::new()
+        .call_site(
+            source(),
+            fsl_replay::CallSiteUnit::new("frame", "frame", fixture.unit.as_bytes()),
+            [fixture.domain.as_slice()],
+            &DependencyInput::default(),
+            &RequestClocks::default(),
+            &operation("missing"),
+        )
+        .unwrap_err();
     let mut inputs = fixture.inputs();
     inputs.operation = operation("missing");
     inputs.selected_item.request_index = usize::MAX;
