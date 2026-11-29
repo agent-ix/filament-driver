@@ -496,7 +496,7 @@ fn run_inner(stats: &mut GateStats) -> Result<(), String> {
                         .map(|line| line.trim().to_owned())
                         .collect();
                     matches_version_output(
-                        &actual_text,
+                        &stdout_text(&actual),
                         expected_lines.first().map_or("", String::as_str),
                         Some(&expected_lines),
                     ) && actual.stderr.is_empty()
@@ -1892,11 +1892,13 @@ fn matches_version_output(
     expected: &str,
     expected_output: Option<&[String]>,
 ) -> bool {
-    let expected_lines: Vec<&str> = expected_output
-        .map(|lines| lines.iter().map(|line| line.trim()).collect())
-        .unwrap_or_else(|| vec![expected.trim()]);
-    let actual_lines: Vec<&str> = actual.lines().map(str::trim).collect();
-    actual_lines == expected_lines
+    if let Some(lines) = expected_output {
+        let mut expected_stdout = lines.join("\n");
+        expected_stdout.push('\n');
+        actual == expected_stdout
+    } else {
+        actual.split_once('\n').map_or(actual, |(line, _)| line) == expected
+    }
 }
 
 fn path_values<'a>(value: &'a Value, path: &[&str]) -> Vec<&'a Value> {
@@ -2491,6 +2493,24 @@ expect_exit = 10
 
     #[trace("FR-030-AC-2")]
     #[test]
+    fn candidate_version_output_rejects_whitespace_and_newline_variants() {
+        let expected = vec![
+            "0.2.0".to_owned(),
+            "FSL revision: 754627bdbc664a8544d0f4423dc67e53babb1619".to_owned(),
+        ];
+
+        for padded in [
+            " 0.2.0 \nFSL revision: 754627bdbc664a8544d0f4423dc67e53babb1619 \n",
+            "\n0.2.0\nFSL revision: 754627bdbc664a8544d0f4423dc67e53babb1619\n",
+            "0.2.0\nFSL revision: 754627bdbc664a8544d0f4423dc67e53babb1619",
+            "0.2.0\nFSL revision: 754627bdbc664a8544d0f4423dc67e53babb1619\n\n",
+        ] {
+            assert!(!matches_version_output(padded, "0.2.0", Some(&expected)));
+        }
+    }
+
+    #[trace("FR-030-AC-2")]
+    #[test]
     fn expected_revision_must_be_a_full_hex_sha() {
         assert!(is_full_revision("cb1ea781364a4febf8c87fd715fc82a0d245cabc"));
         assert!(is_full_revision("CB1EA781364A4FEBF8C87FD715FC82A0D245CABC"));
@@ -2572,14 +2592,10 @@ expect_exit = 10
     }
 
     #[test]
-    fn version_output_compares_first_line_only() {
+    fn version_output_without_expected_lines_compares_first_line() {
         let actual = "0.2.0\nFSL revision: build-specific\n";
         assert!(matches_version_output(actual, "0.2.0", None));
-        assert!(matches_version_output(
-            actual,
-            "0.2.0",
-            Some(&["0.2.0".to_owned()])
-        ));
+        assert!(!matches_version_output(actual, "0.2.0", Some(&["0.2.0".to_owned()])));
         assert!(!matches_version_output(actual, "0.2.1", None));
         assert!(!matches_version_output("FSL revision: xyz", "0.2.0", None));
     }
