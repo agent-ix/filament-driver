@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 mod artifacts;
 mod options;
 mod paths;
+mod tc052;
 
 const SOURCE: &str = r#"language "ix:native" edition "1-draft";
 profile values = "filament.value.complete/v1";

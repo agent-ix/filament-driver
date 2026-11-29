@@ -35,47 +35,6 @@ fn text_and_machine_refusals_keep_the_same_reader_code_and_exit() -> Result<(), 
     Ok(())
 }
 
-/// Trace: FR-002-AC-23
-#[test]
-fn a_bare_inspect_path_is_the_documented_unrouted_form() -> Result<(), ContractError> {
-    let case = CliCase::from_environment()?;
-    let value = document(
-        &case.run(&["inspect", "missing", "--format", "json"])?,
-        21,
-        "unsupported",
-    );
-    assert_eq!(value["last_stage"], Value::Null);
-    assert_eq!(value["diagnostics"][0]["code"], "unsupported_operation");
-    assert_eq!(value["diagnostics"][0]["cause"], "operation-not-routed");
-    assert!(value["diagnostics"][0].to_string().contains("inspect"));
-    Ok(())
-}
-
-/// Trace: FR-002-AC-23
-/// FSL FR-624: non-machine unrouted forms print the named diagnostic, not a graph.
-#[test]
-fn a_bare_inspect_path_reports_unsupported_in_default_text_explicit_text_and_dot(
-) -> Result<(), ContractError> {
-    let case = CliCase::from_environment()?;
-    for args in [
-        vec!["inspect", "missing"],
-        vec!["inspect", "missing", "--format", "text"],
-        vec!["inspect", "missing", "--format", "dot"],
-    ] {
-        let output = case.run(&args)?;
-        assert_eq!(output.0.status.code(), Some(21), "{output:?}");
-        assert!(output.0.stderr.is_empty(), "{output:?}");
-        let text = output.stdout_text()?;
-        assert!(text.starts_with("inspect: unsupported (exit 21)\n"), "{text}");
-        assert!(
-            text.contains("fsl inspect: this build does not route the inspect operation (unsupported_operation)"),
-            "{text}"
-        );
-        assert!(!text.contains("digraph"), "unrouted DOT must not fabricate a graph");
-    }
-    Ok(())
-}
-
 fn argv_refusal(output: &Captured, named: &str) {
     assert_eq!(output.0.status.code(), Some(20), "{output:?}");
     assert!(output.0.stderr.is_empty(), "{output:?}");

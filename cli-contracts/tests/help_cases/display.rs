@@ -24,9 +24,8 @@ fn root_help_aliases_list_executable_and_unrouted_commands_with_output_policy(
         "Commands:",
         "Source operands:",
         "Options:",
-        "--format text|json|dot",
+        "--format text|json",
         "default: text",
-        "only for inspect",
         "--version",
         "-V",
     ] {
@@ -59,7 +58,7 @@ fn root_help_aliases_list_executable_and_unrouted_commands_with_output_policy(
             entry.verb
         );
     }
-    for verb in ["prove", "generate", "render"] {
+    for verb in ["prove", "generate"] {
         assert!(
             advertised
                 .get(verb)
@@ -71,7 +70,7 @@ fn root_help_aliases_list_executable_and_unrouted_commands_with_output_policy(
     for verb in advertised.keys() {
         assert!(
             options::entry(verb).is_some()
-                || ["prove", "generate", "render"].contains(&verb.as_str()),
+                || ["prove", "generate"].contains(&verb.as_str()),
             "unclassified advertised command {verb}"
         );
     }
@@ -212,7 +211,7 @@ fn every_executable_help_alias_has_exactly_its_production_option_metadata(
 fn unrouted_help_says_it_is_unavailable_and_version_flags_never_impersonate_version(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = CliCase::from_environment()?;
-    for verb in ["prove", "generate", "render"] {
+    for verb in ["prove", "generate"] {
         for flag in ["--help", "-h"] {
             let output = case.run(&[verb, flag, "--format", "json"])?;
             assert_eq!(output.0.status.code(), Some(0), "{verb} {flag}: {output:?}");

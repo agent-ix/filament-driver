@@ -3,9 +3,10 @@
 //! real binary.
 
 use fsl_cli_contracts::{Captured, CliCase};
+use ix_trace_rs::trace;
 
 const VERBS: &str =
-    "parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect, render";
+    "parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect";
 
 fn stderr_only(output: &Captured, expected: &str) {
     assert_eq!(output.0.status.code(), Some(20), "{output:?}");
@@ -26,8 +27,8 @@ fn message(output: &Captured) -> String {
         .to_owned()
 }
 
-/// Trace: FR-002-AC-31
 /// Provenance: QSL-2932
+#[trace("TC-049", "FR-002-AC-31")]
 #[test]
 fn an_unknown_verb_lists_the_verbs_and_a_misspelling_names_the_nearest(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -45,8 +46,8 @@ fn an_unknown_verb_lists_the_verbs_and_a_misspelling_names_the_nearest(
     Ok(())
 }
 
-/// Trace: FR-002-AC-31
 /// Provenance: QSL-2932
+#[trace("TC-049", "FR-002-AC-31")]
 #[test]
 fn an_unknown_option_names_the_nearest_option_and_lists_the_verbs_options(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -66,8 +67,8 @@ fn an_unknown_option_names_the_nearest_option_and_lists_the_verbs_options(
     Ok(())
 }
 
-/// Trace: FR-002-AC-31
 /// Provenance: QSL-2932
+#[trace("TC-049", "FR-002-AC-31")]
 #[test]
 fn an_unknown_engine_lists_the_engines() -> Result<(), Box<dyn std::error::Error>> {
     let case = CliCase::from_environment()?;
@@ -90,8 +91,8 @@ fn unknown_setting(listing: &str) -> String {
     )
 }
 
-/// Trace: FR-002-AC-31
 /// Provenance: QSL-2932
+#[trace("TC-049", "FR-002-AC-31")]
 #[test]
 fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -137,8 +138,8 @@ fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
     Ok(())
 }
 
-/// Trace: FR-002-AC-31
 /// Provenance: QSL-2932
+#[trace("TC-049", "FR-002-AC-31")]
 #[test]
 fn a_setting_the_verb_cannot_apply_is_named_with_the_settings_it_accepts(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -160,8 +161,8 @@ fn a_setting_the_verb_cannot_apply_is_named_with_the_settings_it_accepts(
     Ok(())
 }
 
-/// Trace: FR-002-AC-32
 /// Provenance: QSL-2931
+#[trace("TC-049", "FR-002-AC-32")]
 #[test]
 fn help_with_a_verb_prints_that_verbs_help() -> Result<(), Box<dyn std::error::Error>> {
     let case = CliCase::from_environment()?;
@@ -185,8 +186,8 @@ fn help_with_a_verb_prints_that_verbs_help() -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
-/// Trace: FR-002-AC-32
 /// Provenance: QSL-2931
+#[trace("TC-049", "FR-002-AC-32")]
 #[test]
 fn root_help_describes_each_verb_the_operands_and_the_exit_codes(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -267,7 +268,6 @@ fn help_for_a_verb_this_build_does_not_route_says_so_first_and_exits_zero(
     for (verb, usage) in [
         ("prove", "prove [options] <request-file>"),
         ("generate", "generate [options]"),
-        ("render", "render [options]"),
     ] {
         let expected = format!(
             "fsl {verb} {NOT_AVAILABLE}Usage: fsl {usage}\n\n{verb} options:\n  --format text|json\n"
@@ -290,8 +290,8 @@ fn help_for_a_verb_this_build_does_not_route_says_so_first_and_exits_zero(
     Ok(())
 }
 
-/// Trace: FR-002-AC-32
 /// Provenance: QSL-2931
+#[trace("TC-049", "FR-002-AC-32")]
 #[test]
 fn help_with_a_non_verb_or_extra_words_refuses_on_stderr() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -307,32 +307,21 @@ fn help_with_a_non_verb_or_extra_words_refuses_on_stderr() -> Result<(), Box<dyn
     Ok(())
 }
 
-/// Trace: FR-002-AC-23
-/// Provenance: QSL-2933
+#[trace("TC-049", "FR-002-AC-33")]
 #[test]
-fn a_bare_inspect_is_not_routed_names_the_handoff_form_and_dot_with_handoff_is_refused(
+fn render_is_an_unknown_verb_with_no_suggestion_in_every_spelling(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = CliCase::from_environment()?;
     for args in [
-        vec!["inspect"],
-        vec!["inspect", "--format", "text"],
-        vec!["inspect", "--format", "dot"],
+        vec!["render"],
+        vec!["render", "--format", "json"],
+        vec!["render", "--help"],
+        vec!["help", "render"],
     ] {
-        let output = case.run(&args)?;
-        assert_eq!(output.0.status.code(), Some(21), "{args:?} {output:?}");
-        assert!(output.0.stderr.is_empty(), "{output:?}");
-        assert_eq!(
-            output.stdout_text()?,
-            "inspect: unsupported (exit 21)\n<no-source>: unsupported_operation: fsl inspect: this build does not route the inspect operation (unsupported_operation); use `fsl inspect --handoff <directory>`\n  cause: operation-not-routed\n",
-            "{args:?}"
+        stderr_only(
+            &case.run(&args)?,
+            "unknown verb `render`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect; run `fsl --help` for usage\n",
         );
     }
-    let output = case.run(&["inspect", "--handoff", "missing", "--format", "dot"])?;
-    assert_eq!(output.0.status.code(), Some(20), "{output:?}");
-    assert!(output.0.stderr.is_empty(), "{output:?}");
-    assert_eq!(
-        output.stdout_text()?,
-        "inspect: refusal (exit 20)\n<no-source>: invalid-request: --format `dot` is not available with --handoff\n"
-    );
     Ok(())
 }

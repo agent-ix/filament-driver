@@ -92,7 +92,7 @@ fn every_routed_verb_preserves_twenty_for_missing_input() -> Result<(), Contract
 fn recognized_unrouted_verbs_use_twenty_one_and_name_the_actual_verb() -> Result<(), ContractError>
 {
     let case = fixture()?;
-    for verb in ["prove", "generate", "render"] {
+    for verb in ["prove", "generate"] {
         let value = outcome(
             &case.run(&[verb, "program.fsl", "--format", "json"])?,
             verb,

@@ -1086,7 +1086,7 @@ fn root_argv_refusal_names_invalid_format_without_result_output() {
     assert!(output.stderr.is_empty(), "{:?}", output.stderr);
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "run: refusal (exit 20)\n<no-source>: invalid-request: the `dot` format is available only for `inspect`\n"
+        "run: refusal (exit 20)\n<no-source>: invalid-request: unknown output format `dot` (--format accepts text or json)\n"
     );
 }
 
