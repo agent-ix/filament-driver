@@ -11,7 +11,7 @@ This authored verification inventory integrates FR-001 and SP-D1 through
 SP-D9 (FR-002 through FR-010) from IR-527, FR-011 from IR-616, FR-012 for
 the downstream cache component, FR-013 for the process plugin host, and FR-014
 for the CLI package boundary, and planned FR-015 for admitted monitor program
-preparation. It covers FR-001 through FR-029 and TC-001 through TC-052.
+preparation. It covers FR-001 through FR-030 and TC-001 through TC-053.
 Discrete FR and TC artifacts remain authoritative;
 this matrix is their index, not a computed implementation-coverage report.
 
@@ -157,6 +157,8 @@ verification; they do not substitute for IR-528 acceptance evidence.
 | TC-050 | Print a request example and name every request defect | Integration | FR-028-AC-1..FR-028-AC-9 | 🚧 See the FR-028 row. |
 | FR-029 | FR-029-AC-1..FR-029-AC-10 | TC-052 | 🚧 Planned: `cli-contracts/tests/inspect.rs` and `messages.rs` cover the handoff-only `inspect` contract once the code Block lands (bare `inspect` and `--format dot` exit 20, no exit 21, no `dot` in help). |
 | TC-052 | Refuse every fsl inspect form except --handoff | Integration | FR-029-AC-1..FR-029-AC-10 | 🚧 See the FR-029 row. |
+| FR-030 | FR-030-AC-1..FR-030-AC-5 | TC-053 | 🚧 Host-archive Darwin journey gate and local candidate run are specified; implementation and Mac evidence pending (QSL-3278). |
+| TC-053 | Run the released alpha journey on macOS from an explicit archive | Integration | FR-030-AC-1..FR-030-AC-5 | 🚧 See the FR-030 row. |
 
 ## Test Case Summary
 
