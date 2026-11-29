@@ -314,9 +314,15 @@ fn read_back(
             Disposition::Supported(Candidate::new(BackendId::new(backend))),
             None,
         ),
-        cg::Disposition::RequiresBound { backend } => (
+        // FSpec FR-290-AC-14: a `requires-bound` disposition is written with
+        // `requires_bound`/`requires-bound`; `unbounded-extent` is only the
+        // extent with no finite bound (FSpec FR-290 advertised-mode table).
+        cg::Disposition::RequiresBound { .. } => (
             Disposition::RequiresBound,
-            Some(unbounded(manifest, item.kind, backend)),
+            Some(Diagnostic::new(CatalogCode::new(
+                "requires_bound",
+                "requires-bound",
+            ))),
         ),
         cg::Disposition::Unsupported { cause } => (
             Disposition::Unsupported,
@@ -505,16 +511,9 @@ mod tests {
         assert_eq!(disposition, Disposition::RequiresBound);
         assert_eq!(
             code(diagnostic.as_ref()),
-            ("unsupported_projection", "unbounded-extent")
+            ("requires_bound", "requires-bound")
         );
-        assert_eq!(
-            diagnostic.map(|d| d.payload),
-            Some(Payload::Unbounded {
-                kind: KIND,
-                candidate: BackendId::new("en-1"),
-                modes: vec![Mode::Bounded],
-            })
-        );
+        assert_eq!(diagnostic.map(|d| d.payload), Some(Payload::None));
     }
 
     /// FSpec FR-290 extent row: an unbounded extent on a bounded-only engine
