@@ -467,7 +467,7 @@ fn parse_invocation(arguments: &[OsString]) -> Result<Invocation, String> {
 
 /// The operands of `fsl inspect` (FSpec FR-301): `--handoff <directory>`.
 struct InspectOptions {
-    handoff: Option<PathBuf>,
+    handoff: PathBuf,
 }
 
 impl InspectOptions {
@@ -476,18 +476,15 @@ impl InspectOptions {
     /// (FR-029-AC-3).
     #[implements("FR-029-AC-3")]
     fn from_scanned(scanned: &Scanned) -> Result<Self, String> {
-        let handoff = scanned.value(options::HANDOFF).map(PathBuf::from);
-        if handoff.is_some() {
-            if let Some(extra) = scanned.positionals.first() {
-                return Err(format!(
-                    "unexpected operand `{}` after {} <directory>",
-                    extra.to_string_lossy(),
-                    options::HANDOFF
-                ));
-            }
-        }
-        if handoff.is_none() {
+        let Some(handoff) = scanned.value(options::HANDOFF).map(PathBuf::from) else {
             return Err(format!("inspect requires {} <directory>", options::HANDOFF));
+        };
+        if let Some(extra) = scanned.positionals.first() {
+            return Err(format!(
+                "unexpected operand `{}` after {} <directory>",
+                extra.to_string_lossy(),
+                options::HANDOFF
+            ));
         }
         Ok(Self { handoff })
     }
@@ -499,14 +496,8 @@ impl InspectOptions {
 #[implements("FR-029-AC-2")]
 #[implements("FR-029-AC-4")]
 fn inspect(options: &InspectOptions, format: OutputFormat) -> CommandResult {
-    let Some(directory) = &options.handoff else {
-        return CommandResult::input_refusal(
-            Operation::Inspect,
-            format!("inspect requires {} <directory>", options::HANDOFF),
-        );
-    };
     with_format(
-        CommandResult::document(command::inspect_handoff(directory)),
+        CommandResult::document(command::inspect_handoff(&options.handoff)),
         format,
     )
 }
@@ -2857,7 +2848,6 @@ fn unrouted_operation(verb: Verb) -> Option<Operation> {
     match verb {
         Verb::Prove => Some(Operation::Prove),
         Verb::Generate => Some(Operation::Generate),
-        Verb::Inspect => Some(Operation::Inspect),
         Verb::Parse
         | Verb::Format
         | Verb::Check
@@ -2865,6 +2855,7 @@ fn unrouted_operation(verb: Verb) -> Option<Operation> {
         | Verb::Run
         | Verb::Export
         | Verb::Analyze
+        | Verb::Inspect
         | Verb::Monitor
         | Verb::Replay => None,
     }

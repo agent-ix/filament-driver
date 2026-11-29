@@ -2457,6 +2457,10 @@ fn root_help_identifies_current_command_availability_and_text_restrictions() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
     let help = std::str::from_utf8(&output.stdout).expect("help is UTF-8");
+    assert!(
+        help.contains("--format text|json") && !help.contains("dot"),
+        "root help advertises text|json and no dot value: {help}"
+    );
     let command_line = |command| {
         help.lines()
             .find(|line| line.split_whitespace().next() == Some(command))

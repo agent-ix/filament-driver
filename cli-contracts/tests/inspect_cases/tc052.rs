@@ -1,12 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! TC-052: `fsl inspect` takes a handoff directory only (FR-029). Every
-//! expected value is written from the specification, not from product output.
+//! TC-052: `fsl inspect` takes a handoff directory only (FR-029). Expected
+//! values come from the specification: exit codes, the document members, the
+//! `handoff-read` locus and the option names a refusal must name. Refusal
+//! message wording beyond the names the specification requires is not pinned.
 use ix_trace_rs::trace;
 
 use super::*;
 
-const MISSING_HANDOFF_TEXT: &str =
-    "inspect: refusal (exit 20)\n<no-source>: invalid-request: inspect requires --handoff <directory>\n";
+/// Removes read permission from a directory and restores it on drop, so a
+/// failing assertion still leaves a directory the temporary case can delete.
+struct Unreadable(std::path::PathBuf);
+
+impl Unreadable {
+    fn new(path: std::path::PathBuf) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))
+                .expect("remove read permission");
+            if std::fs::read_dir(&path).is_ok() {
+                // A privileged user (root) reads through mode 000: the refusals
+                // below still hold, but they no longer prove that nothing was read.
+                eprintln!("note: mode 000 does not block reads here; no-read check is weaker");
+            }
+        }
+        Self(path)
+    }
+}
+
+impl Drop for Unreadable {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+}
 
 fn refusal_text(output: &Captured, named: &[&str]) -> String {
     assert_eq!(output.0.status.code(), Some(20), "{output:?}");
@@ -65,25 +95,14 @@ fn ac2_an_absent_directory_and_a_missing_sidecar_are_handoff_read_refusals(
 fn ac3_without_handoff_every_form_refuses_naming_it_and_reads_nothing() -> Result<(), ContractError>
 {
     let case = handoff("handoff")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(
-            case.directory().join("handoff"),
-            std::fs::Permissions::from_mode(0o000),
-        )
-        .expect("remove read permission");
-    }
+    let _unreadable = Unreadable::new(case.directory().join("handoff"));
     for args in [
         vec!["inspect"],
         vec!["inspect", "--format", "text"],
         vec!["inspect", "handoff"],
         vec!["inspect", "handoff/checked-package.json"],
     ] {
-        let output = case.run(&args)?;
-        assert_eq!(output.stdout_text()?, MISSING_HANDOFF_TEXT, "{args:?}");
-        assert_eq!(output.0.status.code(), Some(20), "{args:?}");
-        assert!(output.0.stderr.is_empty(), "{args:?}");
+        refusal_text(&case.run(&args)?, &["--handoff"]);
     }
     let output = case.run(&["inspect", "--format", "json"])?;
     let value = document(&output, 20, "refusal");
@@ -160,15 +179,7 @@ fn ac7_ac10_help_names_no_dot_and_lists_inspect_as_executing() -> Result<(), Con
 #[test]
 fn ac8_no_node_view_or_unknown_option_is_offered() -> Result<(), ContractError> {
     let case = handoff("handoff")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(
-            case.directory().join("handoff"),
-            std::fs::Permissions::from_mode(0o000),
-        )
-        .expect("remove read permission");
-    }
+    let _unreadable = Unreadable::new(case.directory().join("handoff"));
     for (args, named) in [
         (
             vec!["inspect", "--handoff", "handoff", "--node", "X"],
