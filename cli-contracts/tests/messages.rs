@@ -27,8 +27,8 @@ fn message(output: &Captured) -> String {
         .to_owned()
 }
 
-/// Trace: FR-002-AC-31
 /// Provenance: QSL-2932
+#[trace("TC-049", "FR-002-AC-31")]
 #[test]
 fn an_unknown_verb_lists_the_verbs_and_a_misspelling_names_the_nearest(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -46,8 +46,8 @@ fn an_unknown_verb_lists_the_verbs_and_a_misspelling_names_the_nearest(
     Ok(())
 }
 
-/// Trace: FR-002-AC-31
 /// Provenance: QSL-2932
+#[trace("TC-049", "FR-002-AC-31")]
 #[test]
 fn an_unknown_option_names_the_nearest_option_and_lists_the_verbs_options(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -67,8 +67,8 @@ fn an_unknown_option_names_the_nearest_option_and_lists_the_verbs_options(
     Ok(())
 }
 
-/// Trace: FR-002-AC-31
 /// Provenance: QSL-2932
+#[trace("TC-049", "FR-002-AC-31")]
 #[test]
 fn an_unknown_engine_lists_the_engines() -> Result<(), Box<dyn std::error::Error>> {
     let case = CliCase::from_environment()?;
@@ -91,8 +91,8 @@ fn unknown_setting(listing: &str) -> String {
     )
 }
 
-/// Trace: FR-002-AC-31
 /// Provenance: QSL-2932
+#[trace("TC-049", "FR-002-AC-31")]
 #[test]
 fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -138,8 +138,8 @@ fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
     Ok(())
 }
 
-/// Trace: FR-002-AC-31
 /// Provenance: QSL-2932
+#[trace("TC-049", "FR-002-AC-31")]
 #[test]
 fn a_setting_the_verb_cannot_apply_is_named_with_the_settings_it_accepts(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -161,8 +161,8 @@ fn a_setting_the_verb_cannot_apply_is_named_with_the_settings_it_accepts(
     Ok(())
 }
 
-/// Trace: FR-002-AC-32
 /// Provenance: QSL-2931
+#[trace("TC-049", "FR-002-AC-32")]
 #[test]
 fn help_with_a_verb_prints_that_verbs_help() -> Result<(), Box<dyn std::error::Error>> {
     let case = CliCase::from_environment()?;
@@ -186,8 +186,8 @@ fn help_with_a_verb_prints_that_verbs_help() -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
-/// Trace: FR-002-AC-32
 /// Provenance: QSL-2931
+#[trace("TC-049", "FR-002-AC-32")]
 #[test]
 fn root_help_describes_each_verb_the_operands_and_the_exit_codes(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -290,8 +290,8 @@ fn help_for_a_verb_this_build_does_not_route_says_so_first_and_exits_zero(
     Ok(())
 }
 
-/// Trace: FR-002-AC-32
 /// Provenance: QSL-2931
+#[trace("TC-049", "FR-002-AC-32")]
 #[test]
 fn help_with_a_non_verb_or_extra_words_refuses_on_stderr() -> Result<(), Box<dyn std::error::Error>>
 {

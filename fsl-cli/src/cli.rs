@@ -3466,6 +3466,7 @@ mod tests {
         SpineLimits, Verb,
     };
     use fsl_foundation::{Setting, SettingName};
+    use ix_trace_rs::trace;
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
@@ -3663,7 +3664,8 @@ mod tests {
         assert!(!output.exists());
     }
 
-    /// Trace: FR-002-AC-18; `dot` is an unsupported `--format` value on every verb.
+    /// `dot` is an unsupported `--format` value on every verb.
+    #[trace("FR-002-AC-18")]
     #[test]
     fn dot_is_refused_on_every_verb() {
         for verb in Verb::ALL {
