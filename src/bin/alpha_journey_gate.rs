@@ -1,10 +1,13 @@
-//! Execute the alpha install and tutorial journeys in a clean container.
+//! Execute the alpha install and tutorial journeys in a container or on the host.
 
+use ix_trace_rs::implements;
 use serde_json::Value;
 use std::collections::{hash_map::Entry, HashMap};
 use std::env;
 use std::fs;
 use std::io::Read;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -14,6 +17,10 @@ const TUTORIAL_DIR: &str = "src/content/docs/fsl/tutorials";
 const REFINEMENT_PAGE: &str = "src/content/docs/fsl/learn/refinement.md";
 const MODEL_GENERATOR_PREFIX: &str = "node tools/model.mjs ";
 const WRITE_A_MODEL_PAGE: &str = "src/content/docs/fsl/guides/write-a-model.md";
+const RELEASED_ARCHIVE_DOCS_COMMIT: &str = "e97efc3b6131c745b099432b333b854b6f9d8569";
+const RELEASED_ARCHIVE_EXAMPLES_COMMIT: &str = "f9fa95608c9b436dfb384d8a8ffe0c6f35f1c04c";
+const RELEASED_ARCHIVE_VERSION: &str = "0.2.0";
+const HOST_INSTALL_SKIPS: &str = "prerequisites,build-tools,rust,driver-target,driver-download,driver-verify,driver-source,clone,check-release,check-source";
 
 #[derive(Debug, PartialEq, Eq)]
 enum OutputView {
@@ -95,8 +102,9 @@ struct FileExcerpt {
 fn main() {
     if env::args().any(|argument| argument == "--help" || argument == "-h") {
         println!(
-            "alpha-journey-gate --docs PATH --examples PATH [--fsl-binary PATH] [--released-binary PATH] [--base-image IMAGE]\n\
+            "alpha-journey-gate --docs PATH --examples PATH [--fsl-binary PATH] [--released-binary PATH] [--released-archive PATH --expected-fsl-revision REVISION] [--base-image IMAGE]\n\
              Acceptance defaults to ubuntu:26.04; pass --base-image ubuntu:24.04 for local candidates built on Ubuntu 24.04.\n\
+             --released-archive runs the pinned install and write-a-model journey on macOS from that archive.\n\
              The install and tutorial routes are covered. The install page's source-build route is not covered."
         );
         return;
@@ -144,8 +152,23 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
+#[implements("FR-030-AC-1")]
 fn run_inner(stats: &mut GateStats) -> Result<(), String> {
-    let (docs, examples, candidate, released_binary, base_image) = arguments()?;
+    let (
+        docs,
+        examples,
+        candidate,
+        released_binary,
+        released_archive,
+        expected_revision,
+        base_image,
+    ) = arguments()?;
+    if let Some(archive) = released_archive.as_deref() {
+        let expected_revision = expected_revision
+            .as_deref()
+            .expect("arguments require a revision for a released archive");
+        return run_host_archive_journey(stats, &docs, &examples, archive, expected_revision);
+    }
     let docs_commit = git_commit(&docs)?;
     let examples_commit = git_commit(&examples)?;
     println!("docs commit: {docs_commit}");
@@ -467,11 +490,16 @@ fn run_inner(stats: &mut GateStats) -> Result<(), String> {
                 let expected_text = normalize_lines(&literal.expected);
                 let version_command = literal.command.trim() == "fsl --version";
                 let matches_output = if version_command {
-                    actual_text.lines().next().map(str::trim)
-                        == expected_text
-                            .lines()
-                            .find(|line| !line.trim().is_empty())
-                            .map(str::trim)
+                    let expected_lines: Vec<String> = expected_text
+                        .lines()
+                        .filter(|line| !line.trim().is_empty())
+                        .map(|line| line.trim().to_owned())
+                        .collect();
+                    matches_version_output(
+                        &actual_text,
+                        expected_lines.first().map_or("", String::as_str),
+                        Some(&expected_lines),
+                    ) && actual.stderr.is_empty()
                 } else {
                     actual_text == expected_text
                 };
@@ -706,6 +734,224 @@ fn run_inner(stats: &mut GateStats) -> Result<(), String> {
     Ok(())
 }
 
+#[implements(
+    "FR-030-AC-1",
+    "FR-030-AC-2",
+    "FR-030-AC-3",
+    "FR-030-AC-4",
+    "FR-030-AC-5"
+)]
+fn run_host_archive_journey(
+    stats: &mut GateStats,
+    docs: &Path,
+    examples: &Path,
+    archive: &Path,
+    expected_revision: &str,
+) -> Result<(), String> {
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        return Err("--released-archive requires macOS on Apple silicon".to_owned());
+    }
+    let docs_commit = git_commit(docs)?;
+    let examples_commit = git_commit(examples)?;
+    if docs_commit != RELEASED_ARCHIVE_DOCS_COMMIT
+        || examples_commit != RELEASED_ARCHIVE_EXAMPLES_COMMIT
+    {
+        return Err(format!(
+            "--released-archive requires docs {RELEASED_ARCHIVE_DOCS_COMMIT} and examples {RELEASED_ARCHIVE_EXAMPLES_COMMIT}; got docs {docs_commit} and examples {examples_commit}"
+        ));
+    }
+    println!("docs commit: {docs_commit}");
+    println!("examples commit: {examples_commit}");
+    println!("candidate archive: {}", archive.display());
+
+    let install_page = docs.join(INSTALL_PAGE);
+    let install_steps = examples.join(INSTALL_STEPS);
+    let tutorial_steps = examples.join("tutorials/write-a-model/steps.md");
+    for required in [&install_page, &install_steps, &tutorial_steps] {
+        if !required.is_file() {
+            return Err(format!(
+                "pinned journey input is missing: {}",
+                required.display()
+            ));
+        }
+    }
+    verify_archive_has_install_programs(archive)?;
+
+    let home = TemporaryDirectory::create("qsl3278-macos-journey")?;
+    let install = Command::new("node")
+        .args([
+            "tools/steps.mjs",
+            "run",
+            "install-test/steps.md",
+            "--host",
+            "--skip",
+            HOST_INSTALL_SKIPS,
+        ])
+        .current_dir(examples)
+        .env("HOME", home.path())
+        .env("archive", archive)
+        .output()
+        .map_err(|error| format!("run documented host install test: {error}"))?;
+    print_command_output("documented host install test", &install);
+    stats.checked += 1;
+    if !install.status.success() {
+        return Err(format!(
+            "documented host install test exited {}",
+            status_code(&install)
+        ));
+    }
+
+    let bin = home.path().join(".local/bin");
+    let fsl = bin.join("fsl");
+    let plugin_launcher = bin.join("fsl-plugin-launch");
+    for installed in [&fsl, &plugin_launcher] {
+        if !installed.is_file() {
+            return Err(format!(
+                "documented install did not install {}",
+                installed.display()
+            ));
+        }
+        #[cfg(unix)]
+        if fs::metadata(installed)
+            .map_err(|error| format!("{}: {error}", installed.display()))?
+            .permissions()
+            .mode()
+            & 0o111
+            == 0
+        {
+            return Err(format!("{} is not executable", installed.display()));
+        }
+    }
+
+    let version = Command::new(&fsl)
+        .arg("--version")
+        .output()
+        .map_err(|error| format!("run installed fsl --version: {error}"))?;
+    let actual_version = stdout_text(&version);
+    let expected_version = [
+        RELEASED_ARCHIVE_VERSION.to_owned(),
+        format!("FSL revision: {expected_revision}"),
+    ];
+    stats.checked += 1;
+    if !version.status.success()
+        || !version.stderr.is_empty()
+        || !matches_version_output(
+            &actual_version,
+            RELEASED_ARCHIVE_VERSION,
+            Some(&expected_version),
+        )
+    {
+        return Err(format!(
+            "installed fsl --version expected exact stdout {:?}, empty stderr and exit 0; got exit {}, stdout {:?}, stderr {:?}",
+            expected_version,
+            status_code(&version),
+            actual_version,
+            stderr_text(&version)
+        ));
+    }
+    println!(
+        "PASS installed fsl --version | {} / {}",
+        expected_version[0], expected_version[1]
+    );
+
+    let tutorial = Command::new("make")
+        .arg("tutorial-write-model-test")
+        .current_dir(examples)
+        .env("HOME", home.path())
+        .env("FSL", &fsl)
+        .output()
+        .map_err(|error| format!("run pinned write-a-model tutorial: {error}"))?;
+    print_command_output("pinned write-a-model tutorial", &tutorial);
+    if !record_tutorial_attempt(stats, tutorial.status.success()) {
+        return Err(format!(
+            "pinned write-a-model tutorial exited {}",
+            status_code(&tutorial)
+        ));
+    }
+    println!("PASS pinned write-a-model generator, compile and refusal assertions");
+    Ok(())
+}
+
+#[implements("FR-030-AC-3", "FR-030-AC-4")]
+fn record_tutorial_attempt(stats: &mut GateStats, succeeded: bool) -> bool {
+    stats.checked += 1;
+    stats.tutorial_commands += 1;
+    succeeded
+}
+
+#[implements("FR-030-AC-1", "FR-030-AC-5")]
+fn verify_archive_has_install_programs(archive: &Path) -> Result<(), String> {
+    let listing = Command::new("tar")
+        .args(["-tzf"])
+        .arg(archive)
+        .output()
+        .map_err(|error| format!("list candidate archive {}: {error}", archive.display()))?;
+    if !listing.status.success() {
+        return Err(format!(
+            "candidate archive {} is not a readable gzip tar archive: {}",
+            archive.display(),
+            one_line(&output_text(&listing))
+        ));
+    }
+    let names = stdout_text(&listing);
+    let missing = missing_install_programs(&names);
+    if !missing.is_empty() {
+        return Err(format!(
+            "candidate archive {} does not contain {}",
+            archive.display(),
+            missing.join(" and ")
+        ));
+    }
+    Ok(())
+}
+
+#[implements("FR-030-AC-1", "FR-030-AC-5")]
+fn missing_install_programs(listing: &str) -> Vec<&'static str> {
+    ["fsl", "fsl-plugin-launch"]
+        .into_iter()
+        .filter(|program| {
+            !listing
+                .lines()
+                .any(|name| name.trim_end_matches('/') == *program)
+        })
+        .collect()
+}
+
+struct TemporaryDirectory(PathBuf);
+
+impl TemporaryDirectory {
+    fn create(prefix: &str) -> Result<Self, String> {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| format!("system clock: {error}"))?
+            .as_nanos();
+        let path = env::temp_dir().join(format!("{prefix}-{}-{nonce}", std::process::id()));
+        fs::create_dir(&path).map_err(|error| format!("create {}: {error}", path.display()))?;
+        Ok(Self(path))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TemporaryDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn print_command_output(label: &str, output: &Output) {
+    let stdout = stdout_text(output);
+    if !stdout.trim().is_empty() {
+        println!("{label} stdout:\n{}", stdout.trim_end());
+    }
+    let stderr = stderr_text(output);
+    if !stderr.trim().is_empty() {
+        println!("{label} stderr:\n{}", stderr.trim_end());
+    }
+}
+
 fn git_commit(repository: &Path) -> Result<String, String> {
     let path = repository.display().to_string();
     let output = Command::new("git")
@@ -745,14 +991,25 @@ fn record_parse_issue(stats: &mut GateStats, docs: &Path, issue: ParseIssue) {
     );
 }
 
-type GateArguments = (PathBuf, PathBuf, Option<PathBuf>, Option<PathBuf>, String);
+type GateArguments = (
+    PathBuf,
+    PathBuf,
+    Option<PathBuf>,
+    Option<PathBuf>,
+    Option<PathBuf>,
+    Option<String>,
+    String,
+);
 
+#[implements("FR-030-AC-1", "FR-030-AC-5")]
 fn arguments() -> Result<GateArguments, String> {
     let mut args = env::args().skip(1);
     let mut docs = None;
     let mut examples = None;
     let mut candidate = None;
     let mut released_binary = None;
+    let mut released_archive = None;
+    let mut expected_revision = None;
     let mut base_image = None;
     while let Some(arg) = args.next() {
         let value = args
@@ -763,15 +1020,17 @@ fn arguments() -> Result<GateArguments, String> {
             "--examples" => examples = Some(PathBuf::from(value)),
             "--fsl-binary" => candidate = Some(PathBuf::from(value)),
             "--released-binary" => released_binary = Some(PathBuf::from(value)),
+            "--released-archive" => released_archive = Some(PathBuf::from(value)),
+            "--expected-fsl-revision" => expected_revision = Some(value),
             "--base-image" => base_image = Some(value),
             _ => return Err(format!("unknown argument {arg}")),
         }
     }
     let docs = docs.ok_or_else(|| {
-        "usage: alpha-journey-gate --docs PATH --examples PATH [--fsl-binary PATH] [--released-binary PATH] [--base-image IMAGE]".to_owned()
+        "usage: alpha-journey-gate --docs PATH --examples PATH [--fsl-binary PATH] [--released-binary PATH] [--released-archive PATH --expected-fsl-revision REVISION] [--base-image IMAGE]".to_owned()
     })?;
     let examples = examples.ok_or_else(|| {
-        "usage: alpha-journey-gate --docs PATH --examples PATH [--fsl-binary PATH] [--released-binary PATH] [--base-image IMAGE]".to_owned()
+        "usage: alpha-journey-gate --docs PATH --examples PATH [--fsl-binary PATH] [--released-binary PATH] [--released-archive PATH --expected-fsl-revision REVISION] [--base-image IMAGE]".to_owned()
     })?;
     if !docs.is_dir() || !examples.is_dir() {
         return Err("--docs and --examples must name existing checkouts".to_owned());
@@ -812,8 +1071,53 @@ fn arguments() -> Result<GateArguments, String> {
                 .map_err(|error| format!("{}: {error}", path.display()))
         })
         .transpose()?;
+    let released_archive = released_archive
+        .map(|path| {
+            if !path.is_file() {
+                return Err(format!("{} is not a file", path.display()));
+            }
+            path.canonicalize()
+                .map_err(|error| format!("{}: {error}", path.display()))
+        })
+        .transpose()?;
+    if released_archive.is_some() != expected_revision.is_some() {
+        return Err(
+            "--released-archive and --expected-fsl-revision must be supplied together".to_owned(),
+        );
+    }
+    if expected_revision
+        .as_deref()
+        .is_some_and(|revision| !is_full_revision(revision))
+    {
+        return Err("--expected-fsl-revision must be exactly 40 hexadecimal characters".to_owned());
+    }
+    if released_archive.is_some() && (candidate.is_some() || released_binary.is_some()) {
+        return Err(
+            "--released-archive cannot be combined with --fsl-binary or --released-binary"
+                .to_owned(),
+        );
+    }
+    if released_archive.is_some() && base_image.is_some() {
+        return Err("--released-archive cannot be combined with --base-image".to_owned());
+    }
+    if expected_revision.is_some() && (candidate.is_some() || released_binary.is_some()) {
+        return Err("--expected-fsl-revision can only be used with --released-archive".to_owned());
+    }
     let base_image = base_image.unwrap_or_else(|| "ubuntu:26.04".to_owned());
-    Ok((docs, examples, candidate, released_binary, base_image))
+    Ok((
+        docs,
+        examples,
+        candidate,
+        released_binary,
+        released_archive,
+        expected_revision,
+        base_image,
+    ))
+}
+
+#[implements("FR-030-AC-2")]
+fn is_full_revision(revision: &str) -> bool {
+    revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn is_linux_elf(path: &Path) -> bool {
@@ -1582,17 +1886,17 @@ fn project_recorded_outcome(raw: &Value) -> Value {
     })
 }
 
+#[implements("FR-030-AC-2")]
 fn matches_version_output(
     actual: &str,
     expected: &str,
     expected_output: Option<&[String]>,
 ) -> bool {
-    let expected_first = expected_output
-        .and_then(|lines| lines.first())
-        .map(String::as_str)
-        .unwrap_or(expected)
-        .trim();
-    actual.lines().next().map(str::trim) == Some(expected_first)
+    let expected_lines: Vec<&str> = expected_output
+        .map(|lines| lines.iter().map(|line| line.trim()).collect())
+        .unwrap_or_else(|| vec![expected.trim()]);
+    let actual_lines: Vec<&str> = actual.lines().map(str::trim).collect();
+    actual_lines == expected_lines
 }
 
 fn path_values<'a>(value: &'a Value, path: &[&str]) -> Vec<&'a Value> {
@@ -1804,6 +2108,10 @@ fn stdout_text(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+fn stderr_text(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
 fn stderr_suffix(output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     if stderr.trim().is_empty() {
@@ -1895,6 +2203,7 @@ fn fail_line(page: &Path, command: &str, expected: &str, got: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
 
     #[test]
     fn page_examples_reads_summary_and_output_views_and_rejects_empty_fields() {
@@ -2152,6 +2461,68 @@ expect_exit = 10
     fn expected_version_requires_a_documented_version() {
         assert_eq!(expected_version("The FSL release is ready."), None);
         assert_eq!(expected_version("Version current is pending."), None);
+    }
+
+    #[trace("FR-030-AC-2")]
+    #[test]
+    fn candidate_version_output_matches_every_pinned_line() {
+        let expected = vec![
+            "0.2.0".to_owned(),
+            "FSL revision: 754627bdbc664a8544d0f4423dc67e53babb1619".to_owned(),
+        ];
+
+        assert!(matches_version_output(
+            "0.2.0\nFSL revision: 754627bdbc664a8544d0f4423dc67e53babb1619\n",
+            "0.2.0",
+            Some(&expected)
+        ));
+        assert!(!matches_version_output("0.2.0\n", "0.2.0", Some(&expected)));
+        assert!(!matches_version_output(
+            "0.2.0\nFSL revision: wrong\n",
+            "0.2.0",
+            Some(&expected)
+        ));
+        assert!(!matches_version_output(
+            "0.2.0\nFSL revision: 754627bdbc664a8544d0f4423dc67e53babb1619\nextra\n",
+            "0.2.0",
+            Some(&expected)
+        ));
+    }
+
+    #[trace("FR-030-AC-2")]
+    #[test]
+    fn expected_revision_must_be_a_full_hex_sha() {
+        assert!(is_full_revision("cb1ea781364a4febf8c87fd715fc82a0d245cabc"));
+        assert!(is_full_revision("CB1EA781364A4FEBF8C87FD715FC82A0D245CABC"));
+        assert!(!is_full_revision(
+            "cb1ea781364a4febf8c87fd715fc82a0d245cabc0"
+        ));
+        assert!(!is_full_revision("cb1ea781364a4febf8c87fd715fc82a0d245cab"));
+        assert!(!is_full_revision(
+            "cb1ea781364a4febf8c87fd715fc82a0d245cabz"
+        ));
+        assert!(!is_full_revision("*"));
+    }
+
+    #[trace("FR-030-AC-5")]
+    #[test]
+    fn archive_listing_requires_both_installed_programs() {
+        assert!(missing_install_programs("fsl\nfsl-plugin-launch\n").is_empty());
+        assert_eq!(missing_install_programs("fsl\n"), vec!["fsl-plugin-launch"]);
+        assert_eq!(
+            missing_install_programs("unrelated\n"),
+            vec!["fsl", "fsl-plugin-launch"]
+        );
+    }
+
+    #[trace("FR-030-AC-3", "FR-030-AC-4")]
+    #[test]
+    fn failed_tutorial_attempt_still_counts_as_checked() {
+        let mut stats = GateStats::default();
+
+        assert!(!record_tutorial_attempt(&mut stats, false));
+        assert_eq!(stats.checked, 1);
+        assert_eq!(stats.tutorial_commands, 1);
     }
 
     #[test]
