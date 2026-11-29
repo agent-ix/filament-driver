@@ -24,7 +24,8 @@ use serde::Serialize;
 /// it beside the unit-test executable in `target/<profile>/deps`; the
 /// per-package build-directory layout puts each test target under
 /// `target/<profile>/build/<package>/<hash>/out`, so the sibling hash
-/// directories are searched too.
+/// directories are searched too. Earlier builds leave their fixtures behind, so
+/// the most recently written one is taken, never the first in directory order.
 #[cfg(test)]
 pub(crate) fn fixture_executable() -> std::path::PathBuf {
     let executable = std::env::current_exe().expect("test executable");
@@ -46,7 +47,7 @@ pub(crate) fn fixture_executable() -> std::path::PathBuf {
         .flatten()
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .find(|path| {
+        .filter(|path| {
             let name = path
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -54,6 +55,11 @@ pub(crate) fn fixture_executable() -> std::path::PathBuf {
             (name.starts_with("fsl_cli_process_fixture-")
                 || name.starts_with("fsl-cli-process-fixture-"))
                 && path.extension().is_none_or(|extension| extension == "exe")
+        })
+        .max_by_key(|path| {
+            path.metadata()
+                .and_then(|metadata| metadata.modified())
+                .expect("fixture modification time")
         })
         .expect("Cargo-built Rust process fixture executable exists")
 }
