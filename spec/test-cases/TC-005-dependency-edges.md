@@ -28,9 +28,8 @@ FR-014-AC-2 and FR-014-AC-3.
    packages by their source,
    `git+https://github.com/agent-ix/filament-spec-language`. Compare the driver's
    complete direct normal/build inventory and its separate direct development
-   inventory with exact-set equality. Retain exactly seven normal FSL layer
-   edges. `fsl-cst` supplies the parser context required by `fsl-replay`'s
-   `call_site` API; `fsl-analyze` is a normal edge
+   inventory with exact-set equality. Retain exactly six normal FSL layer
+   edges. `fsl-replay` owns the default parser context; `fsl-analyze` is a normal edge
    ([FR-019](../functional/FR-019-prepare-the-complete-monitor-program-under-one-budget.md) Dependencies).
 2. Traverse the complete normal/build dependency closure from `filament-driver`.
    Identify `filament-cache` and inspect its direct dependency edges. Existing
@@ -49,7 +48,7 @@ Test: `tests/dependency_edges.rs`, `tc_005_driver_edges_match_the_adr_011_allow_
 
 ## Expected Results
 
-- The driver's normal and build dependencies are exactly `fsl-analyze`, `fsl-cst`,
+- The driver's normal and build dependencies are exactly `fsl-analyze`,
   `fsl-foundation`, `fsl-package`, `fsl-replay`, `fsl-route`, `fsl-semantics`,
   `filament-exact`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`,
   `ix-trace-rs`, `quire-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`. `ix-trace-rs` compiles production `implements` attributes; `serde_json` is a

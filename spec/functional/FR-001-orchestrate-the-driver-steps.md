@@ -284,7 +284,7 @@ the request's selected byte ceiling.
   and its retained root-source bytes do not exceed
   `SpineLimits.source.source_bytes`.
 - The driver's normal and build dependencies SHALL be exactly
-  `fsl-analyze`, `fsl-cst`, `fsl-foundation`, `fsl-package`, `fsl-replay`, `fsl-route`, `fsl-semantics`,
+  `fsl-analyze`, `fsl-foundation`, `fsl-package`, `fsl-replay`, `fsl-route`, `fsl-semantics`,
   `filament-exact`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`,
   `ix-trace-rs`, `quire-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`. The direct
   `serde_json` edge is required to project FR-331's optional `bounds` member
@@ -301,11 +301,9 @@ the request's selected byte ceiling.
   [FR-017](FR-017-lower-and-retain-admitted-monitor-programs.md). RT's transitive
   normal/build closure SHALL contain no FSL package, `filament-contract-model`,
   `filament-contract-ir`, `filament-driver` or `filament-contract-codegen` backedge.
-  The direct `fsl-cst` edge supplies the `ParserContext` passed to FSL's
-  `fsl_replay::call_site` API for frame replay. The normal `ix-trace-rs` edge
-  compiles the driver's production `implements` attributes; it is not used at
-  runtime. Both edges are permitted by ADR-011 §6.1: `fsl-cst` is an FSL layer
-  crate, and external support crates are outside the layer-edge allow-list.
+  The `fsl-replay` facade owns the default parser context used for frame replay.
+  The normal `ix-trace-rs` edge compiles the driver's production `implements`
+  attributes; it is not used at runtime. This edge is permitted by ADR-011 §6.1.
   The cache boundary is specified separately in FR-001-AC-11 and FR-012.
 - The driver's direct development dependencies SHALL be exactly
   `fsl-semantics` and `filament-checked`. `fsl-semantics` is test-only and
@@ -324,7 +322,7 @@ the request's selected byte ceiling.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-001-AC-1 | The driver's normal and build dependency set matches FSL ADR-011 §6.1 and the specified driver-layer exceptions: it contains exactly `fsl-analyze`, `fsl-cst`, `fsl-foundation`, `fsl-package`, `fsl-replay`, `fsl-route`, `fsl-semantics`, `filament-exact`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`, `ix-trace-rs`, `quire-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`; `fsl-cst` supplies the FSL replay parser context, and `ix-trace-rs` compiles production `implements` attributes. `serde_json` is required for production projection of FR-331's retained optional `bounds` member and RT supplies FR-015/FR-017's native retained program/arena types. RT's normal/build closure contains no FSL package, IR/model, driver or codegen backedge. The driver's `filament-contract-model` is the one CG's IR crate depends on, CG's FSL edges are exactly `fsl-package` and `fsl-replay`, and the lock holds exactly one `filament-contract-model` package, so the driver's direct edge, CG's IR crate and FSL's `fsl-package` all resolve the same package id. | Test (TC-005) |
+| FR-001-AC-1 | The driver's normal and build dependency set matches FSL ADR-011 §6.1 and the specified driver-layer exceptions: it contains exactly `fsl-analyze`, `fsl-foundation`, `fsl-package`, `fsl-replay`, `fsl-route`, `fsl-semantics`, `filament-exact`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`, `ix-trace-rs`, `quire-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`; `fsl-replay` owns the default parser context, and `ix-trace-rs` compiles production `implements` attributes. `serde_json` is required for production projection of FR-331's retained optional `bounds` member and RT supplies FR-015/FR-017's native retained program/arena types. RT's normal/build closure contains no FSL package, IR/model, driver or codegen backedge. The driver's `filament-contract-model` is the one CG's IR crate depends on, CG's FSL edges are exactly `fsl-package` and `fsl-replay`, and the lock holds exactly one `filament-contract-model` package, so the driver's direct edge, CG's IR crate and FSL's `fsl-package` all resolve the same package id. | Test (TC-005) |
 | FR-001-AC-2 | A run whose registry holds a `BackendId` with no CG kind refuses before any negotiation, with `invalid_capability`/`unknown-backend` and the unconverted ids in bytewise order. | Test (TC-002) |
 | FR-001-AC-3 | `route` is called only after negotiation, and only for `supported` items. | Test (TC-003) |
 | FR-001-AC-4 | The steps run in the order of the Description: compile and emit, the E5 read, the candidate step, conversion, negotiation, routing, generation. | Test (TC-001) |

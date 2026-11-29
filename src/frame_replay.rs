@@ -66,8 +66,7 @@ impl Driven {
         )
         .map_err(FrameReplayFailure::Dependencies)?;
         let clocks = request_clocks(self.checked().temporal_bindings())?;
-        let located = fsl_replay::call_site(
-            &fsl_cst::ParserContext::new(),
+        let located = fsl_replay::call_site_with_default_context(
             SourceIdentity::new(&inputs.run.source.authority, &inputs.run.source.identity),
             fsl_replay::CallSiteUnit::new(
                 inputs.run.package_name.clone(),
@@ -183,9 +182,7 @@ impl FrameReplayFailure {
 /// not carried. FSL's `RequestClocks::for_replay`, which keeps program and
 /// dependency clocks apart, is `pub(crate)`; `RequestClocks::new` serves both
 /// namespaces from one map. The driver adopts `for_replay` once FSL exposes it.
-fn request_clocks(
-    rows: Option<&[TemporalBinding]>,
-) -> Result<RequestClocks, FrameReplayFailure> {
+fn request_clocks(rows: Option<&[TemporalBinding]>) -> Result<RequestClocks, FrameReplayFailure> {
     let mut members = BTreeMap::new();
     for row in rows.unwrap_or_default() {
         if fsl_package::is_model_binding_name(&row.clock_name) {
