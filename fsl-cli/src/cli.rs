@@ -367,6 +367,8 @@ fn resolve_invocation(arguments: &[OsString]) -> Result<Invocation, String> {
 
 /// The refusal for a first argument that names no verb: the nearest verb when
 /// it looks like a typo, every verb, and where the full help is.
+#[implements("FR-002-AC-31")]
+#[implements("FR-002-AC-33")]
 fn unknown_verb(command: &str) -> String {
     let mut message = format!("unknown verb `{command}`");
     let near = (!command.starts_with('-'))
@@ -472,6 +474,7 @@ impl InspectOptions {
     /// Apply FR-002-AC-23's operand shape: `--handoff` takes its directory
     /// and no other operand; without `--handoff` the form is refused
     /// (FR-029-AC-3).
+    #[implements("FR-029-AC-3")]
     fn from_scanned(scanned: &Scanned) -> Result<Self, String> {
         let handoff = scanned.value(options::HANDOFF).map(PathBuf::from);
         if handoff.is_some() {
@@ -492,6 +495,9 @@ impl InspectOptions {
 
 /// Write the document FSL's `inspect_handoff` returns for the directory
 /// exactly as the caller gave it (FSL FR-665).
+#[implements("FR-029-AC-1")]
+#[implements("FR-029-AC-2")]
+#[implements("FR-029-AC-4")]
 fn inspect(options: &InspectOptions, format: OutputFormat) -> CommandResult {
     let Some(directory) = &options.handoff else {
         return CommandResult::input_refusal(
