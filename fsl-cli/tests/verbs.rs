@@ -10,10 +10,10 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
-const UNROUTED: [&str; 4] = ["prove", "generate", "inspect", "render"];
-const ALL_VERBS: [&str; 12] = [
+const UNROUTED: [&str; 2] = ["prove", "generate"];
+const ALL_VERBS: [&str; 11] = [
     "parse", "format", "check", "compile", "run", "analyze", "monitor", "prove", "replay",
-    "generate", "inspect", "render",
+    "generate", "inspect",
 ];
 
 fn unsupported_code() -> i32 {
@@ -99,13 +99,45 @@ fn unbuilt_verb_text_mode_names_the_verb_on_stdout() {
     }
 }
 
-#[trace("TC-1082", "FSpec-FR-522-AC-1")]
+const UNKNOWN_RENDER: &str = "unknown verb `render`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect; run `fsl --help` for usage\n";
+
+/// FR-002-AC-33: `render` is not a verb, in every spelling.
+#[trace("TC-049", "FR-002-AC-33")]
 #[test]
-fn inspect_with_dot_format_is_not_silent() {
-    let output = fsl(&["inspect", "--format", "dot"]);
-    assert_eq!(output.status.code(), Some(unsupported_code()));
-    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
-    assert!(String::from_utf8_lossy(&output.stdout).contains("inspect"));
+fn render_is_an_unknown_verb_in_every_spelling() {
+    for arguments in [
+        vec!["render"],
+        vec!["render", "--format", "json"],
+        vec!["render", "--help"],
+        vec!["help", "render"],
+    ] {
+        let output = fsl(&arguments);
+        assert_eq!(output.status.code(), Some(20), "{arguments:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            UNKNOWN_RENDER,
+            "{arguments:?}"
+        );
+        assert!(
+            output.stdout.is_empty(),
+            "{arguments:?}: {:?}",
+            output.stdout
+        );
+    }
+}
+
+/// FR-002-AC-33: root help names no `render` verb.
+#[trace("TC-049", "FR-002-AC-33")]
+#[test]
+fn root_help_names_no_render_verb() {
+    let output = fsl(&["--help"]);
+    let help = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        help.lines()
+            .all(|line| !line.trim_start().starts_with("render")),
+        "{help}"
+    );
+    assert!(!help.contains("render ["), "{help}");
 }
 
 #[trace("TC-049", "FR-002-AC-29")]

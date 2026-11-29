@@ -21,7 +21,7 @@ mod options;
 use options::{table, VerbEntry};
 
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
-const NOT_ROUTED: [&str; 3] = ["prove", "generate", "render"];
+const NOT_ROUTED: [&str; 2] = ["prove", "generate"];
 const EXTRA_REFUSED: [&str; 4] = ["--version", "-V", "--color", "--bogus"];
 const ESCAPE: u8 = 0x1B;
 
@@ -64,7 +64,7 @@ fn sample(value: &str) -> &'static str {
         "name=value" => "s1.input_bytes=1024",
         "euclidean|floor|truncating" => "floor",
         "interpreter|aot|jit" => "interpreter",
-        "text|json" | "text|json|dot" => "json",
+        "text|json" => "json",
         _ => "operand.json",
     }
 }

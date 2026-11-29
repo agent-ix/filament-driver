@@ -33,9 +33,9 @@ use fsl_replay::spine::{
 };
 use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
 use fsl_semantics::library::bundle::PackageLimits;
-use ix_trace_rs::implements;
 use ix_cli_kit::exit::{caller_exit_code, RESERVED_COMMAND_NOT_FOUND};
 use ix_cli_kit::streams::{self, Diagnostics};
+use ix_trace_rs::implements;
 
 use crate::extension_set;
 use crate::options::{self, Scan, Scanned};
@@ -142,18 +142,6 @@ enum OutputFormat {
     #[default]
     Text,
     Json,
-    Dot,
-}
-
-impl OutputFormat {
-    /// The mode a refusal is written in: `dot` encodes no outcome, so a
-    /// refused `inspect --format dot` uses text (FR-002).
-    fn outcome_mode(self) -> Self {
-        match self {
-            Self::Dot => Self::Text,
-            other => other,
-        }
-    }
 }
 
 /// Dispatch selector for verbs specified by FSL ADR-029.
@@ -171,11 +159,10 @@ enum Verb {
     Replay,
     Generate,
     Inspect,
-    Render,
 }
 
 impl Verb {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 12] = [
         Self::Parse,
         Self::Format,
         Self::Check,
@@ -188,7 +175,6 @@ impl Verb {
         Self::Replay,
         Self::Generate,
         Self::Inspect,
-        Self::Render,
     ];
 
     fn parse(value: &str) -> Option<Self> {
@@ -209,7 +195,6 @@ impl Verb {
             Self::Replay => "replay",
             Self::Generate => "generate",
             Self::Inspect => "inspect",
-            Self::Render => "render",
         }
     }
 
@@ -228,7 +213,6 @@ impl Verb {
             Self::Replay => Operation::Replay,
             Self::Generate => Operation::Generate,
             Self::Inspect => Operation::Inspect,
-            Self::Render => Operation::Render,
         }
     }
 
@@ -254,7 +238,7 @@ impl Verb {
             Self::Export => "Executes an export request; --output names its target file.",
             Self::Replay => "Executes a native-replay/1 request; --format json or text.",
             Self::Inspect => "Verifies a checked-package handoff; --handoff names its directory.",
-            Self::Prove | Self::Generate | Self::Render => {
+            Self::Prove | Self::Generate => {
                 "Recognized; this build does not route it and returns an unsupported_operation result."
             }
         }
@@ -457,14 +441,13 @@ fn parse_invocation(arguments: &[OsString]) -> Result<Invocation, String> {
             let value = arguments
                 .get(index)
                 .and_then(|value| value.to_str())
-                .ok_or_else(|| format!("{} requires text, json, or dot", options::FORMAT))?;
+                .ok_or_else(|| format!("{} requires text or json", options::FORMAT))?;
             format = match value {
                 "text" => OutputFormat::Text,
                 "json" => OutputFormat::Json,
-                "dot" => OutputFormat::Dot,
                 other => {
                     return Err(format!(
-                        "unknown output format `{other}` ({} accepts text, json, or dot)",
+                        "unknown output format `{other}` ({} accepts text or json)",
                         options::FORMAT
                     ));
                 }
@@ -472,9 +455,6 @@ fn parse_invocation(arguments: &[OsString]) -> Result<Invocation, String> {
         }
         // Operation-specific options pass through untouched for later handlers.
         index += 1;
-    }
-    if format == OutputFormat::Dot && verb != Verb::Inspect {
-        return Err("the `dot` format is available only for `inspect`".to_owned());
     }
     Ok(Invocation::Operation {
         verb,
@@ -490,7 +470,8 @@ struct InspectOptions {
 
 impl InspectOptions {
     /// Apply FR-002-AC-23's operand shape: `--handoff` takes its directory
-    /// and no other operand; without `--handoff` the form is not routed.
+    /// and no other operand; without `--handoff` the form is refused
+    /// (FR-029-AC-3).
     fn from_scanned(scanned: &Scanned) -> Result<Self, String> {
         let handoff = scanned.value(options::HANDOFF).map(PathBuf::from);
         if handoff.is_some() {
@@ -502,6 +483,9 @@ impl InspectOptions {
                 ));
             }
         }
+        if handoff.is_none() {
+            return Err(format!("inspect requires {} <directory>", options::HANDOFF));
+        }
         Ok(Self { handoff })
     }
 }
@@ -510,18 +494,11 @@ impl InspectOptions {
 /// exactly as the caller gave it (FSL FR-665).
 fn inspect(options: &InspectOptions, format: OutputFormat) -> CommandResult {
     let Some(directory) = &options.handoff else {
-        return unrouted_verb(Verb::Inspect, format);
-    };
-    if format == OutputFormat::Dot {
         return CommandResult::input_refusal(
             Operation::Inspect,
-            format!(
-                "{} `dot` is not available with {}",
-                options::FORMAT,
-                options::HANDOFF
-            ),
+            format!("inspect requires {} <directory>", options::HANDOFF),
         );
-    }
+    };
     with_format(
         CommandResult::document(command::inspect_handoff(directory)),
         format,
@@ -946,10 +923,7 @@ fn apply_export_limits(overrides: &LimitOverrides, limits: &mut SpineLimits) -> 
 #[implements("FR-003-AC-12")]
 fn request_override_maps(
     overrides: &LimitOverrides,
-) -> (
-    BTreeMap<Setting, u64>,
-    BTreeMap<AccountingSetting, u64>,
-) {
+) -> (BTreeMap<Setting, u64>, BTreeMap<AccountingSetting, u64>) {
     let mut limits = BTreeMap::new();
     let mut accounting = BTreeMap::new();
     for (name, value) in overrides.values() {
@@ -1289,9 +1263,7 @@ fn export(options: &ExportOptions, format: OutputFormat) -> CommandResult {
                 .with_sources(sources);
             let refusal = with_format(refusal, format);
             return match hint {
-                Some(hint) if format.outcome_mode() == OutputFormat::Text => {
-                    with_hint_line(refusal, hint)
-                }
+                Some(hint) if format == OutputFormat::Text => with_hint_line(refusal, hint),
                 _ => refusal,
             };
         }
@@ -2784,7 +2756,7 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
             Ok(options) => inspect(&options, format),
             Err(error) => CommandResult::input_refusal(operation, error),
         },
-        Verb::Prove | Verb::Generate | Verb::Render => unrouted_verb(verb, format),
+        Verb::Prove | Verb::Generate => unrouted_verb(verb, format),
     }
 }
 
@@ -2880,7 +2852,6 @@ fn unrouted_operation(verb: Verb) -> Option<Operation> {
         Verb::Prove => Some(Operation::Prove),
         Verb::Generate => Some(Operation::Generate),
         Verb::Inspect => Some(Operation::Inspect),
-        Verb::Render => Some(Operation::Render),
         Verb::Parse
         | Verb::Format
         | Verb::Check
@@ -3002,10 +2973,7 @@ fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
         );
     };
     let name = verb.name();
-    let mut line = format!("fsl {name}: this build does not route the {name} operation ({CODE})");
-    if verb == Verb::Inspect {
-        line.push_str("; use `fsl inspect --handoff <directory>`");
-    }
+    let line = format!("fsl {name}: this build does not route the {name} operation ({CODE})");
     let document = OutcomeDocument::new(operation, None, Category::Unsupported)
         .with_diagnostics(vec![OutcomeDiagnostic::new(Some(CAUSE), CODE, None, line)]);
     let mut result = CommandResult::document(document.clone());
@@ -3028,10 +2996,8 @@ fn unrouted_wire(document: &OutcomeDocument, verb: &str) -> Option<serde_json::V
 /// is written as its `filament-outcome/1` document in JSON mode and as the
 /// text rendering of that document in text mode, never to stderr. A result
 /// that carries only a message becomes such a document, and a document the
-/// command left unrendered is rendered in text mode. `format` is the mode
-/// [`OutputFormat::outcome_mode`] names.
+/// command left unrendered is rendered in text mode.
 fn finalize(mut result: CommandResult, verb: Verb, format: OutputFormat) -> CommandResult {
-    let format = format.outcome_mode();
     result.diagnostic_on_stderr = false;
     let messageless = result.document.is_none()
         && result.analyze_document.is_none()
@@ -3177,10 +3143,7 @@ pub(super) fn entrypoint() -> ExitCode {
                 }
                 process_exit_code(result.category)
             } else {
-                process_exit_code(emit_result(
-                    &finalize(result, verb, format),
-                    format.outcome_mode(),
-                ))
+                process_exit_code(emit_result(&finalize(result, verb, format), format))
             }
         }
         Ok(Invocation::Refused { verb, message }) => {
@@ -3304,7 +3267,7 @@ mod outcome_tests {
     #[test]
     fn finalize_never_leaves_a_failed_result_without_an_outcome() {
         use super::{finalize, OutputFormat, Verb};
-        for format in [OutputFormat::Text, OutputFormat::Json, OutputFormat::Dot] {
+        for format in [OutputFormat::Text, OutputFormat::Json] {
             for category in [
                 Category::Violation,
                 Category::Undefined,
@@ -3570,7 +3533,7 @@ mod tests {
     fn root_parser_recognizes_every_lifecycle_verb() {
         for verb in [
             "parse", "format", "check", "compile", "run", "analyze", "monitor", "prove", "replay",
-            "generate", "inspect", "render",
+            "generate", "inspect",
         ] {
             let args = vec![OsString::from(verb)];
             assert!(
@@ -3703,28 +3666,21 @@ mod tests {
         assert!(!output.exists());
     }
 
-    /// Trace: FR-002-AC-1, inspect's graph format.
+    /// Trace: FR-002-AC-18; `dot` is an unsupported `--format` value on every verb.
     #[test]
-    fn inspect_accepts_dot_and_other_verbs_reject_it() {
-        let inspect = vec![
-            OsString::from("inspect"),
-            OsString::from("--format"),
-            OsString::from("dot"),
-        ];
-        assert!(matches!(
-            parse_invocation(&inspect),
-            Ok(Invocation::Operation {
-                verb: Verb::Inspect,
-                format: OutputFormat::Dot,
-                ..
-            })
-        ));
-        let check = vec![
-            OsString::from("check"),
-            OsString::from("--format"),
-            OsString::from("dot"),
-        ];
-        assert!(parse_invocation(&check).is_err());
+    fn dot_is_refused_on_every_verb() {
+        for verb in Verb::ALL {
+            let args = vec![
+                OsString::from(verb.name()),
+                OsString::from("--format"),
+                OsString::from("dot"),
+            ];
+            let message = parse_invocation(&args).expect_err(verb.name());
+            assert_eq!(
+                message,
+                "unknown output format `dot` (--format accepts text or json)"
+            );
+        }
     }
 
     /// Trace: FR-002-AC-1
