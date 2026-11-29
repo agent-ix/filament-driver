@@ -76,22 +76,23 @@ impl Driven {
         )
         .map_err(FrameReplayFailure::Dependencies)?;
         let clocks = request_clocks(self.checked().temporal_bindings())?;
-        let located = call_site_context().call_site(
-            SourceIdentity::new(&inputs.run.source.authority, &inputs.run.source.identity),
-            fsl_replay::CallSiteUnit::new(
-                inputs.run.package_name.clone(),
-                &inputs.run.source.identity,
-                &inputs.run.source.bytes,
-            ),
-            inputs
-                .packages
-                .iter()
-                .map(|document| document.bytes.as_slice()),
-            &dependencies,
-            &clocks,
-            &inputs.operation,
-        )
-        .map_err(FrameReplayFailure::CallSite)?;
+        let located = call_site_context()
+            .call_site(
+                SourceIdentity::new(&inputs.run.source.authority, &inputs.run.source.identity),
+                fsl_replay::CallSiteUnit::new(
+                    inputs.run.package_name.clone(),
+                    &inputs.run.source.identity,
+                    &inputs.run.source.bytes,
+                ),
+                inputs
+                    .packages
+                    .iter()
+                    .map(|document| document.bytes.as_slice()),
+                &dependencies,
+                &clocks,
+                &inputs.operation,
+            )
+            .map_err(FrameReplayFailure::CallSite)?;
         let mismatch = || {
             FrameReplayFailure::Driver(Box::new(DriverRefusal::Fault(
                 DriverFault::FrameReplayAssociation,
