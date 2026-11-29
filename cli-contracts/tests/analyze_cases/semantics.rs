@@ -17,7 +17,7 @@ fn a_reachable_full_queue_refutes_never_full_but_proves_capacity() -> Result<(),
     assert_eq!(value["last_stage"], "S8");
     assert_eq!(value["items"].as_array().unwrap().len(), 2);
     let proved = &value["items"][0];
-    proof(proved);
+    proof(&case, proved)?;
     let refuted = &value["items"][1];
     assert_eq!(refuted["claim_name"], "NeverFull");
     assert_eq!(refuted["request_index"], 1);
@@ -53,7 +53,7 @@ fn a_reachable_full_queue_refutes_never_full_but_proves_capacity() -> Result<(),
     Ok(())
 }
 
-fn proof(item: &Value) {
+fn proof(case: &CliCase, item: &Value) -> Result<(), ContractError> {
     assert_eq!(item["claim_name"], "WithinCapacity");
     assert_eq!(item["record"]["result"], "proved");
     assert_eq!(item["record"]["certification"], "certified");
@@ -61,39 +61,79 @@ fn proof(item: &Value) {
     assert_eq!(item["record"]["backend"], "en-1");
     assert_eq!(item["certificate"]["accepted"], true);
     assert_eq!(item["certificate"]["checker"], "en-1-closure");
-    // FSL FR-621 "Node ids in an item": the request claim holds its node id as
-    // `{"node": i}` index segments; a certificate identity's `node_id` is the
-    // structural id of the same node and never holds an index segment.
-    same_node(
-        &item["request"]["claim"]["node"],
-        &item["certificate"]["identity"]["node_id"],
+    // FSL FR-621 "Node ids in an item": the request claim holds its node id
+    // with `{"node": i}` index segments, and the certificate identity's
+    // `node_id` is the structural id. A reader resolves the held id through the
+    // package graph and gets that id (as FR-621-AC-16 requires of an exact
+    // item).
+    assert_eq!(
+        resolve(&package_graph(case)?, &item["request"]["claim"]["node"]),
+        item["certificate"]["identity"]["node_id"]
     );
     assert_eq!(item["certificate"]["identity"]["model"], "test/counter");
     assert_eq!(item["exploration"]["states"], "3");
     assert_eq!(item["exploration"]["transitions"], "2");
     assert!(item.get("counterexample").is_none());
     assert_eq!(item["request"]["candidates"]["backends"], json!(["en-1"]));
+    Ok(())
 }
 
-/// `held` and `structural` name one node: the same package, ordinal and path,
-/// where each held index segment stands for a nested structural node id.
-fn same_node(held: &Value, structural: &Value) {
-    assert_eq!(held["package"], structural["package"]);
-    assert_eq!(held["ordinal"], structural["ordinal"]);
-    let held_path = held["path"].as_array().expect("a held node path");
-    let path = structural["path"]
-        .as_array()
-        .expect("a structural node path");
-    assert_eq!(held_path.len(), path.len(), "{held} {structural}");
-    assert!(held_path.iter().any(|segment| segment["node"].is_u64()));
-    for (held, segment) in held_path.iter().zip(path) {
-        if held["node"].is_u64() {
-            assert!(segment["path"].is_array(), "a nested node id: {segment}");
-        } else {
-            assert!(held.is_string(), "{held}");
-            assert_eq!(held, segment);
+/// The semantic graph of the package the workflow request compiles to.
+fn package_graph(case: &CliCase) -> Result<Value, ContractError> {
+    // One case is read more than once, and FSL never overwrites an output.
+    if !case.directory().join("data/package.json").exists() {
+        let request: Value = serde_json::from_slice(&read(case, "data/request.json"))?;
+        let compile = json!({"format":"native-compile/1","request":{
+            "program": request["request"]["program"],
+            "models": request["request"]["models"],
+        }});
+        case.write("data/compile.json", &serde_json::to_vec(&compile)?)?;
+        let output = case.run(&[
+            "compile",
+            "data/compile.json",
+            "--output",
+            "data/package.json",
+            "--format",
+            "json",
+        ])?;
+        assert_eq!(output.0.status.code(), Some(0), "{output:?}");
+    }
+    let package: Value = serde_json::from_slice(&read(case, "data/package.json"))?;
+    Ok(package["semantic_graph"].clone())
+}
+
+fn read(case: &CliCase, relative: &str) -> Vec<u8> {
+    std::fs::read(case.directory().join(relative)).expect("a case file")
+}
+
+/// The structural id of `graph.nodes[index]`: FSpec FR-322 writes a node-held
+/// id's operand as `{"operand": k}`, naming entry `k` of the node's operand row.
+fn structural(graph: &Value, index: &Value) -> Value {
+    let index = usize::try_from(index.as_u64().expect("a graph index")).expect("index fits");
+    let mut id = graph["nodes"][index]["node_id"].clone();
+    for segment in id["path"].as_array_mut().expect("a node path") {
+        if let Some(slot) = segment["operand"].as_u64() {
+            let slot = usize::try_from(slot).expect("slot fits");
+            *segment = structural(graph, &graph["operand_rows"][index][slot]);
         }
     }
+    id
+}
+
+/// A document-held id with every `{"node": i}` index segment resolved.
+fn resolve(graph: &Value, held: &Value) -> Value {
+    let mut id = held.clone();
+    let path = id["path"].as_array_mut().expect("a held node path");
+    assert!(
+        path.iter().any(|segment| segment["node"].is_u64()),
+        "{held}"
+    );
+    for segment in path {
+        if segment["node"].is_u64() {
+            *segment = structural(graph, &segment["node"]);
+        }
+    }
+    id
 }
 
 /// Trace: FR-022-AC-1; FR-022-AC-8
@@ -109,7 +149,7 @@ fn complete_certified_proof_has_no_aggregate_gap() -> Result<(), ContractError> 
     );
     assert_eq!(value["aggregate"], json!({"status":"complete","gaps":[]}));
     assert_eq!(value["last_stage"], "S6c");
-    proof(&value["items"][0]);
+    proof(&case, &value["items"][0])?;
     assert!(value["registry"]
         .as_array()
         .unwrap()
@@ -180,7 +220,7 @@ fn unknown_backend_keeps_the_other_item_and_precise_disposition() -> Result<(), 
         20,
         "refusal",
     );
-    proof(&value["items"][0]);
+    proof(&case, &value["items"][0])?;
     let item = &value["items"][1];
     assert_eq!(item["request_index"], 1);
     assert_eq!(item["record"]["settled_by"], "disposition");
@@ -248,7 +288,7 @@ fn unknown_claim_and_inapplicable_kind_are_local_dispositions() -> Result<(), Co
         assert_eq!(refused["record"]["diagnostic"]["cause"], cause, "{refused}");
         assert!(refused["record"].get("backend").is_none());
         assert_eq!(value["items"][1]["request_index"], 1);
-        proof(&value["items"][1]);
+        proof(&case, &value["items"][1])?;
     }
     Ok(())
 }

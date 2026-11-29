@@ -74,9 +74,23 @@ fn an_execute_request_is_not_silently_run_by_export() -> Result<(), Box<dyn std:
         .remove("export");
     input["request"]["call"] = json!({"function":"Ready","arguments":[]});
     write_json(&case, "call.json", &input)?;
-    // FR-028 "Present-but-invalid members": FSL's refusal of the unknown
-    // member is written unchanged, so it need only refuse and name the member.
-    invalid(&run(&case, "call.json", false, &[])?, &["`call`"]);
+    // FR-028 Behavior: a `native-run/1` export request without `export` is
+    // refused naming that member, and text mode adds the hint. `call` is a
+    // `native-run/1` member, so it does not take the request out of that rule.
+    // Red until QSL-3717 is fixed in FSL.
+    let refusal = invalid(&run(&case, "call.json", false, &[])?, &["export"]);
+    assert_eq!(
+        refusal["diagnostics"][0]["details"]["missing"],
+        json!(["/request/export"]),
+        "{refusal}"
+    );
+    let text = case.run(&["export", "call.json"])?;
+    assert_eq!(text.0.status.code(), Some(20), "{text:?}");
+    assert!(
+        text.stdout_text()?
+            .ends_with("\nhint: run 'fsl export --example' to print a valid request\n"),
+        "{text:?}"
+    );
     Ok(())
 }
 
