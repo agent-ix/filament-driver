@@ -2,6 +2,16 @@
 //! Retained request to FSL-selected frame replay preparation (FR-009).
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use ix_trace_rs::implements;
+
+static CALL_SITE_CONTEXT: OnceLock<fsl_replay::CallSiteContext> = OnceLock::new();
+
+#[implements("NFR-141-AC-10")]
+fn call_site_context() -> &'static fsl_replay::CallSiteContext {
+    CALL_SITE_CONTEXT.get_or_init(fsl_replay::CallSiteContext::new)
+}
 
 use filament_contract_codegen::{
     FrameReplay, FrameReplayError, FrameReplayInputs, SelectedFrameTarget,
@@ -66,7 +76,7 @@ impl Driven {
         )
         .map_err(FrameReplayFailure::Dependencies)?;
         let clocks = request_clocks(self.checked().temporal_bindings())?;
-        let located = fsl_replay::call_site_with_default_context(
+        let located = call_site_context().call_site(
             SourceIdentity::new(&inputs.run.source.authority, &inputs.run.source.identity),
             fsl_replay::CallSiteUnit::new(
                 inputs.run.package_name.clone(),
