@@ -20,8 +20,8 @@ FR-002-AC-17, plus FR-014-AC-4. TC-040 verifies FR-002-AC-13 and FR-002-AC-18.
 
 ## Test Procedure
 
-1. Invoke every listed verb with its valid format option, including `inspect`
-   with `dot`.
+1. Invoke every listed verb with its valid format option; `inspect` takes
+   `text` and `json` only (FR-029-AC-5, FR-029-AC-6).
 2. Invoke an unknown verb, option, profile and provider; capture stdout,
    stderr, exit status and whether a lifecycle stage ran.
 3. Exercise representative outcomes for every O-16 category, including

@@ -17,7 +17,7 @@ the docs generator reads; that `fsl <verb> --help` writes the verb's usage
 lines and options section with the specified precedence; that `--version`
 is a root option only; and that `--color` is refused everywhere.
 Scope: FR-002-AC-24, FR-002-AC-25, FR-002-AC-26, FR-002-AC-28, FR-002-AC-29,
-FR-002-AC-30, FR-002-AC-31, FR-002-AC-32.
+FR-002-AC-30, FR-002-AC-31, FR-002-AC-32, FR-002-AC-33.
 
 ## Test Procedure
 
@@ -53,7 +53,7 @@ FR-002-AC-30, FR-002-AC-31, FR-002-AC-32.
 7. From an empty working directory, run `fsl check --help`, `fsl check -h`
    and `fsl check nosuch.fsl --help`, recording files opened; then
    `fsl <verb> --help` for every other verb that executes operations.
-8. Run `fsl prove --help`, `fsl generate --help`, `fsl render --help`,
+8. Run `fsl prove --help`, `fsl generate --help`,
    `fsl run --format bogus --help` and `fsl run --bogus --help`.
 9. For each verb that executes operations, run `fsl <verb> --version` and
    `fsl <verb> -V`.
@@ -75,13 +75,16 @@ FR-002-AC-30, FR-002-AC-31, FR-002-AC-32.
 15. Run `fsl help <verb>` and `fsl <verb> --help` for every verb that
     executes operations, and `fsl --help`; check the bytes agree and root
     help ends with the Operands and Exit codes sections (AC-32).
-    Include `fsl help prove`, `fsl help generate` and `fsl help render`.
+    Include `fsl help prove` and `fsl help generate`.
 16. Run `fsl inspect`, `fsl inspect --format dot` and `fsl inspect --handoff
-    missing --format dot`; check the first two write the not-routed refusal
-    ending in the `--handoff` form, exit 21, and the third refuses exit 20
-    (AC-23).
+    missing --format dot`; check the first refuses `invalid-request` naming
+    `--handoff`, exit 20, and the other two refuse naming `--format` and
+    `dot`, exit 20 (AC-23, FR-029-AC-3, FR-029-AC-6); check root help names
+    no `dot` value.
+17. Run `fsl render`, `fsl render --format json`, `fsl render --help` and
+    `fsl help render` (AC-33).
 
-Test: `cli-contracts/tests/messages.rs` for steps 8, 13, 14, 15 and 16 (AC-25, AC-30..AC-32, AC-23).
+Test: `cli-contracts/tests/messages.rs` for steps 8, 13, 14, 15, 16 and 17 (AC-25, AC-30..AC-33, AC-23).
 
 Test: `fsl-cli/tests/help_contract.rs` `help_lists_every_accepted_option`,
 `parser_refuses_options_outside_its_entry`, `verb_help_writes_its_section`,
@@ -107,7 +110,7 @@ unit test `removing_a_table_option_removes_it_from_parser_and_help`.
   exit 0, empty stderr, no file opened; each other verb writes its usage
   lines, a blank line and its section byte-equal to root help's, exit 0.
   Fails today: `--help` after a verb falls into the verb's option parser.
-- Step 8: each of the three unrouted verbs writes its not-available help
+- Step 8: each of the two unrouted verbs (`prove`, `generate`) writes its not-available help
   (first line `fsl <verb> is not available in this build; running it exits 21
   (unsupported_operation).`), exit 0, no stderr; `--format bogus` refuses `invalid-request`,
   exit 20, naming `--format` and `bogus`; `--bogus` refuses
@@ -121,6 +124,11 @@ unit test `removing_a_table_option_removes_it_from_parser_and_help`.
 - Step 14: every message equals the text AC-31 gives; `help --format json`
   suggests no verb; no `--limit` list names a setting the verb does not accept.
 - Step 15: `help <verb>` and `<verb> --help` agree byte for byte, exit status
-  included, for all thirteen verbs; root help ends with the two sections.
-- Step 16: the not-routed refusals end ``; use `fsl inspect --handoff
-  <directory>` ``, exit 21; the dot-with-handoff form refuses, exit 20.
+  included, for all twelve verbs; root help ends with the two sections.
+- Step 16: the first refuses `invalid-request` naming `--handoff`, exit 20;
+  the other two refuse naming `--format` and `dot`, exit 20; no exit 21 and
+  no `dot` in root help.
+- Step 17: each writes to stderr ``unknown verb `render`; verbs are parse,
+  format, check, compile, run, export, analyze, monitor, prove, replay,
+  generate, inspect; run `fsl --help` for usage`` with no suggestion, stdout
+  empty, exit 20.
