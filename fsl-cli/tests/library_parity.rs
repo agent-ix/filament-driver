@@ -134,7 +134,14 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
         Ok(checked) => checked,
         Err(failure) => return OutcomeDocument::from_package(&Err(failure)),
     };
-    OutcomeDocument::from_package(&package(checked.value(), PackageLimits::default(), &cancel))
+    let packaged = package(checked.value(), PackageLimits::default(), &cancel);
+    let document = OutcomeDocument::from_package(&packaged);
+    // FSL FR-286 "Compile results": a compile success carries the `packaged`
+    // result with the package length.
+    match &packaged {
+        Ok(package) => document.with_packaged(package.value().package().bytes().len(), None, None),
+        Err(_) => document,
+    }
 }
 
 fn library_execute(

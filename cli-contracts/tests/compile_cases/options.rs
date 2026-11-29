@@ -94,7 +94,10 @@ temporal Clears using ts over (s: Receipt) clock "gate-ms" on each (pulse: Recei
     write_request(&case, "inputs/member-clock.json", &input)?;
     let from_member =
         success(&case.run(&["compile", "inputs/member-clock.json", "--format", "json"])?)?;
-    assert_eq!(from_file, from_member);
+    assert_eq!(
+        without_output(from_file, &json!("clocked.package.json")),
+        without_output(from_member, &Value::Null)
+    );
     let artifact: Value =
         serde_json::from_slice(&fs::read(case.directory().join("clocked.package.json"))?)?;
     let bindings = artifact["temporal_bindings"]
@@ -285,7 +288,7 @@ fn bom_and_nul_are_refused_instead_of_normalizing_the_source() -> TestResult {
 }
 
 /// Trace: FR-002-AC-1
-/// Provenance: QSL-2470; FSL FR-027-AC-2
+/// Provenance: QSL-2470; FSL FR-027-AC-2; FR-028-AC-9
 #[test]
 fn another_wire_format_and_an_empty_program_are_not_compile_successes() -> TestResult {
     let case = parcel()?;
@@ -295,8 +298,13 @@ fn another_wire_format_and_an_empty_program_are_not_compile_successes() -> TestR
     let wire = refusal(
         &case.run(&["compile", "inputs/wrong-wire.json", "--format", "json"])?,
         20,
-        "unknown_wire",
+        "invalid-request",
     )?;
+    // FR-028-AC-9: never `unknown_wire`; the details name `/format`.
+    assert_eq!(
+        wire["diagnostics"][0]["details"],
+        json!({"path":"/format","accepted":["native-compile/1"]})
+    );
     assert!(wire["last_stage"].is_null());
     write_request(&case, "inputs/empty-program.json", &request(json!([])))?;
     let empty = refusal(

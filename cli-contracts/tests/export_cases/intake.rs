@@ -74,7 +74,9 @@ fn an_execute_request_is_not_silently_run_by_export() -> Result<(), Box<dyn std:
         .remove("export");
     input["request"]["call"] = json!({"function":"Ready","arguments":[]});
     write_json(&case, "call.json", &input)?;
-    invalid(&run(&case, "call.json", false, &[])?, &["export"]);
+    // FR-028 "Present-but-invalid members": FSL's refusal of the unknown
+    // member is written unchanged, so it need only refuse and name the member.
+    invalid(&run(&case, "call.json", false, &[])?, &["`call`"]);
     Ok(())
 }
 

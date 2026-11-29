@@ -58,11 +58,11 @@ fn an_unknown_option_names_the_nearest_option_and_lists_the_verbs_options(
     );
     assert_eq!(
         message(&case.run(&["run", "--engin", "jit", "r.json", "--format", "json"])?),
-        "unknown run option `--engin`; did you mean `--engine`; run accepts --request-bytes, --dependent-bytes, --limit, --engine, --provider-config, --provider-limit, --clocks, --format"
+        "unknown run option `--engin`; did you mean `--engine`; run accepts --request-bytes, --dependent-bytes, --limit, --engine, --provider-config, --provider-limit, --clocks, --example, --format"
     );
     assert_eq!(
         message(&case.run(&["compile", "--bogus", "r.json", "--format", "json"])?),
-        "unknown compile option `--bogus`; compile accepts --clocks, --output, --limit, --format"
+        "unknown compile option `--bogus`; compile accepts --clocks, --output, --limit, --example, --format"
     );
     Ok(())
 }
@@ -79,10 +79,15 @@ fn an_unknown_engine_lists_the_engines() -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-const SPINE_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage); progress (covered_positions); emit (output_bytes)";
+const SPINE_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage); progress (covered_positions); emit (output_bytes)";
 const RUN_EXTRA_SETTINGS: &str = "; observation (input_bytes, objects, values); accounting (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences, work_units, result_units)";
-const COMMAND_COMMON_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage)";
+const COMMAND_COMMON_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage)";
 const ACCOUNTING_SETTINGS: &str = "accounting (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences, work_units, result_units)";
+// FSL FR-255 "Lifecycle caller-limit coverage" lists each setting below. The
+// listing is FSL's accepted set, which does not yet hold every setting that
+// section gives `analyze` and `monitor`.
+const LIBRARY_ADMISSION_SETTINGS: &str = "library (definitions, dependency_edges, artifact_bytes, single_artifact_bytes); admission (population_members, work_units, ancestor_steps)";
+const ENGINE_SETTINGS: &str = "simulation (max_steps); exact_prob (max_states, max_transitions, max_automaton_states, max_iterations, precision_bits, max_precision_bits, max_rational_bits, max_policy_iterations, max_witness_paths, max_clocks, max_clock_scale, max_clock_cap); statistical (max_samples, max_draws, max_cycle_steps, max_sample_steps); zone_check (max_symbolic_states, max_symbolic_transitions, max_automaton_states, max_zone_bytes, max_check_work); analysis (retained_bytes); certificate_check (max_rank); schedule (max_demand_points)";
 const EXPORT_EXTRA_SETTINGS: &str = "; export (output_bytes, nodes, work_units)";
 
 fn unknown_setting(listing: &str) -> String {
@@ -120,19 +125,19 @@ fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
     assert_eq!(
         message(&json("analyze", &["r.json"])?),
         unknown_setting(&format!(
-            "{COMMAND_COMMON_SETTINGS}; emit (output_bytes); observation (input_bytes, objects, values); replay (input_bytes); {ACCOUNTING_SETTINGS}"
+            "{COMMAND_COMMON_SETTINGS}; emit (output_bytes); {LIBRARY_ADMISSION_SETTINGS}; observation (input_bytes, objects, values); replay (input_bytes); {ENGINE_SETTINGS}; {ACCOUNTING_SETTINGS}"
         ))
     );
     assert_eq!(
         message(&json("monitor", &["r.json"])?),
         unknown_setting(&format!(
-            "{COMMAND_COMMON_SETTINGS}; observation (input_bytes, objects, values); monitor (max_window_values, retained_positions, retained_identities, preparation_work_units, preparation_storage); {ACCOUNTING_SETTINGS}"
+            "{COMMAND_COMMON_SETTINGS}; emit (output_bytes); {LIBRARY_ADMISSION_SETTINGS}; observation (input_bytes, objects, values); {ENGINE_SETTINGS}; monitor (max_window_values, retained_positions, retained_identities, preparation_work_units, preparation_storage); {ACCOUNTING_SETTINGS}"
         ))
     );
     assert_eq!(
         message(&json("replay", &["r.json"])?),
         unknown_setting(&format!(
-            "{COMMAND_COMMON_SETTINGS}; library (definitions, dependency_edges, artifact_bytes, single_artifact_bytes); admission (population_members, work_units, ancestor_steps); observation (input_bytes, objects, values); replay (input_bytes); model_check (max_states, max_transitions, max_automaton_states); {ACCOUNTING_SETTINGS}"
+            "{COMMAND_COMMON_SETTINGS}; emit (output_bytes); {LIBRARY_ADMISSION_SETTINGS}; observation (input_bytes, objects, values); replay (input_bytes); model_check (max_states, max_transitions, max_automaton_states); {ACCOUNTING_SETTINGS}"
         ))
     );
     Ok(())
