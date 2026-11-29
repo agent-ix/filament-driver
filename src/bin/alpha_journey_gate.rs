@@ -1893,6 +1893,21 @@ fn matches_version_output(
     expected_output: Option<&[String]>,
 ) -> bool {
     if let Some(lines) = expected_output {
+        if expected == RELEASED_ARCHIVE_VERSION
+            && lines.len() == 1
+            && lines[0] == RELEASED_ARCHIVE_VERSION
+        {
+            let Some((version, revision_line)) = actual.split_once('\n') else {
+                return false;
+            };
+            let Some(revision_line) = revision_line.strip_suffix('\n') else {
+                return false;
+            };
+            return version == expected
+                && revision_line
+                    .strip_prefix("FSL revision: ")
+                    .is_some_and(is_full_revision);
+        }
         let mut expected_stdout = lines.join("\n");
         expected_stdout.push('\n');
         actual == expected_stdout
@@ -2493,6 +2508,34 @@ expect_exit = 10
 
     #[trace("FR-030-AC-2")]
     #[test]
+    fn documented_v020_version_accepts_a_well_formed_revision_line() {
+        assert!(matches_version_output(
+            "0.2.0\nFSL revision: 754627bdbc664a8544d0f4423dc67e53babb1619\n",
+            "0.2.0",
+            Some(&["0.2.0".to_owned()])
+        ));
+        assert!(!matches_version_output(
+            "0.2.0\nFSL revision: not-a-revision\n",
+            "0.2.0",
+            Some(&["0.2.0".to_owned()])
+        ));
+        assert!(!matches_version_output(
+            "0.1.4\nFSL revision: 754627bdbc664a8544d0f4423dc67e53babb1619\n",
+            "0.1.4",
+            Some(&["0.1.4".to_owned()])
+        ));
+        assert!(!matches_version_output(
+            "0.2.0\nFSL revision: 754627bdbc664a8544d0f4423dc67e53babb1619\n",
+            "0.2.0",
+            Some(&[
+                "0.2.0".to_owned(),
+                "FSL revision: 0000000000000000000000000000000000000000".to_owned(),
+            ])
+        ));
+    }
+
+    #[trace("FR-030-AC-2")]
+    #[test]
     fn candidate_version_output_rejects_whitespace_and_newline_variants() {
         let expected = vec![
             "0.2.0".to_owned(),
@@ -2595,7 +2638,11 @@ expect_exit = 10
     fn version_output_without_expected_lines_compares_first_line() {
         let actual = "0.2.0\nFSL revision: build-specific\n";
         assert!(matches_version_output(actual, "0.2.0", None));
-        assert!(!matches_version_output(actual, "0.2.0", Some(&["0.2.0".to_owned()])));
+        assert!(!matches_version_output(
+            actual,
+            "0.2.0",
+            Some(&["0.2.0".to_owned()])
+        ));
         assert!(!matches_version_output(actual, "0.2.1", None));
         assert!(!matches_version_output("FSL revision: xyz", "0.2.0", None));
     }
