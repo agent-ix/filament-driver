@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fs;
 
 use fsl_cli_contracts::{Captured, CliCase, ContractError};
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -197,8 +198,18 @@ fn native_source_emits_a_package_that_the_public_handoff_reader_verifies() -> Te
     Ok(())
 }
 
+/// FSL FR-286 "Compile results": the `packaged` result names the package file
+/// the compile wrote, or `null`. Check that name and blank it, so the rest of
+/// two documents can be compared.
+fn without_output(mut doc: Value, output: &Value) -> Value {
+    assert_eq!(&doc["result"]["package"]["output"], output, "{doc}");
+    doc["result"]["package"]["output"] = Value::Null;
+    doc
+}
+
 /// Trace: FR-024-AC-1
 /// Provenance: QSL-2470; FSL FR-027-AC-5, FR-810-AC-1
+#[trace("FSL-FR-286-AC-39")]
 #[test]
 fn request_and_cli_output_paths_emit_equal_bytes_and_ignore_document_revision() -> TestResult {
     let case = parcel()?;
@@ -216,7 +227,12 @@ fn request_and_cli_output_paths_emit_equal_bytes_and_ignore_document_revision() 
     input["request"]["program"]["source"]["formal_revision"] = json!(29);
     write_request(&case, "inputs/member.json", &input)?;
     let member = success(&case.run(&["compile", "inputs/member.json", "--format", "json"])?)?;
-    assert_eq!(cli, member);
+    // `--output` is named as given; the request member is joined to the
+    // request file's directory.
+    assert_eq!(
+        without_output(cli, &json!("cli.json")),
+        without_output(member, &json!("inputs/via-member.package.json"))
+    );
     assert_eq!(
         fs::read(case.directory().join("cli.json"))?,
         fs::read(case.directory().join("inputs/via-member.package.json"))?
@@ -226,6 +242,7 @@ fn request_and_cli_output_paths_emit_equal_bytes_and_ignore_document_revision() 
 
 /// Trace: FR-002-AC-1, FR-024-AC-1
 /// Provenance: QSL-2470; FSL FR-287-AC-9
+#[trace("FSL-FR-286-AC-39")]
 #[test]
 fn absolute_request_from_another_cwd_resolves_dependencies_beside_the_request() -> TestResult {
     let owner = parcel()?;
@@ -240,7 +257,10 @@ fn absolute_request_from_another_cwd_resolves_dependencies_beside_the_request() 
         "--format".as_ref(),
         "json".as_ref(),
     ])?)?;
-    assert_eq!(relative, absolute);
+    assert_eq!(
+        without_output(relative, &Value::Null),
+        without_output(absolute, &json!("remote.json"))
+    );
     assert!(!owner.directory().join("remote.json").exists());
     package(&other, "remote.json", &["Total", "Parcel"])
 }

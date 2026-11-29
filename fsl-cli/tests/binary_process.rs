@@ -1098,12 +1098,12 @@ fn unlisted_option_refuses_and_names_the_option() {
             "check",
             "--markdown, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
         ),
-        ("analyze", "--limit, --provider-config, --provider-limit, --format"),
+        ("analyze", "--limit, --provider-config, --provider-limit, --example, --format"),
         (
             "monitor",
-            "--input, --limit, --provider-config, --provider-limit, --format",
+            "--input, --limit, --provider-config, --provider-limit, --example, --format",
         ),
-        ("replay", "--limit, --provider-config, --provider-limit, --format"),
+        ("replay", "--limit, --provider-config, --provider-limit, --example, --format"),
     ] {
         let option = "--engine";
         let message = format!("unknown {verb} option `{option}`; {verb} accepts {accepted}");

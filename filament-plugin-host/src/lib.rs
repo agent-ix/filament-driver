@@ -64,15 +64,34 @@ fn provider_command(executable: &Path, limits: RunLimits) -> io::Result<Command>
 fn launcher_path(directory: &Path) -> PathBuf {
     let sibling = directory.join("fsl-plugin-launch");
     // Installed siblings take precedence, including in a directory named deps.
-    // Cargo's integration tests instead share the profile directory's binary.
-    if sibling.exists() || directory.file_name() != Some(std::ffi::OsStr::new("deps")) {
-        sibling
-    } else {
-        directory
-            .parent()
-            .unwrap_or(directory)
-            .join("fsl-plugin-launch")
+    if sibling.exists() {
+        return sibling;
     }
+    cargo_profile_directory(directory).map_or(sibling, |profile| profile.join("fsl-plugin-launch"))
+}
+
+/// The Cargo profile directory above `directory`, when `directory` holds a
+/// Cargo test executable: `<profile>/deps` in the classic layout and
+/// `<profile>/build/<package>/<hash>/out` in the per-package build-directory
+/// layout. Directory names alone do not decide it: Cargo's `.cargo-lock` must
+/// be in the profile directory and, for `out`, its `fingerprint` directory
+/// beside `out`, so a host installed under such names never launches a binary
+/// from outside its own directory.
+#[cfg(unix)]
+fn cargo_profile_directory(directory: &Path) -> Option<&Path> {
+    let profile = match directory.file_name()?.to_str()? {
+        "deps" => directory.parent()?,
+        "out" => {
+            let hash = directory.parent()?;
+            let build = hash.parent()?.parent()?;
+            if !hash.join("fingerprint").is_dir() || build.file_name()?.to_str()? != "build" {
+                return None;
+            }
+            build.parent()?
+        }
+        _ => return None,
+    };
+    profile.join(".cargo-lock").is_file().then_some(profile)
 }
 
 /// Caller-controlled per-frame and per-run byte ceilings from ADR-029 PL-3.
@@ -2749,5 +2768,109 @@ mod tests {
             matches!(next, Err(PluginError::SessionClosed)),
             "cancelled child must be reaped"
         );
+    }
+
+    /// A scratch tree holding the empty files and directories named, removed
+    /// on drop.
+    #[cfg(unix)]
+    struct Tree(PathBuf);
+
+    #[cfg(unix)]
+    impl Tree {
+        fn new(name: &str, directories: &[&str], files: &[&str]) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("launcher-path-{}-{name}", std::process::id()));
+            for directory in directories {
+                std::fs::create_dir_all(root.join(directory)).expect("scratch directory");
+            }
+            for file in files {
+                std::fs::write(root.join(file), b"").expect("scratch file");
+            }
+            Self(root)
+        }
+
+        /// The launcher chosen for a host in `host`, relative to the tree.
+        fn launcher(&self, host: &str) -> PathBuf {
+            super::launcher_path(&self.0.join(host))
+                .strip_prefix(&self.0)
+                .expect("a path inside the tree")
+                .to_path_buf()
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            // Best effort: a leftover scratch tree does not change a result.
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_installed_sibling_launcher_takes_precedence() {
+        let tree = Tree::new(
+            "sibling",
+            &["debug/deps"],
+            &[
+                "debug/.cargo-lock",
+                "debug/fsl-plugin-launch",
+                "debug/deps/fsl-plugin-launch",
+            ],
+        );
+        assert_eq!(
+            tree.launcher("debug/deps"),
+            Path::new("debug/deps/fsl-plugin-launch")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cargo_deps_directory_uses_the_profile_launcher() {
+        let tree = Tree::new("deps", &["debug/deps"], &["debug/.cargo-lock"]);
+        assert_eq!(
+            tree.launcher("debug/deps"),
+            Path::new("debug/fsl-plugin-launch")
+        );
+        let plain = Tree::new("plain-deps", &["app/deps"], &[]);
+        assert_eq!(
+            plain.launcher("app/deps"),
+            Path::new("app/deps/fsl-plugin-launch")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cargo_build_out_directory_uses_the_profile_launcher() {
+        let tree = Tree::new(
+            "out",
+            &[
+                "debug/build/pkg/hash/out",
+                "debug/build/pkg/hash/fingerprint",
+            ],
+            &["debug/.cargo-lock"],
+        );
+        assert_eq!(
+            tree.launcher("debug/build/pkg/hash/out"),
+            Path::new("debug/fsl-plugin-launch")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_cargo_build_out_directory_keeps_the_sibling_launcher() {
+        let host = "opt/build/fsl/1.0/out";
+        let sibling = Path::new("opt/build/fsl/1.0/out/fsl-plugin-launch");
+        // No Cargo marker, then each marker without the other.
+        let bare = Tree::new("bare", &[host], &[]);
+        assert_eq!(bare.launcher(host), sibling);
+        let lock_only = Tree::new("lock-only", &[host], &["opt/.cargo-lock"]);
+        assert_eq!(lock_only.launcher(host), sibling);
+        let fingerprint_only = Tree::new(
+            "fingerprint-only",
+            &[host, "opt/build/fsl/1.0/fingerprint"],
+            &[],
+        );
+        assert_eq!(fingerprint_only.launcher(host), sibling);
     }
 }

@@ -20,6 +20,7 @@ use fsl_foundation::BackendId;
 use fsl_route::routing::Disposition;
 use fsl_route::{Candidate, CandidateOutcome, RegistrationRefusal};
 use fsl_semantics::check::Capability;
+use ix_trace_rs::implements;
 
 /// The settlement the driver gives each `analyze` item: CG's `negotiate_item`
 /// over the manifest of FSL's linked engines.
@@ -303,6 +304,7 @@ fn inconsistent(request: &cg::RequestItem) -> Diagnostic {
 }
 
 /// CG's disposition as the disposition and diagnostic FSL takes.
+#[implements("FSpec-FR-290-AC-14")]
 fn read_back(
     manifest: &[cg::BackendDescriptor],
     item: &ClaimItem,
@@ -314,9 +316,15 @@ fn read_back(
             Disposition::Supported(Candidate::new(BackendId::new(backend))),
             None,
         ),
-        cg::Disposition::RequiresBound { backend } => (
+        // FSpec FR-290-AC-14: a `requires-bound` disposition is written with
+        // `requires_bound`/`requires-bound`; `unbounded-extent` is only the
+        // extent with no finite bound (FSpec FR-290 advertised-mode table).
+        cg::Disposition::RequiresBound { .. } => (
             Disposition::RequiresBound,
-            Some(unbounded(manifest, item.kind, backend)),
+            Some(Diagnostic::new(CatalogCode::new(
+                "requires_bound",
+                "requires-bound",
+            ))),
         ),
         cg::Disposition::Unsupported { cause } => (
             Disposition::Unsupported,
@@ -496,7 +504,7 @@ mod tests {
 
     /// FSpec FR-290 extent row: an unbounded extent on a bounded-only engine
     /// with a finite bound available is `requires-bound`.
-    #[trace("TC-1741", "FSpec-FR-711-AC-2")]
+    #[trace("TC-1741", "FSpec-FR-711-AC-2", "FSpec-FR-290-AC-14")]
     #[test]
     fn an_unbounded_extent_with_a_bound_available_requires_a_bound() {
         let (registry, negotiation) = world(&[("en-1", &[Mode::Bounded])]);
@@ -505,16 +513,9 @@ mod tests {
         assert_eq!(disposition, Disposition::RequiresBound);
         assert_eq!(
             code(diagnostic.as_ref()),
-            ("unsupported_projection", "unbounded-extent")
+            ("requires_bound", "requires-bound")
         );
-        assert_eq!(
-            diagnostic.map(|d| d.payload),
-            Some(Payload::Unbounded {
-                kind: KIND,
-                candidate: BackendId::new("en-1"),
-                modes: vec![Mode::Bounded],
-            })
-        );
+        assert_eq!(diagnostic.map(|d| d.payload), Some(Payload::None));
     }
 
     /// FSpec FR-290 extent row: an unbounded extent on a bounded-only engine

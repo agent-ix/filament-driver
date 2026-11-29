@@ -97,7 +97,7 @@ fn assert_argument_refusal(output: &Output, message: &str) {
 /// FR-024-AC-1: `fsl compile --output` writes the bytes the library writes for
 /// the same request carrying the `output` member, which are the bytes
 /// `command::compile` returns, and the outcome's `artifacts` stay empty.
-#[trace("TC-038", "FR-024-AC-1")]
+#[trace("TC-038", "FR-024-AC-1", "FSL-FR-286-AC-39")]
 #[test]
 fn compile_output_writes_the_library_bytes() {
     let folder = Folder::new("bytes");
@@ -136,7 +136,21 @@ fn compile_output_writes_the_library_bytes() {
         json!([]),
         "{flagged_document}"
     );
-    assert_eq!(flagged_document, document(&by_member));
+    // FSL FR-286 "Compile results": the `packaged` result names the file
+    // written, which is the only member where the two documents differ.
+    let mut flagged_document = flagged_document;
+    let mut member_document = document(&by_member);
+    assert_eq!(
+        flagged_document["result"]["package"]["output"],
+        "cli.package.json"
+    );
+    assert_eq!(
+        member_document["result"]["package"]["output"],
+        "member.package.json"
+    );
+    flagged_document["result"]["package"]["output"] = Value::Null;
+    member_document["result"]["package"]["output"] = Value::Null;
+    assert_eq!(flagged_document, member_document);
 }
 
 /// FR-024-AC-2: an existing target is refused `invalid-request` naming the

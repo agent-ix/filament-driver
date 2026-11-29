@@ -367,11 +367,20 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
                 &cancel,
             ) {
                 Err(failure) => OutcomeDocument::from_package(&Err(failure)),
-                Ok(checked) => OutcomeDocument::from_package(&package(
-                    checked.value(),
-                    PackageLimits::default(),
-                    &cancel,
-                )),
+                Ok(checked) => {
+                    let packaged = package(checked.value(), PackageLimits::default(), &cancel);
+                    let document = OutcomeDocument::from_package(&packaged);
+                    // FSL FR-286 "Compile results": a compile success carries
+                    // the `packaged` result with the package length.
+                    match &packaged {
+                        Ok(package) => document.with_packaged(
+                            package.value().package().bytes().len(),
+                            None,
+                            None,
+                        ),
+                        Err(_) => document,
+                    }
+                }
             },
         },
     };
@@ -1947,7 +1956,7 @@ fn implemented_verb_argument_refusals_use_the_selected_operation() {
         (
             "compile",
             Operation::Package,
-            "unknown compile option `--unknown`; compile accepts --clocks, --output, --limit, --format",
+            "unknown compile option `--unknown`; compile accepts --clocks, --output, --limit, --example, --format",
         ),
         (
             "format",
@@ -2176,7 +2185,13 @@ fn compile_accepts_limit_settings() {
 
     let mut command = Command::new(FSL);
     command.arg("compile").arg(&request);
-    for (setting, _) in SpineLimits::default().bounds() {
+    // FSL FR-255 Behavior 16: a compile run reads no progress bound, so FSL
+    // refuses that family's override rather than ignore it.
+    for (setting, _) in SpineLimits::default()
+        .bounds()
+        .into_iter()
+        .filter(|(setting, _)| !setting.name().starts_with("progress."))
+    {
         command
             .arg("--limit")
             .arg(format!("{}=1000000", setting.name()));
@@ -2209,7 +2224,7 @@ fn compile_accepts_limit_settings() {
         .expect("limit refusal has a message");
     assert!(message.contains("unknown.limit"), "{message}");
     assert!(
-        message.contains("s1 (input_bytes, tokens, nodes, work_units)"),
+        message.contains("s1 (input_bytes, tokens, nodes, work_units, diagnostics)"),
         "{message}"
     );
     assert!(message.contains("s3 (nodes, "), "{message}");
@@ -2247,7 +2262,7 @@ fn compile_refuses_recognized_unavailable_limit_setting() {
         .map(|(_, accepted)| accepted)
         .expect("refusal lists the command's accepted settings");
     assert!(
-        accepted.contains("s1 (input_bytes, tokens, nodes, work_units)"),
+        accepted.contains("s1 (input_bytes, tokens, nodes, work_units, diagnostics)"),
         "{accepted}"
     );
     assert!(accepted.contains("s3 (nodes, "), "{accepted}");
@@ -2279,7 +2294,7 @@ fn frontend_limit_unknown_setting_names_accepted_settings() {
         .expect("limit refusal has a message");
     assert!(message.contains("unknown.limit"), "{message}");
     assert!(
-        message.contains("s1 (input_bytes, tokens, nodes, work_units)"),
+        message.contains("s1 (input_bytes, tokens, nodes, work_units, diagnostics)"),
         "{message}"
     );
 }
@@ -2681,7 +2696,7 @@ fn unknown_limit_setting_lists_accepted_settings() {
     let document = String::from_utf8_lossy(&output.stdout);
     assert!(document.contains("not.a.setting"), "{document}");
     assert!(
-        document.contains("s1 (input_bytes, tokens, nodes, work_units)"),
+        document.contains("s1 (input_bytes, tokens, nodes, work_units, diagnostics)"),
         "{document}"
     );
 }

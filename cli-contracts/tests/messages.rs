@@ -2,6 +2,8 @@
 //! The exact text of the CLI's help and refusal messages, checked through the
 //! real binary.
 
+use std::collections::BTreeSet;
+
 use fsl_cli_contracts::{Captured, CliCase};
 use ix_trace_rs::trace;
 
@@ -58,11 +60,11 @@ fn an_unknown_option_names_the_nearest_option_and_lists_the_verbs_options(
     );
     assert_eq!(
         message(&case.run(&["run", "--engin", "jit", "r.json", "--format", "json"])?),
-        "unknown run option `--engin`; did you mean `--engine`; run accepts --request-bytes, --dependent-bytes, --limit, --engine, --provider-config, --provider-limit, --clocks, --format"
+        "unknown run option `--engin`; did you mean `--engine`; run accepts --request-bytes, --dependent-bytes, --limit, --engine, --provider-config, --provider-limit, --clocks, --example, --format"
     );
     assert_eq!(
         message(&case.run(&["compile", "--bogus", "r.json", "--format", "json"])?),
-        "unknown compile option `--bogus`; compile accepts --clocks, --output, --limit, --format"
+        "unknown compile option `--bogus`; compile accepts --clocks, --output, --limit, --example, --format"
     );
     Ok(())
 }
@@ -79,10 +81,11 @@ fn an_unknown_engine_lists_the_engines() -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-const SPINE_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage); progress (covered_positions); emit (output_bytes)";
+const SPINE_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage); progress (covered_positions); emit (output_bytes)";
 const RUN_EXTRA_SETTINGS: &str = "; observation (input_bytes, objects, values); accounting (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences, work_units, result_units)";
-const COMMAND_COMMON_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage)";
+const COMMAND_COMMON_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage)";
 const ACCOUNTING_SETTINGS: &str = "accounting (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences, work_units, result_units)";
+const LIBRARY_ADMISSION_SETTINGS: &str = "library (definitions, dependency_edges, artifact_bytes, single_artifact_bytes); admission (population_members, work_units, ancestor_steps)";
 const EXPORT_EXTRA_SETTINGS: &str = "; export (output_bytes, nodes, work_units)";
 
 fn unknown_setting(listing: &str) -> String {
@@ -118,24 +121,143 @@ fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
         unknown_setting(&format!("{SPINE_SETTINGS}{EXPORT_EXTRA_SETTINGS}"))
     );
     assert_eq!(
-        message(&json("analyze", &["r.json"])?),
-        unknown_setting(&format!(
-            "{COMMAND_COMMON_SETTINGS}; emit (output_bytes); observation (input_bytes, objects, values); replay (input_bytes); {ACCOUNTING_SETTINGS}"
-        ))
-    );
-    assert_eq!(
-        message(&json("monitor", &["r.json"])?),
-        unknown_setting(&format!(
-            "{COMMAND_COMMON_SETTINGS}; observation (input_bytes, objects, values); monitor (max_window_values, retained_positions, retained_identities, preparation_work_units, preparation_storage); {ACCOUNTING_SETTINGS}"
-        ))
-    );
-    assert_eq!(
         message(&json("replay", &["r.json"])?),
         unknown_setting(&format!(
-            "{COMMAND_COMMON_SETTINGS}; library (definitions, dependency_edges, artifact_bytes, single_artifact_bytes); admission (population_members, work_units, ancestor_steps); observation (input_bytes, objects, values); replay (input_bytes); model_check (max_states, max_transitions, max_automaton_states); {ACCOUNTING_SETTINGS}"
+            "{COMMAND_COMMON_SETTINGS}; emit (output_bytes); {LIBRARY_ADMISSION_SETTINGS}; observation (input_bytes, objects, values); replay (input_bytes); model_check (max_states, max_transitions, max_automaton_states); {ACCOUNTING_SETTINGS}"
         ))
     );
     Ok(())
+}
+
+// The settings FSL FR-255 "Lifecycle caller-limit coverage" gives `analyze`
+// and `monitor`, written out by hand from that section (checked against FSL PR
+// #4251 at a40e67f2f0, QSL-3716), one stage per row. The section gives no
+// listing order, so the listing is compared as a set. `smt.*` is left out: the
+// section says neither verb accepts it yet.
+//
+// One rule for both verbs: the listing names every setting the section gives the
+// request ("The listing of the settings `analyze` and `monitor` accept names
+// every one of them"). `analyze` takes the analysis-item settings as a verb
+// (FR-255-AC-49). `monitor` takes them only beside provider-routed `items`, so
+// its request has `items`. Its request has no `target`, so
+// `monitor.max_activations` is operation-unavailable. With a target it is a
+// required caller value with no published default, and the section does not say
+// how a listing names it before the caller sets it.
+
+/// The source, package, admission, evidence and accounting settings both
+/// verbs accept.
+const SHARED_BY_ANALYZE_AND_MONITOR: &[(&str, &str)] = &[
+    ("s1", "input_bytes tokens nodes work_units diagnostics"),
+    ("s3", "nodes input_bytes work_units rational_bits decimal_scale decimal_literal_scale decimal_literal_scale_total"),
+    ("environment", "ancestor_steps work_units"),
+    ("model", "declaration_records sequence_maximum derivation_facts effective_declarations dispatch_candidates work_units ancestor_steps family_steps"),
+    ("admission", "population_members work_units ancestor_steps"),
+    ("observation", "input_bytes objects values"),
+    ("identity", "input_bytes"),
+    ("i2", "input_bytes nodes edges occurrences diagnostics work_units native_join_storage"),
+    ("accounting", "integer_bits decimal_digits scale_expansion text_input_bytes text_scalars normalized_scalars unit_edges value_occurrences work_units result_units"),
+    ("dependency", "libraries import_edges source_bytes"),
+    ("library", "definitions dependency_edges artifact_bytes single_artifact_bytes"),
+    ("intake", "input_bytes"),
+];
+
+/// The settings analysis items consume.
+const ANALYSIS_ITEM_SETTINGS: &[(&str, &str)] = &[
+    ("emit", "output_bytes"),
+    ("expansion", "max_candidates"),
+    ("simulation", "max_steps"),
+    ("model_check", "max_states max_transitions max_automaton_states witness_samples max_walk_steps max_witness_set max_relation_tuples max_live_instances max_store_buffer max_messages"),
+    ("exact_prob", "max_states max_transitions max_automaton_states max_iterations precision_bits max_precision_bits max_rational_bits max_policy_iterations max_witness_paths max_clocks max_clock_scale max_clock_cap"),
+    ("statistical", "max_samples max_draws max_cycle_steps max_sample_steps"),
+    ("zone_check", "max_symbolic_states max_symbolic_transitions max_automaton_states max_zone_bytes max_check_work"),
+    ("analysis", "retained_bytes"),
+    ("schedule", "max_demand_points"),
+    ("hybrid", "max_solver_steps max_solver_time"),
+    ("smt_encoding", "max_constants max_applications max_monitor_atoms max_monitor_states max_candidates max_script_bytes"),
+    ("certificate_check", "max_certificate_edges max_certificate_bytes max_working_bytes max_rank"),
+];
+
+const ANALYZE_OWN_SETTINGS: &[(&str, &str)] = &[("replay", "input_bytes")];
+
+const MONITOR_OWN_SETTINGS: &[(&str, &str)] = &[(
+    "monitor",
+    "max_window_values retained_positions retained_identities preparation_work_units preparation_storage",
+)];
+
+/// Check that `verb`'s unknown-setting refusal over `request` lists exactly the
+/// settings of `required`.
+fn lists_exactly(
+    verb: &str,
+    request: &str,
+    required: &[&[(&str, &str)]],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let case = CliCase::from_environment()?;
+    case.write("r.json", request.as_bytes())?;
+    let text = message(&case.run(&[verb, "r.json", "--limit", "foo=1", "--format", "json"])?);
+    let listing = text
+        .strip_prefix(&unknown_setting(""))
+        .expect("the unknown-setting refusal");
+    let mut listed = BTreeSet::new();
+    for group in listing.split("; ") {
+        let (stage, names) = group.split_once(" (").expect("stage (names)");
+        for name in names.strip_suffix(')').expect("stage (names)").split(", ") {
+            assert!(listed.insert(format!("{stage}.{name}")), "twice: {text}");
+        }
+    }
+    let required: BTreeSet<String> = required
+        .iter()
+        .flat_map(|rows| rows.iter())
+        .flat_map(|(stage, names)| {
+            names
+                .split_whitespace()
+                .map(move |name| format!("{stage}.{name}"))
+        })
+        .collect();
+    let missing: Vec<_> = required.difference(&listed).collect();
+    let extra: Vec<_> = listed.difference(&required).collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "{verb}: missing {missing:?}; not given by FR-255 {extra:?}"
+    );
+    Ok(())
+}
+
+/// Red until QSL-3716 is fixed in FSL.
+#[trace("TC-049", "FR-002-AC-31", "FR-003-AC-12", "FSL-FR-255-AC-24")]
+#[test]
+fn analyze_lists_every_limit_setting_fsl_fr_255_gives_it() -> Result<(), Box<dyn std::error::Error>>
+{
+    lists_exactly(
+        "analyze",
+        "{}",
+        &[
+            SHARED_BY_ANALYZE_AND_MONITOR,
+            ANALYSIS_ITEM_SETTINGS,
+            ANALYZE_OWN_SETTINGS,
+        ],
+    )
+}
+
+/// A `native-monitor/1` request with provider-routed `items` and no `target`.
+const MONITOR_REQUEST_WITH_ITEMS: &str = r#"{"format":"native-monitor/1","request":{
+"models":[],"program":{"source":{"file":"load.fsl","authority":"contracts","identity":"load",
+"document":"Load","formal_revision":1}},"clauses":[{"name":"StaysLow"}],"trace":{"kind":"finite"},
+"items":[{"claim":"Nonnegative","kind":"value-validity"}]}}"#;
+
+/// Red until QSL-3716 is fixed in FSL.
+#[trace("TC-049", "FR-002-AC-31", "FR-003-AC-12", "FSL-FR-255-AC-24")]
+#[test]
+fn monitor_lists_every_limit_setting_fsl_fr_255_gives_it() -> Result<(), Box<dyn std::error::Error>>
+{
+    lists_exactly(
+        "monitor",
+        MONITOR_REQUEST_WITH_ITEMS,
+        &[
+            SHARED_BY_ANALYZE_AND_MONITOR,
+            ANALYSIS_ITEM_SETTINGS,
+            MONITOR_OWN_SETTINGS,
+        ],
+    )
 }
 
 /// Provenance: QSL-2932

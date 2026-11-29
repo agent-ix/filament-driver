@@ -134,13 +134,25 @@ fn assert_counter_export_correspondence(source: &Value, selected: &Value, packag
     let selected_clause = clause("counter-unit", 5);
     // The wire holds operand slots; reports name document-held graph indices.
     // Use the owning reader's resolved view to check the reported references.
-    let admitted = fsl_package::admit_checked_package(
+    let documents = std::collections::BTreeMap::from([(
+        "example/counter".to_owned(),
+        MODEL.as_bytes().to_vec(),
+    )]);
+    let evidence =
+        fsl_package::checked_package_evidence(&documents, &std::collections::BTreeMap::new())
+            .expect("the selected model as package evidence");
+    let limits =
+        fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+    let mut budget = limits
+        .native_join_limits()
+        .budget()
+        .with_read_storage_limit(u64::MAX);
+    let admitted = fsl_package::admit_checked_package_with_catalog(
         package_bytes,
-        &std::collections::BTreeMap::from([(
-            "example/counter".to_owned(),
-            MODEL.as_bytes().to_vec(),
-        )]),
-        fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT),
+        &evidence,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        limits,
+        &mut budget,
     )
     .expect("the original producer package with its selected model");
     let nodes: Vec<_> = admitted
@@ -154,8 +166,10 @@ fn assert_counter_export_correspondence(source: &Value, selected: &Value, packag
     }
     let comment =
         |node: &Value, region: &str| format!("\\* fsl: {node} test/example/counter-unit:{region}");
+    // The model comment names the `model Counter = ...;` declaration, bytes
+    // 124-158 of the unit.
     let provenance = [
-        (comment(&model, "0-1"), comment(&model, "0-1")),
+        (comment(&model, "124-158"), comment(&model, "124-158")),
         (
             comment(&source_anchor, "205-219"),
             comment(&selected_anchor, "205-219"),
@@ -240,14 +254,14 @@ fn assert_counter_export_correspondence(source: &Value, selected: &Value, packag
             &selected_clause,
             json!([384, 399]),
         ),
-        ("fld_value", &model, &model, json!([0, 1])),
+        ("fld_value", &model, &model, json!([124, 158])),
         (
             "op_Counter_inc",
             &source_anchor,
             &selected_anchor,
             json!([205, 219]),
         ),
-        ("v_Counter", &model, &model, json!([0, 1])),
+        ("v_Counter", &model, &model, json!([124, 158])),
     ]
     .into_iter()
     .enumerate()
@@ -281,6 +295,7 @@ fn assert_counter_export_correspondence(source: &Value, selected: &Value, packag
 /// export's counter semantics, obligation records and target bytes.
 #[test]
 #[trace("TC-3019", "FR-1039-AC-4")]
+#[trace("FSpec-FR-814-AC-6")]
 fn export_selected_package_preserves_counter_semantics_and_writes_target() {
     let directory = folder();
     let model_source = json!({"file": "counter.json", "authority": "test",
