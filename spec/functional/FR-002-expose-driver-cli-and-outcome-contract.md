@@ -232,7 +232,7 @@ the fallback when that function returns reserved value `5`.
   `invalid-request`, operation `inspect`, exit 20, naming `--format` and
   `dot`, before any file is read: `inspect` writes an outcome document, never
   a graph, so it has no DOT rendering, and root help does not advertise `dot`
-  (FR-029-AC-6).
+  (FR-029-AC-6, FR-029-AC-7).
 - An `inspect` invocation without `--handoff` SHALL refuse
   `invalid-request`, operation `inspect`, exit 20, naming `--handoff` as the
   required option, under `--format text` and `--format json`, whatever
@@ -431,7 +431,7 @@ the fallback when that function returns reserved value `5`.
 | FR-002-AC-30 | `fsl run <argument>` where `<argument>` is the single byte `0xFF` writes the text refusal `run: refusal (exit 20)` with the I/O diagnostic naming the argument to stdout, nothing to stderr, and exits 20; a first argument of that byte still writes only the AC-29 diagnostic line to stderr. | Test (TC-049) |
 | FR-002-AC-31 | ``fsl bogus`` writes to stderr ``unknown verb `bogus`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect; run `fsl --help` for usage``, ``fsl chek`` adds ``; did you mean `check` `` before ``; verbs are``, ``fsl help --format json`` names `--format` as the unknown verb with no suggestion, and ``fsl help run extra`` writes ``help takes at most one verb``, each exit 20. ``check --modle x`` refuses naming `--model` as the nearest option and listing the options `check` accepts, ``run --engine fast`` refuses with ``unknown engine `fast`; engines are interpreter, aot, jit``, and ``--limit foo=1`` refuses once, listing the stage-grouped settings of that verb: the spine settings for `check`, `compile` and `parse`, those plus `observation` and `accounting` for `run`, those plus `export` for `export`, `replay (input_bytes)` for `analyze`, and for `monitor` and `replay` the text ``names no setting, and <verb> accepts no --limit settings``. | Test (TC-049) |
 | FR-002-AC-32 | ``fsl help <verb>`` writes the same bytes and exit status as ``fsl <verb> --help`` for every verb root help lists, `prove` and `generate` included; root help gives each verb its one-line description and ends with the `Operands:` and `Exit codes:` sections. | Test (TC-049) |
-| FR-002-AC-33 | ``fsl render``, ``fsl render --help`` and ``fsl help render`` each write to stderr ``unknown verb `render`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect; run `fsl --help` for usage`` with no `did you mean` suggestion, write nothing to stdout, read no file, start no lifecycle operation, and exit 20; root help names no `render` verb. | Test (TC-049) |
+| FR-002-AC-33 | ``fsl render``, ``fsl render --format json``, ``fsl render --help`` and ``fsl help render`` each write to stderr ``unknown verb `render`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect; run `fsl --help` for usage`` with no `did you mean` suggestion, write nothing to stdout, read no file, start no lifecycle operation, and exit 20; root help names no `render` verb. | Test (TC-049) |
 
 ## Dependencies
 
@@ -462,8 +462,9 @@ the fallback when that function returns reserved value `5`.
   owns the `inspect` verb contract (input, output, exit codes, `--format`
   values); `fsl render` is an unknown verb (AC-33), since FSpec FR-301 and
   FSL ADR-029 CB-5 list no `render`. FSL FR-624-AC-4 and its text form AC-5
-  still list `render` and `inspect` as unrouted verbs until FSL's FR-624
-  edit lands (FSL PR for QSL-1981).
+  list no `render`: FSL FR-624-AC-4/AC-5/AC-7 (QSL-1981,
+  filament-spec-language#4225) has landed, and FR-624-AC-7 gives `fsl render`,
+  `fsl render --format json` and `fsl help render` as an unknown verb, exit 20.
 - FSpec FR-562 defines `--extensions` on `parse` and `check`. The
   filament-docs CLI reference generator reads root help's `Commands:`,
   `Source operands:` and `Options:` sections and the `Recognized;` prefix,

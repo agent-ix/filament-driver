@@ -81,7 +81,8 @@ FR-002-AC-30, FR-002-AC-31, FR-002-AC-32, FR-002-AC-33.
     `--handoff`, exit 20, and the other two refuse naming `--format` and
     `dot`, exit 20 (AC-23, FR-029-AC-3, FR-029-AC-6); check root help names
     no `dot` value.
-17. Run `fsl render`, `fsl render --help` and `fsl help render` (AC-33).
+17. Run `fsl render`, `fsl render --format json`, `fsl render --help` and
+    `fsl help render` (AC-33).
 
 Test: `cli-contracts/tests/messages.rs` for steps 8, 13, 14, 15, 16 and 17 (AC-25, AC-30..AC-33, AC-23).
 
