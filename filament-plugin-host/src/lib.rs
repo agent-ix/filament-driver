@@ -64,15 +64,27 @@ fn provider_command(executable: &Path, limits: RunLimits) -> io::Result<Command>
 fn launcher_path(directory: &Path) -> PathBuf {
     let sibling = directory.join("fsl-plugin-launch");
     // Installed siblings take precedence, including in a directory named deps.
-    // Cargo's integration tests instead share the profile directory's binary.
-    if sibling.exists() || directory.file_name() != Some(std::ffi::OsStr::new("deps")) {
-        sibling
-    } else {
-        directory
-            .parent()
-            .unwrap_or(directory)
-            .join("fsl-plugin-launch")
+    // Cargo's test executables instead share the profile directory's binary:
+    // `target/<profile>/deps` in the classic layout, and
+    // `target/<profile>/build/<package>/<hash>/out` in the per-package
+    // build-directory layout.
+    if sibling.exists() {
+        return sibling;
     }
+    let profile = if directory.file_name() == Some(std::ffi::OsStr::new("deps")) {
+        directory.parent()
+    } else if directory.file_name() == Some(std::ffi::OsStr::new("out")) {
+        let mut ancestors = directory.ancestors();
+        let build = ancestors.nth(3);
+        let profile = ancestors.next();
+        build
+            .and_then(Path::file_name)
+            .filter(|name| *name == std::ffi::OsStr::new("build"))
+            .and(profile)
+    } else {
+        None
+    };
+    profile.map_or(sibling, |profile| profile.join("fsl-plugin-launch"))
 }
 
 /// Caller-controlled per-frame and per-run byte ceilings from ADR-029 PL-3.
