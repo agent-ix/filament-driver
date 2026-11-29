@@ -214,6 +214,7 @@ fn lists_exactly(
 }
 
 /// Red until QSL-3716 is fixed in FSL.
+#[trace("TC-049", "FR-002-AC-31", "FR-003-AC-12", "FSL-FR-255-AC-24")]
 #[test]
 fn analyze_lists_every_limit_setting_fsl_fr_255_gives_it() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -228,6 +229,7 @@ fn analyze_lists_every_limit_setting_fsl_fr_255_gives_it() -> Result<(), Box<dyn
 }
 
 /// Red until QSL-3716 is fixed in FSL.
+#[trace("TC-049", "FR-002-AC-31", "FR-003-AC-12", "FSL-FR-255-AC-24")]
 #[test]
 fn monitor_lists_every_limit_setting_fsl_fr_255_gives_it() -> Result<(), Box<dyn std::error::Error>>
 {

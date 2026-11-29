@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use ix_trace_rs::trace;
 
 /// Trace: FR-027-AC-5, FR-002-AC-1
 /// Provenance: QSL-2474
@@ -64,6 +65,7 @@ fn both_routes_bound_request_bytes_before_decoding_an_oversized_document(
 
 /// Trace: FR-002-AC-1
 /// Provenance: QSL-2474
+#[trace("FR-028-AC-7")]
 #[test]
 fn an_execute_request_is_not_silently_run_by_export() -> Result<(), Box<dyn std::error::Error>> {
     let case = fixture()?;
