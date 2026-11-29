@@ -33,9 +33,11 @@ fn a_reachable_full_queue_refutes_never_full_but_proves_capacity() -> Result<(),
     let steps = counterexample["prefix"].as_array().expect("witness steps");
     assert_eq!(steps.len(), 2);
     for (step, expected) in steps.iter().zip(["1", "2"]) {
+        // FSL FR-120, FR-120-AC-40: `operation` is the operation's
+        // declaration identity text, in temporal counterexample steps too.
         assert_eq!(
             step["transition"]["operation"],
-            "ix://test/counter/Counter/inc"
+            r#"{"node":"ix://test/counter/Counter/inc","package":"test/counter"}"#
         );
         assert_eq!(step["transition"]["receiver"]["identity"], "queue-east");
         let state =
@@ -57,15 +59,39 @@ fn proof(item: &Value) {
     assert_eq!(item["record"]["backend"], "en-1");
     assert_eq!(item["certificate"]["accepted"], true);
     assert_eq!(item["certificate"]["checker"], "en-1-closure");
-    assert_eq!(
-        item["certificate"]["identity"]["node_id"],
-        item["request"]["claim"]["node"]
+    // FSL FR-621 "Node ids in an item": the request claim holds its node id as
+    // `{"node": i}` index segments; a certificate identity's `node_id` is the
+    // structural id of the same node and never holds an index segment.
+    same_node(
+        &item["request"]["claim"]["node"],
+        &item["certificate"]["identity"]["node_id"],
     );
     assert_eq!(item["certificate"]["identity"]["model"], "test/counter");
     assert_eq!(item["exploration"]["states"], "3");
     assert_eq!(item["exploration"]["transitions"], "2");
     assert!(item.get("counterexample").is_none());
     assert_eq!(item["request"]["candidates"]["backends"], json!(["en-1"]));
+}
+
+/// `held` and `structural` name one node: the same package, ordinal and path,
+/// where each held index segment stands for a nested structural node id.
+fn same_node(held: &Value, structural: &Value) {
+    assert_eq!(held["package"], structural["package"]);
+    assert_eq!(held["ordinal"], structural["ordinal"]);
+    let held_path = held["path"].as_array().expect("a held node path");
+    let path = structural["path"]
+        .as_array()
+        .expect("a structural node path");
+    assert_eq!(held_path.len(), path.len(), "{held} {structural}");
+    assert!(held_path.iter().any(|segment| segment["node"].is_u64()));
+    for (held, segment) in held_path.iter().zip(path) {
+        if held["node"].is_u64() {
+            assert!(segment["path"].is_array(), "a nested node id: {segment}");
+        } else {
+            assert!(held.is_string(), "{held}");
+            assert_eq!(held, segment);
+        }
+    }
 }
 
 /// Trace: FR-022-AC-1; FR-022-AC-8
