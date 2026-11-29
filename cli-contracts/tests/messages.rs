@@ -130,9 +130,18 @@ fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
 }
 
 // The settings FSL FR-255 "Lifecycle caller-limit coverage" gives `analyze`
-// and `monitor`, written out from that section, one stage per row. The section
-// gives no listing order, so the listing is compared as a set. `smt.*` is left
-// out: the section says it is not accepted yet.
+// and `monitor`, written out by hand from that section as FSL PR #4251
+// (QSL-3716) restates it, one stage per row. The section gives no listing order,
+// so the listing is compared as a set. `smt.*` and `smt_encoding.*` are left
+// out: the section says neither verb accepts them yet.
+//
+// One rule for both verbs: the listing names every setting the section gives the
+// request ("The listing of the settings `analyze` and `monitor` accept names
+// every one of them"). `analyze` takes the analysis-item settings as a verb
+// (FR-255-AC-49). `monitor` takes them only beside provider-routed `items`, so
+// its request has `items`. Its request has no `target`: without one
+// `monitor.max_activations` is operation-unavailable, and with one it is a
+// required caller value with no default for the listing to name.
 
 /// The source, package, admission, evidence and accounting settings both
 /// verbs accept.
@@ -151,8 +160,7 @@ const SHARED_BY_ANALYZE_AND_MONITOR: &[(&str, &str)] = &[
     ("intake", "input_bytes"),
 ];
 
-/// The settings analysis items consume: `analyze` accepts them, and `monitor`
-/// does beside provider-routed `items`.
+/// The settings analysis items consume.
 const ANALYSIS_ITEM_SETTINGS: &[(&str, &str)] = &[
     ("emit", "output_bytes"),
     ("expansion", "max_candidates"),
@@ -164,26 +172,25 @@ const ANALYSIS_ITEM_SETTINGS: &[(&str, &str)] = &[
     ("analysis", "retained_bytes"),
     ("schedule", "max_demand_points"),
     ("hybrid", "max_solver_steps max_solver_time"),
-    ("smt_encoding", "max_constants max_applications max_monitor_atoms max_monitor_states max_candidates max_script_bytes"),
     ("certificate_check", "max_certificate_edges max_certificate_bytes max_working_bytes max_rank"),
 ];
 
 const ANALYZE_OWN_SETTINGS: &[(&str, &str)] = &[("replay", "input_bytes")];
 
-/// `monitor.max_activations` needs a request `target`, which `{}` has not.
 const MONITOR_OWN_SETTINGS: &[(&str, &str)] = &[(
     "monitor",
     "max_window_values retained_positions retained_identities preparation_work_units preparation_storage",
 )];
 
-/// Check that `verb`'s unknown-setting refusal lists exactly the settings of
-/// `required`.
+/// Check that `verb`'s unknown-setting refusal over `request` lists exactly the
+/// settings of `required`.
 fn lists_exactly(
     verb: &str,
+    request: &str,
     required: &[&[(&str, &str)]],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = CliCase::from_environment()?;
-    case.write("r.json", b"{}")?;
+    case.write("r.json", request.as_bytes())?;
     let text = message(&case.run(&[verb, "r.json", "--limit", "foo=1", "--format", "json"])?);
     let listing = text
         .strip_prefix(&unknown_setting(""))
@@ -220,6 +227,7 @@ fn analyze_lists_every_limit_setting_fsl_fr_255_gives_it() -> Result<(), Box<dyn
 {
     lists_exactly(
         "analyze",
+        "{}",
         &[
             SHARED_BY_ANALYZE_AND_MONITOR,
             ANALYSIS_ITEM_SETTINGS,
@@ -228,6 +236,12 @@ fn analyze_lists_every_limit_setting_fsl_fr_255_gives_it() -> Result<(), Box<dyn
     )
 }
 
+/// A `native-monitor/1` request with provider-routed `items` and no `target`.
+const MONITOR_REQUEST_WITH_ITEMS: &str = r#"{"format":"native-monitor/1","request":{
+"models":[],"program":{"source":{"file":"load.fsl","authority":"contracts","identity":"load",
+"document":"Load","formal_revision":1}},"clauses":[{"name":"StaysLow"}],"trace":{"kind":"finite"},
+"items":[{"claim":"Nonnegative","kind":"value-validity"}]}}"#;
+
 /// Red until QSL-3716 is fixed in FSL.
 #[trace("TC-049", "FR-002-AC-31", "FR-003-AC-12", "FSL-FR-255-AC-24")]
 #[test]
@@ -235,6 +249,7 @@ fn monitor_lists_every_limit_setting_fsl_fr_255_gives_it() -> Result<(), Box<dyn
 {
     lists_exactly(
         "monitor",
+        MONITOR_REQUEST_WITH_ITEMS,
         &[
             SHARED_BY_ANALYZE_AND_MONITOR,
             ANALYSIS_ITEM_SETTINGS,
