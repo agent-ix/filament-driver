@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use ix_trace_rs::trace;
 
 fn invalid_request(output: &Captured) -> Value {
     let value = document(output, 20, "refusal");
@@ -250,6 +251,7 @@ fn explicit_empty_items_settle_no_items() -> Result<(), ContractError> {
 /// Trace: FR-022-AC-5
 /// FSL FR-620 default items; FSL FR-483 and FR-711-AC-2 (a finite bound is
 /// available, so each operation contract settles `requires-bound`).
+#[trace("FSpec-FR-290-AC-14")]
 #[test]
 fn omitted_items_default_to_every_claim_and_operation_contracts_require_a_bound(
 ) -> Result<(), ContractError> {

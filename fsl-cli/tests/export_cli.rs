@@ -295,6 +295,7 @@ fn assert_counter_export_correspondence(source: &Value, selected: &Value, packag
 /// export's counter semantics, obligation records and target bytes.
 #[test]
 #[trace("TC-3019", "FR-1039-AC-4")]
+#[trace("FSpec-FR-814-AC-6")]
 fn export_selected_package_preserves_counter_semantics_and_writes_target() {
     let directory = folder();
     let model_source = json!({"file": "counter.json", "authority": "test",

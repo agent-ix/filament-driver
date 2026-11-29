@@ -2,6 +2,7 @@
 //! Compile option interactions and additional native request forms.
 
 use super::*;
+use ix_trace_rs::trace;
 
 /// Trace: FR-024-AC-1
 /// Provenance: QSL-2470
@@ -57,6 +58,7 @@ fn compile_flag_order_and_distinct_repeated_limits_preserve_the_program() -> Tes
 
 /// Trace: FR-023-AC-2
 /// Provenance: QSL-2470; FSL FR-640
+#[trace("FSL-FR-286-AC-39")]
 #[test]
 fn timestamped_clock_file_and_request_member_compile_the_same_temporal_binding() -> TestResult {
     let case = parcel()?;
@@ -289,6 +291,7 @@ fn bom_and_nul_are_refused_instead_of_normalizing_the_source() -> TestResult {
 
 /// Trace: FR-002-AC-1
 /// Provenance: QSL-2470; FSL FR-027-AC-2; FR-028-AC-9
+#[trace("FR-028-AC-9")]
 #[test]
 fn another_wire_format_and_an_empty_program_are_not_compile_successes() -> TestResult {
     let case = parcel()?;

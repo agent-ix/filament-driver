@@ -97,7 +97,7 @@ fn assert_argument_refusal(output: &Output, message: &str) {
 /// FR-024-AC-1: `fsl compile --output` writes the bytes the library writes for
 /// the same request carrying the `output` member, which are the bytes
 /// `command::compile` returns, and the outcome's `artifacts` stay empty.
-#[trace("TC-038", "FR-024-AC-1")]
+#[trace("TC-038", "FR-024-AC-1", "FSL-FR-286-AC-39")]
 #[test]
 fn compile_output_writes_the_library_bytes() {
     let folder = Folder::new("bytes");

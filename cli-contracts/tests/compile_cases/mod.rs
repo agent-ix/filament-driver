@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fs;
 
 use fsl_cli_contracts::{Captured, CliCase, ContractError};
+use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -208,6 +209,7 @@ fn without_output(mut doc: Value, output: &Value) -> Value {
 
 /// Trace: FR-024-AC-1
 /// Provenance: QSL-2470; FSL FR-027-AC-5, FR-810-AC-1
+#[trace("FSL-FR-286-AC-39")]
 #[test]
 fn request_and_cli_output_paths_emit_equal_bytes_and_ignore_document_revision() -> TestResult {
     let case = parcel()?;
@@ -240,6 +242,7 @@ fn request_and_cli_output_paths_emit_equal_bytes_and_ignore_document_revision() 
 
 /// Trace: FR-002-AC-1, FR-024-AC-1
 /// Provenance: QSL-2470; FSL FR-287-AC-9
+#[trace("FSL-FR-286-AC-39")]
 #[test]
 fn absolute_request_from_another_cwd_resolves_dependencies_beside_the_request() -> TestResult {
     let owner = parcel()?;

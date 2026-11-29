@@ -20,6 +20,7 @@ use fsl_foundation::BackendId;
 use fsl_route::routing::Disposition;
 use fsl_route::{Candidate, CandidateOutcome, RegistrationRefusal};
 use fsl_semantics::check::Capability;
+use ix_trace_rs::implements;
 
 /// The settlement the driver gives each `analyze` item: CG's `negotiate_item`
 /// over the manifest of FSL's linked engines.
@@ -303,6 +304,7 @@ fn inconsistent(request: &cg::RequestItem) -> Diagnostic {
 }
 
 /// CG's disposition as the disposition and diagnostic FSL takes.
+#[implements("FSpec-FR-290-AC-14")]
 fn read_back(
     manifest: &[cg::BackendDescriptor],
     item: &ClaimItem,
@@ -502,7 +504,7 @@ mod tests {
 
     /// FSpec FR-290 extent row: an unbounded extent on a bounded-only engine
     /// with a finite bound available is `requires-bound`.
-    #[trace("TC-1741", "FSpec-FR-711-AC-2")]
+    #[trace("TC-1741", "FSpec-FR-711-AC-2", "FSpec-FR-290-AC-14")]
     #[test]
     fn an_unbounded_extent_with_a_bound_available_requires_a_bound() {
         let (registry, negotiation) = world(&[("en-1", &[Mode::Bounded])]);
