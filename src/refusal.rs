@@ -18,7 +18,7 @@ use filament_exact::NodeKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, Code, EmptyBackendIdentity};
 use fsl_package::ExportRefusal;
 use fsl_replay::spine::{BindRefusal, CompileRefusal, RunRefusal, SpineStage};
@@ -2368,7 +2368,7 @@ mod tests {
     #[test]
     fn requirement_record_faults_are_generation_runtime_invariants() {
         let key = |name: &str| {
-            fsl_foundation::source::provenance::OccurrenceKey::new(
+            filament_semantic_value::provenance::OccurrenceKey::new(
                 NodeKey::new(
                     "pkg".to_owned(),
                     vec![filament_exact::PathSegment::Text(name.to_owned())],

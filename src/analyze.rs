@@ -414,7 +414,7 @@ mod tests {
 
     use filament_exact::{NodeKey, Origin, PathSegment, Role};
     use fsl_foundation::bound::DomainKind;
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::RequestIndex;
     use fsl_route::request::ExtentClassification;
     use fsl_route::{BackendDescriptor, Mode, ProviderOrigin, Registry};

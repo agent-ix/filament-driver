@@ -12,7 +12,7 @@ use filament_contract_codegen::{
 };
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use filament_exact::Cancel;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_package::{EmittedPackage, ExportRefusal};
 use fsl_replay::spine::{
@@ -1103,7 +1103,7 @@ fn lower_driver_request(
 
 fn contract_occurrence(
     checked: &CheckedPackageV2,
-    occurrence: &fsl_foundation::source::provenance::OccurrenceKey,
+    occurrence: &filament_semantic_value::provenance::OccurrenceKey,
     request_index: usize,
 ) -> Result<filament_contract_model::ContractOccurrenceKeyV1, DriverRefusal> {
     let node_id =
