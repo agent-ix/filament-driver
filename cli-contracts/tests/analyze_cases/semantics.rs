@@ -41,7 +41,13 @@ fn a_reachable_full_queue_refutes_never_full_but_proves_capacity() -> Result<(),
             step["transition"]["operation"],
             r#"{"node":"ix://test/counter/Counter/inc","package":"test/counter"}"#
         );
-        assert_eq!(step["transition"]["receiver"]["identity"], "queue-east");
+        // FSpec FR-181 (FR-181-AC-21) and FSL FR-120: a reference's `identity`
+        // is the lowercase hex of the object identity's UTF-8 bytes, here
+        // those of `queue-east`.
+        assert_eq!(
+            step["transition"]["receiver"]["identity"],
+            "71756575652d65617374"
+        );
         let state =
             &step["post_state"]["state"]["semantic"]["entries"][0]["value"]["entries"][0]["value"];
         assert_eq!(state["fields"][0]["name"], "value");
