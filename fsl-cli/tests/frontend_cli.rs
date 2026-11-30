@@ -1061,8 +1061,17 @@ fn analyze_refuted_prints_counterexample() {
     let item = &document["items"][0];
     assert_eq!(item["record"]["result"], "refuted", "{item}");
     assert!(item["counterexample"].is_object(), "{item}");
+    let final_step = item["counterexample"]["prefix"]
+        .as_array()
+        .expect("native counterexample trajectory")
+        .last()
+        .expect("a deciding final state");
+    let locus = fsl_replay::shared_wire::StateLocus::read(&final_step["post_state"])
+        .expect("the public state-key reader accepts the CLI output");
+    let final_state: serde_json::Value =
+        serde_json::from_slice(locus.key().as_bytes()).expect("canonical simulation state");
     assert!(
-        item["counterexample"]
+        final_state
             .to_string()
             .contains(r#"{"type":"integer","value":"3"}"#),
         "the counterexample reaches value 3: {item}"
@@ -4060,7 +4069,7 @@ compose CounterBoundaryAudit rule interface {
     assert_eq!(items[2]["replay"]["reproduced"], true, "{document}");
     let binding = &counterexample["over_binding"];
     assert_eq!(binding["type"], "reference", "{document}");
-    assert_eq!(binding["identity"], "meter", "{document}");
+    assert_eq!(binding["identity"], "6d65746572", "{document}");
     assert_eq!(
         binding["object_type"]["original"],
         serde_json::json!({
@@ -4068,16 +4077,25 @@ compose CounterBoundaryAudit rule interface {
         }),
         "{document}"
     );
-    let prefix = counterexample["prefix"]
+    let states: Vec<serde_json::Value> = counterexample["prefix"]
         .as_array()
-        .expect("native counterexample trajectory");
+        .expect("native counterexample trajectory")
+        .iter()
+        .map(|step| {
+            let locus = fsl_replay::shared_wire::StateLocus::read(&step["post_state"])
+                .expect("the public state-key reader accepts the CLI output");
+            serde_json::from_slice(locus.key().as_bytes()).expect("canonical simulation state")
+        })
+        .collect();
+    // State-key bytes retain the internal identity; the witness wire uses hex.
+    let mut state_binding = binding.clone();
+    state_binding["identity"] = serde_json::json!("meter");
     let mut deciding = Vec::new();
     let mut peer = Vec::new();
-    for step in prefix {
-        let state = &step["post_state"]["state"];
+    for state in &states {
         let (value, reference) = counter_field(state, "driver/audit-meter", "meter");
         assert_eq!(
-            reference, binding,
+            reference, &state_binding,
             "the witness follows the actual clause binding"
         );
         deciding.push(value["value"].as_str().expect("integer spelling"));
@@ -4086,7 +4104,7 @@ compose CounterBoundaryAudit rule interface {
     }
     assert_eq!(deciding, ["1", "2", "3"], "{document}");
     assert_eq!(peer, ["0", "0", "0"], "{document}");
-    let final_state = &prefix.last().expect("a deciding final state")["post_state"]["state"];
+    let final_state = states.last().expect("a deciding final state");
     assert_eq!(
         counter_field(final_state, "driver/audit-meter", "meter").0,
         &serde_json::json!({"type": "integer", "value": "3"}),
