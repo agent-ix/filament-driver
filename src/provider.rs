@@ -1346,7 +1346,7 @@ mod tests {
                 timed_horizon: None,
                 delay_grid_bits: None,
                 max_sample_steps: None,
-                sampler: fsl_foundation::selection::DefinitionRef::new(
+                sampler: filament_semantic_value::selection::DefinitionRef::new(
                     "agent-ix",
                     "filament.simulation.sampler/v1",
                 )
