@@ -522,7 +522,7 @@ predicate Square using v(x: Integer): Boolean { x * x >= 0 }
     let actual: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("one owner result document");
     assert_eq!(actual, expected);
-    assert_eq!(actual["model_based_test"]["status"], "tested", "{actual}");
+    assert_eq!(actual["model_based_test"]["result"], "tested", "{actual}");
     assert_eq!(
         actual["model_based_test"]["cases"]["generated"], 3,
         "{actual}"
