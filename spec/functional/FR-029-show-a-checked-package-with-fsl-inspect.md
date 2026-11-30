@@ -28,16 +28,13 @@ operation `inspect` (FSL ADR-029 maps the library operations inspect and
 render to the one CLI verb `inspect`; FSpec FR-301 lists no `render` verb).
 FSL FR-297 defines six typed views (package, node, outcome, counterexample,
 trace, state graph) and FSL FR-298 limits DOT to the trace and state-graph
-views. FSL FR-665 states that the handoff form "settles one input form of
-`inspect` and leaves its other views to their own requirements", and FSL
-specifies no CLI document for the package or node views. So the one input the
-CLI serves is the handoff directory written by `fsl compile`, and its result
-is FSL FR-665's verification document: the package read back by the strict
-reader and checked against its selection sidecar. This requirement invents no
+views. FSL FR-297, "No CLI form for the views", states that the CLI serves
+none of those views and gives the reasons. So the one input the CLI serves is
+the handoff directory written by `fsl compile`, and its result is FSL
+FR-665's verification document: the package read back by the strict reader
+and checked against its selection sidecar. This requirement invents no
 package, node, trace or state-graph document and gives the CLI no selector for
-one. QSL-3698 ("fsl inspect: no CLI form for the package and node views
-(FR-297): specify or declare none") tracks the follow-up: FSL specifies a
-document form first, and a later requirement then adds it here.
+one.
 
 ## Inputs
 
