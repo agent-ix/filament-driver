@@ -5,6 +5,7 @@ use std::{collections::TryReserveError, mem::size_of, sync::Arc};
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence};
 use filament_exact::{Cancel, CancelCause};
+use ix_trace_rs::implements;
 
 use super::MonitorRefusalLocus;
 use crate::monitor::MonitorPreparationLimits;
@@ -185,16 +186,10 @@ impl Ledger<'_> {
         self.charge(u64::try_from(text.len()).map_err(|_| self.overflow())?)
     }
 
-    fn text(&mut self, text: &str) -> Result<Box<str>> {
+    fn text(&mut self, text: &Arc<str>) -> Result<Arc<str>> {
         self.text_work(text)?;
         self.bytes(text.len(), 1)?;
-        let mut output = String::new();
-        output
-            .try_reserve_exact(text.len())
-            .map_err(MonitorLocusCopyError::Allocation)?;
-        exact_text_capacity(text.len(), output.capacity())?;
-        output.push_str(text);
-        Ok(output.into_boxed_str())
+        Ok(Arc::clone(text))
     }
 
     fn grow_pending(&mut self, pending: &mut Vec<&CheckedNodeId>) -> Result<()> {
@@ -261,6 +256,7 @@ impl Ledger<'_> {
         Ok(())
     }
 
+    #[implements("FR-016-AC-10", "FR-016-AC-11")]
     fn node(&mut self, node: &CheckedNodeId) -> Result<CheckedNodeId> {
         self.charge(1)?;
         let package = self.text(&node.package)?;
@@ -304,6 +300,7 @@ impl Ledger<'_> {
     }
 }
 
+#[cfg(test)]
 fn exact_text_capacity(requested: usize, actual: usize) -> Result<()> {
     if requested != actual {
         return Err(MonitorLocusCopyError::Capacity { requested, actual });
