@@ -57,6 +57,9 @@ mod shared_units;
 #[path = "common/native_qualification.rs"]
 mod native_qualification;
 
+#[path = "common/runtime_specialized_block.rs"]
+mod runtime_specialized_block;
+
 /// A unit: the `ix:native` header, the `v` profile selecting FSL's own
 /// root profile, then `body`.
 fn unit(body: &str) -> String {

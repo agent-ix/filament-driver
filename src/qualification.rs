@@ -10,7 +10,20 @@ use ix_trace_rs::implements;
 /// This does not replace the parity reference or select a test backend.
 pub struct DriverAnalysis;
 
+mod specialized_run;
+
 impl xtask::qualify::NativeAnalysis for DriverAnalysis {
+    #[implements("FSL-FR-567-AC-13")]
+    fn run_specialized(
+        &self,
+        path: &Path,
+        limits: RunLimits,
+        overrides: &fsl_command::command::RequestOverrides<'_>,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<RunResult, Box<RunError>> {
+        specialized_run::execute(path, limits, overrides, cancel)
+    }
+
     #[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
     fn classify_expected(
         &self,
