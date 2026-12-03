@@ -230,6 +230,40 @@ fn a_through_assertion_settles_the_timed_deadline_on_the_assertion_record() -> T
     Ok(())
 }
 
+#[test]
+#[trace("FSL-FR-643-AC-10", "FSL-FR-644-AC-6")]
+fn a_fractional_through_is_preserved_in_the_deciding_reading() -> TestResult {
+    let case = clocked(
+        TIMED,
+        "filament.temporal.timed/v1",
+        "timed",
+        json!({"kind":"timed","unit":"tick"}),
+    )?;
+    let output = case.run_stdin(
+        &["monitor", "inputs/monitor.json", "--format", "json"],
+        &encoded(&[
+            stamped(false, json!("0")),
+            stamped(false, json!("3/2")),
+            json!({"through":"9/2"}),
+            json!({"end":true}),
+        ]),
+    )?;
+    let (events, summary) = stream(&output, 10)?;
+    let decided = events
+        .iter()
+        .find(|event| event["settled"] == true)
+        .expect("fractional through covers the deadline");
+    assert_eq!(decided["record"], 2);
+    assert_eq!(decided["category"], "violation");
+    assert_eq!(decided["settlement"]["horizon"], "9/2");
+    assert_eq!(decided["settlement"]["through"], "9/2");
+    assert_eq!(
+        summary_clause(&summary, "Due")["settlement"],
+        decided["settlement"]
+    );
+    Ok(())
+}
+
 /// Provenance: QSL-2473; FSL FR-642 timed witness is evaluated from real samples
 #[test]
 #[trace("FSL-FR-643-AC-10")]
