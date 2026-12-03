@@ -99,6 +99,7 @@ struct FileExcerpt {
     text: String,
 }
 
+#[implements("FR-031-AC-1", "FR-031-AC-3")]
 fn main() {
     if env::args().any(|argument| argument == "--help" || argument == "-h") {
         println!(
@@ -116,6 +117,7 @@ fn main() {
     }
 }
 
+#[implements("FR-031-AC-1", "FR-031-AC-3")]
 fn run_stranger_release(args: &[String]) -> Result<(), String> {
     let mut values = HashMap::new();
     let mut pairs = args.iter();
@@ -200,6 +202,7 @@ fn run_stranger_release(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[implements("FR-031-AC-1", "FR-031-AC-2", "FR-031-AC-3")]
 fn stranger_install_script(
     source: &str,
     tag: &str,
@@ -269,6 +272,7 @@ struct GateStats {
     skips: usize,
 }
 
+#[implements("FR-031-AC-1", "FR-031-AC-3")]
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--stranger-release") {
@@ -2802,6 +2806,7 @@ fsl --version
             .expect("run install script")
     }
 
+    #[trace("FR-031-AC-1", "FR-031-AC-2")]
     #[test]
     fn stranger_install_harness_checks_both_programs_version_and_verb() {
         let output = stranger_fixture(true, false, false, false);
@@ -2810,6 +2815,7 @@ fsl --version
         assert!(stdout_text(&output).contains("STRANGER_CHECK_INVOKED"));
     }
 
+    #[trace("FR-031-AC-3")]
     #[test]
     fn stranger_install_harness_rejects_archive_without_launcher() {
         let output = stranger_fixture(false, false, false, false);
@@ -2822,6 +2828,7 @@ fsl --version
         assert!(!stdout_text(&output).contains("FSL revision:"));
     }
 
+    #[trace("FR-031-AC-3")]
     #[test]
     fn stranger_install_harness_rejects_checksum_revision_and_verb_failures() {
         for (wrong_revision, fail_check, corrupt_checksum) in [
@@ -2841,6 +2848,7 @@ fsl --version
         }
     }
 
+    #[trace("FR-031-AC-3")]
     #[test]
     fn stranger_install_rejects_unsafe_tags_mismatches_and_missing_steps() {
         for tag in ["latest", "v", "v1;id", "v$(id)", "v1/../../x"] {

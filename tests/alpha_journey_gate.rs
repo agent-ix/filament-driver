@@ -19,6 +19,7 @@ fn help_exposes_the_explicit_host_archive_route() {
     );
 }
 
+#[trace("FR-031-AC-1")]
 #[test]
 fn help_exposes_the_stranger_release_route() {
     let output = Command::new(env!("CARGO_BIN_EXE_alpha-journey-gate"))
@@ -30,6 +31,7 @@ fn help_exposes_the_stranger_release_route() {
     assert!(stdout.contains("--stranger-release TAG --examples PATH --expected-version VERSION --expected-fsl-revision REVISION"));
 }
 
+#[trace("FR-031-AC-3")]
 #[test]
 fn stranger_release_refuses_local_binary_substitution_before_docker() {
     let output = Command::new(env!("CARGO_BIN_EXE_alpha-journey-gate"))
