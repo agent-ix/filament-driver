@@ -1757,6 +1757,7 @@ fn load_provider_config(
 
 /// FR-006's prove-specific FR-561 preflight exception: keep the refusal exit
 /// code while writing no primary-output bytes before provider startup.
+#[implements("FR-006-AC-24", "FSpec-FR-833-AC-17")]
 fn load_prove_provider_config(
     arguments: &ProviderArguments,
 ) -> Result<crate::provider_config::ProviderConfig, Box<CommandResult>> {
@@ -2090,7 +2091,14 @@ fn analyze(options: &RequestOptions, format: OutputFormat) -> CommandResult {
 
 /// Read and settle one `native-prove/1` request through FSL's shared
 /// prove/provider lifecycle, preserving its typed outcome and exit category.
-#[implements("FSpec-FR-833-AC-1", "FSpec-FR-833-AC-2", "FSpec-FR-833-AC-14")]
+#[implements(
+    "FSpec-FR-833-AC-1",
+    "FSpec-FR-833-AC-2",
+    "FSpec-FR-833-AC-6",
+    "FSpec-FR-833-AC-7",
+    "FSpec-FR-833-AC-14",
+    "FSpec-FR-833-AC-16"
+)]
 fn prove(options: &RequestOptions, format: OutputFormat) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Prove)) {
         Ok(limits) => limits,
@@ -2354,6 +2362,7 @@ fn analyze_result(
 
 /// Validate a lifecycle document's category/exit pair and select its JSON or
 /// text projection without changing the FSL document.
+#[implements("FSpec-FR-833-AC-20")]
 fn lifecycle_result(
     document: serde_json::Value,
     exit_code: u8,

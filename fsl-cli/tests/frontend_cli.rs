@@ -1008,6 +1008,87 @@ fn prove_source_preserves_the_native_prove_document() {
     assert_eq!(document, explicit_document);
 }
 
+/// FR-833's package route reads the producer's checked handoff through the
+/// public CLI and retains its typed per-item terminal record.
+#[trace(
+    "TC-036",
+    "FSpec-FR-833-AC-2",
+    "FSpec-FR-833-AC-14",
+    "FSpec-FR-833-AC-20",
+    "FR-022-AC-7"
+)]
+#[test]
+fn prove_package_reads_the_compiled_handoff() {
+    let request = AnalyzeRequest::new("prove-package", one_item("Bounded"), serde_json::json!({}));
+    let mut source_request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(request.path()).expect("the source request"))
+            .expect("the source request is JSON");
+    let compile = serde_json::json!({
+        "format": "native-compile/1",
+        "request": {
+            "models": source_request["request"]["models"].clone(),
+            "program": source_request["request"]["program"].clone(),
+            "output": {"package": "checked-package.json"},
+            "handoff": {
+                "directory": "handoff",
+                "package_name": "prove-package",
+                "native_join": {"work_units": 1099511627776_u64, "storage": 16777216_u64}
+            }
+        }
+    });
+    let compile_path = request.directory.0.join("compile.json");
+    std::fs::write(&compile_path, compile.to_string()).expect("write the compile request");
+    let compiled = Command::new(FSL)
+        .arg("compile")
+        .arg(&compile_path)
+        .args(["--format", "json"])
+        .output()
+        .expect("run fsl compile");
+    assert_eq!(compiled.status.code(), Some(0), "{compiled:?}");
+    assert!(
+        request
+            .directory
+            .0
+            .join("handoff/checked-package.json")
+            .is_file(),
+        "compile emits the checked handoff"
+    );
+
+    source_request["format"] = "native-prove/1".into();
+    source_request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("program");
+    source_request["request"]["package"] = serde_json::json!({"directory": "handoff"});
+    std::fs::write(request.path(), source_request.to_string()).expect("write the package request");
+    let output = request.run_prove("json");
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stderr)));
+    assert_eq!(output.status.code(), Some(0), "{document}");
+    assert_eq!(document["operation"], "prove");
+    assert_eq!(document["category"], "success");
+    assert_eq!(document["aggregate"]["status"], "complete");
+    assert_eq!(document["items"].as_array().unwrap().len(), 1);
+    let item = &document["items"][0];
+    assert_eq!(item["request_index"], 0);
+    assert_eq!(item["result"], "proved");
+    assert_eq!(item["record"]["settled_by"], "result");
+    assert_eq!(item["record"]["result"], "proved");
+    assert!(item["record"]["basis"].is_object(), "{item}");
+    assert!(item["record"]["certification"].is_string(), "{item}");
+
+    let text = request.run_prove("text");
+    assert_eq!(text.status.code(), Some(0));
+    assert!(text.stderr.is_empty(), "{:?}", text.stderr);
+    let lines: Vec<_> = String::from_utf8(text.stdout)
+        .expect("prove text is UTF-8")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert!(lines[0].starts_with("0 Bounded proved"), "{lines:?}");
+    assert_eq!(lines.last().map(String::as_str), Some("success"));
+}
+
 /// FR-833's CLI output is the same canonical document as the public library
 /// lifecycle for the identical prove request.
 #[trace("TC-036", "FSpec-FR-833-AC-20")]
