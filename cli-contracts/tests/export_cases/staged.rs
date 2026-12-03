@@ -67,7 +67,7 @@ fn assembled(output: &Captured) -> Value {
 /// Trace: FR-027-AC-1
 /// Provenance: QSL-2474
 #[test]
-#[ignore = "QSL-1979: source model export loses its authoritative model binding"]
+#[ignore = "QSL-4119: source export lowering does not support model/object_type"]
 fn source_export_output_option_and_request_member_write_the_actual_target(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = bin_fixture()?;
@@ -103,7 +103,7 @@ fn source_export_output_option_and_request_member_write_the_actual_target(
 /// Trace: FR-027-AC-4
 /// Provenance: QSL-2474
 #[test]
-#[ignore = "QSL-1979: source model export loses its authoritative model binding"]
+#[ignore = "QSL-4119: source export lowering does not support model/object_type"]
 fn assembled_text_names_exact_destination_and_written_byte_count(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = bin_fixture()?;
@@ -117,7 +117,7 @@ fn assembled_text_names_exact_destination_and_written_byte_count(
 /// Trace: FR-027-AC-3
 /// Provenance: QSL-2474
 #[test]
-#[ignore = "QSL-1979: model binding blocks target classification before export limits"]
+#[ignore = "QSL-4119: source export lowering does not support model/object_type"]
 fn target_byte_limit_prevents_partial_output_and_a_sufficient_limit_assembles(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = bin_fixture()?;
@@ -159,7 +159,7 @@ fn target_byte_limit_prevents_partial_output_and_a_sufficient_limit_assembles(
 /// Provenance: QSL-2474
 /// FSL FR-1039: a public checked package replaces source for export.
 #[test]
-#[ignore = "QSL-2672: package export admission; QSL-1979: subsequent model export assembly"]
+#[ignore = "QSL-4127: current-main checked-package export refuses missing equality input"]
 fn checked_package_export_uses_its_selected_source_reference_without_source_fallback(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = bin_fixture()?;
@@ -205,7 +205,7 @@ fn checked_package_export_uses_its_selected_source_reference_without_source_fall
 /// Trace: FR-002-AC-1, FSL-FR-286-AC-23
 /// Provenance: QSL-2474
 #[test]
-#[ignore = "QSL-1979: model binding blocks assembly before destination-write failure"]
+#[ignore = "QSL-4119: source export lowering does not support model/object_type"]
 fn unavailable_output_parent_returns_internal_failure_without_partial_target(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = bin_fixture()?;

@@ -175,7 +175,7 @@ fn missing_or_directory_record_files_refuse_instead_of_falling_back_to_stdin() -
 
 /// Provenance: QSL-2473; FSL FR-644 request admission under RunLimits
 #[test]
-#[ignore = "QSL-2674: request-byte admission must refuse with exit 20 rather than incomplete/22"]
+#[ignore = "QSL-4118: request byte admission must refuse with exit 20 instead of incomplete/22"]
 fn oversized_request_reports_its_intake_limit_without_consuming_the_stream() -> TestResult {
     let case = case()?;
     let mut input = serde_json::to_vec(&request())?;
@@ -337,7 +337,6 @@ fn explicit_end_prevents_later_observations_from_changing_the_prefix_reading() -
 
 /// Provenance: QSL-2473; FSL FR-644 malformed closed-object records
 #[test]
-#[ignore = "QSL-2671: explicit blank records require a refusal event, not silent omission"]
 fn blank_records_are_distinct_from_an_empty_trace() -> TestResult {
     for line in [b"".as_slice(), b"   "] {
         let case = case()?;

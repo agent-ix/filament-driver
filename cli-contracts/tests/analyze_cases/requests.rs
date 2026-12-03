@@ -125,7 +125,7 @@ fn request_byte_boundary_is_admitted() -> Result<(), ContractError> {
 /// Trace: FR-022-AC-5
 /// FSL FR-624 Analyze refusals: admission byte limits refuse with exit 20.
 #[test]
-#[ignore = "QSL-2662: analyze intake misclassifies request bytes as incomplete exit 22"]
+#[ignore = "QSL-4118: request byte admission must refuse with exit 20 instead of incomplete/22"]
 fn oversized_analyze_request_is_an_admission_refusal() -> Result<(), ContractError> {
     let (case, mut request) = setup()?;
     request["request"]["items"] = json!([{"claim":"WithinCapacity"}]);
