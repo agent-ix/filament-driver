@@ -312,6 +312,7 @@ impl From<EnvelopeRefusal> for DriverRefusal {
 }
 
 impl From<Box<EnvelopeRefusal>> for DriverRefusal {
+    #[implements("FR-001-AC-22")]
     fn from(refusal: Box<EnvelopeRefusal>) -> Self {
         match refusal.as_ref() {
             EnvelopeRefusal::ContractPackageReadIncomplete { incomplete }
@@ -375,6 +376,7 @@ impl From<Box<EnvelopeRefusal>> for DriverRefusal {
 }
 
 impl DriverRefusal {
+    #[implements("FR-001-AC-22")]
     fn envelope_refusal(&self) -> Option<&EnvelopeRefusal> {
         match self {
             Self::Envelope(refusal) => Some(refusal.as_ref()),
@@ -536,6 +538,7 @@ impl PackageReadFailure {
 
 impl DriverRefusal {
     /// A FSL-owned category carried without translation by a typed refusal.
+    #[implements("FR-001-AC-22")]
     pub fn fsl_category(&self) -> Option<Category> {
         match self {
             Self::EmptyBackendIdentity(refusal) => Some(refusal.category()),
@@ -577,6 +580,7 @@ impl DriverRefusal {
     /// For [`DriverRefusal::Registration`] this is the first refusal's code
     /// in identity order; each refusal in the vector
     /// carries its own `catalog_code()`.
+    #[implements("FR-001-AC-22")]
     pub fn code(&self) -> String {
         match self {
             Self::BindingsExport(refusal) => refusal.code().as_str().to_owned(),
@@ -643,6 +647,7 @@ impl DriverRefusal {
     }
 
     /// The step that refused.
+    #[implements("FR-001-AC-22")]
     pub fn stage(&self) -> DriverStage {
         match self {
             Self::BindingsExport(_) | Self::Fault(DriverFault::ExportCount { .. }) => {
@@ -711,6 +716,7 @@ impl DriverRefusal {
     }
 
     /// The outcome kind this refusal settles.
+    #[implements("FR-001-AC-22")]
     pub fn kind(&self) -> OutcomeKind {
         match self {
             Self::BindingsExport(ExportRefusal::Fault(_)) => OutcomeKind::Fault,
@@ -1302,6 +1308,7 @@ fn kani_message(error: &KaniObligationError) -> String {
     }
 }
 
+#[implements("FR-001-AC-22")]
 fn envelope_message(refusal: &EnvelopeRefusal) -> String {
     match refusal {
         EnvelopeRefusal::ContractPackageCatalogUnavailable { path, message } => format!("CG owner catalog unavailable at `{path}`: {message}"),
