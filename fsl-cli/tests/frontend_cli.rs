@@ -2583,7 +2583,6 @@ function hasFleet using v(fleet: Population<M::Thing>[1]): Boolean pure { true }
 /// A selected checked package can declare a result outside the native run value grammar.
 #[trace("TC-1705", "FR-650-AC-6")]
 #[test]
-#[ignore = "QSL-2390 owns package-only native-run selection at the call stage"]
 fn unsupported_package_result_refuses_at_call() {
     use serde_json::{json, Value};
 

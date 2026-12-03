@@ -408,7 +408,6 @@ fn assert_provider_member_refusal(
 /// Trace: FR-006-AC-24
 /// Provenance: QSL-2471
 #[test]
-#[ignore = "QSL-2663: nested provider argument type diagnostic omits arguments member"]
 fn provider_argument_kind_refusal_names_the_arguments_member(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = fixture()?;

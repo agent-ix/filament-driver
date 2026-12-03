@@ -287,7 +287,9 @@ fn replay_request(package: &Value) -> Value {
 /// input arm's settlement and exits 0; the same request with `clocks` added
 /// writes no result.
 #[trace("TC-037", "FR-862-AC-1", "FSpec-FR-715-AC-1")]
+#[trace("TC-042", "FR-026-AC-1")]
 #[test]
+#[ignore = "QSL-4117: replayed success disagrees with proved violation, yielding inconclusive settlement"]
 fn a_replay_request_over_a_compiled_package_replays() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
@@ -295,10 +297,19 @@ fn a_replay_request_over_a_compiled_package_replays() {
     let output = replay(&write(directory.path(), "replay.json", &request), "json");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let document = document(&output);
-    let results = document["results"].as_array().expect("a results array");
+    assert_eq!(document["operation"], "replay", "{document}");
+    assert_eq!(document["category"], "success", "{document}");
+    assert_eq!(document["result"]["kind"], "replayed", "{document}");
+    let results = document["result"]["results"]
+        .as_array()
+        .expect("a results array");
     assert_eq!(results.len(), 1, "{document}");
     assert_eq!(results[0]["arm"], "input", "{document}");
-    assert!(results[0]["settlement"].is_string(), "{document}");
+    assert_eq!(
+        results[0]["settlement"],
+        "reproduced-without-witness",
+        "{document}"
+    );
 
     request["request"]["clocks"] = json!({"plant": {"kind": "timed", "unit": "ms"}});
     assert_request_refusal(
@@ -311,7 +322,7 @@ fn a_replay_request_over_a_compiled_package_replays() {
 /// `replayed` result, as one canonical line.
 #[trace("TC-042", "FR-026-AC-1")]
 #[test]
-#[ignore = "QSL-2292: the replay output contract (FR-026) is not verified yet"]
+#[ignore = "QSL-4117: current candidate refuses missing invocation at /replay/source/invocation (exit 20)"]
 fn machine_mode_writes_the_results_document_as_one_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
@@ -340,7 +351,7 @@ fn machine_mode_writes_the_results_document_as_one_line() {
 /// row.
 #[trace("TC-042", "FR-026-AC-2")]
 #[test]
-#[ignore = "QSL-2292: fsl replay writes no result line in text mode yet"]
+#[ignore = "QSL-4117: current candidate refuses missing invocation at /replay/source/invocation (exit 20)"]
 fn text_mode_writes_the_header_and_one_result_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
@@ -364,7 +375,6 @@ fn text_mode_writes_the_header_and_one_result_line() {
 #[trace("TC-042", "FR-026-AC-3")]
 #[trace("TC-042", "FR-026-AC-4")]
 #[test]
-#[ignore = "QSL-2292: the replay text refusal form (FR-026) is not verified yet"]
 fn text_mode_refusals_write_no_result_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());

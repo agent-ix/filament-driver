@@ -2245,6 +2245,8 @@ fn run_with_providers(
 /// A request file of another format is refused before FSL runs, so `replay`
 /// never runs or analyzes it. `--provider-config` and `--provider-limit` are
 /// read and the providers started and shut down as for `run` (FR-006).
+#[implements("FR-026-AC-1")]
+#[implements("FR-026-AC-2")]
 fn replay(options: &RequestOptions, format: OutputFormat) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Replay)) {
         Ok(limits) => limits,
@@ -2292,11 +2294,9 @@ fn replay(options: &RequestOptions, format: OutputFormat) -> CommandResult {
         }
     };
     match written {
-        Ok(result) => match (format, result.outcome) {
-            (OutputFormat::Text, Some(document)) => {
-                with_format(CommandResult::document(document), format)
-            }
-            _ => native_result(result.value.as_value().clone(), result.exit_code),
+        Ok(result) => match result.outcome {
+            Some(document) => with_format(CommandResult::document(document), format),
+            None => native_result(result.value.as_value().clone(), result.exit_code),
         },
         Err(error) => with_format(
             CommandResult::document(error.outcome_document(Operation::Replay)),
