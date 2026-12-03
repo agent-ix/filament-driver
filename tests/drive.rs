@@ -54,6 +54,9 @@ use ix_trace_rs::trace;
 #[path = "common/units.rs"]
 mod shared_units;
 
+#[path = "common/native_qualification.rs"]
+mod native_qualification;
+
 /// A unit: the `ix:native` header, the `v` profile selecting FSL's own
 /// root profile, then `body`.
 fn unit(body: &str) -> String {

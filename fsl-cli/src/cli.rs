@@ -2076,7 +2076,7 @@ fn analyze(options: &RequestOptions, format: OutputFormat) -> CommandResult {
         &options.providers,
         true,
         move |negotiation, engines, provider_options, cancel| {
-            command::analyze_with_providers_and_limits(
+            filament_driver::analyze(
                 &path,
                 RunLimits::default(),
                 &caller,
@@ -3067,8 +3067,6 @@ fn observation_input_limit_hint(document: &OutcomeDocument) -> Option<String> {
 /// detail names the verb under machine output; its text rendering goes to
 /// stdout like every refusal (FR-002).
 fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
-    const CODE: &str = "unsupported_operation";
-    const CAUSE: &str = "operation-not-routed";
     let Some(operation) = unrouted_operation(verb) else {
         return CommandResult::failure(
             Category::InternalFailure,
@@ -3076,9 +3074,7 @@ fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
         );
     };
     let name = verb.name();
-    let line = format!("fsl {name}: this build does not route the {name} operation ({CODE})");
-    let document = OutcomeDocument::new(operation, None, Category::Unsupported)
-        .with_diagnostics(vec![OutcomeDiagnostic::new(Some(CAUSE), CODE, None, line)]);
+    let document = filament_driver::outcome::unrouted_outcome(operation, name);
     let mut result = CommandResult::document(document.clone());
     if format == OutputFormat::Json {
         result.analyze_document = unrouted_wire(&document, name);

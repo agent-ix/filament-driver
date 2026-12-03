@@ -22,6 +22,32 @@ use fsl_route::{Candidate, CandidateOutcome, RegistrationRefusal};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
+/// Run native analysis through Driver's authoritative item negotiation.
+/// Both the user-facing analysis path and the qualification host call this
+/// operation with the engines admitted for their run.
+///
+/// # Errors
+/// Returns the original FSL command error with its admitted sources.
+pub fn analyze(
+    path: &std::path::Path,
+    limits: fsl_command::command::RunLimits,
+    caller: &fsl_command::command::CommandLimits,
+    negotiation: &AnalyzeNegotiation,
+    engines: Vec<fsl_analyze::analyze::Engine>,
+    options: &fsl_analyze::provider::ProviderOptions,
+    cancel: &filament_exact::Cancel,
+) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
+    fsl_command::command::analyze_with_providers_and_limits(
+        path,
+        limits,
+        caller,
+        negotiation,
+        engines,
+        options,
+        cancel,
+    )
+}
+
 /// The settlement the driver gives each `analyze` item: CG's `negotiate_item`
 /// over the manifest of FSL's linked engines.
 #[derive(Clone, Debug)]
@@ -413,8 +439,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use filament_exact::{NodeKey, Origin, PathSegment, Role};
-    use fsl_foundation::bound::DomainKind;
     use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::bound::DomainKind;
     use fsl_foundation::RequestIndex;
     use fsl_route::request::ExtentClassification;
     use fsl_route::{BackendDescriptor, Mode, ProviderOrigin, Registry};
@@ -689,5 +715,82 @@ mod tests {
                 }
             }
         }
+    }
+    fn bounded_singleton(finite_bound_available: bool) -> (Disposition, Diagnostic) {
+        let kind = Capability::TemporalSatisfaction;
+        let mut registry = Registry::new();
+        registry
+            .register(
+                fsl_route::BackendDescriptor::new(
+                    Candidate::new(BackendId::new("bounded-only")),
+                    fsl_route::ProviderOrigin::Linked,
+                    [(kind, fsl_route::Mode::Bounded)],
+                    Some(BTreeSet::from([fsl_foundation::bound::DomainKind::Integer])),
+                    None,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let negotiation = AnalyzeNegotiation {
+            manifest: registry.descriptors().map(manifest_entry).collect(),
+        };
+        let node = filament_exact::NodeKey::new(
+            "qualification",
+            vec![filament_exact::PathSegment::Text("claim".to_owned())],
+            0,
+        )
+        .unwrap();
+        let item = ClaimItem {
+            request_index: fsl_foundation::RequestIndex::new(0),
+            claim: filament_semantic_value::provenance::OccurrenceKey::new(
+                node,
+                filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+            ),
+            kind,
+            extent: fsl_route::request::ExtentClassification::Unbounded {
+                finite_bound_available,
+            },
+            backend: None,
+            candidates: Vec::new(),
+            options: fsl_analyze::analyze::ItemOptions::default(),
+            form: None,
+        };
+        let candidates = registry.candidates(kind, None);
+        let (disposition, diagnostic) = negotiation.negotiate(&item, &candidates);
+        (
+            disposition,
+            diagnostic.expect("the extent refusal retains its actual diagnostic"),
+        )
+    }
+
+    #[test]
+    #[trace("FSL-FR-350-AC-27", "FSpec-FR-290-AC-14")]
+    fn bounded_singleton_with_available_finite_bound_requires_bound() {
+        let (disposition, diagnostic) = bounded_singleton(true);
+        assert_eq!(disposition, Disposition::RequiresBound);
+        assert_eq!(
+            diagnostic.code,
+            CatalogCode::new("requires_bound", "requires-bound")
+        );
+        assert_eq!(diagnostic.payload, Payload::None);
+    }
+
+    #[test]
+    #[trace("FSL-FR-350-AC-27")]
+    fn bounded_singleton_without_finite_bound_is_unsupported() {
+        let (disposition, diagnostic) = bounded_singleton(false);
+        assert_eq!(disposition, Disposition::Unsupported);
+        assert_eq!(
+            diagnostic.code,
+            CatalogCode::new("unsupported_projection", "unbounded-extent")
+        );
+        assert_eq!(
+            diagnostic.payload,
+            Payload::Unbounded {
+                kind: Capability::TemporalSatisfaction,
+                candidate: BackendId::new("bounded-only"),
+                modes: vec![fsl_route::Mode::Bounded],
+            }
+        );
     }
 }
