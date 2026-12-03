@@ -1014,9 +1014,7 @@ fn prove_source_preserves_the_native_prove_document() {
 #[trace(
     "TC-036",
     "FSpec-FR-833-AC-2",
-    "FSpec-FR-833-AC-14",
-    "FSpec-FR-833-AC-20",
-    "FR-022-AC-7"
+    "FSpec-FR-833-AC-20"
 )]
 #[test]
 fn prove_package_reads_the_compiled_handoff() {
