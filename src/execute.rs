@@ -182,7 +182,6 @@ fn execute_using(
     reason = "a failed assertion is the test failure report"
 )]
 mod tests {
-    use std::collections::BTreeMap;
     use std::sync::LazyLock;
 
     use filament_exact::{Cancel, CancelCause, Value};
@@ -240,7 +239,7 @@ mod tests {
     }
 
     static EMPTY_PACKAGES: LazyLock<fsl_semantics::model::intake::PackageInput> =
-        LazyLock::new(BTreeMap::new);
+        LazyLock::new(fsl_semantics::model::intake::PackageInput::new);
     static NO_DEPENDENCIES: LazyLock<DependencyInput> = LazyLock::new(DependencyInput::default);
     static EMPTY_OBJECT_ENVIRONMENT: LazyLock<ObjectEnvironment> =
         LazyLock::new(ObjectEnvironment::default);
