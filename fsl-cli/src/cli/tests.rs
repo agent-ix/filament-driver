@@ -280,6 +280,9 @@ fn temporal_exit_provider(
         cancel,
     )
     .unwrap_or_else(|error| match error {
+        super::ProviderStartFailure::Host { name, error } => {
+            panic!("the production startup refused the temporal manifest from {name}: {error:?}")
+        }
         super::ProviderStartFailure::Registration(message) => {
             panic!("the production startup refused the temporal manifest: {message}")
         }
