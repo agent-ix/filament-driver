@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::{hash_map::Entry, HashMap};
 use std::env;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -103,6 +103,7 @@ fn main() {
     if env::args().any(|argument| argument == "--help" || argument == "-h") {
         println!(
             "alpha-journey-gate --docs PATH --examples PATH [--fsl-binary PATH] [--released-binary PATH] [--released-archive PATH --expected-fsl-revision REVISION] [--base-image IMAGE]\n\
+             Stranger install: alpha-journey-gate --stranger-release TAG --examples PATH --expected-version VERSION --expected-fsl-revision REVISION\n\
              Acceptance defaults to ubuntu:26.04; pass --base-image ubuntu:24.04 for local candidates built on Ubuntu 24.04.\n\
              --released-archive runs the pinned install and write-a-model journey on macOS from that archive.\n\
              The install and tutorial routes are covered. The install page's source-build route is not covered."
@@ -115,6 +116,151 @@ fn main() {
     }
 }
 
+fn run_stranger_release(args: &[String]) -> Result<(), String> {
+    let mut values = HashMap::new();
+    let mut pairs = args.iter();
+    while let Some(key) = pairs.next() {
+        if !matches!(
+            key.as_str(),
+            "--stranger-release" | "--examples" | "--expected-version" | "--expected-fsl-revision"
+        ) {
+            return Err(format!("unsupported stranger install argument {key}"));
+        }
+        let value = pairs
+            .next()
+            .ok_or_else(|| format!("missing value after {key}"))?;
+        if values.insert(key.as_str(), value.as_str()).is_some() {
+            return Err(format!("duplicate argument {key}"));
+        }
+    }
+    let required = |key| {
+        values
+            .get(key)
+            .copied()
+            .ok_or_else(|| format!("missing {key}"))
+    };
+    let tag = required("--stranger-release")?;
+    let version = required("--expected-version")?;
+    let revision = required("--expected-fsl-revision")?;
+    let examples = Path::new(required("--examples")?);
+    let script = stranger_install_script(
+        &read(&examples.join(INSTALL_STEPS))?,
+        tag,
+        version,
+        revision,
+    )?;
+    println!("stranger release: {tag}; expected version: {version}; FSL revision: {revision}");
+    println!("examples commit: {}", git_commit(examples)?);
+    let docker_config = TemporaryDirectory::create("fsl-stranger-docker")?;
+    let output = Command::new("docker")
+        .env("DOCKER_CONFIG", docker_config.path())
+        .args(["run", "-d", "--rm", "ubuntu:26.04", "sleep", "infinity"])
+        .output()
+        .map_err(|error| format!("start stranger container: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "start stranger container: {}",
+            stderr_text(&output)
+        ));
+    }
+    let container = Container(stdout_text(&output).trim().to_owned());
+    if container.0.is_empty() {
+        return Err("docker returned an empty container id".to_owned());
+    }
+    let mut child = Command::new("docker")
+        .args([
+            "exec",
+            "-i",
+            &container.0,
+            "env",
+            "-i",
+            "HOME=/tmp/fsl-stranger",
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "bash",
+            "-se",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|error| format!("execute stranger install: {error}"))?;
+    let write_result = child
+        .stdin
+        .take()
+        .ok_or_else(|| "missing docker stdin".to_owned())?
+        .write_all(script.as_bytes());
+    let status = child
+        .wait()
+        .map_err(|error| format!("wait for stranger install: {error}"))?;
+    write_result.map_err(|error| format!("send stranger install script: {error}"))?;
+    if !status.success() {
+        return Err(format!("stranger install failed: {status}"));
+    }
+    println!("PASS stranger release {tag}: anonymous download, checksum, both executables, exact version/revision, fsl check");
+    Ok(())
+}
+
+fn stranger_install_script(
+    source: &str,
+    tag: &str,
+    version: &str,
+    revision: &str,
+) -> Result<String, String> {
+    if !tag.starts_with('v')
+        || tag.len() < 2
+        || !tag
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    {
+        return Err("release tag must start with v and contain only letters, digits, dots, underscores or hyphens".to_owned());
+    }
+    if tag.strip_prefix('v') != Some(version) || !is_full_revision(revision) {
+        return Err(
+            "expected version must match the release tag; revision must be a full 40-character SHA"
+                .to_owned(),
+        );
+    }
+    let mut blocks = step_blocks(source);
+    let target = blocks
+        .get_mut("driver-target")
+        .ok_or_else(|| "missing install step driver-target".to_owned())?;
+    let latest = "$repo/releases/latest";
+    if target.matches(latest).count() != 1 {
+        return Err(
+            "driver-target must select exactly one documented latest release URL".to_owned(),
+        );
+    }
+    *target = target.replace(latest, &format!("$repo/releases/tag/{tag}"));
+    let ids = [
+        "prerequisites",
+        "driver-target",
+        "driver-download",
+        "driver-verify",
+        "driver-install",
+    ]
+    .map(str::to_owned);
+    let install = assemble_install_script(&ids, &blocks, Path::new(INSTALL_STEPS))?;
+    Ok(format!(
+        r#"set -eEuo pipefail
+mkdir -p "$HOME"
+cd "$HOME"
+{install}
+test -x "$HOME/.local/bin/fsl"
+test -x "$HOME/.local/bin/fsl-plugin-launch"
+printf '%s\n' '{version}' 'FSL revision: {revision}' > expected-version
+fsl --version > actual-version 2> version-stderr
+cmp expected-version actual-version
+test ! -s version-stderr
+cat > stranger.fsl <<'FSL_SOURCE'
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function yes using v(): Boolean pure {{ true }}
+FSL_SOURCE
+fsl check stranger.fsl
+"#
+    ))
+}
+
 #[derive(Default)]
 struct GateStats {
     checked: usize,
@@ -124,6 +270,10 @@ struct GateStats {
 }
 
 fn run() -> Result<(), String> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--stranger-release") {
+        return run_stranger_release(&args);
+    }
     let mut stats = GateStats::default();
     let result = run_inner(&mut stats);
     if let Err(error) = result {
@@ -2565,6 +2715,142 @@ expect_exit = 10
             "cb1ea781364a4febf8c87fd715fc82a0d245cabz"
         ));
         assert!(!is_full_revision("*"));
+    }
+
+    fn stranger_fixture(
+        launcher: bool,
+        wrong_revision: bool,
+        fail_check: bool,
+        corrupt_checksum: bool,
+    ) -> Output {
+        let root = TemporaryDirectory::create("stranger-harness").expect("fixture directory");
+        let payload = root.path().join("payload");
+        fs::create_dir(&payload).expect("payload");
+        fs::create_dir(root.path().join("download")).expect("download");
+        let revision = if wrong_revision {
+            "b".repeat(40)
+        } else {
+            "a".repeat(40)
+        };
+        let fsl = format!("#!/bin/sh\ncase \"$1\" in\n--version) printf '%s\\n' '9.8.7' 'FSL revision: {revision}' ;;\ncheck) echo STRANGER_CHECK_INVOKED; exit {} ;;\n*) exit 99 ;;\nesac\n", if fail_check { 20 } else { 0 });
+        fs::write(payload.join("fsl"), fsl).expect("fsl fixture");
+        fs::set_permissions(payload.join("fsl"), fs::Permissions::from_mode(0o755))
+            .expect("executable");
+        let mut programs = vec!["fsl"];
+        if launcher {
+            fs::write(payload.join("fsl-plugin-launch"), "#!/bin/sh\nexit 0\n").expect("launcher");
+            fs::set_permissions(
+                payload.join("fsl-plugin-launch"),
+                fs::Permissions::from_mode(0o755),
+            )
+            .expect("executable");
+            programs.push("fsl-plugin-launch");
+        }
+        let archive = root.path().join("fixture.tar.gz");
+        assert!(Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&payload)
+            .args(programs)
+            .status()
+            .expect("tar")
+            .success());
+        let source = format!(
+            r#"```bash step=prerequisites
+true
+```
+```bash step=driver-target
+repo=https://github.com/agent-ix/filament-driver
+selected="$repo/releases/latest"
+test "$selected" = "$repo/releases/tag/v9.8.7"
+archive=fixture.tar.gz
+cd '{}/download'
+```
+```bash step=driver-download
+cp '{}' "$archive"
+sha256sum "$archive" > SHA256SUMS.txt
+{}
+```
+```bash step=driver-verify
+grep " $archive\$" SHA256SUMS.txt | sha256sum --check -
+```
+```bash step=driver-install
+mkdir -p "$HOME/.local/bin"
+tar -xzf "$archive" -C "$HOME/.local/bin" fsl fsl-plugin-launch
+export PATH="$HOME/.local/bin:$PATH"
+cd "$HOME"
+fsl --version
+```
+"#,
+            root.path().display(),
+            archive.display(),
+            if corrupt_checksum {
+                "printf corrupt >> \"$archive\""
+            } else {
+                "true"
+            }
+        );
+        let script =
+            stranger_install_script(&source, "v9.8.7", "9.8.7", &"a".repeat(40)).expect("assemble");
+        Command::new("bash")
+            .args(["-c", &script])
+            .env_clear()
+            .env("HOME", root.path().join("home"))
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .expect("run install script")
+    }
+
+    #[test]
+    fn stranger_install_harness_checks_both_programs_version_and_verb() {
+        let output = stranger_fixture(true, false, false, false);
+        assert!(output.status.success(), "{}", stderr_text(&output));
+        assert!(stdout_text(&output).contains("fixture.tar.gz: OK"));
+        assert!(stdout_text(&output).contains("STRANGER_CHECK_INVOKED"));
+    }
+
+    #[test]
+    fn stranger_install_harness_rejects_archive_without_launcher() {
+        let output = stranger_fixture(false, false, false, false);
+        assert!(!output.status.success());
+        assert!(
+            stderr_text(&output).contains("fsl-plugin-launch"),
+            "{}",
+            stderr_text(&output)
+        );
+        assert!(!stdout_text(&output).contains("FSL revision:"));
+    }
+
+    #[test]
+    fn stranger_install_harness_rejects_checksum_revision_and_verb_failures() {
+        for (wrong_revision, fail_check, corrupt_checksum) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let output = stranger_fixture(true, wrong_revision, fail_check, corrupt_checksum);
+            assert!(!output.status.success(), "accepted revision={wrong_revision}, verb={fail_check}, checksum={corrupt_checksum}");
+            if corrupt_checksum {
+                assert!(
+                    stdout_text(&output).contains("FAILED"),
+                    "{}",
+                    stdout_text(&output)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stranger_install_rejects_unsafe_tags_mismatches_and_missing_steps() {
+        for tag in ["latest", "v", "v1;id", "v$(id)", "v1/../../x"] {
+            assert!(stranger_install_script("", tag, "1", &"a".repeat(40)).is_err());
+        }
+        assert!(stranger_install_script("", "v1", "2", &"a".repeat(40)).is_err());
+        assert!(stranger_install_script("", "v1", "1", "abc").is_err());
+        assert!(stranger_install_script("", "v1", "1", &"a".repeat(40))
+            .expect_err("missing block")
+            .contains("driver-target"));
     }
 
     #[trace("FR-030-AC-5")]
