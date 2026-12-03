@@ -785,6 +785,7 @@ fn route_candidates(
     )
 }
 
+#[implements("FSpec-FR-834-AC-1")]
 fn registry_entries(
     registry: &AdmittedRegistry,
 ) -> Result<Vec<GenerateRegistryEntry>, GenerateSettlement> {
