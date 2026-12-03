@@ -150,21 +150,16 @@ fn removing_an_option_changes_the_real_parser_and_help_generator_together() {
 /// Trace: FR-002-AC-25
 /// Provenance: QSL-2478
 #[test]
-#[ignore = "QSL-2642: unsupported output-format diagnostic omits required --format context"]
 fn malformed_format_does_not_get_hidden_by_a_help_request() -> Result<(), Box<dyn std::error::Error>>
 {
     let case = CliCase::from_environment()?;
     let output = case.run(&["run", "--format", "bogus", "--help"])?;
-    let value = invalid_option(&output, "--format");
+    assert_eq!(output.0.status.code(), Some(20), "{output:?}");
+    assert!(output.0.stderr.is_empty(), "{output:?}");
+    let text = output.stdout_text()?;
     assert!(
-        value["diagnostics"]
-            .as_array()
-            .expect("diagnostics")
-            .iter()
-            .any(|d| d["message"]
-                .as_str()
-                .is_some_and(|message| message.contains("bogus"))),
-        "{value}"
+        text.contains("invalid-request") && text.contains("--format") && text.contains("bogus"),
+        "{text}"
     );
     Ok(())
 }
