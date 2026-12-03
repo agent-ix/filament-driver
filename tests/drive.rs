@@ -2872,6 +2872,47 @@ fn tc_004_repeated_manifest_identity_from_negotiation_is_an_internal_fault() {
     );
 }
 
+#[trace("TC-004", "FR-001-AC-22")]
+#[test]
+fn cg_host_allocation_failure_stops_after_negotiation_and_retains_its_owner() {
+    let registry = build_registry(&[]).expect("an empty registry builds");
+    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let original = EnvelopeRefusal::ContractPackageHostAllocationFailed {
+        stage: "graph",
+        locus: "graph_node:11".to_owned(),
+        form: "operand_rows".to_owned(),
+        requested: 256,
+        consumed: 4096,
+    };
+    let recorder = Recorder {
+        negotiate_answer: Some(original.clone()),
+        ..Recorder::default()
+    };
+    let refusal = drive(
+        &recorder,
+        int_input(&packages),
+        &registry,
+        None,
+        GenerationInput::default(),
+    )
+    .expect_err("CG's original host allocation failure stops the driver");
+    assert_eq!(refusal.stage(), DriverStage::PackageRead);
+    assert_eq!(refusal.code(), "runtime_invariant");
+    assert_eq!(refusal.kind(), OutcomeKind::Fault);
+    assert_eq!(refusal.fsl_category(), Some(Category::InternalFailure));
+    assert!(refusal.package_read_diagnostic().is_none());
+    assert!(refusal.package_read_limit().is_none());
+    let DriverRefusal::Envelope(retained) = refusal else {
+        panic!("the CG failure must retain its original envelope");
+    };
+    assert_eq!(*retained, original);
+    assert!(
+        matches!(recorder.calls().last(), Some(Call::Negotiate { .. })),
+        "no routing or generation follows the host allocation failure: {:?}",
+        recorder.calls()
+    );
+}
+
 /// FR-001-AC-3 and FR-001-AC-6 (TC-003): a unit with no scalar operation
 /// application writes no requirement record (FSL FR-075), so the driver
 /// routes nothing and calls neither `route` nor `generate` -- with no
