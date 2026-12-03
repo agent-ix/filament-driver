@@ -66,7 +66,7 @@ fn index(value: u64) -> Result<usize, String> {
     })
 }
 
-#[implements("FR-006-AC-31", "FR-006-AC-32")]
+#[implements("FR-006-AC-18", "FR-006-AC-19", "FR-006-AC-31", "FR-006-AC-32")]
 pub(super) fn retain_fr331_response(
     response: Value,
     backend: &BackendId,
@@ -165,6 +165,8 @@ pub(super) fn retain_fr331_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay::planner::{read_result_entry, EntryOrigin};
+    use fsl_replay::{DeclineCode, TerminalValue};
     use ix_trace_rs::trace;
 
     fn complete() -> Value {
@@ -233,5 +235,56 @@ mod tests {
             &retained.items[0].result.as_ref().unwrap().item,
             ProcessProviderItemOutcome::Disposition
         ));
+    }
+
+    /// Valid request-body refusals remain provider data, including their
+    /// diagnostics; FSL's reader supplies the typed terminal value.
+    #[trace("FR-006-AC-18", "FR-006-AC-19")]
+    #[test]
+    fn request_body_refusals_retain_the_owner_result_and_diagnostic() {
+        for result in ["declined", "failed"] {
+            let diagnostic = json!({
+                "code":"invalid_runtime_input", "cause":"invalid-value",
+                "detail":{"node":"vv.narrow", "kind":"value-validity"}
+            });
+            let mut entry = json!({
+                "request_index":7, "backend":"agent-ix/provider/refusal",
+                "kind":"value-validity", "result":result,
+                "diagnostic":diagnostic
+            });
+            if result == "declined" {
+                entry["cause"] = json!({"type":"invalid-input"});
+            }
+            let response = json!({
+                "contract_version":"filament.backend-provider/v1",
+                "capability_vocabulary":"filament.capability-kind/v1",
+                "results":[entry], "dispositions":[], "counterexamples":[],
+                "accounting":[{"request_index":7,"settled_by":"result"}],
+                "artifacts":[], "basis":{}, "certification":{}
+            });
+            let owner = read_result_entry(&response["results"][0], 7, EntryOrigin::Plugin)
+                .expect("the refusal fixture is valid at the owning FSL boundary");
+            assert_eq!(owner.diagnostic, Some(diagnostic));
+            let retained = retain_fr331_response(response.clone(), &BackendId::new("fsl.test"))
+                .expect("valid owner result is retained");
+            let [item] = retained.items.as_slice() else {
+                panic!("one routed item");
+            };
+            assert_eq!(item.request_index, 7);
+            assert_eq!(item.backend.identity, "agent-ix/provider/refusal");
+            let outcome = item.result.as_ref().expect("not a synthesized host failure");
+            assert_eq!(*outcome.response, response);
+            if result == "declined" {
+                assert!(matches!(
+                    owner.record.value(),
+                    TerminalValue::Declined {
+                        code: DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                        ..
+                    }
+                ));
+            } else {
+                assert_eq!(owner.record.value(), &TerminalValue::Failed);
+            }
+        }
     }
 }
