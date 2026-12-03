@@ -27,7 +27,7 @@ impl xtask::qualify::NativeAnalysis for DriverAnalysis {
     #[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
     fn classify_expected(
         &self,
-        subject: filament_specification::CorpusSubject<'_>,
+        subject: &xtask::qualify::Subject,
         expected: &xtask::qualify::Expected,
     ) -> Option<bool> {
         crate::outcome::expected_is_wholly_unsupported(subject, expected)

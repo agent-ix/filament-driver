@@ -18,16 +18,15 @@ pub const UNROUTED_OPERATION_CATEGORY: Category = Category::Unsupported;
 /// An affirmative classification is not an oracle match or positive coverage.
 #[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
 pub fn expected_is_wholly_unsupported(
-    subject: filament_specification::CorpusSubject<'_>,
+    subject: &xtask::qualify::Subject,
     expected: &xtask::qualify::Expected,
 ) -> Option<bool> {
-    use filament_specification::CorpusConsumerType;
-    use xtask::qualify::Expected;
+    use xtask::qualify::{ConsumerType, Expected, Operation as CorpusOperation};
 
     match expected {
         Expected::Value { value } => {
-            if subject.consumer_type != CorpusConsumerType::Runtime
-                || subject.operation != "analyze"
+            if subject.consumer_type() != ConsumerType::Runtime
+                || subject.operation() != &CorpusOperation::Analyze
             {
                 return None;
             }
@@ -49,8 +48,8 @@ pub fn expected_is_wholly_unsupported(
         } => {
             if code == UNROUTED_OPERATION_CODE {
                 if cause != UNROUTED_OPERATION_CAUSE
-                    || subject.consumer_type != CorpusConsumerType::Tool
-                    || details.get("detail")?.get("verb")?.as_str()? != subject.operation
+                    || subject.consumer_type() != ConsumerType::Tool
+                    || details.get("detail")?.get("verb")?.as_str()? != subject.operation().as_str()
                     || details.get("locus")?.get("kind")?.as_str()? != "invocation"
                 {
                     return None;
@@ -58,7 +57,7 @@ pub fn expected_is_wholly_unsupported(
                 // The existing operation vocabulary establishes identity; current
                 // routing cannot invalidate a historical unsupported expectation.
                 let _: Operation = serde_json::from_value(serde_json::Value::String(
-                    subject.operation.to_owned(),
+                    subject.operation().as_str().to_owned(),
                 ))
                 .ok()?;
                 Some(UNROUTED_OPERATION_CATEGORY == Category::Unsupported)
