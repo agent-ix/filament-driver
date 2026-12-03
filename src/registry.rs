@@ -354,6 +354,7 @@ pub fn build_linked_providers<'a>(
 
 #[cfg(test)]
 mod tests {
+    use ix_trace_rs::trace;
     use std::collections::BTreeMap;
 
     use fsl_foundation::BackendId;
@@ -713,6 +714,7 @@ mod tests {
 
     /// Trace: FR-005-AC-5.
     /// Caller-admitted Process origin is preserved by registration.
+    #[trace("FR-005-AC-14", "FR-006-AC-5")]
     #[test]
     fn caller_admitted_process_descriptor_joins_the_existing_registry() {
         let linked_provider = provider("agent-ix/provider/linked");
@@ -756,6 +758,9 @@ mod tests {
         assert_eq!(linked.registry().backends().count(), 2);
         let snapshot = linked.manifest_snapshot();
         assert_eq!(snapshot.len(), 2);
+        assert!(snapshot
+            .iter()
+            .any(|manifest| manifest.identity == "agent-ix/provider/linked"));
         assert!(snapshot
             .iter()
             .any(|manifest| manifest.identity == "agent-ix/plugin/test"));

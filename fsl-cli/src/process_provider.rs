@@ -539,6 +539,7 @@ where
     reason = "an adapter fixture mismatch is the test failure report"
 )]
 mod tests {
+    use ix_trace_rs::trace;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
@@ -719,6 +720,7 @@ mod tests {
     }
 
     /// Trace: FR-005-AC-5, FR-005-AC-12, FR-005-AC-13, FR-005-AC-14, FR-005-AC-15.
+    #[trace("FR-005-AC-12", "FR-005-AC-13", "FR-005-AC-14", "FR-005-AC-15")]
     #[test]
     fn fr331_hello_is_admitted_once_and_retained_for_registry_snapshot() {
         use crate::backend_provider::{ManifestAdmissionError, ManifestStage};

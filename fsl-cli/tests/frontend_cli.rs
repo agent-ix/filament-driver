@@ -1919,6 +1919,62 @@ fn analyze_with_config(request: &AnalyzeRequest, config: &std::path::Path) -> Ou
         .expect("run fsl analyze --provider-config")
 }
 
+/// A later launch or hello-admission failure closes the already admitted
+/// session before any request is negotiated or sent.
+#[trace("FR-006-AC-27")]
+#[test]
+fn a_later_provider_start_or_hello_failure_closes_earlier_sessions() {
+    for failure in ["missing-executable", "unknown-mode"] {
+        let request = AnalyzeRequest::new(
+            failure,
+            serde_json::json!([
+                {"claim":"Even", "kind":"value-validity", "backend":PROVIDER_BACKEND}
+            ]),
+            serde_json::json!({}),
+        )
+        .with_file("/request/program/source/file", "even.fsl", &even_program());
+        let log = request.directory.0.join("provider-request.json");
+        let shutdown = request.directory.0.join("provider-shutdown");
+        let executable = test_provider_path::executable();
+        let second = match failure {
+            "missing-executable" => serde_json::json!({
+                "path": request.directory.0.join("missing-provider")
+            }),
+            "unknown-mode" => serde_json::json!({
+                "path": executable,
+                "arguments": ["fsl.bad-mode", "unknown", "proved"]
+            }),
+            _ => unreachable!(),
+        };
+        let config = request.directory.0.join("providers.json");
+        std::fs::write(
+            &config,
+            serde_json::to_vec(&serde_json::json!({
+                "format":"filament.provider-config/v1",
+                "providers":[
+                    {"path":executable, "arguments":[
+                        PROVIDER_BACKEND,"unbounded","proved",log,shutdown
+                    ]},
+                    second
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let output = analyze_with_config(&request, &config);
+        assert_eq!(output.status.code(), Some(20), "{failure}: {output:?}");
+        assert!(output.stderr.is_empty(), "{failure}: {output:?}");
+        let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let detail = document.to_string();
+        assert!(detail.contains("did not register"), "{failure}: {document}");
+        assert_eq!(std::fs::read(shutdown).unwrap(), b"shutdown", "{failure}");
+        assert!(
+            !log.exists(),
+            "{failure}: no provider request before admission completes"
+        );
+    }
+}
+
 /// FSL FR-287, FR-635: a `--provider-config` provider registers beside FSL's
 /// engines before negotiation; an item naming it is sent to the started
 /// process as one FR-331 request and settles `proved` with certification

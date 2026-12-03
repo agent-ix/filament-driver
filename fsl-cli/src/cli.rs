@@ -3662,6 +3662,25 @@ mod outcome_tests {
         CommandResult, ProviderStartFailure,
     };
 
+    /// Startup failures remain typed until the caller renders the refusal.
+    #[trace("FR-006-AC-27")]
+    #[test]
+    fn provider_start_failure_retains_the_original_host_error() {
+        let error: CliProviderError = crate::process_provider::AdapterError::Start(
+            filament_plugin_host::PluginError::Spawn {
+                path: std::path::PathBuf::from("/missing/provider"),
+                source: io::Error::new(io::ErrorKind::NotFound, "opaque launch failure"),
+            },
+        );
+        assert!(
+            !matches!(
+                ProviderStartFailure::from_adapter("/missing/provider", error),
+                ProviderStartFailure::Registration(_)
+            ),
+            "the original typed host error must not be replaced by registration text"
+        );
+    }
+
     /// An unsupported host limit is not an invalid request.
     #[trace("FR-013-AC-18")]
     #[test]

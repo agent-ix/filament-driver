@@ -649,11 +649,20 @@ mod tests {
     /// Trace: FR-006-AC-1, FR-006-AC-5, FR-006-AC-8, FR-006-AC-9; the request
     /// stage carries the retained manifest snapshot and FSL's request member
     /// unchanged, and refuses a snapshot without the routed backend.
+    #[trace("FR-006-AC-5", "FR-006-AC-6", "FR-006-AC-9")]
     #[test]
     fn request_stage_forwards_fsl_request_with_the_retained_snapshot() {
         use crate::test_support::{with_provider_request, CAPTURE_BACKEND};
-        let (framed, expected, missing) = with_provider_request(|request| {
+        use base64::Engine;
+        let (framed, expected, missing, package, snapshot) = with_provider_request(|request| {
             let manifest = [process_manifest(CAPTURE_BACKEND)];
+            let snapshot = manifest
+                .iter()
+                .map(|provider| {
+                    serde_json::from_slice::<Value>(provider.wire.as_deref().expect("hello wire"))
+                        .expect("canonical manifest")
+                })
+                .collect::<Vec<_>>();
             let cancel = filament_exact::Cancel::new();
             let framed =
                 RequestStage::from_process_request(&filament_driver::ProcessProviderRequest {
@@ -672,12 +681,26 @@ mod tests {
                 framed,
                 serde_json::to_value(request).expect("FSL's request serializes"),
                 missing,
+                request.package().bytes().to_vec(),
+                snapshot,
             )
         });
         let framed = serde_json::to_value(framed.expect("the request frames"))
             .expect("the stage serializes");
         assert_eq!(framed["request"], expected);
         assert_eq!(framed["request"]["deadline_ms"], 600_000);
+        let encoded = framed["request"]["package"]
+            .as_str()
+            .expect("package bytes");
+        assert!(!encoded.contains('='), "package encoding has no padding");
+        assert_eq!(
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(encoded)
+                .expect("unpadded base64url"),
+            package,
+            "the complete emitted package is retained byte-for-byte"
+        );
+        assert_eq!(framed["manifest"], serde_json::json!(snapshot));
         assert!(framed["request"].get("domains").is_none());
         assert!(framed["request"].get("limits").is_none());
         assert_eq!(framed["manifest"][0]["backend"], CAPTURE_BACKEND);
@@ -686,6 +709,7 @@ mod tests {
     }
 
     /// Trace: FR-005-AC-15.
+    #[trace("FR-005-AC-15")]
     #[test]
     fn hello_admits_process_descriptor_and_retains_full_manifest() {
         let stage = hello(
@@ -789,6 +813,7 @@ mod tests {
         }
     }
 
+    #[trace("FR-005-AC-19")]
     #[test]
     fn absent_and_unknown_hello_labels_reach_fsl_admission() {
         for invalid in [
@@ -819,11 +844,13 @@ mod tests {
             let ManifestAdmissionError::Registration(refusal) = error else {
                 panic!("malformed labels must be classified by FSL: {error:?}");
             };
+            assert_eq!(refusal.catalog_code().code(), "invalid_capability");
             assert_eq!(refusal.cause().as_str(), invalid.2);
         }
     }
 
     /// Trace: FR-005-AC-18; domain vocabulary and refusal remain FSL-owned.
+    #[trace("FR-005-AC-18")]
     #[test]
     fn invalid_domains_reach_fsl_admission_without_driver_reclassification() {
         let mut stage = hello(
