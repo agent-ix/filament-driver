@@ -1771,7 +1771,7 @@ fn load_provider_config(
 
 /// FR-006's prove-specific FR-561 preflight exception: keep the refusal exit
 /// code while writing no primary-output bytes before provider startup.
-#[implements("FR-006-AC-24", "FSpec-FR-833-AC-17")]
+#[implements("FR-006-AC-24", "FSpec-FR-833-AC-17", "FSpec-FR-561-AC-2")]
 fn load_prove_provider_config(
     arguments: &ProviderArguments,
 ) -> Result<crate::provider_config::ProviderConfig, Box<CommandResult>> {
@@ -3101,6 +3101,7 @@ fn unrouted_wire(document: &OutcomeDocument, verb: &str) -> Option<serde_json::V
 /// retains its stderr diagnostic and empty stdout under FR-561. A result
 /// that carries only a message becomes such a document, and a document the
 /// command left unrendered is rendered in text mode.
+#[implements("FSpec-FR-561-AC-2")]
 fn finalize(mut result: CommandResult, verb: Verb, format: OutputFormat) -> CommandResult {
     if result.output == CommandOutput::ConfigurationPreflight {
         return result;
@@ -3176,6 +3177,7 @@ fn message_document(operation: Operation, category: Category, message: String) -
 }
 
 /// Emit one result document with the kit's canonical JSON and stream APIs.
+#[implements("FSpec-FR-561-AC-2")]
 fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
     if result.output == CommandOutput::ConfigurationPreflight {
         let mut stderr = io::stderr().lock();

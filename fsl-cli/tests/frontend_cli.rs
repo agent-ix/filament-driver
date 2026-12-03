@@ -1200,7 +1200,7 @@ fn prove_keeps_sibling_settlements_and_ranks_optional_refusals() {
 
 /// FR-561's prove-only preflight exception refuses before providers start and
 /// writes no primary-output bytes.
-#[trace("TC-036", "FSpec-FR-833-AC-17", "FR-006-AC-24")]
+#[trace("TC-036", "FSpec-FR-833-AC-17", "FR-006-AC-24", "FSpec-FR-561-AC-2")]
 #[test]
 fn prove_provider_configuration_refusal_has_empty_stdout() {
     let request = AnalyzeRequest::new(
