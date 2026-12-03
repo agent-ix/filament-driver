@@ -434,8 +434,12 @@ fn timed_order_refusals_preserve_checkpoint_and_the_next_counted_call() -> TestR
             json!({"authority":"monitor-contracts","identity":"load"})
         );
         assert!(
-            diagnostic["locus"]["end"].as_u64().expect("source span end")
-                > diagnostic["locus"]["start"].as_u64().expect("source span start")
+            diagnostic["locus"]["end"]
+                .as_u64()
+                .expect("source span end")
+                > diagnostic["locus"]["start"]
+                    .as_u64()
+                    .expect("source span start")
         );
         assert_eq!(summary["refused"], 1);
         assert_eq!(
