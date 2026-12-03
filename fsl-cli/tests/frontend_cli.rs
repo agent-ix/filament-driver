@@ -1208,6 +1208,17 @@ fn prove_provider_configuration_refusal_has_empty_stdout() {
         one_item("Bounded"),
         serde_json::json!({}),
     );
+    let marker = request.directory.0.join("provider-started");
+    let mut configured = serde_json::json!({
+        "format": "filament.provider-config/v1",
+        "providers": [{"path": "/usr/bin/touch", "arguments": [marker]}]
+    });
+    configured["limits"] = serde_json::json!({});
+    std::fs::write(
+        request.directory.0.join("unknown-member.json"),
+        configured.to_string(),
+    )
+    .expect("invalid configuration with a provider launch marker");
     for (file, bytes) in [
         ("malformed.json", "{"),
         (
@@ -1215,17 +1226,31 @@ fn prove_provider_configuration_refusal_has_empty_stdout() {
             r#"{"format":"filament.provider-config/v1"}"#,
         ),
         (
-            "unknown-member.json",
-            r#"{"format":"filament.provider-config/v1","providers":[],"limits":{}}"#,
+            "entry-member.json",
+            r#"{"format":"filament.provider-config/v1","providers":[{"path":"/usr/bin/touch","env":{}}]}"#,
+        ),
+        (
+            "entry-path.json",
+            r#"{"format":"filament.provider-config/v1","providers":[{}]}"#,
+        ),
+        (
+            "unsupported-format.json",
+            r#"{"format":"filament.provider-config/v2","providers":[]}"#,
         ),
     ] {
         std::fs::write(request.directory.0.join(file), bytes).expect("invalid config fixture");
     }
-    for file in [
-        "missing-provider-config.json",
-        "malformed.json",
-        "missing-member.json",
-        "unknown-member.json",
+    for (file, member) in [
+        ("missing-provider-config.json", None),
+        ("malformed.json", None),
+        ("missing-member.json", Some("providers")),
+        ("unknown-member.json", Some("limits")),
+        ("entry-member.json", Some("env")),
+        ("entry-path.json", Some("path")),
+        (
+            "unsupported-format.json",
+            Some("filament.provider-config/v2"),
+        ),
     ] {
         for format in ["json", "text"] {
             let output = Command::new(FSL)
@@ -1242,6 +1267,15 @@ fn prove_provider_configuration_refusal_has_empty_stdout() {
                 "{file} {format}: {output:?}"
             );
             assert!(output.stdout.is_empty(), "{file} {format}: {output:?}");
+            let diagnostic = String::from_utf8(output.stderr).expect("UTF-8 diagnostic");
+            assert!(diagnostic.contains(file), "{file} {format}: {diagnostic}");
+            if let Some(member) = member {
+                assert!(diagnostic.contains(member), "{file} {format}: {diagnostic}");
+            }
+            assert!(
+                !marker.exists(),
+                "{file} {format}: provider started before preflight"
+            );
         }
     }
 }

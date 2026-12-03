@@ -982,12 +982,20 @@ impl RunOptions {
     }
 }
 
+/// Ownership of a recognized command's output streams.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum CommandOutput {
+    Primary,
+    ConfigurationPreflight,
+}
+
 /// One command's FSL category, optional outcome document, and diagnostic.
 struct CommandResult {
     category: Category,
     document: Option<OutcomeDocument>,
     diagnostic: Option<String>,
     diagnostic_on_stderr: bool,
+    output: CommandOutput,
     text_output: Option<String>,
     /// The FSL FR-621 `analyze` document, written in machine mode in place
     /// of `document`.
@@ -1006,6 +1014,7 @@ impl CommandResult {
             document: Some(document),
             diagnostic: None,
             diagnostic_on_stderr: false,
+            output: CommandOutput::Primary,
             text_output: None,
             analyze_document: None,
             render_sources: None,
@@ -1019,6 +1028,7 @@ impl CommandResult {
             document: None,
             diagnostic: Some(message.into()),
             diagnostic_on_stderr: true,
+            output: CommandOutput::Primary,
             text_output: None,
             analyze_document: None,
             render_sources: None,
@@ -1034,6 +1044,7 @@ impl CommandResult {
             document: None,
             diagnostic: None,
             diagnostic_on_stderr: false,
+            output: CommandOutput::Primary,
             text_output: Some(text),
             analyze_document: None,
             render_sources: None,
@@ -1047,6 +1058,7 @@ impl CommandResult {
             document: Some(document),
             diagnostic: None,
             diagnostic_on_stderr: false,
+            output: CommandOutput::Primary,
             text_output,
             analyze_document: None,
             render_sources: None,
@@ -1764,7 +1776,7 @@ fn load_prove_provider_config(
     arguments: &ProviderArguments,
 ) -> Result<crate::provider_config::ProviderConfig, Box<CommandResult>> {
     load_provider_config(arguments).map_err(|mut refusal| {
-        refusal.text_output = Some(String::new());
+        refusal.output = CommandOutput::ConfigurationPreflight;
         refusal
     })
 }
@@ -2344,6 +2356,7 @@ fn native_result(document: serde_json::Value, exit_code: u8) -> CommandResult {
         document: None,
         diagnostic: None,
         diagnostic_on_stderr: false,
+        output: CommandOutput::Primary,
         text_output: Some(document.to_string()),
         analyze_document: Some(document),
         render_sources: None,
@@ -2387,6 +2400,7 @@ fn lifecycle_result(
         document: None,
         diagnostic: None,
         diagnostic_on_stderr: false,
+        output: CommandOutput::Primary,
         text_output,
         analyze_document: Some(document),
         render_sources: None,
@@ -2765,6 +2779,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
         document: None,
         diagnostic: None,
         diagnostic_on_stderr: false,
+        output: CommandOutput::Primary,
         text_output: None,
         analyze_document: None,
         render_sources: None,
@@ -3082,10 +3097,14 @@ fn unrouted_wire(document: &OutcomeDocument, verb: &str) -> Option<serde_json::V
 
 /// Route a result to stdout in the selected output mode (FR-002): a refusal
 /// is written as its `filament-outcome/1` document in JSON mode and as the
-/// text rendering of that document in text mode, never to stderr. A result
+/// text rendering of that document in text mode. A configuration preflight
+/// retains its stderr diagnostic and empty stdout under FR-561. A result
 /// that carries only a message becomes such a document, and a document the
 /// command left unrendered is rendered in text mode.
 fn finalize(mut result: CommandResult, verb: Verb, format: OutputFormat) -> CommandResult {
+    if result.output == CommandOutput::ConfigurationPreflight {
+        return result;
+    }
     result.diagnostic_on_stderr = false;
     let messageless = result.document.is_none()
         && result.analyze_document.is_none()
@@ -3158,6 +3177,11 @@ fn message_document(operation: Operation, category: Category, message: String) -
 
 /// Emit one result document with the kit's canonical JSON and stream APIs.
 fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
+    if result.output == CommandOutput::ConfigurationPreflight {
+        let mut stderr = io::stderr().lock();
+        let _ = write_result_diagnostics(result, format, &mut stderr);
+        return result.category;
+    }
     let plain = result.document.is_none() && result.analyze_document.is_none();
     let primary = if plain {
         result.text_output.clone()
