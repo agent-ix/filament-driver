@@ -337,7 +337,6 @@ fn explicit_end_prevents_later_observations_from_changing_the_prefix_reading() -
 
 /// Provenance: QSL-2473; FSL FR-644 malformed closed-object records
 #[test]
-#[ignore = "QSL-2671: explicit blank records require a refusal event, not silent omission"]
 fn blank_records_are_distinct_from_an_empty_trace() -> TestResult {
     for line in [b"".as_slice(), b"   "] {
         let case = case()?;
