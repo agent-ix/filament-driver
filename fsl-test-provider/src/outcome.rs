@@ -14,6 +14,7 @@ pub fn outcome(backend: &str, items: &[Value], mode: &str) -> Value {
         let result = match mode {
             "wrong-kind" | "wrong-backend" | "unrouted" | "out-of-range" | "maximum-unrouted" | "missing-result" | "malformed-proof" | "supported-without-result" => "proved",
             "unknown" | "undecided" => "inconclusive",
+            other if other.starts_with("cause-") => "inconclusive",
             other => other,
         };
         let mut entry = json!({"request_index":item["request_index"], "backend":backend, "kind":item["kind"], "result":result});
@@ -23,8 +24,26 @@ pub fn outcome(backend: &str, items: &[Value], mode: &str) -> Value {
                 entry["certification"] = json!("trusted");
             }
             "refuted" => entry["counterexample"] = json!(position),
-            "inconclusive" => entry["cause"] = json!({"type":"solver-inconclusive"}),
+            "inconclusive" if !mode.starts_with("cause-") => {
+                entry["cause"] = json!({"type":"solver-inconclusive"});
+            }
             _ => {}
+        }
+        if mode == "declined" {
+            entry["cause"] = json!({"type":"invalid-input"});
+            entry["diagnostic"] = json!({
+                "code":"invalid_runtime_input", "cause":"invalid-value",
+                "detail":{"node":"vv.narrow", "kind":"value-validity"}
+            });
+        }
+        if mode == "failed" {
+            entry["diagnostic"] = json!({
+                "code":"invalid_runtime_input", "cause":"invalid-value",
+                "detail":{"node":"vv.narrow", "kind":"value-validity"}
+            });
+        }
+        if let Some(cause) = mode.strip_prefix("cause-") {
+            entry["cause"] = json!({"type":cause});
         }
         entry
     }).collect();
