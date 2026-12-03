@@ -2029,6 +2029,7 @@ fn start_configured_provider(
 /// The run is one signal-reporting session: SIGINT or SIGTERM cancels FSL's
 /// handle with cause `requested`, and the verb writes the outcome FSL settles
 /// for it (FSL FR-624 `cancelled`, exit 22) rather than dying by the signal.
+#[implements("FR-022-AC-6", "FSL-FR-567-AC-9")]
 fn analyze(options: &RequestOptions, format: OutputFormat) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Analyze)) {
         Ok(limits) => limits,
