@@ -1,0 +1,7 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t0 = "filament.temporal.event-position.false-extension/v1";
+model M = "test/counter";
+function Noop using v(): Boolean pure { true }
+temporal Reach using t0 over (c: M::Counter) clock "model-steps" on origin {  eventually[0,2] holds(c.value = 2) }
+temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin {  eventually[0,1] holds(c.value = 2) }

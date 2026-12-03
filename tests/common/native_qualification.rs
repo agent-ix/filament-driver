@@ -102,6 +102,85 @@ fn report(execution: &xtask::qualification::Execution) -> Value {
     serde_json::from_str(&execution.outcome.stdout).unwrap()
 }
 
+#[test]
+#[trace("FSL-FR-350-AC-32")]
+fn native_monitor_batch_matches_independent_complete_run002_positive() {
+    // Exact FSpec eebe979716d9e5cff53b7069e7a885a34949c727 RUN002 packet.
+    // Keep its normative record-1 event and absent finite ledger unchanged;
+    // the packet records the outstanding producer/schema disagreements.
+    let packet: Value = serde_json::from_slice(include_bytes!(
+        "../fixtures/native-monitor-run002/run-002-expected.json"
+    ))
+    .unwrap();
+    let expected = packet["positive"]["value"].clone();
+    assert_eq!(expected["events"][1]["record"], 1);
+    assert!(expected["summary"].get("ledger").is_none());
+    let mut fixture = Fixture::new(
+        "runtime",
+        "run",
+        include_str!("../fixtures/native-monitor-run002/run-002.native"),
+        json!({"disposition":"value", "value":expected}),
+    );
+    fs::rename(
+        fixture.corpus.join("inputs/unit.native"),
+        fixture.corpus.join("inputs/run-002.native"),
+    )
+    .unwrap();
+    fixture.value["vectors"][0]["id"] = json!("V1-RUN-002-positive");
+    fixture.value["vectors"][0]["capability_id"] = json!("V1-RUN-002");
+    fixture.value["vectors"][0]["input"]["files"][0]["path"] =
+        json!("inputs/run-002.native");
+    fixture.value["coverage"]["primary"][0]["capability_id"] = json!("V1-RUN-002");
+    fixture.value["coverage"]["primary"][0]["applicability"]["semantic_profiles"] =
+        json!(["filament.temporal.event-position.false-extension/v1"]);
+    for (kind, path, bytes) in [
+        (
+            "model",
+            "inputs/run-002-model.json",
+            include_bytes!("../fixtures/native-monitor-run002/run-002-model.json").as_slice(),
+        ),
+        (
+            "input",
+            "inputs/run-002-positive-monitor.json",
+            include_bytes!("../fixtures/native-monitor-run002/run-002-positive-monitor.json")
+                .as_slice(),
+        ),
+        (
+            "bytes",
+            "inputs/run-002-records.jsonl",
+            include_bytes!("../fixtures/native-monitor-run002/run-002-records.jsonl").as_slice(),
+        ),
+        (
+            "object-context",
+            "inputs/run-002-s0.json",
+            include_bytes!("../fixtures/native-monitor-run002/run-002-s0.json").as_slice(),
+        ),
+        (
+            "object-context",
+            "inputs/run-002-s1.json",
+            include_bytes!("../fixtures/native-monitor-run002/run-002-s1.json").as_slice(),
+        ),
+        (
+            "object-context",
+            "inputs/run-002-s2.json",
+            include_bytes!("../fixtures/native-monitor-run002/run-002-s2.json").as_slice(),
+        ),
+    ] {
+        fixture.file(kind, path, bytes);
+    }
+
+    let execution = fixture.execute(&["--capability", "V1-RUN-002"]);
+    assert_eq!(
+        report(&execution)["counts"]["passed"],
+        1,
+        "{}",
+        execution.outcome.stdout
+    );
+    let actual: Value =
+        serde_json::from_slice(&execution.outputs["V1-RUN-002-positive"]).unwrap();
+    assert_eq!(actual, packet["positive"]["value"]);
+}
+
 fn native_analysis_fixture(refusal: bool) -> Fixture {
     // Registry metadata comes from the public backend descriptors. Semantic
     // expectations below are authored independently of an analysis result.
