@@ -144,9 +144,57 @@ fn release_executes_complete_model_based_plan_and_real_string_seed_refusal() {
 }
 
 #[test]
+#[trace("FSL-FR-350-AC-39", "FSL-FR-567-AC-13", "FSL-FR-753-AC-5")]
+fn negotiated_method_reaches_the_real_host_and_retains_the_entire_native_value() {
+    use xtask::qualify::NativeAnalysis;
+    let fixture = SpecializedFixture::packet("014", false);
+    fixture.append_program(concat!(
+        "profile tp = \"filament.temporal.infinite-trace/v1\";\n",
+        "temporal NeverNegotiated using tp over (c: M::Counter) clock \"model-steps\" on origin { always holds(false) }\n",
+        "verify Callback using v { check selected claim NeverNegotiated method model_check domain M::Counter bound 1; }\n"
+    ));
+    let mut request = fixture.request();
+    request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("model_based_test");
+    request["request"]["verification_plan"] =
+        serde_json::json!({"plan":"Callback","initial":"run-014-start.json"});
+    request["request"]["requirements"] = serde_json::json!({"backend":"en-1"});
+    fixture.replace_request_bytes(&serde_json::to_vec(&request).unwrap());
+    let host = filament_driver::qualification::DriverAnalysis;
+    let direct = host
+        .run_specialized(
+            &fixture.request_path(),
+            fsl_command::command::RunLimits::default(),
+            &fsl_command::command::RequestOverrides::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .unwrap();
+    assert!(direct.outcome.is_none());
+    let actual = direct.value.as_value();
+    let selected = &actual["verification_plan"]["dispositions"]["selected"];
+    assert_eq!(selected["method"], "model_check");
+    assert_eq!(
+        selected["status"], "refuted",
+        "false is refuted at the initial state by the selected negotiated engine"
+    );
+    assert_eq!(selected["evidence"], "refutation");
+    assert_eq!(direct.exit_code, 22);
+    // The original independent model-test oracle deliberately stays unchanged:
+    // this input control proves full native transport, not a new golden result.
+    let shared = fixture.execute(Some(&host)).unwrap();
+    let report: Value = serde_json::from_str(&shared.outcome.stdout).unwrap();
+    let vector = &report["capabilities"][0]["vectors"][0];
+    assert_eq!(vector["outcome"], "failed");
+    assert_eq!(&vector["actual"], actual);
+}
+
+#[test]
 #[trace("FSL-FR-350-AC-40", "FSL-FR-350-AC-41", "FSL-FR-567-AC-13")]
 fn synthesis_preserves_complete_independent_value_and_document_bytes() {
     assert_packet(&SpecializedFixture::new());
+    assert_packet(&SpecializedFixture::packet("019", true));
 }
 
 #[test]
