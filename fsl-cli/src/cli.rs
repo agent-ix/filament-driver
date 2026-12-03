@@ -216,6 +216,7 @@ impl Verb {
         }
     }
 
+    #[implements("FR-002-AC-32")]
     fn help_description(self) -> &'static str {
         match self {
             Self::Parse => {
@@ -850,6 +851,7 @@ fn command_setting_names(base: &CommandLimits) -> Vec<&'static str> {
 
 /// The `CommandLimits` of `verb` before any caller setting: the monitor's
 /// plan preparation starts at the driver's published defaults (FR-003).
+#[implements("FR-003-AC-1")]
 fn base_command_limits(verb: Verb) -> CommandLimits {
     match verb {
         Verb::Monitor => CommandLimits::monitor(MONITOR_PREPARATION_DEFAULTS),
@@ -1696,7 +1698,7 @@ struct RequestOptions {
 }
 
 impl RequestOptions {
-    #[implements("FSpec-FR-301-AC-8")]
+    #[implements("FSpec-FR-833-AC-14")]
     fn from_scanned(verb: Verb, scanned: &Scanned) -> Result<Self, OptionRefusal> {
         let mut providers = ProviderArguments::default();
         providers.take_all(scanned)?;
@@ -2776,6 +2778,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
 /// ran in [`parse_invocation`]; then an option the verb's table entry does
 /// not list refuses, a help option answers, the verb's operand and value
 /// checks refuse, and only then does the operation run.
+#[implements("FR-002-AC-28")]
 fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> CommandResult {
     let Some(entry) = options::entry(verb.name()) else {
         return unrouted_option_refusal(verb, raw_arguments)
@@ -2931,6 +2934,7 @@ fn unrouted_help_request(verb: Verb, raw_arguments: &[OsString]) -> Option<Comma
 
 /// The library operation an accepted but unrouted verb names, `None` for a
 /// routed verb.
+#[implements("FR-002-AC-28")]
 fn unrouted_operation(verb: Verb) -> Option<Operation> {
     match verb {
         Verb::Generate => Some(Operation::Generate),

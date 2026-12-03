@@ -13,6 +13,8 @@
 use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 
+use ix_trace_rs::implements;
+
 /// `check --markdown`.
 pub const MARKDOWN: &str = "--markdown";
 /// `check --model <identity>=<file>` (FSL FR-866).
@@ -243,6 +245,7 @@ fn provider_limit() -> OptionSpec {
     OptionSpec::valued(PROVIDER_LIMIT, "name=value", "name=value").repeated()
 }
 
+#[implements("FR-002-AC-24", "FR-002-AC-25")]
 fn build() -> Vec<VerbEntry> {
     let bytes = |name| OptionSpec::valued(name, "<bytes>", "a non-negative byte count");
     vec![
@@ -379,6 +382,7 @@ fn build() -> Vec<VerbEntry> {
 /// refuse as unknown like a routed verb's, so an unknown option exits 20
 /// before the verb answers unsupported; its help starts by saying so.
 #[must_use]
+#[implements("FR-002-AC-25")]
 pub fn unrouted_entry(verb: &str) -> Option<&'static VerbEntry> {
     static ENTRIES: OnceLock<Vec<VerbEntry>> = OnceLock::new();
     ENTRIES
