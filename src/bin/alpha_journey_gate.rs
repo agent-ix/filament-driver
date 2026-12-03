@@ -5,11 +5,12 @@ use serde_json::Value;
 use std::collections::{hash_map::Entry, HashMap};
 use std::env;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::time::{Duration, Instant};
 
 const INSTALL_PAGE: &str = "src/content/docs/fsl/guides/set-up-your-environment.md";
 const INSTALL_STEPS: &str = "install-test/steps.md";
@@ -32,11 +33,13 @@ struct Container(String);
 
 impl Drop for Container {
     fn drop(&mut self) {
-        let _ = Command::new("docker")
-            .args(["rm", "-f", &self.0])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = run_bounded(
+            Command::new("docker")
+                .args(["rm", "-f", &self.0])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+            Duration::from_secs(10),
+        );
     }
 }
 
@@ -169,36 +172,74 @@ fn run_stranger_release(args: &[String]) -> Result<(), String> {
     if container.0.is_empty() {
         return Err("docker returned an empty container id".to_owned());
     }
-    let mut child = Command::new("docker")
-        .args([
-            "exec",
-            "-i",
-            &container.0,
-            "env",
-            "-i",
-            "HOME=/tmp/fsl-stranger",
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            "bash",
-            "-se",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
+    execute_stranger_script(container, &script, Duration::from_secs(300))?;
+    println!("PASS stranger release {tag}: anonymous download, checksum, both executables, exact version/revision, fsl check");
+    Ok(())
+}
+
+fn run_bounded(command: &mut Command, limit: Duration) -> Result<ExitStatus, String> {
+    let child = command
         .spawn()
-        .map_err(|error| format!("execute stranger install: {error}"))?;
-    let write_result = child
-        .stdin
-        .take()
-        .ok_or_else(|| "missing docker stdin".to_owned())?
-        .write_all(script.as_bytes());
-    let status = child
-        .wait()
-        .map_err(|error| format!("wait for stranger install: {error}"))?;
-    write_result.map_err(|error| format!("send stranger install script: {error}"))?;
+        .map_err(|error| format!("spawn bounded command: {error}"))?;
+    wait_bounded(child, limit)
+}
+
+fn wait_bounded(mut child: Child, limit: Duration) -> Result<ExitStatus, String> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => {
+                let kill = child.kill();
+                let reap = child.wait();
+                kill.map_err(|error| format!("terminate bounded command: {error}"))?;
+                reap.map_err(|error| format!("reap bounded command: {error}"))?;
+                return Err(match result {
+                    Err(error) => format!("poll bounded command: {error}"),
+                    _ => format!("command exceeded deadline of {limit:?}"),
+                });
+            }
+        }
+    }
+}
+
+fn execute_stranger_script(
+    container: Container,
+    script: &str,
+    limit: Duration,
+) -> Result<(), String> {
+    let input = TemporaryDirectory::create("fsl-stranger-script")?;
+    let path = input.path().join("install.sh");
+    fs::write(&path, script).map_err(|error| format!("write install script: {error}"))?;
+    let stdin = fs::File::open(&path).map_err(|error| format!("open install script: {error}"))?;
+    let timeout = format!("{}s", limit.as_secs_f64());
+    let status = run_bounded(
+        Command::new("docker")
+            .args([
+                "exec",
+                "-i",
+                &container.0,
+                "timeout",
+                "--kill-after=1s",
+                &timeout,
+                "env",
+                "-i",
+                "HOME=/tmp/fsl-stranger",
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "bash",
+                "-se",
+            ])
+            .stdin(Stdio::from(stdin))
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit()),
+        limit + Duration::from_secs(2),
+    )?;
     if !status.success() {
         return Err(format!("stranger install failed: {status}"));
     }
-    println!("PASS stranger release {tag}: anonymous download, checksum, both executables, exact version/revision, fsl check");
     Ok(())
 }
 
@@ -2719,6 +2760,74 @@ expect_exit = 10
             "cb1ea781364a4febf8c87fd715fc82a0d245cabz"
         ));
         assert!(!is_full_revision("*"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stranger_timeout_terminates_and_reaps_the_owned_host_child() {
+        let child = Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("spawn stalled child");
+        let pid = child.id();
+        let error = wait_bounded(child, Duration::ZERO).expect_err("deadline must fail");
+        assert!(error.contains("exceeded deadline"), "{error}");
+        assert!(
+            !Path::new(&format!("/proc/{pid}")).exists(),
+            "timed-out child was not reaped"
+        );
+        let status = run_bounded(
+            Command::new("sh").args(["-c", "exit 17"]),
+            Duration::from_secs(5),
+        )
+        .expect("ordinary failure status");
+        assert_eq!(status.code(), Some(17));
+    }
+
+    #[test]
+    #[ignore = "QSL-2845 timeout/cleanup lane requires local Docker with cached ubuntu:26.04"]
+    fn stranger_timeout_reaches_container_cleanup_with_stalled_steps_and_full_stdin() {
+        for stage in ["driver-download", "candidate-check"] {
+            let config =
+                TemporaryDirectory::create("stranger-timeout-docker").expect("empty Docker config");
+            let output = Command::new("docker")
+                .env("DOCKER_CONFIG", config.path())
+                .args([
+                    "run",
+                    "-d",
+                    "--rm",
+                    "--pull=never",
+                    "--network=none",
+                    "ubuntu:26.04",
+                    "sleep",
+                    "infinity",
+                ])
+                .output()
+                .expect("start local timeout container");
+            assert!(output.status.success(), "{}", stderr_text(&output));
+            let id = stdout_text(&output).trim().to_owned();
+            assert!(!id.is_empty());
+            // The unread tail exceeds pipe capacity while the first command stalls.
+            let script = format!(
+                "printf '%s\n' '{stage}'\nsleep infinity\n{}",
+                "# padding\n".repeat(131072)
+            );
+            let error =
+                execute_stranger_script(Container(id.clone()), &script, Duration::from_millis(100))
+                    .expect_err("stalled step must time out");
+            assert!(
+                error.contains("124") || error.contains("deadline"),
+                "{stage}: {error}"
+            );
+            let inspect = Command::new("docker")
+                .args(["inspect", &id])
+                .output()
+                .expect("inspect cleanup");
+            assert!(
+                !inspect.status.success(),
+                "{stage}: timed-out container still exists"
+            );
+        }
     }
 
     fn stranger_fixture(
