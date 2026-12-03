@@ -364,7 +364,6 @@ fn text_mode_writes_the_header_and_one_result_line() {
 #[trace("TC-042", "FR-026-AC-3")]
 #[trace("TC-042", "FR-026-AC-4")]
 #[test]
-#[ignore = "QSL-2292: the replay text refusal form (FR-026) is not verified yet"]
 fn text_mode_refusals_write_no_result_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
