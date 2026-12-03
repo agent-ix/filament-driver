@@ -1318,6 +1318,44 @@ fn prove_provider_limit_sets_the_process_request_deadline() {
     assert_eq!(request["request"]["deadline_ms"], 250, "{request}");
 }
 
+/// The linked Counter proof needs more than one state. A caller's exposed
+/// state ceiling stops that proof, and restoring the default lets it finish.
+#[trace("TC-010", "FR-003-AC-3", "FSpec-FR-833-AC-12")]
+#[test]
+fn prove_caller_state_limit_stops_the_linked_proof() {
+    let request = AnalyzeRequest::new(
+        "prove-caller-state-limit",
+        one_item("Bounded"),
+        serde_json::json!({}),
+    );
+    let limited = request.run_prove_with_options("json", &["--limit", "model_check.max_states=1"]);
+    let document = provider_document(&limited, 22);
+    assert!(limited.stderr.is_empty(), "{limited:?}");
+    assert_eq!(document["operation"], "prove", "{document}");
+    assert_eq!(document["category"], "incomplete", "{document}");
+    let items = document["items"].as_array().expect("one admitted claim");
+    assert_eq!(items.len(), 1, "{document}");
+    assert_eq!(items[0]["request_index"], 0, "{document}");
+    assert_eq!(items[0]["record"]["result"], "incomplete", "{document}");
+    let cause = &items[0]["record"]["cause"];
+    assert_eq!(cause["kind"], "limit-reached", "{document}");
+    assert_eq!(cause["limit"], "max_states", "{document}");
+    assert_eq!(cause["value"], 1, "{document}");
+    assert_eq!(cause["setting"], "model_check.max_states", "{document}");
+
+    let restored = request.run_prove("json");
+    let restored_document = provider_document(&restored, 0);
+    assert!(restored.stderr.is_empty(), "{restored:?}");
+    assert_eq!(
+        restored_document["category"], "success",
+        "{restored_document}"
+    );
+    assert_eq!(
+        restored_document["items"][0]["record"]["result"], "proved",
+        "{restored_document}"
+    );
+}
+
 /// A CLI certification override must change an uncertified proof's settlement,
 /// including when the request explicitly admits uncertified results.
 #[trace("TC-036", "FSpec-FR-833-AC-14")]
