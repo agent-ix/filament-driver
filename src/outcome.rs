@@ -31,7 +31,7 @@ pub fn expected_is_wholly_unsupported(
                 return None;
             }
             let (document, root, items) = xtask::qualify::assess_native_outcome(value);
-            let document = document.ok()?;
+            let document = document.ok()?.ok()?;
             if document.operation() != Operation::Analyze {
                 return None;
             }
