@@ -1831,10 +1831,15 @@ enum ProviderStartFailure {
         limit: &'static str,
         platform: &'static str,
     },
+    Host {
+        name: String,
+        error: Box<CliProviderError>,
+    },
     Registration(String),
 }
 
 impl ProviderStartFailure {
+    #[implements("FR-006-AC-27")]
     fn from_adapter(name: &str, error: CliProviderError) -> Self {
         if let crate::process_provider::AdapterError::Start(host) = &error {
             if let filament_plugin_host::PluginError::UnsupportedPlatform { limit, platform } =
@@ -1843,16 +1848,22 @@ impl ProviderStartFailure {
                 return Self::UnsupportedPlatform { limit, platform };
             }
         }
-        Self::Registration(format!(
-            "process provider `{name}` did not register: {error:?}"
-        ))
+        Self::Host {
+            name: name.to_owned(),
+            error: Box::new(error),
+        }
     }
 
+    #[implements("FR-006-AC-27")]
     fn into_result(self, operation: Operation) -> CommandResult {
         match self {
             Self::UnsupportedPlatform { limit, platform } => CommandResult::failure(
                 Category::Unsupported,
                 format!("unsupported-on-platform: --provider-limit {limit} cannot be enforced on {platform}"),
+            ),
+            Self::Host { name, error } => CommandResult::input_refusal(
+                operation,
+                format!("process provider `{name}` did not register: {error:?}"),
             ),
             Self::Registration(message) => CommandResult::input_refusal(operation, message),
         }
@@ -1881,6 +1892,7 @@ impl StartedProviders {
 /// validity nor unbounded hybrid temporal satisfaction, fails registration;
 /// the providers already started are shut down. Every
 /// session works under the run's one limit set (FSpec FR-777).
+#[implements("FR-006-AC-27")]
 fn start_providers(
     config: crate::provider_config::ProviderConfig,
     limits: &fsl_analyze::provider::ProviderLimits,
@@ -3672,13 +3684,21 @@ mod outcome_tests {
                 source: io::Error::new(io::ErrorKind::NotFound, "opaque launch failure"),
             },
         );
-        assert!(
-            !matches!(
-                ProviderStartFailure::from_adapter("/missing/provider", error),
-                ProviderStartFailure::Registration(_)
-            ),
-            "the original typed host error must not be replaced by registration text"
-        );
+        let ProviderStartFailure::Host { name, error } =
+            ProviderStartFailure::from_adapter("/missing/provider", error)
+        else {
+            panic!("the original typed host error must not be replaced by registration text");
+        };
+        assert_eq!(name, "/missing/provider");
+        let crate::process_provider::AdapterError::Start(host) = error.as_ref() else {
+            panic!("the original startup stage is retained");
+        };
+        let filament_plugin_host::PluginError::Spawn { path, source } = host.primary_cause() else {
+            panic!("the native spawn failure is retained");
+        };
+        assert_eq!(path.as_path(), std::path::Path::new("/missing/provider"));
+        assert_eq!(source.kind(), io::ErrorKind::NotFound);
+        assert_eq!(source.to_string(), "opaque launch failure");
     }
 
     /// An unsupported host limit is not an invalid request.
