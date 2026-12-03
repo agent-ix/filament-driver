@@ -2,6 +2,7 @@
 //! State resumption, progress and timed completeness contracts.
 
 use super::*;
+use ix_trace_rs::trace;
 
 /// Provenance: QSL-2473; FSL FR-644-AC-3 checkpoint/resume
 #[test]
@@ -196,7 +197,7 @@ fn stamped(value: bool, stamp: Value) -> Value {
 
 /// Provenance: QSL-2473; FSL FR-644-AC-6 timed completeness
 #[test]
-#[ignore = "QSL-1848: timed trace execution is not built in the public monitor route"]
+#[trace("FSL-FR-644-AC-6", "FSL-FR-643-AC-10")]
 fn a_through_assertion_settles_the_timed_deadline_on_the_assertion_record() -> TestResult {
     let case = clocked(
         TIMED,
@@ -231,8 +232,8 @@ fn a_through_assertion_settles_the_timed_deadline_on_the_assertion_record() -> T
 
 /// Provenance: QSL-2473; FSL FR-642 timed witness is evaluated from real samples
 #[test]
-#[ignore = "QSL-1848: timed trace execution is not built in the public monitor route"]
-fn a_real_timed_witness_settles_before_later_completeness() -> TestResult {
+#[trace("FSL-FR-643-AC-10")]
+fn a_real_timed_witness_stays_unsettled_until_finish() -> TestResult {
     let case = clocked(
         TIMED,
         "filament.temporal.timed/v1",
@@ -250,18 +251,195 @@ fn a_real_timed_witness_settles_before_later_completeness() -> TestResult {
         &input,
     )?;
     let (events, summary) = stream(&output, 0)?;
-    let decided = events
-        .iter()
-        .find(|event| event["settled"] == true)
-        .expect("real witness");
+    assert!(events.iter().all(|event| event["settled"] == false));
+    let finished = summary_clause(&summary, "Due");
+    assert_eq!(finished["category"], "success");
+    assert_eq!(finished["settled"], true);
+    assert_eq!(finished["settlement"], json!({"step":"3","trigger":"finish"}));
+    Ok(())
+}
+
+const ACK: &str = r#"language "ix:native" edition "1-draft";
+profile p = "filament.temporal.timed/v1";
+dimension Time;
+unit ms : Time = rational(1, 1);
+record Pulse { req: Boolean; ack: Boolean; }
+temporal Due using p over (s: Pulse) clock "ticks" on origin {
+    always (holds(s.req) implies eventually[0 ms,200 ms] holds(s.ack))
+}
+temporal Bound using p over (s: Pulse) clock "ticks" on origin {
+    always[0 ms,300 ms] (holds(s.req) implies eventually[0 ms,200 ms] holds(s.ack))
+}
+"#;
+
+fn ack_case() -> Result<CliCase, ContractError> {
+    clocked(
+        ACK,
+        "filament.temporal.timed/v1",
+        "timed",
+        json!({"kind":"timed","unit":"ms"}),
+    )
+}
+
+fn ack(req: bool, acknowledged: bool, stamp: &str) -> Value {
+    json!({"observation":{"sample":{"req":{"boolean":req},"ack":{"boolean":acknowledged}}},"stamp":stamp})
+}
+
+#[test]
+#[trace("FSL-FR-643-AC-10")]
+fn a_late_ack_settles_at_its_observation_without_waiting_for_through() -> TestResult {
+    let case = ack_case()?;
+    let output = case.run_stdin(
+        &["monitor", "inputs/monitor.json", "--format", "json"],
+        &encoded(&[ack(true, false, "0"), ack(false, true, "250"), json!({"end":true})]),
+    )?;
+    let (events, summary) = stream(&output, 10)?;
+    let decided = events.iter().find(|event| event["settled"] == true).expect("late ack decides violation");
     assert_eq!(decided["record"], 1);
-    assert_eq!(decided["category"], "success");
-    assert_eq!(decided["settlement"]["horizon"], "3");
+    assert_eq!(decided["position"], 1);
+    assert_eq!(decided["category"], "violation");
+    assert_eq!(decided["settlement"]["step"], "2");
+    assert_eq!(decided["settlement"]["trigger"], "decided");
+    assert_eq!(decided["settlement"]["horizon"], "250");
+    assert_eq!(decided["settlement"]["position"], "0");
     assert!(decided["settlement"].get("through").is_none());
-    assert_eq!(
-        summary_clause(&summary, "Due")["settlement"],
-        decided["settlement"]
-    );
+    assert_eq!(summary_clause(&summary, "Due")["settlement"], decided["settlement"]);
+    Ok(())
+}
+
+#[test]
+#[trace("FSL-FR-643-AC-10")]
+fn timely_acks_leave_unbounded_always_pending_and_bounded_always_successful_at_finish() -> TestResult {
+    let case = ack_case()?;
+    let mut input: Value = serde_json::from_slice(&fs::read(case.directory().join("inputs/monitor.json"))?)?;
+    input["request"]["clauses"] = json!([{"name":"Due"},{"name":"Bound"}]);
+    write_request(&case, &input)?;
+    let output = case.run_stdin(
+        &["monitor", "inputs/monitor.json", "--format", "json"],
+        &encoded(&[ack(true, false, "0"), ack(false, true, "150"), json!({"through":"500"}), json!({"end":true})]),
+    )?;
+    let (events, summary) = stream(&output, 0)?;
+    assert!(events.iter().all(|event| event["settled"] == false));
+    assert_eq!(summary_clause(&summary, "Due")["category"], "pending");
+    let bound = summary_clause(&summary, "Bound");
+    assert_eq!(bound["category"], "success");
+    assert_eq!(bound["settled"], true);
+    assert_eq!(bound["settlement"], json!({"step":"3","trigger":"finish"}));
+    Ok(())
+}
+
+#[test]
+#[trace("FSL-FR-643-AC-10", "FSL-FR-644-AC-2")]
+fn timed_order_refusals_preserve_checkpoint_and_the_next_counted_call() -> TestResult {
+    for (bad, reason) in [
+        (json!({"through":"100"}), "timed-through-before-last-stamp"),
+        (json!({"through":"250"}), "timed-stamps-decrease"),
+        (ack(false, true, "260"), "timed-stamps-decrease"),
+        (ack(false, true, "300"), "timed-stamps-decrease"),
+    ] {
+        let case = ack_case()?;
+        let clean = [ack(true, false, "0"), ack(false, true, "150"), json!({"through":"300"})];
+        let mut lines = clean.to_vec();
+        lines.extend([json!({"checkpoint":"before.json"}), bad, json!({"checkpoint":"after.json"}), ack(false, true, "301"), json!({"end":true})]);
+        let output = case.run_stdin(
+            &["monitor", "inputs/monitor.json", "--format", "json"],
+            &encoded(&lines),
+        )?;
+        let (events, summary) = stream(&output, 20)?;
+        let refused: Vec<_> = events.iter().filter(|event| event["category"] == "refusal").collect();
+        assert_eq!(refused.len(), 1, "{events:?}");
+        assert_eq!(refused[0]["record"], 4);
+        assert!(refused[0].to_string().contains(reason), "{}", refused[0]);
+        assert_eq!(summary["refused"], 1);
+        assert_eq!(fs::read(case.directory().join("inputs/before.json"))?, fs::read(case.directory().join("inputs/after.json"))?, "{reason} changed session state");
+        let mut without_refusal = clean.to_vec();
+        without_refusal.extend([ack(false, true, "301"), json!({"end":true})]);
+        let baseline = case.run_stdin(
+            &["monitor", "inputs/monitor.json", "--format", "json"],
+            &encoded(&without_refusal),
+        )?;
+        let (_, baseline_summary) = stream(&baseline, 0)?;
+        assert_eq!(summary["clauses"], baseline_summary["clauses"], "{reason} changed later readings");
+    }
+    Ok(())
+}
+
+#[test]
+#[trace("FSL-FR-643-AC-10", "FSL-FR-644-AC-6")]
+fn through_is_refused_on_every_other_monitor_trace_kind() -> TestResult {
+    let timestamped = r#"language "ix:native" edition "1-draft";
+profile p = "filament.temporal.timestamped-event.finite-window/v1";
+record Pulse { active: Boolean; }
+temporal Due using p over (s: Pulse) clock "ticks" on origin { eventually[0,4] holds(s.active) }
+"#;
+    for case in [
+        case()?,
+        clocked(
+            SAMPLED,
+            "filament.temporal.fixed-sample.false-extension/v1",
+            "progressed",
+            sampled_clock(),
+        )?,
+        clocked(
+            timestamped,
+            "filament.temporal.timestamped-event.finite-window/v1",
+            "timestamped",
+            json!({"kind":"timestamped_event","timestamp_unit":"ms"}),
+        )?,
+    ] {
+        let output = case.run_stdin(
+            &["monitor", "inputs/monitor.json", "--format", "json"],
+            &encoded(&[json!({"through":"4"}), json!({"end":true})]),
+        )?;
+        let (events, summary) = stream(&output, 20)?;
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["category"], "refusal");
+        assert_eq!(events[0]["disposition"]["cause"], "invalid-request");
+        assert_eq!(events[0]["disposition"]["member"], "through");
+        assert_eq!(summary["refused"], 1);
+        let clean = case.run_stdin(
+            &["monitor", "inputs/monitor.json", "--format", "json"],
+            &encoded(&[json!({"end":true})]),
+        )?;
+        let (_, clean_summary) = stream(&clean, 0)?;
+        assert_eq!(summary["clauses"], clean_summary["clauses"]);
+    }
+    Ok(())
+}
+
+#[test]
+#[trace("FSL-FR-643-AC-4", "FSL-FR-644-AC-3", "FSL-FR-643-AC-10")]
+fn timed_checkpoint_preserves_through_and_the_deciding_prefix() -> TestResult {
+    let case = ack_case()?;
+    let prefix = [ack(true, false, "0"), json!({"through":"100"}), json!({"checkpoint":"timed-state.json"})];
+    let first = case.run_stdin(
+        &["monitor", "inputs/monitor.json", "--format", "json"],
+        &encoded(&prefix),
+    )?;
+    let (_, prefix_summary) = stream(&first, 0)?;
+    assert_eq!(prefix_summary["refused"], 0);
+    let checkpoint = fs::read(case.directory().join("inputs/timed-state.json"))?;
+    let mut input: Value = serde_json::from_slice(&fs::read(case.directory().join("inputs/monitor.json"))?)?;
+    input["request"]["state"] = json!("timed-state.json");
+    case.write("inputs/resumed.json", &serde_json::to_vec(&input)?)?;
+    let continuation = [json!({"through":"250"}), ack(false, true, "300"), json!({"end":true})];
+    let resumed = case.run_stdin(
+        &["monitor", "inputs/resumed.json", "--format", "json"],
+        &encoded(&continuation),
+    )?;
+    let (events, summary) = stream(&resumed, 10)?;
+    let decided = events.iter().find(|event| event["settled"] == true).expect("resumed through decides violation");
+    assert_eq!(decided["record"], 0);
+    assert_eq!(decided["settlement"], json!({"step":"3","trigger":"decided","basis":"closed-scope","horizon":"250","position":"0","through":"250"}));
+    let mut uninterrupted = prefix[..2].to_vec();
+    uninterrupted.extend(continuation);
+    let whole = case.run_stdin(
+        &["monitor", "inputs/monitor.json", "--format", "json"],
+        &encoded(&uninterrupted),
+    )?;
+    let (_, whole_summary) = stream(&whole, 10)?;
+    assert_eq!(summary["clauses"], whole_summary["clauses"]);
+    assert_eq!(fs::read(case.directory().join("inputs/timed-state.json"))?, checkpoint, "resume changed its input checkpoint");
     Ok(())
 }
 
