@@ -11,6 +11,14 @@ use ix_trace_rs::implements;
 pub struct DriverAnalysis;
 
 impl xtask::qualify::NativeAnalysis for DriverAnalysis {
+    fn classify_expected(
+        &self,
+        subject: filament_specification::CorpusSubject<'_>,
+        expected: &xtask::qualify::Expected,
+    ) -> Option<bool> {
+        crate::outcome::expected_is_wholly_unsupported(subject, expected)
+    }
+
     #[implements("FSL-FR-567-AC-9", "FSL-FR-567-AC-11", "FSL-FR-567-AC-12")]
     fn analyze(
         &self,
