@@ -252,6 +252,11 @@ fn a_real_timed_witness_stays_unsettled_until_finish() -> TestResult {
     )?;
     let (events, summary) = stream(&output, 0)?;
     assert!(events.iter().all(|event| event["settled"] == false));
+    let witnessed = events
+        .iter()
+        .find(|event| event["record"] == 1)
+        .expect("the actual witness changes the batch reading");
+    assert_eq!(witnessed["category"], "success");
     let finished = summary_clause(&summary, "Due");
     assert_eq!(finished["category"], "success");
     assert_eq!(finished["settled"], true);
@@ -340,6 +345,11 @@ fn timely_acks_leave_unbounded_always_pending_and_bounded_always_successful_at_f
     )?;
     let (events, summary) = stream(&output, 0)?;
     assert!(events.iter().all(|event| event["settled"] == false));
+    let covered = events
+        .iter()
+        .find(|event| event["record"] == 2 && event["clause"] == "Bound")
+        .expect("through covers the bounded batch reading");
+    assert_eq!(covered["category"], "success");
     assert_eq!(summary_clause(&summary, "Due")["category"], "pending");
     let bound = summary_clause(&summary, "Bound");
     assert_eq!(bound["category"], "success");
