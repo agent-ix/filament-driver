@@ -37,10 +37,10 @@ pins, publish a release, or establish acceptance for an unavailable candidate.
 - **FR-031-AC-3:** Missing steps, unsupported or unsafe candidate values,
   download/checksum/install failures, missing launcher, wrong version/revision,
   or a failed check shall refuse success. A stalled download or candidate
-  command shall time out after 300 seconds; host execution shall also have a
-  bounded deadline, terminate and reap its child, and reach bounded container
-  cleanup on timeout or failure. Script delivery shall not block on a pipe
-  before that deadline is enforced. Local binaries and archives cannot
+  command has a 300-second timeout, backed by a bounded host deadline that
+  terminates and reaps its child and reaches bounded container cleanup on
+  timeout or failure. File-based script delivery avoids blocking on a pipe
+  before deadline enforcement. Local binaries and archives cannot
   substitute for the downloaded release. Harness fixtures are not evidence of
   acceptance of a published candidate.
 
