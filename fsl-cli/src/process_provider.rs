@@ -906,7 +906,10 @@ mod tests {
             };
             assert_eq!(item.request_index, 7);
             assert_eq!(item.backend.identity, "agent-ix/provider/refusal");
-            let outcome = item.result.as_ref().expect("not a synthesized host failure");
+            let outcome = item
+                .result
+                .as_ref()
+                .expect("not a synthesized host failure");
             assert_eq!(*outcome.response, response);
             if result == "declined" {
                 assert!(matches!(
@@ -920,6 +923,42 @@ mod tests {
                 assert_eq!(owner.record.value(), &TerminalValue::Failed);
             }
         }
+    }
+
+    /// FSL recognizes this wire cause but has no plugin terminal mapping
+    /// for it; retaining the provider carrier must not replace its data.
+    #[trace("FR-006-AC-15")]
+    #[test]
+    fn an_unmapped_plugin_cause_remains_in_the_typed_result() {
+        let cause = serde_json::json!({"type":"certificate-rejected"});
+        assert!(matches!(
+            fsl_replay::read_plugin_inconclusive_cause(&cause),
+            Err(fsl_replay::PluginResultRefusal::Unsupported { .. })
+        ));
+        let response = serde_json::json!({
+            "contract_version":"filament.backend-provider/v1",
+            "capability_vocabulary":"filament.capability-kind/v1",
+            "results":[{
+                "request_index":7, "backend":"agent-ix/provider/unmapped",
+                "kind":"value-validity", "result":"inconclusive", "cause":cause
+            }],
+            "dispositions":[], "counterexamples":[]
+        });
+        let retained = super::convert_fr331_response(response.clone()).unwrap();
+        let [item] = retained.items.as_slice() else {
+            panic!("one routed item");
+        };
+        assert_eq!(item.request_index, 7);
+        assert_eq!(item.backend.identity, "agent-ix/provider/unmapped");
+        let outcome = item.result.as_ref().expect("a typed provider result");
+        assert!(matches!(
+            &outcome.item,
+            super::ProcessProviderItemOutcome::Result {
+                capability_kind,
+                kind: super::Fr331ResultKind::Inconclusive
+            } if capability_kind == "value-validity"
+        ));
+        assert_eq!(*outcome.response, response);
     }
 
     #[test]

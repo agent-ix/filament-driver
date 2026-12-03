@@ -1937,7 +1937,10 @@ fn a_declined_process_result_preserves_its_native_code() {
     let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let record = &document["items"][0]["record"];
     assert_eq!(record["result"], "declined", "{document}");
-    assert_eq!(record["cause"]["code"], "invalid_runtime_input", "{document}");
+    assert_eq!(
+        record["cause"]["code"], "invalid_runtime_input",
+        "{document}"
+    );
     assert_eq!(record["backend"], PROVIDER_BACKEND, "{document}");
     assert_eq!(output.status.code(), Some(20), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
@@ -1947,7 +1950,13 @@ fn a_declined_process_result_preserves_its_native_code() {
 
 /// A request-body refusal remains a failed plugin result with a separate
 /// diagnostic; it does not change the unrelated engine's result.
-#[trace("FR-006-AC-16", "FR-006-AC-19", "FR-006-AC-21", "FR-006-AC-22", "FR-006-AC-23")]
+#[trace(
+    "FR-006-AC-16",
+    "FR-006-AC-19",
+    "FR-006-AC-21",
+    "FR-006-AC-22",
+    "FR-006-AC-23"
+)]
 #[test]
 fn a_failed_process_body_refusal_preserves_its_diagnostic() {
     let request = AnalyzeRequest::new(
@@ -1966,9 +1975,14 @@ fn a_failed_process_body_refusal_preserves_its_diagnostic() {
     assert_eq!(item["record"]["result"], "failed", "{document}");
     assert!(item["record"].get("cause").is_none(), "{document}");
     assert_eq!(item["record"]["backend"], PROVIDER_BACKEND, "{document}");
-    let diagnostics = item["diagnostics"].as_array().expect("separate diagnostics");
+    let diagnostics = item["diagnostics"]
+        .as_array()
+        .expect("separate diagnostics");
     assert_eq!(diagnostics.len(), 1, "{document}");
-    assert_eq!(diagnostics[0]["code"], "invalid_runtime_input", "{document}");
+    assert_eq!(
+        diagnostics[0]["code"], "invalid_runtime_input",
+        "{document}"
+    );
     assert_eq!(diagnostics[0]["cause"], "invalid-value", "{document}");
     assert!(output.stderr.is_empty(), "{output:?}");
     let (without, _) = request.json();
@@ -2002,10 +2016,18 @@ fn plugin_replay_and_vacuity_claims_are_tool_failures() {
         let record = &item["record"];
         assert_eq!(record["result"], "failed", "{cause}: {document}");
         assert!(record.get("cause").is_none(), "{cause}: {document}");
-        let diagnostics = item["diagnostics"].as_array().expect("separate diagnostics");
+        let diagnostics = item["diagnostics"]
+            .as_array()
+            .expect("separate diagnostics");
         assert_eq!(diagnostics.len(), 1, "{cause}: {document}");
-        assert_eq!(diagnostics[0]["code"], "invalid_result", "{cause}: {document}");
-        assert_eq!(diagnostics[0]["cause"], "unknown-cause", "{cause}: {document}");
+        assert_eq!(
+            diagnostics[0]["code"], "invalid_result",
+            "{cause}: {document}"
+        );
+        assert_eq!(
+            diagnostics[0]["cause"], "unknown-cause",
+            "{cause}: {document}"
+        );
     }
 }
 
@@ -2014,7 +2036,7 @@ fn plugin_replay_and_vacuity_claims_are_tool_failures() {
 #[trace("FR-006-AC-27")]
 #[test]
 fn a_later_provider_start_or_hello_failure_closes_earlier_sessions() {
-    for failure in ["missing-executable", "unknown-mode"] {
+    for failure in ["launch-refusal", "unknown-mode"] {
         let request = AnalyzeRequest::new(
             failure,
             serde_json::json!([
@@ -2027,9 +2049,11 @@ fn a_later_provider_start_or_hello_failure_closes_earlier_sessions() {
         let shutdown = request.directory.0.join("provider-shutdown");
         let executable = test_provider_path::executable();
         let second = match failure {
-            "missing-executable" => serde_json::json!({
-                "path": request.directory.0.join("missing-provider")
-            }),
+            "launch-refusal" => {
+                let path = request.directory.0.join("not-an-executable");
+                std::fs::write(&path, b"not an executable image").unwrap();
+                serde_json::json!({"path": path})
+            }
             "unknown-mode" => serde_json::json!({
                 "path": executable,
                 "arguments": ["fsl.bad-mode", "unknown", "proved"]
@@ -2098,7 +2122,10 @@ fn analyze_provider_config_settles_an_item_on_the_process_provider() {
     assert_eq!(item["record"]["result"], "proved", "{document}");
     assert_eq!(item["record"]["certification"], "trusted", "{document}");
     assert_eq!(item["record"]["basis"]["type"], "inductive", "{document}");
-    assert!(item["record"]["basis"].get("checks").is_none(), "{document}");
+    assert!(
+        item["record"]["basis"].get("checks").is_none(),
+        "{document}"
+    );
     assert!(item["record"].get("success_checks").is_none(), "{document}");
     let registry: Vec<&str> = document["registry"]
         .as_array()
@@ -3723,6 +3750,56 @@ fn analyze_external_provider_refutes_with_evidence() {
         item["counterexample"]["values"][0]["value"]["value"], "0",
         "{document}"
     );
+}
+
+/// A readable assignment for an always-true claim is a candidate, and
+/// native replay must reject it before any refuted terminal is produced.
+#[trace("FR-005-AC-7")]
+#[test]
+fn a_readable_process_counterexample_must_reproduce_before_refuting() {
+    let request = AnalyzeRequest::new(
+        "provider-false-refutation",
+        serde_json::json!([
+            {"claim":"Even", "kind":"value-validity", "backend":PROVIDER_BACKEND}
+        ]),
+        serde_json::json!({}),
+    )
+    .with_file("/request/program/source/file", "even.fsl", &even_program());
+    let log = request.directory.0.join("provider-request.json");
+    let proved = provider_config(
+        &request,
+        &[
+            PROVIDER_BACKEND,
+            "unbounded",
+            "proved",
+            log.to_str().unwrap(),
+        ],
+    );
+    let initial = analyze_with_config(&request, &proved);
+    assert_eq!(initial.status.code(), Some(0), "{initial:?}");
+    let sent: serde_json::Value = serde_json::from_slice(&std::fs::read(log).unwrap()).unwrap();
+    let parameter =
+        sent["request"]["items"][0]["extent"]["domains"][0]["domain"]["node"].to_string();
+    let config = provider_config(&request, &[PROVIDER_BACKEND, "unbounded", "refuted"]);
+    let output = Command::new(FSL)
+        .arg("analyze")
+        .arg(request.path())
+        .arg("--provider-config")
+        .arg(&config)
+        .args(["--format", "json"])
+        .env("FSL_TEST_PROVIDER_PARAMETER", parameter)
+        .output()
+        .expect("run fsl analyze with a false refutation");
+    assert_eq!(output.status.code(), Some(22), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let item = &document["items"][0];
+    assert_eq!(item["record"]["result"], "inconclusive", "{document}");
+    assert_eq!(
+        item["record"]["cause"]["kind"], "replay-parity",
+        "{document}"
+    );
+    assert!(item.get("counterexample").is_none(), "{document}");
 }
 
 /// FSL FR-281, FR-635: a refutation the driver cannot map to the claim's
