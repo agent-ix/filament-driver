@@ -240,7 +240,7 @@ mod tests {
     }
 
     static EMPTY_PACKAGES: LazyLock<fsl_semantics::model::intake::PackageInput> =
-        LazyLock::new(BTreeMap::new);
+        LazyLock::new(fsl_semantics::model::intake::PackageInput::new);
     static NO_DEPENDENCIES: LazyLock<DependencyInput> = LazyLock::new(DependencyInput::default);
     static EMPTY_OBJECT_ENVIRONMENT: LazyLock<ObjectEnvironment> =
         LazyLock::new(ObjectEnvironment::default);
