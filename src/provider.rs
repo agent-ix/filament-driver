@@ -473,7 +473,6 @@ fn validate_kani_item<'a>(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::num::NonZeroU64;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -1362,7 +1361,7 @@ mod tests {
             },
             tests: Vec::new(),
             witnesses: Vec::new(),
-            witnesses_found: Vec::new(),
+            witnesses_found: 0,
         };
 
         assert!(matches!(

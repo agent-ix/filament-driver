@@ -182,7 +182,6 @@ fn execute_using(
     reason = "a failed assertion is the test failure report"
 )]
 mod tests {
-    use std::collections::BTreeMap;
     use std::sync::LazyLock;
 
     use filament_exact::{Cancel, CancelCause, Value};
