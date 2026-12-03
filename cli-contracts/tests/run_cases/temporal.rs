@@ -126,7 +126,11 @@ temporal BoundedLoading using t over (p: Loading) clock "steps" on origin {
     input["request"]["tl_lowering"] =
         json!({"clause":"BoundedLoading","correspondence":"mltl.closed-trace/v1"});
     write_json(&case, "lower.json", &input)?;
-    let value = outcome(&run(&case, "lower.json", &[])?, 0, "success");
+    let output = run(&case, "lower.json", &[])?;
+    assert_eq!(output.0.status.code(), Some(0), "{output:?}");
+    assert!(output.0.stderr.is_empty(), "{output:?}");
+    let value = output.json().expect("one TL-lowering result document");
+    assert_eq!(value["format"], "native-tl-lowering-result/1", "{value}");
     let lowering = &value["result"]["tl_lowering"];
     assert_eq!(lowering["disposition"], "supported", "{value}");
     assert_eq!(
