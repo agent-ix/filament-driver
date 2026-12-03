@@ -1926,7 +1926,8 @@ fn a_declined_process_result_preserves_its_native_code() {
     let request = AnalyzeRequest::new(
         "provider-declined",
         serde_json::json!([
-            {"claim":"Even", "kind":"value-validity", "backend":PROVIDER_BACKEND}
+            {"claim":"Even", "kind":"value-validity", "backend":PROVIDER_BACKEND},
+            {"claim":"Bounded"}
         ]),
         serde_json::json!({}),
     )
@@ -1939,13 +1940,52 @@ fn a_declined_process_result_preserves_its_native_code() {
     assert_eq!(record["cause"]["code"], "invalid_runtime_input", "{document}");
     assert_eq!(record["backend"], PROVIDER_BACKEND, "{document}");
     assert_eq!(output.status.code(), Some(20), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let (without, _) = request.json();
+    assert_eq!(document["items"][1], without["items"][1]);
 }
 
-/// FSL-only replay/vacuity claims are malformed plugin bodies, not verdicts.
+/// A request-body refusal remains a failed plugin result with a separate
+/// diagnostic; it does not change the unrelated engine's result.
+#[trace("FR-006-AC-16", "FR-006-AC-19", "FR-006-AC-21", "FR-006-AC-22", "FR-006-AC-23")]
+#[test]
+fn a_failed_process_body_refusal_preserves_its_diagnostic() {
+    let request = AnalyzeRequest::new(
+        "provider-body-refusal",
+        serde_json::json!([
+            {"claim":"Even", "kind":"value-validity", "backend":PROVIDER_BACKEND},
+            {"claim":"Bounded"}
+        ]),
+        serde_json::json!({}),
+    )
+    .with_file("/request/program/source/file", "even.fsl", &even_program());
+    let config = provider_config(&request, &[PROVIDER_BACKEND, "unbounded", "failed-body"]);
+    let output = analyze_with_config(&request, &config);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let item = &document["items"][0];
+    assert_eq!(item["record"]["result"], "failed", "{document}");
+    assert!(item["record"].get("cause").is_none(), "{document}");
+    assert_eq!(item["record"]["backend"], PROVIDER_BACKEND, "{document}");
+    let diagnostics = item["diagnostics"].as_array().expect("separate diagnostics");
+    assert_eq!(diagnostics.len(), 1, "{document}");
+    assert_eq!(diagnostics[0]["code"], "invalid_runtime_input", "{document}");
+    assert_eq!(diagnostics[0]["cause"], "invalid-value", "{document}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let (without, _) = request.json();
+    assert_eq!(document["items"][1], without["items"][1]);
+}
+
+/// FSL-only replay/vacuity claims settle failed, with the reader's
+/// invalid_result diagnostic rather than a transport-failure cause (PL-7).
 #[trace("FR-005-AC-11", "FR-006-AC-19")]
 #[test]
 fn plugin_replay_and_vacuity_claims_are_tool_failures() {
-    for cause in ["replay-parity", "replay-refused", "kani-vacuous-proof", "kani_vacuous_proof"] {
+    for cause in [
+        "replay-parity",
+        "replay-refused",
+        "kani-vacuous-proof",
+        "kani_vacuous_proof",
+    ] {
         let request = AnalyzeRequest::new(
             cause,
             serde_json::json!([
@@ -1958,10 +1998,14 @@ fn plugin_replay_and_vacuity_claims_are_tool_failures() {
         let config = provider_config(&request, &[PROVIDER_BACKEND, "unbounded", &mode]);
         let output = analyze_with_config(&request, &config);
         let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        let record = &document["items"][0]["record"];
+        let item = &document["items"][0];
+        let record = &item["record"];
         assert_eq!(record["result"], "failed", "{cause}: {document}");
-        assert_eq!(record["cause"]["kind"], "tool-failure", "{cause}: {document}");
-        assert_eq!(record["cause"]["defect"], "malformed-body", "{cause}: {document}");
+        assert!(record.get("cause").is_none(), "{cause}: {document}");
+        let diagnostics = item["diagnostics"].as_array().expect("separate diagnostics");
+        assert_eq!(diagnostics.len(), 1, "{cause}: {document}");
+        assert_eq!(diagnostics[0]["code"], "invalid_result", "{cause}: {document}");
+        assert_eq!(diagnostics[0]["cause"], "unknown-cause", "{cause}: {document}");
     }
 }
 
@@ -2026,7 +2070,7 @@ fn a_later_provider_start_or_hello_failure_closes_earlier_sessions() {
 /// process as one FR-331 request and settles `proved` with certification
 /// `trusted`; the registry lists it; and an item that does not negotiate to
 /// it is byte-equal to the run without it. QSL-2283.
-#[trace("TC-036", "FR-022-AC-9")]
+#[trace("TC-036", "FR-022-AC-9", "FR-005-AC-10", "FR-006-AC-2")]
 #[test]
 fn analyze_provider_config_settles_an_item_on_the_process_provider() {
     let items = serde_json::json!([
@@ -2053,6 +2097,9 @@ fn analyze_provider_config_settles_an_item_on_the_process_provider() {
     let item = &document["items"][0];
     assert_eq!(item["record"]["result"], "proved", "{document}");
     assert_eq!(item["record"]["certification"], "trusted", "{document}");
+    assert_eq!(item["record"]["basis"]["type"], "inductive", "{document}");
+    assert!(item["record"]["basis"].get("checks").is_none(), "{document}");
+    assert!(item["record"].get("success_checks").is_none(), "{document}");
     let registry: Vec<&str> = document["registry"]
         .as_array()
         .expect("registry")
@@ -3625,7 +3672,7 @@ fn analyze_provider_garbage_is_inconclusive() {
 /// FSL FR-281, FR-635: a provider that reports a violation settles the item
 /// `refuted` once the native replay reproduces its counterexample, and the
 /// document carries that counterexample. QSL-2132.
-#[trace("TC-036", "FR-022-AC-9")]
+#[trace("TC-036", "FR-022-AC-9", "FR-005-AC-7")]
 #[test]
 fn analyze_external_provider_refutes_with_evidence() {
     let mut program = even_program();
@@ -3684,7 +3731,7 @@ fn analyze_external_provider_refutes_with_evidence() {
 /// `replay-parity` in the result document, and in machine mode nothing is
 /// written to stderr (FR-002: a document result carries its diagnostics in
 /// the document).
-#[trace("TC-036", "FR-022-AC-9")]
+#[trace("TC-036", "FR-022-AC-9", "FR-005-AC-7")]
 #[test]
 fn analyze_unusable_provider_counterexample_is_reported_in_the_document() {
     let mut program = even_program();

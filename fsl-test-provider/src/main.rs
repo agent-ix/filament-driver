@@ -218,8 +218,12 @@ fn main() -> io::Result<()> {
                     "kind": item["kind"],
                     "result": result,
                 });
-                if result == "declined" {
-                    entry["cause"] = json!({"type":"invalid-input"});
+                if matches!(result.as_str(), "declined" | "failed-body") {
+                    if result == "declined" {
+                        entry["cause"] = json!({"type":"invalid-input"});
+                    } else {
+                        entry["result"] = json!("failed");
+                    }
                     entry["diagnostic"] = json!({
                         "code":"invalid_runtime_input", "cause":"invalid-value",
                         "detail":{"node":"vv.narrow", "kind":"value-validity"}
