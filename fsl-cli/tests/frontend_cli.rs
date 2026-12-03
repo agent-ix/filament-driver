@@ -1153,7 +1153,10 @@ fn prove_distinguishes_unknown_backend_from_missing_capability() {
     assert_eq!(exit, Some(21), "{document}");
     let item = &document["items"][0];
     assert_eq!(item["record"]["result"], "unsupported");
-    assert_eq!(item["record"]["diagnostic"]["code"], "unsupported_projection");
+    assert_eq!(
+        item["record"]["diagnostic"]["code"],
+        "unsupported_projection"
+    );
     assert_eq!(item["request"]["kind"], "temporal-satisfaction");
     assert_eq!(
         item["record"]["diagnostic"]["cause"],
@@ -1192,7 +1195,9 @@ fn prove_keeps_sibling_settlements_and_ranks_optional_refusals() {
     assert_eq!(items[1]["record"]["result"], "unsupported");
     assert_eq!(items[2]["record"]["diagnostic"]["cause"], "unknown-backend");
     let standalone = AnalyzeRequest::new(
-        "prove-standalone-settlement", one_item("Bounded"), serde_json::json!({}),
+        "prove-standalone-settlement",
+        one_item("Bounded"),
+        serde_json::json!({}),
     );
     let (standalone, exit) = standalone.prove_json();
     assert_eq!(exit, Some(0));
@@ -1283,8 +1288,13 @@ fn prove_certification_override_changes_the_provider_settlement() {
         &["--provider-config", config, "--require-certified"],
     );
     let required_document = provider_document(&required, 22);
-    assert_eq!(required_document["items"][0]["record"]["result"], "inconclusive");
-    assert!(required_document["items"][0].to_string().contains("proof-not-certified"));
+    assert_eq!(
+        required_document["items"][0]["record"]["result"],
+        "inconclusive"
+    );
+    assert!(required_document["items"][0]
+        .to_string()
+        .contains("proof-not-certified"));
 
     let mut document: serde_json::Value =
         serde_json::from_slice(&std::fs::read(request.path()).expect("prove request"))

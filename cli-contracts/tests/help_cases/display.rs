@@ -69,8 +69,7 @@ fn root_help_aliases_list_executable_and_unrouted_commands_with_output_policy(
     }
     for verb in advertised.keys() {
         assert!(
-            options::entry(verb).is_some()
-                || ["generate"].contains(&verb.as_str()),
+            options::entry(verb).is_some() || ["generate"].contains(&verb.as_str()),
             "unclassified advertised command {verb}"
         );
     }

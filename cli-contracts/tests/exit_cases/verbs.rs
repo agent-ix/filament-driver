@@ -115,8 +115,7 @@ fn recognized_unrouted_verbs_use_twenty_one_and_name_the_actual_verb() -> Result
 /// Provenance: FSL FR-767-AC-7; an unknown option on prove refuses
 /// exit 20 as an invalid-request outcome before the request is read.
 #[test]
-fn prove_refuses_an_unknown_option_before_reading_the_request(
-) -> Result<(), ContractError> {
+fn prove_refuses_an_unknown_option_before_reading_the_request() -> Result<(), ContractError> {
     let case = fixture()?;
     for flag in ["--integer-division", "--bogus"] {
         let output = case.run(&["prove", "program.fsl", flag, "floor", "--format", "json"])?;
