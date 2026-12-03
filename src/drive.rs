@@ -1211,7 +1211,7 @@ mod scalar_native_tractability_tests {
              function inc using v(x: Int[0, 9]): Int[0, 10] pure {{ x + 1 }}\n",
             "filament.value.complete/v1"
         );
-        let packages = BTreeMap::new();
+        let packages = fsl_semantics::model::intake::PackageInput::new();
         let call = Call {
             function: "inc".to_owned(),
             arguments: vec![CallArgument {
@@ -1380,7 +1380,7 @@ mod native_receipt_integration_tests {
              function inc using v(x: Int[4, 4]): Int[5, 5] pure {{ x + 1 }}\n",
             "filament.value.complete/v1"
         );
-        let packages = BTreeMap::new();
+        let packages = fsl_semantics::model::intake::PackageInput::new();
         let cancel = Cancel::new();
         let call = Call {
             function: "inc".to_owned(),

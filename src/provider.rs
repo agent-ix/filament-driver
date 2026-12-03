@@ -466,7 +466,6 @@ fn validate_kani_item<'a>(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::num::NonZeroU64;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -774,7 +773,7 @@ mod tests {
              function f using v(x: Int[0, 9]): Int[0, 10] pure {{ x + 1 }}\n",
             "filament.value.complete/v1"
         );
-        let packages = BTreeMap::new();
+        let packages = fsl_semantics::model::intake::PackageInput::new();
         let registry = crate::build_registry(&[ProviderManifest {
             identity: "kani".to_owned(),
             advertises: vec![(Some("value-validity".into()), Some("bounded".into()))],

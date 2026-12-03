@@ -267,7 +267,7 @@ fn expected_overflow_check_document(path: &str, bytes: &[u8]) -> Vec<u8> {
     let source = SourceIdentity::new("filament", path);
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = std::collections::BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let result = parse(
         &ParseRequest {
             source: &source,
@@ -503,7 +503,7 @@ fn machine_run_writes_the_canonical_fsl_outcome() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
 
-    let packages = std::collections::BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let dependencies = DependencyInput::default();
     let source_bytes = std::fs::read(SOURCE).expect("read source fixture");
     let request = ExecutionRequest {

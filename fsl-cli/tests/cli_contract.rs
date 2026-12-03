@@ -344,7 +344,7 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
     let source = SourceIdentity::new("filament", path);
     let limits = SpineLimits::default();
     let dependencies = DependencyInput::default();
-    let packages = std::collections::BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let cancel = Cancel::new();
     let document = match parse(
         &ParseRequest {
