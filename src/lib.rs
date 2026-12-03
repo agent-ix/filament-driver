@@ -57,11 +57,12 @@ pub mod monitor;
 pub mod monitor_refusal;
 mod process_provider;
 pub mod provider;
+pub mod qualification;
 mod refusal;
 mod registry;
 mod upstream;
 
-pub use analyze::{run_engines, AnalyzeNegotiation};
+pub use analyze::{analyze, run_engines, AnalyzeNegotiation};
 pub use cache::{
     run_cached, Cache, CacheCodecError, CacheEligibility, CacheExclusion, CacheFault, CacheLookup,
     CacheOperation, CacheRequest, CacheRequestError, CacheValueCodec, CacheWriteOutcome,

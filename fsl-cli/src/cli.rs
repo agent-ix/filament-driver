@@ -2045,7 +2045,7 @@ fn analyze(options: &RequestOptions, format: OutputFormat) -> CommandResult {
         &options.providers,
         true,
         move |negotiation, engines, provider_options, cancel| {
-            command::analyze_with_providers_and_limits(
+            filament_driver::analyze(
                 &path,
                 RunLimits::default(),
                 &caller,
