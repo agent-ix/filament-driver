@@ -537,6 +537,7 @@ mod tests {
     }
 
     /// Trace: FR-005-AC-16.
+    #[trace("FR-005-AC-14", "FR-006-AC-5")]
     #[test]
     fn linked_registry_populates_canonical_manifest_wire_and_preserves_absence() {
         let absent_optional = KaniProvider::new(ProviderManifest {
@@ -585,6 +586,7 @@ mod tests {
     }
 
     /// Trace: FR-005-AC-16.
+    #[trace("FR-005-AC-14", "FR-006-AC-5")]
     #[test]
     fn linked_registry_preserves_caller_supplied_wire_byte_for_byte() {
         let wire: std::sync::Arc<[u8]> = std::sync::Arc::from(
