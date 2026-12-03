@@ -979,14 +979,14 @@ fn analyze_holds_prints_result_and_exit_zero() {
     "TC-036",
     "FSpec-FR-833-AC-1",
     "FSpec-FR-833-AC-14",
-    "FSpec-FR-833-AC-20",
-    "FSpec-FR-301-AC-8"
+    "FSpec-FR-833-AC-20"
 )]
 #[test]
 fn prove_source_preserves_the_native_prove_document() {
     let request = AnalyzeRequest::new("prove-source", one_item("Bounded"), serde_json::json!({}));
     let output = request.run_prove_with_options("json", &["--require-certified"]);
-    let document = serde_json::from_slice(&output.stdout).expect("prove outcome document");
+    let document: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("prove outcome document");
     let exit = output.status.code();
     assert_eq!(exit, Some(0), "{document}");
     assert_eq!(document["operation"], "prove");
@@ -997,6 +997,7 @@ fn prove_source_preserves_the_native_prove_document() {
     assert_eq!(item["record"]["settled_by"], "result");
     assert_eq!(item["record"]["result"], "proved");
     assert_eq!(item["record"]["basis"]["type"], "exhaustive");
+    assert_eq!(document["items"].as_array().unwrap().len(), 1);
 
     let explicit = AnalyzeRequest::new(
         "prove-source-explicit-certification",
@@ -1152,6 +1153,8 @@ fn prove_distinguishes_unknown_backend_from_missing_capability() {
     assert_eq!(exit, Some(21), "{document}");
     let item = &document["items"][0];
     assert_eq!(item["record"]["result"], "unsupported");
+    assert_eq!(item["record"]["diagnostic"]["code"], "unsupported_projection");
+    assert_eq!(item["request"]["kind"], "temporal-satisfaction");
     assert_eq!(
         item["record"]["diagnostic"]["cause"],
         "unsupported-requested-capability"
@@ -1164,6 +1167,36 @@ fn prove_distinguishes_unknown_backend_from_missing_capability() {
     assert_eq!(item["record"]["settled_by"], "disposition");
     assert!(item["request"]["claim"]["node"].is_object(), "{item}");
     assert!(item["request"]["claim"]["occurrence"].is_object(), "{item}");
+}
+
+#[trace("TC-036", "FSpec-FR-833-AC-9", "FSpec-FR-833-AC-18")]
+#[test]
+fn prove_keeps_sibling_settlements_and_ranks_optional_refusals() {
+    let request = AnalyzeRequest::new(
+        "prove-sibling-settlements",
+        serde_json::json!([
+            {"claim": "Bounded"},
+            {"claim": "Bounded", "backend": "contract-checker"},
+            {"claim": "Bounded", "backend": "no-such-backend", "required": false}
+        ]),
+        serde_json::json!({}),
+    );
+    let (document, exit) = request.prove_json();
+    assert_eq!(exit, Some(20), "{document}");
+    let items = document["items"].as_array().expect("item settlements");
+    assert_eq!(items.len(), 3, "{document}");
+    for (index, item) in items.iter().enumerate() {
+        assert_eq!(item["request_index"], index, "{document}");
+    }
+    assert_eq!(items[0]["record"]["result"], "proved");
+    assert_eq!(items[1]["record"]["result"], "unsupported");
+    assert_eq!(items[2]["record"]["diagnostic"]["cause"], "unknown-backend");
+    let standalone = AnalyzeRequest::new(
+        "prove-standalone-settlement", one_item("Bounded"), serde_json::json!({}),
+    );
+    let (standalone, exit) = standalone.prove_json();
+    assert_eq!(exit, Some(0));
+    assert_eq!(items[0], standalone["items"][0]);
 }
 
 /// FR-561's prove-only preflight exception refuses before providers start and
@@ -1224,6 +1257,43 @@ fn prove_provider_limit_sets_the_process_request_deadline() {
         serde_json::from_slice(&std::fs::read(log).expect("provider request log"))
             .expect("provider request JSON");
     assert_eq!(request["request"]["deadline_ms"], 250, "{request}");
+}
+
+/// A CLI certification override must change an uncertified proof's settlement,
+/// including when the request explicitly admits uncertified results.
+#[trace("TC-036", "FSpec-FR-833-AC-14")]
+#[test]
+fn prove_certification_override_changes_the_provider_settlement() {
+    let items = serde_json::json!([
+        {"claim": "Even", "kind": "value-validity", "backend": PROVIDER_BACKEND}]);
+    let request = AnalyzeRequest::new(
+        "prove-certification-override",
+        items,
+        serde_json::json!({"require_certified": false}),
+    )
+    .with_file("/request/program/source/file", "even.fsl", &even_program());
+    let config = provider_config(&request, &[PROVIDER_BACKEND, "unbounded", "proved"]);
+    let config = config.to_str().expect("provider config path");
+    let admitted = request.run_prove_with_options("json", &["--provider-config", config]);
+    let admitted = provider_document(&admitted, 0);
+    assert_eq!(admitted["items"][0]["record"]["result"], "proved");
+
+    let required = request.run_prove_with_options(
+        "json",
+        &["--provider-config", config, "--require-certified"],
+    );
+    let required_document = provider_document(&required, 22);
+    assert_eq!(required_document["items"][0]["record"]["result"], "inconclusive");
+    assert!(required_document["items"][0].to_string().contains("proof-not-certified"));
+
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(request.path()).expect("prove request"))
+            .expect("prove JSON");
+    document["request"]["require_certified"] = true.into();
+    std::fs::write(request.path(), document.to_string()).expect("explicit certified request");
+    let explicit = request.run_prove_with_options("json", &["--provider-config", config]);
+    assert_eq!(explicit.status.code(), required.status.code());
+    assert_eq!(explicit.stdout, required.stdout);
 }
 
 /// The checked finite-hyper clause reaches EN-1 with its original population

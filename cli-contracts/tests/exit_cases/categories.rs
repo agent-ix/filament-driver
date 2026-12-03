@@ -40,6 +40,40 @@ fn analysis(claim: &str) -> Value {
     }})
 }
 
+/// Trace: FSpec-FR-833-AC-11, FSpec-FR-301-AC-2
+#[test]
+fn prove_preserves_success_refutation_and_optional_item_exit_ranking() -> Result<(), ContractError> {
+    let case = fixture()?;
+    for (items, category, results) in [
+        (json!([{"claim":"PositiveShift","kind":"value-validity"}]), "success", vec!["proved"]),
+        (json!([{"claim":"BelowFour","kind":"value-validity"}]), "violation", vec!["refuted"]),
+        (json!([
+            {"claim":"PositiveShift","kind":"value-validity"},
+            {"claim":"BelowFour","kind":"value-validity","required":false}
+        ]), "violation", vec!["proved", "refuted"]),
+    ] {
+        let mut request = analysis("PositiveShift");
+        request["format"] = json!("native-prove/1");
+        request["request"]["items"] = items;
+        write_json(&case, "prove.json", &request)?;
+        let value = outcome(
+            &case.run(&["prove", "prove.json", "--format", "json"])?,
+            "prove",
+            category,
+        )?;
+        let items = value["items"].as_array().expect("one settlement per request item");
+        assert_eq!(items.len(), results.len(), "{value}");
+        for (index, (item, result)) in items.iter().zip(results).enumerate() {
+            assert_eq!(item["request_index"], index, "{value}");
+            assert_eq!(item["record"]["result"], result, "{value}");
+            if result == "refuted" {
+                assert_eq!(item["replay"]["reproduced"], true, "{value}");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Trace: FR-002-AC-2, FR-002-AC-4, FR-022-AC-1, FR-022-AC-2
 /// Provenance: QSL-2476; FSL FR-285 success/violation rows.
 #[test]
