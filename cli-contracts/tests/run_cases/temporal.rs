@@ -99,10 +99,9 @@ fn clock_file_intake_refuses_missing_non_objects_non_utf8_and_oversize(
     Ok(())
 }
 
-/// Trace: FR-002-AC-20
+/// Trace: FR-002-AC-20, FR-003-AC-1
 /// Provenance: QSL-2471
 #[test]
-#[ignore = "QSL-2348: public run does not execute prepared TL-lowering requests"]
 fn tl_lowering_preserves_the_requested_correspondence_and_actual_formula(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = fixture()?;
@@ -121,6 +120,9 @@ temporal BoundedLoading using t over (p: Loading) clock "steps" on origin {
         .as_object_mut()
         .expect("request")
         .remove("call");
+    input["request"]["clocks"] = json!({
+        "steps": {"kind": "event_position", "sequence_authority": "steps"}
+    });
     input["request"]["tl_lowering"] =
         json!({"clause":"BoundedLoading","correspondence":"mltl.closed-trace/v1"});
     write_json(&case, "lower.json", &input)?;
@@ -132,6 +134,21 @@ temporal BoundedLoading using t over (p: Loading) clock "steps" on origin {
         "{value}"
     );
     assert_eq!(lowering["formula"], "G[0,2] p0", "{value}");
+
+    let limited = outcome(
+        &run(&case, "lower.json", &["--limit", "s1.nodes=1"])?,
+        22,
+        "incomplete",
+    );
+    assert!(limited["result"].is_null(), "{limited}");
+    let limit = diagnostic(&limited, "stage_limit_exceeded");
+    assert_eq!(limit["cause"], "node-count-exceeded", "{limited}");
+    assert!(
+        limit["message"].as_str().is_some_and(|message| {
+            message.contains("s1.nodes") && message.contains("limit 1 reached")
+        }),
+        "{limited}"
+    );
     Ok(())
 }
 
