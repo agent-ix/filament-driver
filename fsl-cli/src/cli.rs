@@ -2061,6 +2061,7 @@ fn start_configured_provider(
 /// The run is one signal-reporting session: SIGINT or SIGTERM cancels FSL's
 /// handle with cause `requested`, and the verb writes the outcome FSL settles
 /// for it (FSL FR-624 `cancelled`, exit 22) rather than dying by the signal.
+#[implements("FR-022-AC-6", "FSL-FR-567-AC-9")]
 fn analyze(options: &RequestOptions, format: OutputFormat) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Analyze)) {
         Ok(limits) => limits,
@@ -3066,6 +3067,7 @@ fn observation_input_limit_hint(document: &OutcomeDocument) -> Option<String> {
 /// `unsupported_operation` document with cause `operation-not-routed` whose
 /// detail names the verb under machine output; its text rendering goes to
 /// stdout like every refusal (FR-002).
+#[implements("FSpec-FR-522-AC-1")]
 fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
     let Some(operation) = unrouted_operation(verb) else {
         return CommandResult::failure(

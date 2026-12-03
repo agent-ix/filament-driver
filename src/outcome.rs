@@ -3,6 +3,7 @@
 
 use filament_semantic_value::catalog::Category;
 use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
+use ix_trace_rs::implements;
 
 /// The operation-owner code for an accepted but unrouted command.
 pub const UNROUTED_OPERATION_CODE: &str = "unsupported_operation";
@@ -15,6 +16,7 @@ pub const UNROUTED_OPERATION_CATEGORY: Category = Category::Unsupported;
 /// Native values are admitted only for the unambiguous runtime/analyze carrier;
 /// other value subjects remain unclassified rather than promoting user JSON.
 /// An affirmative classification is not an oracle match or positive coverage.
+#[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
 pub fn expected_is_wholly_unsupported(
     subject: &xtask::qualify::Subject,
     expected: &xtask::qualify::Expected,
@@ -70,6 +72,7 @@ pub fn expected_is_wholly_unsupported(
 /// Construct the outcome of an accepted but unrouted command.
 /// The caller's routing guard decides whether to emit it; construction does
 /// not consult current routing or invalidate historical expected outcomes.
+#[implements("FSpec-FR-522-AC-1")]
 pub fn unrouted_outcome(operation: Operation, verb: &str) -> OutcomeDocument {
     let line = format!(
         "fsl {verb}: this build does not route the {verb} operation ({UNROUTED_OPERATION_CODE})"

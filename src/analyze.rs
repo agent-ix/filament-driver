@@ -28,6 +28,7 @@ use ix_trace_rs::implements;
 ///
 /// # Errors
 /// Returns the original FSL command error with its admitted sources.
+#[implements("FSL-FR-567-AC-9", "FSL-FR-567-AC-12")]
 pub fn analyze(
     path: &std::path::Path,
     limits: fsl_command::command::RunLimits,

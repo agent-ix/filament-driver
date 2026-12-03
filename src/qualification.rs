@@ -4,12 +4,14 @@
 use std::path::Path;
 
 use fsl_command::command::{CommandLimits, RunCause, RunError, RunLimits, RunResult};
+use ix_trace_rs::implements;
 
 /// Driver's production native-analysis operation for the qualification runner.
 /// This does not replace the parity reference or select a test backend.
 pub struct DriverAnalysis;
 
 impl xtask::qualify::NativeAnalysis for DriverAnalysis {
+    #[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
     fn classify_expected(
         &self,
         subject: &xtask::qualify::Subject,
@@ -18,6 +20,7 @@ impl xtask::qualify::NativeAnalysis for DriverAnalysis {
         crate::outcome::expected_is_wholly_unsupported(subject, expected)
     }
 
+    #[implements("FSL-FR-567-AC-9", "FSL-FR-567-AC-11", "FSL-FR-567-AC-12")]
     fn analyze(
         &self,
         path: &Path,
@@ -49,6 +52,7 @@ impl xtask::qualify::NativeAnalysis for DriverAnalysis {
 ///
 /// # Errors
 /// Returns the qualification library's typed preflight refusal or report error.
+#[implements("FSL-FR-567-AC-9", "FSL-FR-567-AC-11", "FSL-FR-567-AC-12")]
 pub fn qualify(
     inputs: &xtask::qualify::QualifyInputs<'_>,
 ) -> xtask::error::Result<xtask::qualification::Execution> {
