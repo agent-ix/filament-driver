@@ -419,14 +419,24 @@ fn timed_order_refusals_preserve_checkpoint_and_the_next_counted_call() -> TestR
             &["monitor", "inputs/monitor.json", "--format", "json"],
             &encoded(&lines),
         )?;
-        let (events, summary) = stream(&output, 20)?;
+        let (events, summary) = stream(&output, 0)?;
         let refused: Vec<_> = events
             .iter()
             .filter(|event| event["category"] == "refusal")
             .collect();
         assert_eq!(refused.len(), 1, "{events:?}");
         assert_eq!(refused[0]["record"], 4);
-        assert!(refused[0].to_string().contains(reason), "{}", refused[0]);
+        let diagnostic = &refused[0]["disposition"]["diagnostics"][0];
+        assert_eq!(diagnostic["details"]["reason"], reason);
+        assert_eq!(diagnostic["locus"]["kind"], "region");
+        assert_eq!(
+            diagnostic["locus"]["source"],
+            json!({"authority":"monitor-contracts","identity":"load"})
+        );
+        assert!(
+            diagnostic["locus"]["end"].as_u64().expect("source span end")
+                > diagnostic["locus"]["start"].as_u64().expect("source span start")
+        );
         assert_eq!(summary["refused"], 1);
         assert_eq!(
             fs::read(case.directory().join("inputs/before.json"))?,
@@ -475,7 +485,7 @@ temporal Due using p over (s: Pulse) clock "ticks" on origin { eventually[0,4] h
             &["monitor", "inputs/monitor.json", "--format", "json"],
             &encoded(&[json!({"through":"4"}), json!({"end":true})]),
         )?;
-        let (events, summary) = stream(&output, 20)?;
+        let (events, summary) = stream(&output, 0)?;
         assert_eq!(events.len(), 1, "{events:?}");
         assert_eq!(events[0]["category"], "refusal");
         assert_eq!(events[0]["disposition"]["cause"], "invalid-request");
