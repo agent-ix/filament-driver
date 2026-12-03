@@ -1973,7 +1973,7 @@ fn a_failed_process_body_refusal_preserves_its_diagnostic() {
     let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let item = &document["items"][0];
     assert_eq!(item["record"]["result"], "failed", "{document}");
-    assert!(item["record"].get("cause").is_none(), "{document}");
+    assert!(item["record"]["cause"].is_null(), "{document}");
     assert_eq!(item["record"]["backend"], PROVIDER_BACKEND, "{document}");
     let diagnostics = item["diagnostics"]
         .as_array()
@@ -1984,6 +1984,11 @@ fn a_failed_process_body_refusal_preserves_its_diagnostic() {
         "{document}"
     );
     assert_eq!(diagnostics[0]["cause"], "invalid-value", "{document}");
+    assert_eq!(
+        output.status.code(),
+        Some(i32::from(Category::InternalFailure.exit_code())),
+        "{output:?}"
+    );
     assert!(output.stderr.is_empty(), "{output:?}");
     let (without, _) = request.json();
     assert_eq!(document["items"][1], without["items"][1]);
@@ -2015,7 +2020,7 @@ fn plugin_replay_and_vacuity_claims_are_tool_failures() {
         let item = &document["items"][0];
         let record = &item["record"];
         assert_eq!(record["result"], "failed", "{cause}: {document}");
-        assert!(record.get("cause").is_none(), "{cause}: {document}");
+        assert!(record["cause"].is_null(), "{cause}: {document}");
         let diagnostics = item["diagnostics"]
             .as_array()
             .expect("separate diagnostics");
