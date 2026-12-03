@@ -1214,16 +1214,42 @@ fn prove_provider_configuration_refusal_has_empty_stdout() {
         one_item("Bounded"),
         serde_json::json!({}),
     );
-    let output = Command::new(FSL)
-        .arg("prove")
-        .arg(request.path())
-        .arg("--provider-config")
-        .arg(request.directory.0.join("missing-provider-config.json"))
-        .args(["--format", "json"])
-        .output()
-        .expect("run prove with a missing provider configuration");
-    assert_eq!(output.status.code(), Some(20));
-    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+    for (file, bytes) in [
+        ("malformed.json", "{"),
+        (
+            "missing-member.json",
+            r#"{"format":"filament.provider-config/v1"}"#,
+        ),
+        (
+            "unknown-member.json",
+            r#"{"format":"filament.provider-config/v1","providers":[],"limits":{}}"#,
+        ),
+    ] {
+        std::fs::write(request.directory.0.join(file), bytes).expect("invalid config fixture");
+    }
+    for file in [
+        "missing-provider-config.json",
+        "malformed.json",
+        "missing-member.json",
+        "unknown-member.json",
+    ] {
+        for format in ["json", "text"] {
+            let output = Command::new(FSL)
+                .arg("prove")
+                .arg(request.path())
+                .arg("--provider-config")
+                .arg(request.directory.0.join(file))
+                .args(["--format", format])
+                .output()
+                .expect("run prove with an invalid provider configuration");
+            assert_eq!(
+                output.status.code(),
+                Some(20),
+                "{file} {format}: {output:?}"
+            );
+            assert!(output.stdout.is_empty(), "{file} {format}: {output:?}");
+        }
+    }
 }
 
 /// FR-833 provider routing passes one run-wide provider deadline into the
@@ -1292,9 +1318,10 @@ fn prove_certification_override_changes_the_provider_settlement() {
         required_document["items"][0]["record"]["result"],
         "inconclusive"
     );
-    assert!(required_document["items"][0]
-        .to_string()
-        .contains("proof-not-certified"));
+    assert_eq!(
+        required_document["items"][0]["record"]["cause"]["kind"],
+        "proof-not-certified"
+    );
 
     let mut document: serde_json::Value =
         serde_json::from_slice(&std::fs::read(request.path()).expect("prove request"))
