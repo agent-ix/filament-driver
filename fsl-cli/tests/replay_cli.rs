@@ -317,7 +317,7 @@ fn a_replay_request_over_a_compiled_package_replays() {
 /// `replayed` result, as one canonical line.
 #[trace("TC-042", "FR-026-AC-1")]
 #[test]
-#[ignore = "QSL-2292: the replay output contract (FR-026) is not verified yet"]
+#[ignore = "QSL-4117: replay settlement is inconclusive instead of reproduced-without-witness"]
 fn machine_mode_writes_the_results_document_as_one_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
@@ -346,7 +346,7 @@ fn machine_mode_writes_the_results_document_as_one_line() {
 /// row.
 #[trace("TC-042", "FR-026-AC-2")]
 #[test]
-#[ignore = "QSL-2292: fsl replay writes no result line in text mode yet"]
+#[ignore = "QSL-4117: replay settlement is inconclusive instead of reproduced-without-witness"]
 fn text_mode_writes_the_header_and_one_result_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
