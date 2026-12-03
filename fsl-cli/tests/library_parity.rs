@@ -2,7 +2,6 @@
 //! The `fsl` binary and the in-process library path agree for one
 //! Value-family source: same disposition, identity, diagnostics and exit code.
 
-use std::collections::BTreeMap;
 use std::process::{Command, Output};
 
 use filament_driver::{
@@ -75,7 +74,7 @@ fn library_check(path: &str, bytes: &[u8]) -> OutcomeDocument {
     let source = SourceIdentity::new("filament", path);
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let parsed = match parse(
         &ParseRequest {
             source: &source,
@@ -106,7 +105,7 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
     let source = SourceIdentity::new("filament", path);
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let parsed = match parse(
         &ParseRequest {
             source: &source,
@@ -160,7 +159,7 @@ fn library_execute_with_law(
     arguments: Vec<CallArgument>,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
 ) -> OutcomeDocument {
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let dependencies = DependencyInput::default();
     let request = ExecutionRequest {
         source: SourceIdentity::new("filament", path),
