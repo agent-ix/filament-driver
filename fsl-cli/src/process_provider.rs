@@ -870,6 +870,57 @@ mod tests {
         );
     }
 
+    /// Valid request-body refusals remain provider data, including their
+    /// diagnostics; FSL's reader supplies the typed terminal value.
+    #[trace("FR-006-AC-18", "FR-006-AC-19")]
+    #[test]
+    fn request_body_refusals_retain_the_owner_result_and_diagnostic() {
+        use fsl_replay::planner::{read_result_entry, EntryOrigin};
+        use fsl_replay::{DeclineCode, TerminalValue};
+
+        for result in ["declined", "failed"] {
+            let diagnostic = serde_json::json!({
+                "code":"invalid_runtime_input", "cause":"invalid-value",
+                "detail":{"node":"vv.narrow", "kind":"value-validity"}
+            });
+            let mut entry = serde_json::json!({
+                "request_index":7, "backend":"agent-ix/provider/refusal",
+                "kind":"value-validity", "result":result,
+                "diagnostic":diagnostic
+            });
+            if result == "declined" {
+                entry["cause"] = serde_json::json!({"type":"invalid-input"});
+            }
+            let response = serde_json::json!({
+                "contract_version":"filament.backend-provider/v1",
+                "capability_vocabulary":"filament.capability-kind/v1",
+                "results":[entry], "dispositions":[], "counterexamples":[]
+            });
+            let retained = super::convert_fr331_response(response.clone()).unwrap();
+            let [item] = retained.items.as_slice() else {
+                panic!("one routed item");
+            };
+            assert_eq!(item.request_index, 7);
+            assert_eq!(item.backend.identity, "agent-ix/provider/refusal");
+            let outcome = item.result.as_ref().expect("not a synthesized host failure");
+            assert_eq!(*outcome.response, response);
+            let owner = read_result_entry(&outcome.response["results"][0], 7, EntryOrigin::Plugin)
+                .expect("the refusal fixture is valid at the owning FSL boundary");
+            assert_eq!(owner.diagnostic, Some(diagnostic));
+            if result == "declined" {
+                assert!(matches!(
+                    owner.record.value(),
+                    TerminalValue::Declined {
+                        code: DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                        ..
+                    }
+                ));
+            } else {
+                assert_eq!(owner.record.value(), &TerminalValue::Failed);
+            }
+        }
+    }
+
     #[test]
     fn caller_admission_rejects_linked_origin_descriptor() {
         use filament_plugin_host::PluginError;

@@ -1919,6 +1919,52 @@ fn analyze_with_config(request: &AnalyzeRequest, config: &std::path::Path) -> Ou
         .expect("run fsl analyze --provider-config")
 }
 
+/// A valid plugin decline retains its native code through settlement.
+#[trace("FR-006-AC-14")]
+#[test]
+fn a_declined_process_result_preserves_its_native_code() {
+    let request = AnalyzeRequest::new(
+        "provider-declined",
+        serde_json::json!([
+            {"claim":"Even", "kind":"value-validity", "backend":PROVIDER_BACKEND}
+        ]),
+        serde_json::json!({}),
+    )
+    .with_file("/request/program/source/file", "even.fsl", &even_program());
+    let config = provider_config(&request, &[PROVIDER_BACKEND, "unbounded", "declined"]);
+    let output = analyze_with_config(&request, &config);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let record = &document["items"][0]["record"];
+    assert_eq!(record["result"], "declined", "{document}");
+    assert_eq!(record["cause"]["code"], "invalid_runtime_input", "{document}");
+    assert_eq!(record["backend"], PROVIDER_BACKEND, "{document}");
+    assert_eq!(output.status.code(), Some(20), "{output:?}");
+}
+
+/// FSL-only replay/vacuity claims are malformed plugin bodies, not verdicts.
+#[trace("FR-005-AC-11", "FR-006-AC-19")]
+#[test]
+fn plugin_replay_and_vacuity_claims_are_tool_failures() {
+    for cause in ["replay-parity", "replay-refused", "kani-vacuous-proof", "kani_vacuous_proof"] {
+        let request = AnalyzeRequest::new(
+            cause,
+            serde_json::json!([
+                {"claim":"Even", "kind":"value-validity", "backend":PROVIDER_BACKEND}
+            ]),
+            serde_json::json!({}),
+        )
+        .with_file("/request/program/source/file", "even.fsl", &even_program());
+        let mode = format!("cause-{cause}");
+        let config = provider_config(&request, &[PROVIDER_BACKEND, "unbounded", &mode]);
+        let output = analyze_with_config(&request, &config);
+        let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let record = &document["items"][0]["record"];
+        assert_eq!(record["result"], "failed", "{cause}: {document}");
+        assert_eq!(record["cause"]["kind"], "tool-failure", "{cause}: {document}");
+        assert_eq!(record["cause"]["defect"], "malformed-body", "{cause}: {document}");
+    }
+}
+
 /// A later launch or hello-admission failure closes the already admitted
 /// session before any request is negotiated or sent.
 #[trace("FR-006-AC-27")]

@@ -212,12 +212,24 @@ fn main() -> io::Result<()> {
             .into_iter()
             .flatten()
             .map(|item| {
-                json!({
+                let mut entry = json!({
                     "request_index": item["request_index"],
                     "backend": backend,
                     "kind": item["kind"],
                     "result": result,
-                })
+                });
+                if result == "declined" {
+                    entry["cause"] = json!({"type":"invalid-input"});
+                    entry["diagnostic"] = json!({
+                        "code":"invalid_runtime_input", "cause":"invalid-value",
+                        "detail":{"node":"vv.narrow", "kind":"value-validity"}
+                    });
+                }
+                if let Some(cause) = result.strip_prefix("cause-") {
+                    entry["result"] = json!("inconclusive");
+                    entry["cause"] = json!({"type":cause});
+                }
+                entry
             })
             .collect();
         // `refuted` reports the integer 0 for the one parameter whose expanded
