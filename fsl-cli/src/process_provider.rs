@@ -16,6 +16,7 @@ use filament_plugin_host::{
     FrameLimits, PluginError, PluginSession, RunLimits, SessionFinished, SessionStart,
 };
 use fsl_route::{BackendDescriptor, ProviderOrigin};
+use ix_trace_rs::implements;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
@@ -153,7 +154,6 @@ pub(crate) enum ProcessProviderItemOutcome {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Fr331ResponseItem {
     request_index: u64,
     backend: String,
@@ -168,6 +168,7 @@ struct Fr331ResponseItem {
     _members: serde_json::Map<String, serde_json::Value>,
 }
 
+#[implements("FR-006-AC-18", "FR-006-AC-19")]
 fn retain_fr331_response(
     response: serde_json::Value,
 ) -> Result<ProviderResults<ProcessProviderOutcome, String>, String> {
@@ -896,6 +897,9 @@ mod tests {
                 "capability_vocabulary":"filament.capability-kind/v1",
                 "results":[entry], "dispositions":[], "counterexamples":[]
             });
+            let owner = read_result_entry(&response["results"][0], 7, EntryOrigin::Plugin)
+                .expect("the refusal fixture is valid at the owning FSL boundary");
+            assert_eq!(owner.diagnostic, Some(diagnostic));
             let retained = super::convert_fr331_response(response.clone()).unwrap();
             let [item] = retained.items.as_slice() else {
                 panic!("one routed item");
@@ -904,9 +908,6 @@ mod tests {
             assert_eq!(item.backend.identity, "agent-ix/provider/refusal");
             let outcome = item.result.as_ref().expect("not a synthesized host failure");
             assert_eq!(*outcome.response, response);
-            let owner = read_result_entry(&outcome.response["results"][0], 7, EntryOrigin::Plugin)
-                .expect("the refusal fixture is valid at the owning FSL boundary");
-            assert_eq!(owner.diagnostic, Some(diagnostic));
             if result == "declined" {
                 assert!(matches!(
                     owner.record.value(),
