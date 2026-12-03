@@ -32,6 +32,7 @@ enum OutputView {
 struct Container(String);
 
 impl Drop for Container {
+    #[implements("FR-031-AC-3")]
     fn drop(&mut self) {
         let _ = run_bounded(
             Command::new("docker")
@@ -177,6 +178,7 @@ fn run_stranger_release(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[implements("FR-031-AC-3")]
 fn run_bounded(command: &mut Command, limit: Duration) -> Result<ExitStatus, String> {
     let child = command
         .spawn()
@@ -184,6 +186,7 @@ fn run_bounded(command: &mut Command, limit: Duration) -> Result<ExitStatus, Str
     wait_bounded(child, limit)
 }
 
+#[implements("FR-031-AC-3")]
 fn wait_bounded(mut child: Child, limit: Duration) -> Result<ExitStatus, String> {
     let deadline = Instant::now() + limit;
     loop {
@@ -206,6 +209,7 @@ fn wait_bounded(mut child: Child, limit: Duration) -> Result<ExitStatus, String>
     }
 }
 
+#[implements("FR-031-AC-1", "FR-031-AC-3")]
 fn execute_stranger_script(
     container: Container,
     script: &str,
@@ -2763,6 +2767,7 @@ expect_exit = 10
     }
 
     #[cfg(target_os = "linux")]
+    #[trace("FR-031-AC-3")]
     #[test]
     fn stranger_timeout_terminates_and_reaps_the_owned_host_child() {
         let child = Command::new("sleep")
@@ -2784,6 +2789,7 @@ expect_exit = 10
         assert_eq!(status.code(), Some(17));
     }
 
+    #[trace("FR-031-AC-3")]
     #[test]
     #[ignore = "QSL-2845 timeout/cleanup lane requires local Docker with cached ubuntu:26.04"]
     fn stranger_timeout_reaches_container_cleanup_with_stalled_steps_and_full_stdin() {
