@@ -1095,9 +1095,11 @@ fn prove_document_equals_the_library_document() {
         serde_json::from_slice(&std::fs::read(&path).expect("the request")).unwrap();
     input["format"] = "native-prove/1".into();
     std::fs::write(&path, input.to_string()).expect("write native prove request");
-    let library = fsl_command::command::prove(
+    let library = fsl_command::command::prove_with_providers(
         &path,
         &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
+        filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
+        &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
     )
     .unwrap_or_else(|_| panic!("the prove request is admitted"));
