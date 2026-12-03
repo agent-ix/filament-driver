@@ -2961,6 +2961,7 @@ fn observation_input_limit_hint(document: &OutcomeDocument) -> Option<String> {
 /// `unsupported_operation` document with cause `operation-not-routed` whose
 /// detail names the verb under machine output; its text rendering goes to
 /// stdout like every refusal (FR-002).
+#[implements("FSpec-FR-522-AC-1")]
 fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
     const CODE: &str = "unsupported_operation";
     const CAUSE: &str = "operation-not-routed";
