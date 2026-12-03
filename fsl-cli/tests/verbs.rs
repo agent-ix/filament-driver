@@ -10,7 +10,7 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
-const UNROUTED: [&str; 2] = ["prove", "generate"];
+const UNROUTED: [&str; 1] = ["generate"];
 const ALL_VERBS: [&str; 11] = [
     "parse", "format", "check", "compile", "run", "analyze", "monitor", "prove", "replay",
     "generate", "inspect",

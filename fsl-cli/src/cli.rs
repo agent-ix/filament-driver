@@ -238,7 +238,8 @@ impl Verb {
             Self::Export => "Executes an export request; --output names its target file.",
             Self::Replay => "Executes a native-replay/1 request; --format json or text.",
             Self::Inspect => "Verifies a checked-package handoff; --handoff names its directory.",
-            Self::Prove | Self::Generate => {
+            Self::Prove => "Executes a native-prove/1 request; --format json or text.",
+            Self::Generate => {
                 "Recognized; this build does not route it and returns an unsupported_operation result."
             }
         }
@@ -837,7 +838,7 @@ fn run_setting_names() -> Vec<&'static str> {
     names
 }
 
-/// The settings an `analyze`, `monitor` or `replay` run takes from a caller:
+/// The settings an `analyze`, `prove`, `monitor` or `replay` run takes from a caller:
 /// the stage settings FSL's `CommandLimits` exposes for the operation
 /// (FSL FR-255 "Lifecycle caller-limit coverage") and the accounting
 /// settings every operation exposes.
@@ -853,6 +854,7 @@ fn base_command_limits(verb: Verb) -> CommandLimits {
     match verb {
         Verb::Monitor => CommandLimits::monitor(MONITOR_PREPARATION_DEFAULTS),
         Verb::Replay => CommandLimits::replay(),
+        Verb::Prove => CommandLimits::prove(),
         _ => CommandLimits::analyze(),
     }
 }
@@ -1678,8 +1680,8 @@ fn read_source(path: impl AsRef<Path>, source_limit: usize) -> std::io::Result<V
     Ok(bytes)
 }
 
-/// The operands of `fsl analyze` and `fsl replay`: one request file
-/// (`native-analyze/1` or `native-replay/1`), an optional
+/// The operands of `fsl analyze`, `fsl prove` and `fsl replay`: one request file
+/// (`native-analyze/1`, `native-prove/1` or `native-replay/1`), an optional
 /// `--provider-config` file and the `--provider-limit` set. The request
 /// document carries every analysis or replay setting (FSL FR-620, FR-862);
 /// the provider configuration names the process providers registered beside
@@ -1689,9 +1691,12 @@ struct RequestOptions {
     providers: ProviderArguments,
     /// Each `--limit name=value` (FR-003).
     limits: LimitOverrides,
+    /// Whether `prove` must settle only certified results (FR-002/FR-1052).
+    require_certified: bool,
 }
 
 impl RequestOptions {
+    #[implements("FSpec-FR-301-AC-8")]
     fn from_scanned(verb: Verb, scanned: &Scanned) -> Result<Self, OptionRefusal> {
         let mut providers = ProviderArguments::default();
         providers.take_all(scanned)?;
@@ -1710,6 +1715,7 @@ impl RequestOptions {
             path: PathBuf::from(path),
             providers,
             limits,
+            require_certified: verb == Verb::Prove && scanned.has(options::REQUIRE_CERTIFIED),
         })
     }
 }
@@ -1746,6 +1752,17 @@ fn load_provider_config(
             _ => format!("invalid-request: invalid provider configuration: {error}"),
         };
         Box::new(CommandResult::failure(Category::Refusal, message))
+    })
+}
+
+/// FR-006's prove-specific FR-561 preflight exception: keep the refusal exit
+/// code while writing no primary-output bytes before provider startup.
+fn load_prove_provider_config(
+    arguments: &ProviderArguments,
+) -> Result<crate::provider_config::ProviderConfig, Box<CommandResult>> {
+    load_provider_config(arguments).map_err(|mut refusal| {
+        refusal.text_output = Some(String::new());
+        refusal
     })
 }
 
@@ -2071,6 +2088,53 @@ fn analyze(options: &RequestOptions, format: OutputFormat) -> CommandResult {
     }
 }
 
+/// Read and settle one `native-prove/1` request through FSL's shared
+/// prove/provider lifecycle, preserving its typed outcome and exit category.
+#[implements("FSpec-FR-833-AC-1", "FSpec-FR-833-AC-2", "FSpec-FR-833-AC-14")]
+fn prove(options: &RequestOptions, format: OutputFormat) -> CommandResult {
+    let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Prove)) {
+        Ok(limits) => limits,
+        Err(message) => return CommandResult::input_refusal(Operation::Prove, message),
+    };
+    let config = match load_prove_provider_config(&options.providers) {
+        Ok(config) => config,
+        Err(refusal) => return *refusal,
+    };
+    let path = options.path.clone();
+    let require_certified = options.require_certified.then_some(true);
+    let ran = with_started_providers(
+        config,
+        &options.providers,
+        true,
+        move |negotiation, engines, provider_options, cancel| {
+            command::prove_with_providers_and_limits_and_certification(
+                &path,
+                RunLimits::default(),
+                &caller,
+                negotiation,
+                engines,
+                provider_options,
+                require_certified,
+                cancel,
+            )
+        },
+    );
+    let written = match ran {
+        Ok(Ok(written)) => written,
+        Ok(Err(failure)) => return failure.into_result(Operation::Prove),
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize process signal handling: {error}"),
+            );
+        }
+    };
+    match written {
+        Ok(result) => lifecycle_result(result.outcome.as_json(), result.exit_code, format, "prove"),
+        Err(error) => CommandResult::document(error.outcome_document(Operation::Prove)),
+    }
+}
+
 /// Inside one signal session, start the configured providers under `limits`,
 /// build the driver's negotiation over them and FSL's engines, run `entry`
 /// with them, and shut every session down once it returns. A `reporting`
@@ -2285,6 +2349,17 @@ fn analyze_result(
     exit_code: u8,
     format: OutputFormat,
 ) -> CommandResult {
+    lifecycle_result(document, exit_code, format, "analyze")
+}
+
+/// Validate a lifecycle document's category/exit pair and select its JSON or
+/// text projection without changing the FSL document.
+fn lifecycle_result(
+    document: serde_json::Value,
+    exit_code: u8,
+    format: OutputFormat,
+    operation: &str,
+) -> CommandResult {
     let label = document["category"].as_str().unwrap_or_default();
     let Some(category) = Category::ALL
         .into_iter()
@@ -2292,7 +2367,7 @@ fn analyze_result(
     else {
         return CommandResult::failure(
             Category::InternalFailure,
-            format!("the analyze document's category `{label}` does not give exit {exit_code}"),
+            format!("the {operation} document's category `{label}` does not give exit {exit_code}"),
         );
     };
     let text_output = (format == OutputFormat::Text).then(|| analyze_text(&document, category));
@@ -2713,11 +2788,14 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
         return request_example(verb, &scanned);
     }
     match verb {
-        Verb::Analyze | Verb::Replay => match RequestOptions::from_scanned(verb, &scanned) {
-            Ok(options) if verb == Verb::Analyze => analyze(&options, format),
-            Ok(options) => replay(&options, format),
-            Err(error) => option_refusal(operation, &error),
-        },
+        Verb::Analyze | Verb::Prove | Verb::Replay => {
+            match RequestOptions::from_scanned(verb, &scanned) {
+                Ok(options) if verb == Verb::Analyze => analyze(&options, format),
+                Ok(options) if verb == Verb::Prove => prove(&options, format),
+                Ok(options) => replay(&options, format),
+                Err(error) => option_refusal(operation, &error),
+            }
+        }
         Verb::Monitor => match MonitorOptions::from_scanned(&scanned) {
             Ok(options) => monitor(&options, format),
             Err(error) => option_refusal(operation, &error),
@@ -2753,7 +2831,7 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
             Ok(options) => inspect(&options, format),
             Err(error) => CommandResult::input_refusal(operation, error),
         },
-        Verb::Prove | Verb::Generate => unrouted_verb(verb, format),
+        Verb::Generate => unrouted_verb(verb, format),
     }
 }
 
@@ -2846,7 +2924,6 @@ fn unrouted_help_request(verb: Verb, raw_arguments: &[OsString]) -> Option<Comma
 /// routed verb.
 fn unrouted_operation(verb: Verb) -> Option<Operation> {
     match verb {
-        Verb::Prove => Some(Operation::Prove),
         Verb::Generate => Some(Operation::Generate),
         Verb::Parse
         | Verb::Format
@@ -2855,6 +2932,7 @@ fn unrouted_operation(verb: Verb) -> Option<Operation> {
         | Verb::Run
         | Verb::Export
         | Verb::Analyze
+        | Verb::Prove
         | Verb::Inspect
         | Verb::Monitor
         | Verb::Replay => None,

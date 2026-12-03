@@ -2500,7 +2500,7 @@ fn root_help_identifies_current_command_availability_and_text_restrictions() {
     let replay_line = command_line("replay");
     assert!(replay_line.contains("native-replay/1"), "{replay_line}");
     assert!(command_line("inspect").contains("--handoff"));
-    for command in ["prove", "generate"] {
+    for command in ["generate"] {
         assert!(command_line(command).contains("unsupported_operation"));
         let unavailable = Command::new(FSL)
             .args([command, "--format", "json"])

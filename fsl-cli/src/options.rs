@@ -43,6 +43,8 @@ pub const ENGINE: &str = "--engine";
 pub const PROVIDER_CONFIG: &str = "--provider-config";
 /// `--provider-limit name=value`.
 pub const PROVIDER_LIMIT: &str = "--provider-limit";
+/// `prove --require-certified` selects only certified provider results.
+pub const REQUIRE_CERTIFIED: &str = "--require-certified";
 /// `monitor --input <file>`.
 pub const INPUT: &str = "--input";
 /// `<request verb> --example`: print a minimal valid request (FR-028).
@@ -352,6 +354,17 @@ fn build() -> Vec<VerbEntry> {
             ],
         },
         VerbEntry {
+            verb: "prove",
+            usage: vec!["prove [options] <request-file>"],
+            options: vec![
+                limit(),
+                provider_config(),
+                provider_limit(),
+                OptionSpec::flag(REQUIRE_CERTIFIED),
+                format(),
+            ],
+        },
+        VerbEntry {
             verb: "inspect",
             usage: vec!["inspect [options] --handoff <directory>"],
             options: vec![
@@ -370,18 +383,11 @@ pub fn unrouted_entry(verb: &str) -> Option<&'static VerbEntry> {
     static ENTRIES: OnceLock<Vec<VerbEntry>> = OnceLock::new();
     ENTRIES
         .get_or_init(|| {
-            vec![
-                VerbEntry {
-                    verb: "prove",
-                    usage: vec!["prove [options] <request-file>"],
-                    options: vec![format()],
-                },
-                VerbEntry {
-                    verb: "generate",
-                    usage: vec!["generate [options]"],
-                    options: vec![format()],
-                },
-            ]
+            vec![VerbEntry {
+                verb: "generate",
+                usage: vec!["generate [options]"],
+                options: vec![format()],
+            }]
         })
         .iter()
         .find(|entry| entry.verb == verb)

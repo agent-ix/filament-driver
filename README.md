@@ -13,7 +13,7 @@ generators.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.svg">
-  <img alt="The fsl command takes FSL source through parse, check and compile to a checked package, and its run verb evaluates a function to an outcome with an exit code. The driver library also reads the package back, routes it, negotiates with backends and generates code. The prove and generate commands and their verdict are planned." src="docs/images/hero-light.svg">
+  <img alt="The fsl command takes FSL source through parse, check and compile to a checked package, and its run verb evaluates a function to an outcome with an exit code. The driver library also reads the package back, routes it, negotiates with backends, proves selected claims and generates code. The generate command remains planned." src="docs/images/hero-light.svg">
 </picture>
 
 ## Getting started
@@ -70,13 +70,12 @@ command-line design:
 | --- | --- | --- |
 | `parse`, `check`, `compile`, `run` | works | Run the FSL stage of that name on one source file and print FSL's result document. Use `--format json`. |
 | `format` | works | Print the source in FSL's canonical layout. |
-| `analyze`, `monitor`, `replay` | works | Read a `native-analyze/1`, `native-monitor/1` or `native-replay/1` request file and print FSL's result. |
+| `analyze`, `monitor`, `prove`, `replay` | works | Read a `native-analyze/1`, `native-monitor/1`, `native-prove/1` or `native-replay/1` request file and print FSL's result. `prove` accepts `--require-certified` to require certified provider results. |
 | `inspect` | works | `fsl inspect --handoff <directory>` verifies a checked-package handoff written by `compile` and prints FSL's result. It takes a handoff directory only, and `--format text` or `--format json`. |
-| `prove`, `generate` | planned | Recognized, and end as `unsupported` (exit 21) with a typed `unsupported_operation` result naming the verb. |
+| `generate` | planned | Recognized, and ends as `unsupported` (exit 21) with a typed `unsupported_operation` result naming the verb. |
 
-The planned
-[`native-prove/1` route](https://github.com/agent-ix/filament-specification/blob/main/spec/functional/tooling/FR-833-carry-prove-requests-and-results-as-documents.md)
-returns per-item settlements. This build retains the unrouted refusal above.
+The [`native-prove/1` route](https://github.com/agent-ix/filament-specification/blob/main/spec/functional/tooling/FR-833-carry-prove-requests-and-results-as-documents.md)
+returns per-item settlements. `generate` remains unrouted.
 
 `parse` and `format` take two logical source labels followed by the file path:
 
