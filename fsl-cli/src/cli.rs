@@ -2963,8 +2963,6 @@ fn observation_input_limit_hint(document: &OutcomeDocument) -> Option<String> {
 /// stdout like every refusal (FR-002).
 #[implements("FSpec-FR-522-AC-1")]
 fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
-    const CODE: &str = "unsupported_operation";
-    const CAUSE: &str = "operation-not-routed";
     let Some(operation) = unrouted_operation(verb) else {
         return CommandResult::failure(
             Category::InternalFailure,
@@ -2972,9 +2970,7 @@ fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
         );
     };
     let name = verb.name();
-    let line = format!("fsl {name}: this build does not route the {name} operation ({CODE})");
-    let document = OutcomeDocument::new(operation, None, Category::Unsupported)
-        .with_diagnostics(vec![OutcomeDiagnostic::new(Some(CAUSE), CODE, None, line)]);
+    let document = filament_driver::outcome::unrouted_outcome(operation, name);
     let mut result = CommandResult::document(document.clone());
     if format == OutputFormat::Json {
         result.analyze_document = unrouted_wire(&document, name);

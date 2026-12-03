@@ -55,6 +55,7 @@ mod handoff;
 pub mod limits;
 pub mod monitor;
 pub mod monitor_refusal;
+pub mod outcome;
 mod process_provider;
 pub mod provider;
 pub mod qualification;
