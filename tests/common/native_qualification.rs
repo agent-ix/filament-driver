@@ -102,19 +102,11 @@ fn report(execution: &xtask::qualification::Execution) -> Value {
     serde_json::from_str(&execution.outcome.stdout).unwrap()
 }
 
-#[test]
-#[trace("FSL-FR-350-AC-32")]
-fn native_monitor_batch_matches_independent_complete_run002_positive() {
-    // Exact FSpec eebe979716d9e5cff53b7069e7a885a34949c727 RUN002 packet.
+fn native_monitor_fixture(expected: Value, request_path: &str, request: &[u8]) -> Fixture {
+    // Exact FSpec 6576ea7fa4210f5c634af838b717425726a80d5a RUN002 packet;
+    // its positive entry is unchanged from eebe979716d9e5cff53b7069e7a885a34949c727.
     // Keep its normative record-1 event and absent finite ledger unchanged;
     // the packet records the outstanding producer/schema disagreements.
-    let packet: Value = serde_json::from_slice(include_bytes!(
-        "../fixtures/native-monitor-run002/run-002-expected.json"
-    ))
-    .unwrap();
-    let expected = packet["positive"]["value"].clone();
-    assert_eq!(expected["events"][1]["record"], 1);
-    assert!(expected["summary"].get("ledger").is_none());
     let mut fixture = Fixture::new(
         "runtime",
         "run",
@@ -140,17 +132,6 @@ fn native_monitor_batch_matches_independent_complete_run002_positive() {
             include_bytes!("../fixtures/native-monitor-run002/run-002-model.json").as_slice(),
         ),
         (
-            "input",
-            "inputs/run-002-positive-monitor.json",
-            include_bytes!("../fixtures/native-monitor-run002/run-002-positive-monitor.json")
-                .as_slice(),
-        ),
-        (
-            "bytes",
-            "inputs/run-002-records.jsonl",
-            include_bytes!("../fixtures/native-monitor-run002/run-002-records.jsonl").as_slice(),
-        ),
-        (
             "object-context",
             "inputs/run-002-s0.json",
             include_bytes!("../fixtures/native-monitor-run002/run-002-s0.json").as_slice(),
@@ -168,6 +149,30 @@ fn native_monitor_batch_matches_independent_complete_run002_positive() {
     ] {
         fixture.file(kind, path, bytes);
     }
+    fixture.file("input", request_path, request);
+    fixture
+}
+
+#[test]
+#[trace("FSL-FR-350-AC-32")]
+fn native_monitor_batch_matches_independent_complete_run002_positive() {
+    let packet: Value = serde_json::from_slice(include_bytes!(
+        "../fixtures/native-monitor-run002/run-002-expected.json"
+    ))
+    .unwrap();
+    let expected = packet["positive"]["value"].clone();
+    assert_eq!(expected["events"][1]["record"], 1);
+    assert!(expected["summary"].get("ledger").is_none());
+    let mut fixture = native_monitor_fixture(
+        expected,
+        "inputs/run-002-positive-monitor.json",
+        include_bytes!("../fixtures/native-monitor-run002/run-002-positive-monitor.json"),
+    );
+    fixture.file(
+        "bytes",
+        "inputs/run-002-records.jsonl",
+        include_bytes!("../fixtures/native-monitor-run002/run-002-records.jsonl"),
+    );
 
     let execution = fixture.execute(&["--capability", "V1-RUN-002"]);
     assert_eq!(
@@ -179,6 +184,60 @@ fn native_monitor_batch_matches_independent_complete_run002_positive() {
     let actual: Value =
         serde_json::from_slice(&execution.outputs["V1-RUN-002-positive"]).unwrap();
     assert_eq!(actual, packet["positive"]["value"]);
+}
+
+#[test]
+#[trace("FSL-FR-350-AC-35")]
+fn native_monitor_batch_retains_independent_bad_snapshot_admission_document() {
+    let packet: Value = serde_json::from_slice(include_bytes!(
+        "../fixtures/native-monitor-run002/run-002-expected.json"
+    ))
+    .unwrap();
+    let mut fixture = native_monitor_fixture(
+        packet["native_bad_snapshot"]["value"].clone(),
+        "inputs/run-002-bad-snapshot-monitor.json",
+        include_bytes!("../fixtures/native-monitor-run002/run-002-bad-snapshot-monitor.json"),
+    );
+    fixture.value["vectors"][0]["id"] = json!("V1-RUN-002-bad-snapshot");
+    fixture.value["vectors"][0]["class"] = json!("refusal");
+    fixture.file(
+        "bytes",
+        "inputs/run-002-bad-snapshot-records.jsonl",
+        include_bytes!("../fixtures/native-monitor-run002/run-002-bad-snapshot-records.jsonl"),
+    );
+    fixture.file(
+        "object-context",
+        "inputs/run-002-bad-snapshot.json",
+        include_bytes!("../fixtures/native-monitor-run002/run-002-bad-snapshot.json"),
+    );
+
+    let execution = fixture.execute(&["--capability", "V1-RUN-002"]);
+    assert_eq!(
+        report(&execution)["counts"]["passed"],
+        1,
+        "{}",
+        execution.outcome.stdout
+    );
+    let actual: Value =
+        serde_json::from_slice(&execution.outputs["V1-RUN-002-bad-snapshot"]).unwrap();
+    assert_eq!(actual, packet["native_bad_snapshot"]["value"]);
+    let event = &actual["events"][1];
+    assert_eq!(event["record"], 1);
+    assert_eq!(event["position"], 0);
+    assert_eq!(event["disposition"]["operation"], "monitor");
+    assert_eq!(event["disposition"]["last_stage"], "S6a");
+    assert_eq!(event["disposition"]["category"], "refusal");
+    assert_eq!(event["disposition"]["diagnostics"][0]["code"], "wrong_snapshot");
+    assert_eq!(
+        event["disposition"]["diagnostics"][0]["cause"],
+        "wrong-observation"
+    );
+    assert_eq!(actual["summary"]["records"], 2);
+    assert_eq!(actual["summary"]["refused"], 1);
+    assert_eq!(
+        actual["summary"]["clauses"][0]["settlement"],
+        json!({"step":"1","trigger":"finish"})
+    );
 }
 
 fn native_analysis_fixture(refusal: bool) -> Fixture {
