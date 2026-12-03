@@ -17,6 +17,7 @@ use fsl_replay::{
     Certification, Operation, OutcomeDocument, OutcomeItem, OutcomeStage, OutcomeWriteError,
     ProofBasis, RequestIndex, TerminalRecord, TerminalValue,
 };
+use ix_trace_rs::implements;
 
 use crate::ProviderManifest;
 
@@ -90,6 +91,7 @@ impl ProviderItemResult<KaniExecutionEvidence, KaniProviderFailure> {
         Self::terminal_record_for_value(value, request_index, backend)
     }
 
+    #[implements("FSpec-FR-331-AC-77")]
     fn terminal_record_for_value(
         value: TerminalValue,
         request_index: RequestIndex,
@@ -114,6 +116,11 @@ impl ProviderItemResult<KaniExecutionEvidence, KaniProviderFailure> {
             TerminalValue::ToolFailed(failure) => {
                 Ok(TerminalRecord::tool_failed(request_index, backend, failure))
             }
+            TerminalValue::SpillStorageFailed(failure) => Ok(TerminalRecord::spill_storage_failed(
+                request_index,
+                backend,
+                failure,
+            )),
             TerminalValue::Tested => Ok(TerminalRecord::tested(request_index, backend)),
             TerminalValue::Declined { cause, code } => Ok(TerminalRecord::declined(
                 request_index,
