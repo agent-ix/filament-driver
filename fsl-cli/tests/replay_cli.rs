@@ -304,7 +304,11 @@ fn a_replay_request_over_a_compiled_package_replays() {
         .expect("a results array");
     assert_eq!(results.len(), 1, "{document}");
     assert_eq!(results[0]["arm"], "input", "{document}");
-    assert!(results[0]["settlement"].is_string(), "{document}");
+    assert_eq!(
+        results[0]["settlement"],
+        "reproduced-without-witness",
+        "{document}"
+    );
 
     request["request"]["clocks"] = json!({"plant": {"kind": "timed", "unit": "ms"}});
     assert_request_refusal(
@@ -317,7 +321,7 @@ fn a_replay_request_over_a_compiled_package_replays() {
 /// `replayed` result, as one canonical line.
 #[trace("TC-042", "FR-026-AC-1")]
 #[test]
-#[ignore = "QSL-4117: replay settlement is inconclusive instead of reproduced-without-witness"]
+#[ignore = "QSL-4117: current candidate refuses missing invocation at /replay/source/invocation (exit 20)"]
 fn machine_mode_writes_the_results_document_as_one_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
@@ -346,7 +350,7 @@ fn machine_mode_writes_the_results_document_as_one_line() {
 /// row.
 #[trace("TC-042", "FR-026-AC-2")]
 #[test]
-#[ignore = "QSL-4117: replay settlement is inconclusive instead of reproduced-without-witness"]
+#[ignore = "QSL-4117: current candidate refuses missing invocation at /replay/source/invocation (exit 20)"]
 fn text_mode_writes_the_header_and_one_result_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
