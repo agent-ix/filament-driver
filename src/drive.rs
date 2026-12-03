@@ -13,6 +13,13 @@ use filament_contract_codegen::{
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_command::command::{
+    GenerateAdmittedInputs, GenerateArtifact, GenerateClaimContext, GenerateDispositionDiagnostic,
+    GenerateExecution, GenerateExecutor, GeneratePackageItemError, GeneratePackageRequirementRows,
+    GeneratePreparation, GeneratePrepared, GenerateRegistryEntry, GenerateRequestItem,
+    GenerateSelection, GenerateSettlement, GenerateSourceInputs, GenerateSourceMapEntry,
+    GenerateTarget, GenerateTerminal,
+};
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_package::{EmittedPackage, ExportRefusal};
 use fsl_replay::spine::{
@@ -20,14 +27,1033 @@ use fsl_replay::spine::{
 };
 use fsl_route::request::{items_from_requirements, ExtentClassification, RequirementItem};
 use fsl_route::routing::Disposition as RouteDisposition;
-use fsl_route::{Candidate, CandidateOutcome, Mode, Registry};
+use fsl_route::{Candidate, CandidateOutcome, CandidateSet, EvidenceKind, Mode, Registry};
 use fsl_semantics::check::{Capability, RequirementMap};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use ix_trace_rs::implements;
+use serde_json::Value;
 
 use crate::handoff::handoff;
 use crate::{
     AdmittedRegistry, DriverFault, DriverRefusal, RequirementRecordUnresolvedCause, Upstream,
 };
+
+/// Driver implementation of FSL's native-generate lifecycle callback.
+///
+/// The registry is borrowed from the same admitted provider set used to build
+/// the CLI manifest, so candidate computation and the manifest passed to CG
+/// share one registration snapshot.
+pub struct GenerateDriver<'a> {
+    registry: &'a AdmittedRegistry,
+}
+
+impl<'a> GenerateDriver<'a> {
+    /// Use the registry already admitted for this command invocation.
+    pub fn new(registry: &'a AdmittedRegistry) -> Self {
+        Self { registry }
+    }
+}
+
+/// Driver-owned lowering and negotiation state for FSL generation callbacks.
+pub struct GeneratePreparedState {
+    checked: Arc<CheckedPackageV2>,
+    lowered: Option<LoweredDriverRequest>,
+    descriptors: Vec<cg::BackendDescriptor>,
+    items: Vec<RequirementItem>,
+    request_indexes: Vec<usize>,
+}
+
+impl GeneratePrepared for GeneratePreparedState {
+    fn checked_package(&self) -> &CheckedPackageV2 {
+        &self.checked
+    }
+}
+
+impl GenerateExecutor for GenerateDriver<'_> {
+    type Prepared = GeneratePreparedState;
+
+    #[implements("FSpec-FR-834-AC-1")]
+    #[implements("FSpec-FR-834-AC-2")]
+    #[implements("FSpec-FR-834-AC-6")]
+    fn prepare(
+        &mut self,
+        inputs: &mut GenerateAdmittedInputs,
+        requested: &[GenerateRequestItem],
+        cancel: &Cancel,
+    ) -> GeneratePreparation<Self::Prepared> {
+        let registry_entries = registry_entries(self.registry)?;
+        let (checked, requirement_map, package_projection, mut selected_items, mut selections) =
+            match inputs {
+                GenerateAdmittedInputs::Source(source) => {
+                    let (checked, requirements) = self.prepare_source(source, cancel)?;
+                    (
+                        checked,
+                        Some(requirements),
+                        None,
+                        vec![None; requested.len()],
+                        Vec::with_capacity(requested.len()),
+                    )
+                }
+                GenerateAdmittedInputs::Package(package) => {
+                    let checked = Arc::clone(package.package());
+                    let mut items = Vec::with_capacity(requested.len());
+                    let mut selections = Vec::with_capacity(requested.len());
+                    for (index, item) in requested.iter().enumerate() {
+                        if cancel.poll() {
+                            return Err(incomplete_settlement(
+                                cancel
+                                    .cause()
+                                    .unwrap_or(filament_exact::CancelCause::Requested),
+                            ));
+                        }
+                        let rows = package.requirement_rows();
+                        let claim = match rows.claim_context(&item.claim) {
+                            Ok(claim) => claim,
+                            Err(error) => {
+                                items.push(None);
+                                selections.push(GenerateSelection::Settled(
+                                    error.settlement_for_item(index, item, None),
+                                ));
+                                continue;
+                            }
+                        };
+                        let kind = match Capability::from_wire(&item.kind) {
+                            Ok(kind) => kind,
+                            Err(_) => {
+                                items.push(None);
+                                selections.push(GenerateSelection::Settled(
+                                    invalid_kind_settlement(index, item),
+                                ));
+                                continue;
+                            }
+                        };
+                        let named = match item.backend.as_deref() {
+                            Some(name) => match BackendId::from_wire(name) {
+                                Ok(backend) => Some(backend),
+                                Err(_) => {
+                                    items.push(None);
+                                    selections.push(GenerateSelection::Settled(
+                                        invalid_backend_settlement(index, item),
+                                    ));
+                                    continue;
+                                }
+                            },
+                            None => None,
+                        };
+                        let Some(row_index) = rows.row_index_for_claim(&item.claim, kind) else {
+                            items.push(None);
+                            selections.push(GenerateSelection::Settled(
+                                GeneratePackageItemError::ClaimKindUnresolved {
+                                    claim: item.claim.clone(),
+                                    kind: item.kind.clone(),
+                                }
+                                .settlement_for_item(
+                                    index,
+                                    item,
+                                    Some(&claim),
+                                ),
+                            ));
+                            continue;
+                        };
+                        let (requirements, evidence, mut parts) = match package.route_context(
+                            row_index,
+                            index,
+                            package.subject(),
+                            package.limits().read.work,
+                        ) {
+                            Ok(context) => context,
+                            Err(error) => {
+                                items.push(None);
+                                selections.push(GenerateSelection::Settled(
+                                    error.settlement_for_item(index, item, Some(&claim)),
+                                ));
+                                continue;
+                            }
+                        };
+                        parts.index = fsl_foundation::RequestIndex::new(index);
+                        let candidates = route_candidates(
+                            &requirements,
+                            evidence,
+                            self.registry,
+                            named.as_ref(),
+                        );
+                        items.push(Some(RequirementItem::from_parts(parts, candidates)));
+                        selections.push(GenerateSelection::Settled(GenerateSettlement::unsupported(
+                            generic_unsupported_diagnostic(
+                                index,
+                                item,
+                                Some(&claim),
+                                "selected backend generation adapter is not available for this target",
+                            ),
+                        )));
+                    }
+                    (checked, None, Some(package), items, selections)
+                }
+            };
+
+        if let Some(cause) = cancel.cause() {
+            return Err(incomplete_settlement(cause));
+        }
+
+        let rows = GeneratePackageRequirementRows::new(&checked);
+        if let Some(requirement_map) = requirement_map.as_ref() {
+            for (request_index, item) in requested.iter().enumerate() {
+                if cancel.poll() {
+                    return Err(incomplete_settlement(
+                        cancel
+                            .cause()
+                            .unwrap_or(filament_exact::CancelCause::Requested),
+                    ));
+                }
+                let claim = match rows.claim_context(&item.claim) {
+                    Ok(claim) => claim,
+                    Err(error) => {
+                        selected_items[request_index] = None;
+                        selections.push(GenerateSelection::Settled(error.settlement_for_item(
+                            request_index,
+                            item,
+                            None,
+                        )));
+                        continue;
+                    }
+                };
+                let kind = match Capability::from_wire(&item.kind) {
+                    Ok(kind) => kind,
+                    Err(_) => {
+                        selected_items[request_index] = None;
+                        selections.push(GenerateSelection::Settled(invalid_kind_settlement(
+                            request_index,
+                            item,
+                        )));
+                        continue;
+                    }
+                };
+                let named = match item.backend.as_deref() {
+                    Some(name) => match BackendId::from_wire(name) {
+                        Ok(backend) => Some(backend),
+                        Err(_) => {
+                            selected_items[request_index] = None;
+                            selections.push(GenerateSelection::Settled(
+                                invalid_backend_settlement(request_index, item),
+                            ));
+                            continue;
+                        }
+                    },
+                    None => None,
+                };
+                let all_for_name =
+                    items_from_requirements(requirement_map, self.registry, named.as_ref());
+                let matches = all_for_name
+                    .into_iter()
+                    .filter(|candidate| {
+                        candidate.occurrence() == claim.occurrence() && candidate.kind() == kind
+                    })
+                    .collect::<Vec<_>>();
+                let [matched] = matches.as_slice() else {
+                    selected_items[request_index] = None;
+                    selections.push(GenerateSelection::Settled(
+                        GeneratePackageItemError::ClaimKindUnresolved {
+                            claim: item.claim.clone(),
+                            kind: item.kind.clone(),
+                        }
+                        .settlement_for_item(
+                            request_index,
+                            item,
+                            Some(&claim),
+                        ),
+                    ));
+                    continue;
+                };
+                selected_items[request_index] = Some(RequirementItem::from_parts(
+                    {
+                        let mut parts = matched.parts();
+                        parts.index = fsl_foundation::RequestIndex::new(request_index);
+                        parts
+                    },
+                    matched.candidates().clone(),
+                ));
+                selections.push(GenerateSelection::Settled(GenerateSettlement::unsupported(
+                    generic_unsupported_diagnostic(
+                        request_index,
+                        item,
+                        Some(&claim),
+                        "selected backend generation adapter is not available for this target",
+                    ),
+                )));
+            }
+        }
+
+        let request_indexes = selected_items
+            .iter()
+            .enumerate()
+            .filter_map(|(request_index, item)| item.as_ref().map(|_| request_index))
+            .collect::<Vec<_>>();
+        let packed_items = request_indexes
+            .iter()
+            .enumerate()
+            .map(|(packed_index, request_index)| {
+                let mut parts = selected_items[*request_index]
+                    .as_ref()
+                    .expect("request index came from a present item")
+                    .parts();
+                parts.index = fsl_foundation::RequestIndex::new(packed_index);
+                RequirementItem::from_parts(
+                    parts,
+                    selected_items[*request_index]
+                        .as_ref()
+                        .expect("request index came from a present item")
+                        .candidates()
+                        .clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let partition = ExportPartition {
+            bound_indices: (0..packed_items.len()).collect(),
+            item_refusals: Vec::new(),
+        };
+        let lowered = if let Some(requirement_map) = requirement_map.as_ref() {
+            lower_driver_request(&checked, &packed_items, &partition, requirement_map)
+        } else {
+            let package = package_projection.expect("package route retains its admitted inputs");
+            let projection = project_package_requirements(
+                &checked,
+                &packed_items,
+                &partition,
+                &package.requirement_rows(),
+            )?;
+            lower_driver_request_from_projection(&checked, &packed_items, &partition, projection)
+        }
+        .map_err(driver_refusal_settlement)?;
+        let named_backends = request_indexes
+            .iter()
+            .map(|index| {
+                requested[*index]
+                    .backend
+                    .as_deref()
+                    .and_then(|name| BackendId::from_wire(name).ok())
+            })
+            .collect::<Vec<_>>();
+        let manifests = self.registry.manifest_snapshot();
+        let prepared_envelope = envelope(
+            self.registry,
+            manifests,
+            &checked,
+            &packed_items,
+            &partition,
+            &named_backends,
+            &lowered,
+        )
+        .map_err(driver_refusal_settlement)?;
+        let kinds = convert_backends(
+            &FslCg,
+            self.registry,
+            &prepared_envelope.generation_descriptors,
+        )
+        .map_err(driver_refusal_settlement)?;
+        let settlements = FslCg
+            .negotiate(
+                &checked,
+                &lowered.contract_package,
+                &lowered.positions,
+                &prepared_envelope.envelope,
+            )
+            .map_err(|error| driver_refusal_settlement(DriverRefusal::from(*error)))?;
+        if settlements.len() != partition.bound_indices.len() {
+            return Err(internal_generate_settlement(
+                "CG negotiation returned a settlement count different from the admitted items",
+            ));
+        }
+        let routed = route_supported(
+            &FslCg,
+            &settlements,
+            &prepared_envelope.candidate_sets,
+            &kinds,
+        )
+        .map_err(driver_refusal_settlement)?;
+        for settlement in &settlements {
+            let packed_index = settlement.request_index;
+            let Some(index) = request_indexes.get(packed_index).copied() else {
+                continue;
+            };
+            let Some(item) = requested.get(index) else {
+                continue;
+            };
+            let request = prepared_envelope
+                .envelope
+                .items
+                .get(packed_index)
+                .ok_or_else(|| {
+                    internal_generate_settlement("CG envelope omitted a request item")
+                })?;
+            let cg_disposition = settlement
+                .backend
+                .as_ref()
+                .map(|backend| backend.disposition.clone());
+            let Some(cg_disposition) = cg_disposition else {
+                return Err(internal_generate_settlement(
+                    "CG refused the strict checked package item before FR-290 negotiation",
+                ));
+            };
+            let (disposition, diagnostic) = crate::AnalyzeNegotiation::read_codegen_disposition(
+                &prepared_envelope.generation_descriptors,
+                match Capability::from_wire(&item.kind) {
+                    Ok(kind) => kind,
+                    Err(_) => continue,
+                },
+                request,
+                cg_disposition,
+            );
+            let claim = rows
+                .claim_context(&item.claim)
+                .map_err(|error| error.settlement_for_item(index, item, None))?;
+            let diagnostic = diagnostic.map(|diagnostic| {
+                GenerateDispositionDiagnostic::new(outcome_diagnostic(diagnostic, Some(&claim)))
+            });
+            selections[index] = GenerateSelection::from_disposition(disposition, diagnostic)
+                .map_err(|_| {
+                    internal_generate_settlement("CG disposition lacked its typed diagnostic")
+                })?;
+        }
+        // An FR-290 `supported` disposition is selected only after the route
+        // step confirms it belongs to this item's admitted candidate set.
+        for routed in routed {
+            let index = request_indexes[routed.request_index];
+            selections[index] = GenerateSelection::Selected {
+                backend: routed.candidate.id().as_str().to_owned(),
+            };
+        }
+        Ok((
+            GeneratePreparedState {
+                checked,
+                lowered: Some(lowered),
+                descriptors: prepared_envelope.generation_descriptors,
+                items: packed_items,
+                request_indexes,
+            },
+            selections,
+            registry_entries.clone(),
+        ))
+    }
+
+    #[implements("FSpec-FR-834-AC-1")]
+    #[implements("FSpec-FR-834-AC-6")]
+    fn generate_item(
+        &mut self,
+        prepared: &mut Self::Prepared,
+        request_index: usize,
+        item: &GenerateRequestItem,
+        backend: &str,
+        claim: &GenerateClaimContext,
+    ) -> GenerateExecution {
+        if item.target != GenerateTarget::ProofHarness {
+            return GenerateExecution {
+                settlement: GenerateSettlement::unsupported(generic_unsupported_diagnostic(
+                    request_index,
+                    item,
+                    Some(claim),
+                    "the selected backend has no generator arm for this target",
+                )),
+                artifacts: Vec::new(),
+            };
+        }
+        let Some(lowered) = prepared.lowered.as_ref() else {
+            return internal_generate_execution("checked-package route has no source lowering");
+        };
+        let Some(packed_index) = prepared
+            .request_indexes
+            .iter()
+            .position(|original| *original == request_index)
+        else {
+            return internal_generate_execution("selected item has no packed request position");
+        };
+        let Some(request_item) = prepared.items.get(packed_index) else {
+            return internal_generate_execution(
+                "selected generate item has no lowered requirement",
+            );
+        };
+        let Some(descriptor) = prepared
+            .descriptors
+            .iter()
+            .find(|entry| entry.identity == backend)
+        else {
+            return internal_generate_execution(
+                "selected backend is absent from the admitted manifest",
+            );
+        };
+        let Some(kani) = item.kani.as_ref() else {
+            return internal_generate_execution(
+                "FSL admitted a proof target without its Kani context",
+            );
+        };
+        let Some(node_id) = resolve_checked_node(
+            checked_node_keys(&prepared.checked),
+            request_item.node(),
+            packed_index,
+        )
+        .ok()
+        .cloned() else {
+            return internal_generate_execution(
+                "selected requirement node is absent from strict package",
+            );
+        };
+        let routed = match cg::RoutedGenerationItem::from_descriptor(
+            packed_index,
+            node_id,
+            cg::Candidate {
+                identity: backend.to_owned(),
+            },
+            descriptor,
+        ) {
+            Ok(routed) => routed,
+            Err(_) => return internal_generate_execution("CG refused the admitted routed backend"),
+        }
+        .with_scalar_selection(
+            &lowered.contract_package,
+            lowered.result_selections[packed_index].clone(),
+        );
+        let routed = match lowered.requirements.get(packed_index).cloned().flatten() {
+            Some(requirement) => routed.with_requirement(requirement),
+            None => {
+                return internal_generate_execution(
+                    "selected value-validity item lacks its strict FR-020 projection",
+                );
+            }
+        };
+        let ceilings = cg::ProofCeilings {
+            memory_bytes: std::num::NonZeroU64::new(kani.memory_bytes)
+                .expect("FSL admits positive memory bytes"),
+            wall_clock: std::time::Duration::from_millis(kani.wall_clock_ms),
+        };
+        let contexts = cg::GenerationContexts {
+            kani: Some(cg::KaniGenerationContext {
+                ceilings,
+                subject_path: &kani.subject_path,
+                unwind: u32::from(kani.unwind),
+                requirement_records: &lowered.records,
+            }),
+        };
+        let generation = match cg::generate_routed(
+            &prepared.checked,
+            &lowered.contract_package,
+            &lowered.positions,
+            &[routed],
+            &contexts,
+        ) {
+            Ok(generation) => generation,
+            Err(_) => {
+                return internal_generate_execution(
+                    "CG rejected singleton generation after preflight",
+                );
+            }
+        };
+        let Some(output) = generation.items.first() else {
+            return internal_generate_execution("CG omitted the selected singleton output");
+        };
+        match &output.output {
+            cg::KindOutput::Kani {
+                record,
+                harness: Some(harness),
+            } => {
+                let mut artifacts = Vec::new();
+                let mut add_artifact = |kind: &str, path: &str, bytes: Vec<u8>| {
+                    let source_map = vec![GenerateSourceMapEntry::whole_artifact(
+                        claim.occurrence(),
+                        bytes.len(),
+                    )];
+                    artifacts.push(GenerateArtifact {
+                        kind: kind.to_owned(),
+                        identity: path.to_owned(),
+                        bytes,
+                        source_map,
+                    });
+                };
+                add_artifact(
+                    "proof-harness",
+                    &harness.rust.path,
+                    harness.rust.contents.as_bytes().to_vec(),
+                );
+                add_artifact(
+                    "proof-harness-record",
+                    &harness.record.path,
+                    harness.record.contents.as_bytes().to_vec(),
+                );
+                for artifact in generation.oracle_artifacts.unwrap_or_default() {
+                    add_artifact(
+                        "oracle",
+                        &artifact.path,
+                        artifact.contents.as_bytes().to_vec(),
+                    );
+                }
+                match serde_json::to_vec(record.as_ref()) {
+                    Ok(bytes) => add_artifact("obligation-record", "obligation-record.json", bytes),
+                    Err(_) => {
+                        return internal_generate_execution(
+                            "CG obligation record could not be encoded",
+                        );
+                    }
+                }
+                GenerateExecution {
+                    settlement: GenerateSettlement::generated(backend),
+                    artifacts,
+                }
+            }
+            cg::KindOutput::Kani {
+                record,
+                harness: None,
+            } => {
+                let _ = record;
+                GenerateExecution {
+                    settlement: GenerateSettlement::unsupported(generic_unsupported_diagnostic(
+                        request_index,
+                        item,
+                        Some(claim),
+                        "CG did not emit a harness for the selected item",
+                    )),
+                    artifacts: Vec::new(),
+                }
+            }
+            cg::KindOutput::Process => GenerateExecution {
+                settlement: GenerateSettlement::unsupported(generic_unsupported_diagnostic(
+                    request_index,
+                    item,
+                    Some(claim),
+                    "the selected backend has no generator arm for this target",
+                )),
+                artifacts: Vec::new(),
+            },
+            cg::KindOutput::PackageRefused => internal_generate_execution(
+                "CG returned a package refusal after selecting an admitted generation backend",
+            ),
+        }
+    }
+}
+
+impl GenerateDriver<'_> {
+    #[implements("FSpec-FR-834-AC-1")]
+    fn prepare_source(
+        &self,
+        source: &mut GenerateSourceInputs,
+        cancel: &Cancel,
+    ) -> Result<(Arc<CheckedPackageV2>, RequirementMap), GenerateSettlement> {
+        let parsed = match source.take_parsed_program() {
+            Some(Ok(parsed)) => parsed,
+            Some(Err(failure)) => return Err(front_end_failure_settlement(failure)),
+            None => {
+                return Err(internal_generate_settlement(
+                    "FSL source admission did not retain the parsed program",
+                ));
+            }
+        };
+        if cancel.poll() {
+            return Err(incomplete_settlement(
+                cancel
+                    .cause()
+                    .unwrap_or(filament_exact::CancelCause::Requested),
+            ));
+        }
+        let models = fsl_replay::spine::select(
+            &parsed,
+            source.package_input(),
+            source.spine_limits().model,
+            cancel,
+        )
+        .map_err(front_end_failure_settlement)?
+        .into_value();
+        let temporal_selections = source
+            .clocks()
+            .map(|clocks| clocks.check_selections(&parsed))
+            .unwrap_or_default();
+        let checked = fsl_replay::spine::check_with_profile_catalog_and_inputs(
+            &parsed,
+            fsl_replay::spine::ProfileCheckInputs {
+                package_name: source.package_name().to_owned(),
+                source: fsl_replay::spine::SourceInputs {
+                    refinement_internals: source.refinement_internals().cloned(),
+                    temporal_selections: &temporal_selections,
+                    clocks: source.clocks(),
+                    check_mode: Some(source.check_mode()),
+                    integer_division: source.integer_division(),
+                },
+                models: &models,
+                dependencies: source.dependency_input(),
+                profile_catalog: fsl_replay::spine::ProfileCatalogInput {
+                    catalog: source.extension_catalog(),
+                    limits: *source.profile_limits(),
+                },
+                limits: *source.spine_limits(),
+            },
+            cancel,
+        )
+        .map_err(|failure| {
+            GenerateSettlement::from_profile_check_failure(failure).unwrap_or_else(|_| {
+                internal_generate_settlement("FSL profile check failure could not be written")
+            })
+        })?
+        .into_value();
+        let package_selections = match source.clocks() {
+            Some(clocks) => clocks
+                .package_selections(&checked, &[&parsed])
+                .map_err(|refusal| compile_refusal_settlement(&refusal))?,
+            None => Vec::new(),
+        };
+        let emitted = fsl_replay::spine::package_with_temporal_selections(
+            &checked,
+            &package_selections,
+            source.spine_limits().package,
+            cancel,
+        )
+        .map_err(front_end_failure_settlement)?
+        .into_value();
+        let strict = handoff(
+            &FslCg,
+            &models,
+            &checked,
+            &emitted,
+            source.spine_limits().imports,
+            source.spine_limits().package.emit(),
+        )
+        .map_err(driver_refusal_settlement)?;
+        let requirements = checked.package().graph().requirements().clone();
+        Ok((Arc::new(strict), requirements))
+    }
+}
+
+fn invalid_kind_settlement(index: usize, item: &GenerateRequestItem) -> GenerateSettlement {
+    let diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
+        Some("unknown-capability"),
+        "invalid_capability",
+        None,
+        "the requested capability kind is not in the admitted FR-290 vocabulary",
+    )
+    .with_details(Some(serde_json::Map::from_iter([
+        ("request_index".to_owned(), serde_json::json!(index)),
+        ("kind".to_owned(), serde_json::json!(item.kind)),
+        ("claim".to_owned(), serde_json::json!(item.claim)),
+        ("target".to_owned(), serde_json::json!(item.target.as_str())),
+    ])));
+    GenerateSettlement::from_diagnostic(GenerateTerminal::InvalidRequest, diagnostic)
+}
+
+fn route_candidates(
+    requirements: &fsl_semantics::family::Requirements,
+    evidence: Option<EvidenceKind>,
+    registry: &Registry,
+    named: Option<&BackendId>,
+) -> CandidateOutcome {
+    let outcome = match evidence {
+        Some(evidence) => registry.candidates_for_evidence(
+            requirements.kind(),
+            &fsl_route::ItemEvidence::Kind(evidence),
+            named,
+        ),
+        None if requirements.kind() == Capability::ProbabilisticSatisfaction => {
+            CandidateOutcome::Candidates(CandidateSet::none(requirements.kind(), named))
+        }
+        None => registry.candidates_for_temporal_dynamics(
+            requirements.kind(),
+            named,
+            requirements.fairness(),
+            &Default::default(),
+            requirements.hybrid_dynamics(),
+        ),
+    };
+    let refinement = matches!(
+        requirements.property_form(),
+        Some(filament_semantic_value::fairness::PropertyForm::Refinement { .. })
+    );
+    let outcome = if refinement && !requirements.timed() {
+        registry.restrict_to_untimed_refinement(outcome)
+    } else {
+        registry.restrict_to_timed(outcome, requirements.timed())
+    };
+    let outcome = if requirements.kind() == Capability::Schedulability {
+        registry.restrict_to_task_product(outcome, requirements.task_product())
+    } else {
+        outcome
+    };
+    let outcome = match outcome {
+        CandidateOutcome::Candidates(_) if requirements.unsupported().is_some() => {
+            CandidateOutcome::Candidates(CandidateSet::none(requirements.kind(), named))
+        }
+        other => other,
+    };
+    fsl_route::tie::exclude_en1(
+        outcome,
+        requirements.kind(),
+        named,
+        requirements.invariant_clause(),
+    )
+}
+
+fn registry_entries(
+    registry: &AdmittedRegistry,
+) -> Result<Vec<GenerateRegistryEntry>, GenerateSettlement> {
+    let mut entries = Vec::new();
+    for descriptor in registry.descriptors() {
+        let identity = descriptor.id().as_str();
+        let Some(manifest) = registry
+            .manifests()
+            .iter()
+            .find(|manifest| manifest.identity == identity)
+        else {
+            return Err(internal_generate_settlement(
+                "registered generation backend has no retained manifest",
+            ));
+        };
+        let Some(wire) = manifest.wire.as_deref() else {
+            return Err(internal_generate_settlement(
+                "registered generation backend has no retained FR-331 tool record",
+            ));
+        };
+        let value: Value = serde_json::from_slice(wire).map_err(|_| {
+            internal_generate_settlement(
+                "registered generation backend tool record is not valid retained JSON",
+            )
+        })?;
+        let Some(tool) = value.get("tool") else {
+            return Err(internal_generate_settlement(
+                "registered generation backend has no retained FR-331 tool record",
+            ));
+        };
+        let entry = GenerateRegistryEntry::read(&serde_json::json!({
+            "backend": identity,
+            "tool": tool,
+        }))
+        .map_err(|_| {
+            internal_generate_settlement(
+                "registered generation backend has an invalid FR-331 tool record",
+            )
+        })?;
+        entries.push(entry);
+    }
+    entries.sort_by(|left, right| left.backend.cmp(&right.backend));
+    Ok(entries)
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed assertion is the test failure report"
+)]
+mod generate_registry_tests {
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    use super::{registry_entries, GenerateRegistryEntry};
+    use crate::{build_registry, ProviderManifest};
+
+    /// Trace: FSpec-FR-834-AC-1.
+    #[trace("FSpec-FR-834-AC-1")]
+    #[test]
+    fn registry_wire_carries_the_admitted_kani_tool_object() {
+        let manifest = ProviderManifest {
+            identity: "kani".to_owned(),
+            advertises: vec![(
+                Some("value-validity".to_owned()),
+                Some("bounded".to_owned()),
+            )],
+            domains: Some(vec!["integer".to_owned()]),
+            bounds: None,
+            wire: Some(Arc::<[u8]>::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "backend": "kani",
+                    "advertises": [{
+                        "kind": "value-validity",
+                        "mode": "bounded"
+                    }],
+                    "domains": ["integer"],
+                    "tool": {
+                        "name": "filament-driver",
+                        "version": env!("CARGO_PKG_VERSION")
+                    }
+                }))
+                .expect("the fixture manifest has a fixed JSON shape"),
+            )),
+        };
+        let registry = build_registry(&[manifest]).expect("the linked Kani manifest admits");
+        let wire = serde_json::to_value(
+            registry_entries(&registry)
+                .expect("tool is retained")
+                .iter()
+                .map(GenerateRegistryEntry::wire)
+                .collect::<Vec<_>>(),
+        )
+        .expect("the registry entries serialize");
+
+        assert_eq!(
+            wire,
+            serde_json::json!([{
+                "backend": "kani",
+                "tool": {
+                    "name": "filament-driver",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            }])
+        );
+    }
+}
+
+fn invalid_backend_settlement(index: usize, item: &GenerateRequestItem) -> GenerateSettlement {
+    let diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
+        Some("invalid-backend"),
+        "invalid_capability",
+        None,
+        "the requested backend identity is malformed",
+    )
+    .with_details(Some(serde_json::Map::from_iter([
+        ("request_index".to_owned(), serde_json::json!(index)),
+        ("backend".to_owned(), serde_json::json!(item.backend)),
+        ("kind".to_owned(), serde_json::json!(item.kind)),
+        ("claim".to_owned(), serde_json::json!(item.claim)),
+        ("target".to_owned(), serde_json::json!(item.target.as_str())),
+    ])));
+    GenerateSettlement::from_diagnostic(GenerateTerminal::InvalidRequest, diagnostic)
+}
+
+fn generic_unsupported_diagnostic(
+    index: usize,
+    item: &GenerateRequestItem,
+    claim: Option<&GenerateClaimContext>,
+    message: &str,
+) -> fsl_replay::outcome::OutcomeDiagnostic {
+    let mut detail = serde_json::Map::from_iter([
+        ("request_index".to_owned(), serde_json::json!(index)),
+        ("claim".to_owned(), serde_json::json!(item.claim)),
+        ("kind".to_owned(), serde_json::json!(item.kind)),
+        ("target".to_owned(), serde_json::json!(item.target.as_str())),
+        (
+            "backend".to_owned(),
+            item.backend.clone().map_or(Value::Null, Value::String),
+        ),
+    ]);
+    if let Some(claim) = claim {
+        detail.insert(
+            "claim_occurrence".to_owned(),
+            claim_occurrence_detail(claim),
+        );
+    }
+    fsl_replay::outcome::OutcomeDiagnostic::new(
+        Some("unsupported-requested-capability"),
+        "unsupported_projection",
+        None,
+        message,
+    )
+    .with_details(Some(detail))
+}
+
+fn outcome_diagnostic(
+    diagnostic: fsl_analyze::analyze::Diagnostic,
+    claim: Option<&GenerateClaimContext>,
+) -> fsl_replay::outcome::OutcomeDiagnostic {
+    let mut detail = diagnostic.payload.detail();
+    if let Some(claim) = claim {
+        detail.insert(
+            "claim_occurrence".to_owned(),
+            claim_occurrence_detail(claim),
+        );
+    }
+    fsl_replay::outcome::OutcomeDiagnostic::new(
+        Some(diagnostic.code.cause()),
+        diagnostic.code.code(),
+        None,
+        "FR-290 provider negotiation disposition",
+    )
+    .with_details(Some(detail))
+}
+
+fn claim_occurrence_detail(claim: &GenerateClaimContext) -> Value {
+    let occurrence = claim.occurrence();
+    serde_json::json!({
+        "node": occurrence.node().to_string(),
+        "role": occurrence.origin().role().as_str(),
+        "ordinal": occurrence.origin().ordinal(),
+    })
+}
+
+fn internal_generate_settlement(message: &str) -> GenerateSettlement {
+    GenerateSettlement::internal_failure(fsl_replay::outcome::OutcomeDiagnostic::new(
+        Some("established-invariant-broken"),
+        "runtime_invariant",
+        None,
+        message,
+    ))
+}
+
+fn internal_generate_execution(message: &str) -> GenerateExecution {
+    GenerateExecution {
+        settlement: internal_generate_settlement(message),
+        artifacts: Vec::new(),
+    }
+}
+
+fn incomplete_settlement(_cause: filament_exact::CancelCause) -> GenerateSettlement {
+    GenerateSettlement::from_diagnostic(
+        GenerateTerminal::Incomplete,
+        fsl_replay::outcome::OutcomeDiagnostic::new(
+            Some("cancelled"),
+            "incomplete",
+            None,
+            "generation was cancelled before completion",
+        ),
+    )
+}
+
+fn compile_refusal_settlement(refusal: &fsl_replay::spine::CompileRefusal) -> GenerateSettlement {
+    let classification = fsl_replay::spine::classify_refusal(refusal);
+    let terminal = match classification.class {
+        fsl_replay::spine::RefinementClass::Incomplete => GenerateTerminal::Incomplete,
+        fsl_replay::spine::RefinementClass::Unsupported
+        | fsl_replay::spine::RefinementClass::Prohibited => GenerateTerminal::Unsupported,
+        fsl_replay::spine::RefinementClass::ToolFailure => GenerateTerminal::InternalFailure,
+        _ => GenerateTerminal::Refusal,
+    };
+    let diagnostics = refusal
+        .causes()
+        .into_iter()
+        .map(|cause| {
+            let mut diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
+                cause.cause,
+                cause.code.as_str(),
+                None,
+                "FSL source lifecycle refused the generate input",
+            );
+            if let Some(limit) = cause.limit {
+                diagnostic = diagnostic.with_details(Some(serde_json::Map::from_iter([
+                    ("setting".to_owned(), serde_json::json!(limit.name)),
+                    ("limit".to_owned(), serde_json::json!(limit.bound)),
+                ])));
+            }
+            diagnostic
+        })
+        .collect();
+    GenerateSettlement::from_diagnostics(terminal, diagnostics)
+        .unwrap_or_else(|_| internal_generate_settlement("FSL refusal had no diagnostics"))
+}
+
+fn front_end_failure_settlement(failure: fsl_replay::spine::FrontEndFailure) -> GenerateSettlement {
+    match fsl_replay::spine::refusal_or_fault(failure) {
+        Ok(refusal) => compile_refusal_settlement(&refusal),
+        Err(fault) => internal_generate_settlement(&format!("FSL stage fault: {fault:?}")),
+    }
+}
+
+fn driver_refusal_settlement(_refusal: DriverRefusal) -> GenerateSettlement {
+    let terminal = match _refusal.kind() {
+        crate::OutcomeKind::Limit | crate::OutcomeKind::Cancelled => GenerateTerminal::Incomplete,
+        crate::OutcomeKind::Fault => GenerateTerminal::InternalFailure,
+        crate::OutcomeKind::Refused => GenerateTerminal::Refusal,
+    };
+    GenerateSettlement::from_diagnostic(
+        terminal,
+        fsl_replay::outcome::OutcomeDiagnostic::new(
+            None,
+            _refusal.code(),
+            None,
+            _refusal.to_string(),
+        ),
+    )
+}
 
 macro_rules! native_limit_fields_match {
     ($left:expr, $right:expr) => {{
@@ -377,7 +1403,7 @@ pub fn drive(
                 Ok(_) => {
                     return Err(DriverRefusal::Fault(DriverFault::ExportUnknownItem {
                         item: keys[request_index].clone(),
-                    }))
+                    }));
                 }
                 Err(ExportRefusal::UnknownItem { item }) => {
                     return Err(DriverRefusal::Fault(DriverFault::ExportUnknownItem {
@@ -418,8 +1444,15 @@ pub fn drive(
     // T-13 order: the `route` candidate step, then every registered
     // BackendId through CG's one conversion, then E7.
     let manifests = registry.manifest_snapshot();
+    let named_backends = vec![named.cloned(); items.len()];
     let prepared = envelope(
-        registry, manifests, &checked, &items, &partition, named, &lowered,
+        registry,
+        manifests,
+        &checked,
+        &items,
+        &partition,
+        &named_backends,
+        &lowered,
     )?;
     let kinds = convert_backends(upstream, registry, &prepared.generation_descriptors)?;
     let settlements = upstream
@@ -1003,6 +2036,99 @@ fn project_requirements(
     })
 }
 
+/// Project FR-020 from the same strict V2 rows that admitted the checked-
+/// package route. This preserves records not named by the current request and
+/// never reconstructs a semantic `RequirementMap` from package bytes.
+fn project_package_requirements(
+    checked: &CheckedPackageV2,
+    items: &[RequirementItem],
+    partition: &ExportPartition,
+    rows: &GeneratePackageRequirementRows<'_>,
+) -> Result<RequirementProjection, DriverRefusal> {
+    let mut requirements = Vec::with_capacity(items.len());
+    for (request_index, item) in items.iter().enumerate() {
+        if !partition.includes(request_index) || item.kind() != Capability::ValueValidity {
+            requirements.push(None);
+            continue;
+        }
+        let occurrence = |key: &OccurrenceKey| {
+            contract_occurrence(checked, key, request_index)
+                .map(|key| cg::RequirementOccurrence::from(&key))
+        };
+        let result_bound = resolve_checked_node(
+            checked_node_keys(checked),
+            item.result_bound(),
+            request_index,
+        )?
+        .clone();
+        let path_condition = item
+            .path_condition()
+            .iter()
+            .map(|guard| {
+                Ok(cg::RequirementGuard {
+                    occurrence: occurrence(guard.occurrence())?,
+                    holds: guard.holds(),
+                })
+            })
+            .collect::<Result<Vec<_>, DriverRefusal>>()?;
+        requirements.push(Some(cg::RoutedRequirement {
+            occurrence: occurrence(item.occurrence())?,
+            result_bound,
+            conversion_context: item.conversion_context().map(occurrence).transpose()?,
+            path_condition,
+        }));
+    }
+
+    let mut records = BTreeMap::new();
+    for row in rows.value_validity_records() {
+        let Some(key) = row.record_occurrence() else {
+            return Err(DriverRefusal::ContractLoweringIncomplete);
+        };
+        let occurrence = record_occurrence(checked, &key, &key)?;
+        let conversion = row
+            .conversion_occurrence()
+            .flatten()
+            .map(|conversion| record_occurrence(checked, &key, &conversion))
+            .transpose()?;
+        let path_condition = row
+            .path_condition()
+            .iter()
+            .map(|guard| {
+                Ok(cg::RequirementGuard {
+                    occurrence: cg::RequirementOccurrence::from(&record_occurrence(
+                        checked,
+                        &key,
+                        guard.occurrence(),
+                    )?),
+                    holds: guard.holds(),
+                })
+            })
+            .collect::<Result<Vec<_>, DriverRefusal>>()?;
+        let Some(result_bound) = row.result_bound_key() else {
+            return Err(DriverRefusal::Fault(
+                DriverFault::RequirementRecordUnresolved {
+                    occurrence: key.clone(),
+                    cause: RequirementRecordUnresolvedCause::UnknownNode {
+                        node: key.node().clone(),
+                    },
+                },
+            ));
+        };
+        records.insert(
+            occurrence,
+            cg::RequirementRecordInput {
+                result_bound: record_node(checked, &key, &result_bound)?,
+                conversion_context: conversion,
+                path_condition,
+            },
+        );
+    }
+    Ok(RequirementProjection {
+        requirements,
+        records: cg::RequirementRecords::new(records),
+    })
+}
+
 /// Lower each admitted driver item and its FSL-selected result context once.
 /// The same package and positions bind CG negotiation preflight and generation.
 fn lower_driver_request(
@@ -1010,6 +2136,20 @@ fn lower_driver_request(
     items: &[RequirementItem],
     partition: &ExportPartition,
     map: &RequirementMap,
+) -> Result<LoweredDriverRequest, DriverRefusal> {
+    let projection = project_requirements(checked, items, partition, map)?;
+    lower_driver_request_from_projection(checked, items, partition, projection)
+}
+
+/// Lower the request positions against a projection already derived from the
+/// caller's admitted requirement source. Source compilation uses the
+/// `RequirementMap` adapter above; native-generate's strict package route
+/// supplies the equivalent typed projection from its admitted V2 rows.
+fn lower_driver_request_from_projection(
+    checked: &CheckedPackageV2,
+    items: &[RequirementItem],
+    partition: &ExportPartition,
+    projection: RequirementProjection,
 ) -> Result<LoweredDriverRequest, DriverRefusal> {
     // FR-001 first: every item's own application, occurrence and conversion
     // resolve (request-indexed faults) before any package record is read.
@@ -1029,7 +2169,6 @@ fn lower_driver_request(
             .transpose()?;
         frames.push((application, Some((application_occurrence, conversion))));
     }
-    let projection = project_requirements(checked, items, partition, map)?;
     let mut roots = Vec::new();
     let mut positions = Vec::new();
     let mut result_selections = Vec::with_capacity(items.len());
@@ -1563,7 +2702,7 @@ fn envelope(
     checked: &Arc<CheckedPackageV2>,
     items: &[RequirementItem],
     partition: &ExportPartition,
-    named: Option<&BackendId>,
+    named_backends: &[Option<BackendId>],
     lowered: &LoweredDriverRequest,
 ) -> Result<PreparedEnvelope, DriverRefusal> {
     let manifest = registry
@@ -1598,7 +2737,7 @@ fn envelope(
             ),
             CandidateOutcome::UnknownBackend(id) => (
                 cg::Candidates::UnknownBackend(id.as_str().to_owned()),
-                Vec::new(),
+                registry_entries,
                 None,
             ),
         };
@@ -1607,7 +2746,10 @@ fn envelope(
         request_items.push(cg::RequestItem {
             kind,
             extent,
-            named_backend: named.map(|id| id.as_str().to_owned()),
+            named_backend: named_backends
+                .get(request_index)
+                .and_then(Option::as_ref)
+                .map(|id| id.as_str().to_owned()),
             candidates,
             kani_form: Some(kani_form),
             requirements: cg::ItemRequirements {
