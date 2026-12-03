@@ -80,12 +80,13 @@ and FR-006-AC-5 through FR-006-AC-23.
    Do not create a terminal for that candidate before replay. Keep plugin
    `proved` results unmapped until QSL-490 and QSL-655 supply the trusted
    proof-basis terminal.
-5. Once QSL-655 amends ADR-029 PL-7 to define plugin claims of
-   `replay-parity`, `replay-refused` or `kani_vacuous_proof` as invalid, have
-   the plugin make each claim. Verify the driver rejects each as a tool failure
-   and records the affected item as failed; the plugin cannot supply FSL's
-   replay disagreement payload or replay result. Until that PL-7 amendment
-   lands, this case remains planned and defines no driver behavior.
+5. Have the plugin claim `replay-parity`, `replay-refused` and
+   `kani_vacuous_proof`. Per ADR-029 PL-7, verify each affected item is failed,
+   with FSL's separate `invalid_result`/`unknown-cause` diagnostic and no
+   invented transport-failure cause. Also refuse the unknown hyphenated
+   vacuity spelling. The plugin cannot supply FSL's replay disagreement
+   payload or replay result. Execution is held on QSL-4138's external-provider
+   settlement input, not on the delivered QSL-655 reader.
 6. Send a valid plugin response with a `declined` result and a typed code.
    Verify that the `fsl-cli` adapter preserves the decoded result and that
    the driver's shared settlement path preserves the code in FSL
@@ -151,8 +152,8 @@ define or infer terminal mappings.
 - The driver composes the manifest snapshot from one retained DTO in each
   registered-candidate record; the adapter does not reconstruct or add
   members.
-- The test fixture supplies all-items-failed responses for package mismatch or
-  non-canonical package spelling. The `fsl-cli` adapter decodes those
+- The test fixture supplies all-items-failed responses for non-canonical
+  package spelling. The package-id mismatch case is retired. The `fsl-cli` adapter decodes those
   responses; the driver's shared settlement path maps them to FSL `Failed`
   terminals and attaches typed FR-272 diagnostics separately. It does not
   claim FSL read the request body.

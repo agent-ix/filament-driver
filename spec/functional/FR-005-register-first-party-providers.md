@@ -86,10 +86,10 @@ is specified in Behavior.
 - When FSL has not provided its trusted proof-basis terminal for a plugin
   `proved` result, the driver SHALL retain the result as unmapped data and omit
   fabricated Kani `success_checks`.
-- If QSL-655 amends ADR-029 PL-7 to define plugin claims of `replay-parity`,
-  `replay-refused`, or `kani_vacuous_proof` as invalid, the driver SHALL reject
-  those claims as tool failures. Until that amendment lands, this requirement
-  does not define handling for those plugin claims.
+- Per ADR-029 PL-7, the driver SHALL reject plugin claims of `replay-parity`,
+  `replay-refused`, or `kani_vacuous_proof` as failed results. The FSL reader's
+  `invalid_result`/`unknown-cause` diagnostic SHALL remain separate from the
+  terminal; the driver SHALL NOT invent a transport-failure cause.
 - When a caller requests Kani generation, the caller SHALL supply CG
   `ProofCeilings` containing explicit memory-byte and wall-clock bounds.
 - The driver SHALL pass the caller's `ProofCeilings` unchanged to
@@ -158,7 +158,7 @@ is specified in Behavior.
 | FR-005-AC-8 | For Kani results, the driver passes CG's `KaniExecutionEvidence` and the optional replay settlement to CG's authoritative `run_terminal_value`; the driver implements no second mapping, and neither evidence diagnostics nor their text define or alter the terminal category. | Partial (TC-012 exercises CG's mapping; the driver does not implement a second mapping) |
 | FR-005-AC-9 | The driver represents non-Kani provider data without Kani-specific evidence or failure types, while FSL remains the owner of terminal values and categories. | Partial (TC-012, TC-013; generic typed result/failure carriers are verified; plugin terminal mapping remains planned under QSL-490 and QSL-655) |
 | FR-005-AC-10 | The driver does not map plugin `proved` results to a terminal until FSL supports its trusted proof basis, and it does not fabricate Kani `success_checks`. | Planned (TC-013; QSL-490 and QSL-655) |
-| FR-005-AC-11 | Once QSL-655 amends ADR-029 PL-7 to define plugin claims of `replay-parity`, `replay-refused`, or `kani_vacuous_proof` as invalid, the driver rejects those claims as tool failures. | Planned (TC-013; QSL-655 / ADR-029 PL-7 amendment) |
+| FR-005-AC-11 | Per ADR-029 PL-7, the driver rejects plugin claims of `replay-parity`, `replay-refused`, or `kani_vacuous_proof` as failed results and carries FSL's `invalid_result`/`unknown-cause` diagnostic separately, without inventing a transport-failure cause. | Planned (TC-013; QSL-4138 external-provider settlement input) |
 | FR-005-AC-12 | For each plugin hello, the `fsl-cli` host hello admitter calls FSL descriptor admission once with caller-supplied origin `Process` and returns the admitted descriptor to the driver. | Planned (TC-013) |
 | FR-005-AC-13 | The driver registers each admitted descriptor in its single FSL registry without re-admission, and `fsl-cli` builds no second registry. | Planned (TC-013) |
 | FR-005-AC-14 | The driver-owned `AdmittedRegistry` retains one lossless `ProviderManifest` carrier for each registered candidate. | Planned (TC-013) |

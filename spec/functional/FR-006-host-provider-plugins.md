@@ -206,7 +206,7 @@ settlement path used for first-party providers.
 - Given an FR-331 response for non-canonical package spelling, the `fsl-cli`
   adapter SHALL preserve each routed item identity and the typed FR-272
   diagnostic (`invalid_runtime_input` code with `invalid-value` cause).
-- For either preserved response, the driver's shared settlement path SHALL map
+- For the preserved non-canonical-package response, the driver's shared settlement path SHALL map
   each failed item to FSL `TerminalValue::Failed` and carry the diagnostic
   separately in the outcome document. Results for unrelated providers SHALL
   remain unchanged.
@@ -260,9 +260,9 @@ settlement path used for first-party providers.
 | FR-006-AC-17 | Retired: the package-id mismatch case no longer exists (the request carries no `package_id`); the id is not reused. | Not applicable |
 | FR-006-AC-18 | Given an FR-331 response for non-canonical package spelling, the `fsl-cli` adapter preserves each routed item identity and the FR-272 diagnostic with code `invalid_runtime_input` and cause `invalid-value`. | Planned (TC-013) |
 | FR-006-AC-19 | The driver synthesizes failed provider results only for host/protocol failures defined by ADR-029 PL-7; it does not attribute a process request-body refusal to FSL. | Planned (TC-013) |
-| FR-006-AC-20 | For a preserved package-mismatch response, the driver's shared settlement path maps each failed routed item to FSL `TerminalValue::Failed`. | Planned (TC-013; IR-677 and FSL settlement API) |
+| FR-006-AC-20 | Retired with AC-17: the package-id mismatch case no longer exists; the id is not reused. | Not applicable |
 | FR-006-AC-21 | For a preserved non-canonical-package response, the driver's shared settlement path maps each failed routed item to FSL `TerminalValue::Failed`. | Planned (TC-013; IR-677 and FSL settlement API) |
-| FR-006-AC-22 | For package-mismatch and non-canonical-package responses, the driver's shared settlement path carries each typed FR-272 diagnostic separately in FSL `OutcomeDiagnostic`. | Planned (TC-013; IR-677 and FSL settlement API) |
+| FR-006-AC-22 | For non-canonical-package responses, the driver's shared settlement path carries each typed FR-272 diagnostic separately in FSL `OutcomeDiagnostic`. The package-id mismatch case is retired with AC-17/AC-20. | Planned (TC-013; QSL-4138 external-provider settlement input) |
 | FR-006-AC-23 | Settling a failed process-provider response leaves unrelated provider results unchanged. | Planned (TC-013; IR-677 and FSL settlement API) |
 | FR-006-AC-24 | The `--provider-config` file accepts only FSpec FR-561's `filament.provider-config/v1` shape (`format`, `providers`, entries with `path` and optional `arguments`); a missing or unreadable file refuses naming the path; a non-JSON document, a missing `format` or `providers`, an unknown member at any object level (including an entry member `deadline_ms` or `limits`), an entry with no or a blank `path`, and `arguments` that are not strings refuse `invalid-request` naming the file and the member; `format` `filament.provider-config/v2` refuses `unknown_wire`/`unsupported-wire`; each exits 20, writes its refusal outcome to stdout in FR-002's selected format and nothing to stderr, and starts no provider (for routed `prove` or `generate`, the FR-561 preflight exception uses empty stdout instead). If no valid output mode is selected, the text refusal rendering is used. A relative `path` resolves against the document's directory. | Test (TC-028) |
 | FR-006-AC-25 | The `fsl-cli` composition starts and admits every configured provider before negotiation, and uses each admitted hello descriptor as the sole provider identity for subsequent selection and dispatch. | Partial (TC-028; selected-provider production dispatch is tested; later-start/hello failure cleanup remains untested) |
