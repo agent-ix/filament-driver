@@ -154,6 +154,8 @@ pub(crate) enum ProcessProviderItemOutcome {
 }
 
 #[derive(Debug, Deserialize)]
+// This is a routing projection, not the owning FSL result-body reader.
+// Flattened members remain opaque in the retained response for that reader.
 struct Fr331ResponseItem {
     request_index: u64,
     backend: String,
@@ -930,7 +932,7 @@ mod tests {
     #[trace("FR-006-AC-15")]
     #[test]
     fn an_unmapped_plugin_cause_remains_in_the_typed_result() {
-        let cause = serde_json::json!({"type":"certificate-rejected"});
+        let cause = serde_json::json!({"type":"well-definedness-unchecked"});
         assert!(matches!(
             fsl_replay::read_plugin_inconclusive_cause(&cause),
             Err(fsl_replay::PluginResultRefusal::Unsupported { .. })
