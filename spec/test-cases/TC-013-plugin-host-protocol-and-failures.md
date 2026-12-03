@@ -15,9 +15,11 @@ relationships:
 Verify that the driver passes negotiated process-provider work through its
 process-provider seam and returns typed provider results through its proof
 path; TC-028 verifies the configured `fsl-cli` composition with
-`filament-plugin-host`. Settlement remains pending the FSL result-mapping APIs.
+`filament-plugin-host`. Native value proof and assignment replay are covered;
+declines, failed-body diagnostics and refused plugin claims remain held on
+QSL-4138's external-provider settlement input.
 
-Scope: FR-005-AC-12 through FR-005-AC-19, FR-006-AC-1 through FR-006-AC-2,
+Scope: FR-005-AC-7, FR-005-AC-10 through FR-005-AC-19, FR-006-AC-1 through FR-006-AC-2,
 and FR-006-AC-5 through FR-006-AC-23.
 
 ## Test Procedure
@@ -77,9 +79,9 @@ and FR-006-AC-5 through FR-006-AC-23.
    with the current FSL terminal contract and exercise a terminal only where
    that contract supplies one. Keep a plugin counterexample in the shared
    carrier as a non-terminal candidate until FSL S6a replay reproduces it.
-   Do not create a terminal for that candidate before replay. Keep plugin
-   `proved` results unmapped until QSL-490 and QSL-655 supply the trusted
-   proof-basis terminal.
+   Do not create a terminal for that candidate before replay. Use FSL's
+   delivered trusted proof-basis terminal for a plugin `proved`; do not
+   fabricate Kani check counts.
 5. Have the plugin claim `replay-parity`, `replay-refused` and
    `kani_vacuous_proof`. Per ADR-029 PL-7, verify each affected item is failed,
    with FSL's separate `invalid_result`/`unknown-cause` diagnostic and no
@@ -92,7 +94,8 @@ and FR-006-AC-5 through FR-006-AC-23.
    the driver's shared settlement path preserves the code in FSL
    `TerminalValue::Declined { code }`. Send a valid response whose result has
    no current FSL terminal mapping; verify it remains typed and unmapped.
-   These cases remain planned until the relevant FSL mapping is available.
+   Typed carrier retention is tested independently; end-to-end decline and
+   unmapped-result settlement remain held on QSL-4138.
 7. Retired: the package-id mismatch case no longer exists.
 8. Retired with step 7.
 9. Verify the driver's shared settlement path maps each failed routed item to
@@ -119,7 +122,7 @@ by [TC-023](./TC-023-plugin-session-and-admission.md) through
 [TC-026](./TC-026-plugin-resource-bounds-and-cleanup.md). The driver uses
 CG IR-629's landed origin-aware descriptor conversion. Production process-provider
 dispatch and typed-result retention are exercised by the configured composition;
-settlement remains planned under FSL result-mapping dependencies. The current
+decline and diagnostic settlement remains held on QSL-4138. The current
 `RoutedItemOutput` does not carry every FR-331 request item field or deadline. The
 adapter's request index, claim locus, kind, extent/bounds and candidate set
 come from the corresponding retained FSL `RequirementItem`/`CandidateOutcome`,
@@ -130,14 +133,15 @@ specifies the proof-bound `kind`; QSL-654 owns the pending FSL emitter support
 for writing it. The test must not synthesize FSL-owned item fields from
 unrelated provider evidence.
 
-Test locations: `fsl-cli/src/cli.rs` configured-run composition tests and
-`fsl-cli/tests/binary_process.rs` production entrypoint tests. The composition
-test exercises hello/admission, request DTO construction, selected-provider
-dispatch and typed result retention; production tests cover strict config,
-duplicate identity, and active-request SIGTERM cleanup. Settlement remains held
-for FSL result-mapping APIs. FR-006-AC-14 through AC-23
-remain unclaimed for terminal settlement pending QSL-655; this test does not
-define or infer terminal mappings.
+Test locations: `src/registry.rs`, `fsl-cli/src/backend_provider.rs` and
+`fsl-cli/src/process_provider.rs` cover retained admission/request/result
+carriers. `fsl-cli/tests/frontend_cli.rs` exercises native trusted proof,
+reproduced and non-reproduced candidates, and later-provider failure cleanup.
+`fsl-cli/tests/binary_process.rs` covers production dispatch, strict config,
+duplicate identity and active-request signal cleanup. The decline, failed-body
+and forbidden-cause regressions are failing evidence for QSL-4138, not passing
+terminal-settlement claims. FR-006's table distinguishes carrier coverage
+from complete settlement.
 
 ## Expected Results
 
@@ -153,14 +157,15 @@ define or infer terminal mappings.
   registered-candidate record; the adapter does not reconstruct or add
   members.
 - The test fixture supplies all-items-failed responses for non-canonical
-  package spelling. The package-id mismatch case is retired. The `fsl-cli` adapter decodes those
+  package spelling. The package-id mismatch case is retired. The `fsl-cli`
+  adapter decodes those
   responses; the driver's shared settlement path maps them to FSL `Failed`
   terminals and attaches typed FR-272 diagnostics separately. It does not
   claim FSL read the request body.
 - The planned conversion matrix enumerates the 13 Kani rows in FSpec
   FR-331-AC-20's Kani result table, not the larger vectors file. Replay-only
-  plugin claims become tool failures recorded as failed items only after the
-  QSL-655 PL-7 amendment;
-  counterexamples remain non-terminal candidates until replay, and plugin
-  `proved` remains unmapped without fabricated Kani `success_checks` pending
-  QSL-490 and QSL-655. Kani terminal mapping remains CG-owned.
+  plugin claims become failed items with the owner's separate diagnostic per
+  ADR-029 PL-7, held on QSL-4138's public integration. Counterexamples remain
+  non-terminal candidates until replay, and plugin `proved` uses FSL's trusted
+  basis without fabricated Kani `success_checks`. Kani terminal mapping
+  remains CG-owned.
