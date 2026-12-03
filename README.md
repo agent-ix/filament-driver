@@ -74,6 +74,10 @@ command-line design:
 | `inspect` | works | `fsl inspect --handoff <directory>` verifies a checked-package handoff written by `compile` and prints FSL's result. It takes a handoff directory only, and `--format text` or `--format json`. |
 | `prove`, `generate` | planned | Recognized, and end as `unsupported` (exit 21) with a typed `unsupported_operation` result naming the verb. |
 
+The planned
+[`native-prove/1` route](https://github.com/agent-ix/filament-specification/blob/main/spec/functional/tooling/FR-833-carry-prove-requests-and-results-as-documents.md)
+returns per-item settlements. This build retains the unrouted refusal above.
+
 `parse` and `format` take two logical source labels followed by the file path:
 
 ```sh

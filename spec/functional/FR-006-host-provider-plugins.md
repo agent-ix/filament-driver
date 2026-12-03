@@ -82,6 +82,15 @@ settlement path used for first-party providers.
   passes the started providers to FSL, which routes the request's `items`
   to them (FR-025). A verb that routes no items SHALL refuse both options as
   unknown, exit 20 (FSpec FR-301), using FR-002's selected refusal format.
+  Once `prove` is routed, it uses FSpec
+  [FR-833](ix://agent-ix/filament-specification/FR-833)'s request and
+  settlement contract with these same configuration and provider limits.
+  Until then, FR-002's unrouted refusal remains applicable; this requirement
+  does not assert that the route already exists.
+  For routed `prove`, configuration preflight refusals use FSpec FR-561's
+  exit `20` and empty stdout before any plugin starts. This is the
+  prove-specific exception to this document's selected-format configuration
+  refusal rule; other verbs retain their existing rule.
 - The configuration file SHALL be FSpec FR-561's
   `filament.provider-config/v1` document: a JSON object with exactly
   `format` (the string `filament.provider-config/v1`) and `providers` (an
@@ -250,7 +259,7 @@ settlement path used for first-party providers.
 | FR-006-AC-21 | For a preserved non-canonical-package response, the driver's shared settlement path maps each failed routed item to FSL `TerminalValue::Failed`. | Planned (TC-013; IR-677 and FSL settlement API) |
 | FR-006-AC-22 | For package-mismatch and non-canonical-package responses, the driver's shared settlement path carries each typed FR-272 diagnostic separately in FSL `OutcomeDiagnostic`. | Planned (TC-013; IR-677 and FSL settlement API) |
 | FR-006-AC-23 | Settling a failed process-provider response leaves unrelated provider results unchanged. | Planned (TC-013; IR-677 and FSL settlement API) |
-| FR-006-AC-24 | The `--provider-config` file accepts only FSpec FR-561's `filament.provider-config/v1` shape (`format`, `providers`, entries with `path` and optional `arguments`); a missing or unreadable file refuses naming the path; a non-JSON document, a missing `format` or `providers`, an unknown member at any object level (including an entry member `deadline_ms` or `limits`), an entry with no or a blank `path`, and `arguments` that are not strings refuse `invalid-request` naming the file and the member; `format` `filament.provider-config/v2` refuses `unknown_wire`/`unsupported-wire`; each exits 20, writes its refusal outcome to stdout in FR-002's selected format and nothing to stderr, and starts no provider. If no valid output mode is selected, the text refusal rendering is used. A relative `path` resolves against the document's directory. | Test (TC-028) |
+| FR-006-AC-24 | The `--provider-config` file accepts only FSpec FR-561's `filament.provider-config/v1` shape (`format`, `providers`, entries with `path` and optional `arguments`); a missing or unreadable file refuses naming the path; a non-JSON document, a missing `format` or `providers`, an unknown member at any object level (including an entry member `deadline_ms` or `limits`), an entry with no or a blank `path`, and `arguments` that are not strings refuse `invalid-request` naming the file and the member; `format` `filament.provider-config/v2` refuses `unknown_wire`/`unsupported-wire`; each exits 20, writes its refusal outcome to stdout in FR-002's selected format and nothing to stderr, and starts no provider (for routed `prove`, the FR-561 preflight exception uses empty stdout instead). If no valid output mode is selected, the text refusal rendering is used. A relative `path` resolves against the document's directory. | Test (TC-028) |
 | FR-006-AC-25 | The `fsl-cli` composition starts and admits every configured provider before negotiation, and uses each admitted hello descriptor as the sole provider identity for subsequent selection and dispatch. | Partial (TC-028; selected-provider production dispatch is tested; later-start/hello failure cleanup remains untested) |
 | FR-006-AC-26 | If distinct configured sessions return the same admitted identity, the composition begins no negotiation and closes all sessions; it preserves a FSL registration refusal, or returns the existing CLI `InvalidRequest` input refusal when FSL treats repeated identical admission as idempotent. | Test (TC-028; idempotent duplicate admission path) |
 | FR-006-AC-27 | If a configured provider fails to start or admit its hello, the composition begins no negotiation, closes all earlier active sessions, and preserves the original typed host failure. | Planned (TC-028) |
