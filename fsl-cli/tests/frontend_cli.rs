@@ -1011,11 +1011,7 @@ fn prove_source_preserves_the_native_prove_document() {
 
 /// FR-833's package route reads the producer's checked handoff through the
 /// public CLI and retains its typed per-item terminal record.
-#[trace(
-    "TC-036",
-    "FSpec-FR-833-AC-2",
-    "FSpec-FR-833-AC-20"
-)]
+#[trace("TC-036", "FSpec-FR-833-AC-2", "FSpec-FR-833-AC-20")]
 #[test]
 fn prove_package_reads_the_compiled_handoff() {
     let request = AnalyzeRequest::new("prove-package", one_item("Bounded"), serde_json::json!({}));
