@@ -16,6 +16,7 @@ pub const UNROUTED_OPERATION_CATEGORY: Category = Category::Unsupported;
 /// Native values are admitted only for the unambiguous runtime/analyze carrier;
 /// other value subjects remain unclassified rather than promoting user JSON.
 /// An affirmative classification is not an oracle match or positive coverage.
+#[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
 pub fn expected_is_wholly_unsupported(
     subject: filament_specification::CorpusSubject<'_>,
     expected: &xtask::qualify::Expected,
