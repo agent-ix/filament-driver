@@ -86,3 +86,172 @@ pub fn unrouted_outcome(operation: Operation, verb: &str) -> OutcomeDocument {
         ),
     ])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::expected_is_wholly_unsupported;
+    use filament_semantic_value::catalog::Category;
+    use fsl_replay::{
+        BackendId, Operation, OutcomeDocument, OutcomeItem, RequestIndex, TerminalRecord,
+        UnavailabilityCause,
+    };
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+    use xtask::qualify::{Expected, Subject};
+
+    fn subject(consumer: &str, operation: &str) -> Subject {
+        serde_json::from_value(json!({"consumer_type": consumer, "operation": operation})).unwrap()
+    }
+
+    fn value_expected(value: Value) -> Expected {
+        serde_json::from_value(json!({"disposition": "value", "value": value})).unwrap()
+    }
+
+    fn native_value(mixed: bool) -> Value {
+        let mut items = vec![OutcomeItem::from_terminal(&TerminalRecord::unsupported(
+            RequestIndex::new(0),
+            BackendId::new("fsl-en-5"),
+            UnavailabilityCause::SolverAbsent,
+        ))];
+        if mixed {
+            items.push(OutcomeItem::from_terminal(&TerminalRecord::tested(
+                RequestIndex::new(1),
+                BackendId::new("fsl-en-5"),
+            )));
+        }
+        let bytes = OutcomeDocument::new(Operation::Analyze, None, Category::Unsupported)
+            .with_empty_analyze_members()
+            .with_items(items)
+            .to_bytes()
+            .unwrap();
+        fsl_replay::read_outcome_document(&bytes).expect("public native fixture is admitted");
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[test]
+    #[trace("FSpec-FR-336-AC-17")]
+    fn native_classifier_requires_every_item_to_be_unsupported() {
+        let subject = subject("runtime", "analyze");
+        assert_eq!(
+            expected_is_wholly_unsupported(&subject, &value_expected(native_value(false))),
+            Some(true)
+        );
+        let mut mixed = native_value(true);
+        assert_eq!(
+            expected_is_wholly_unsupported(&subject, &value_expected(mixed.clone())),
+            Some(false)
+        );
+        mixed["items"].as_array_mut().unwrap().reverse();
+        assert_eq!(
+            expected_is_wholly_unsupported(&subject, &value_expected(mixed.clone())),
+            Some(false)
+        );
+        mixed["category"] = json!("success");
+        assert_eq!(
+            expected_is_wholly_unsupported(&subject, &value_expected(mixed)),
+            Some(false)
+        );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-336-AC-17")]
+    fn native_classifier_fails_closed_for_unknown_or_unreadable_values() {
+        let subject = subject("runtime", "analyze");
+        for pointer in ["/category", "/items/0/category"] {
+            let mut value = native_value(false);
+            *value.pointer_mut(pointer).unwrap() = json!("unknown-category");
+            assert_eq!(
+                expected_is_wholly_unsupported(&subject, &value_expected(value)),
+                None
+            );
+        }
+        let mut malformed = native_value(false);
+        malformed["format"] = json!("not-an-outcome");
+        assert_eq!(
+            expected_is_wholly_unsupported(&subject, &value_expected(malformed)),
+            None
+        );
+        let mut unencodable = native_value(false);
+        unencodable["unsafe"] = json!(9_007_199_254_740_992_u64);
+        assert_eq!(
+            expected_is_wholly_unsupported(&subject, &value_expected(unencodable)),
+            None
+        );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
+    fn native_classifier_requires_an_unambiguous_analyze_carrier() {
+        let expected = value_expected(native_value(false));
+        for subject in [subject("tool", "analyze"), subject("runtime", "run")] {
+            assert_eq!(expected_is_wholly_unsupported(&subject, &expected), None);
+        }
+        let value: Value = serde_json::from_slice(
+            &super::unrouted_outcome(Operation::Generate, "generate")
+                .to_bytes()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            expected_is_wholly_unsupported(&subject("runtime", "analyze"), &value_expected(value)),
+            None
+        );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-336-AC-16")]
+    fn command_classifier_checks_original_command_identity() {
+        let original = json!({"disposition":"refusal", "code":"unsupported_operation", "cause":"operation-not-routed", "details":{"detail":{"verb":"analyze"}, "locus":{"kind":"invocation"}}});
+        let tool = subject("tool", "analyze");
+        let expected: Expected = serde_json::from_value(original.clone()).unwrap();
+        assert_eq!(
+            expected_is_wholly_unsupported(&tool, &expected),
+            Some(true),
+            "current routing does not invalidate a historical refusal"
+        );
+        assert_eq!(
+            expected_is_wholly_unsupported(&subject("runtime", "analyze"), &expected),
+            None
+        );
+        for (pointer, replacement) in [
+            ("/cause", "wrong-cause"),
+            ("/details/detail/verb", "generate"),
+            ("/details/locus/kind", "source"),
+        ] {
+            let mut changed = original.clone();
+            *changed.pointer_mut(pointer).unwrap() = json!(replacement);
+            assert_eq!(
+                expected_is_wholly_unsupported(&tool, &serde_json::from_value(changed).unwrap()),
+                None
+            );
+        }
+        let mut missing = original;
+        missing["details"] = json!({});
+        assert_eq!(
+            expected_is_wholly_unsupported(&tool, &serde_json::from_value(missing).unwrap()),
+            None
+        );
+        let unknown: Expected = serde_json::from_value(json!({"disposition":"refusal", "code":"unsupported_operation", "cause":"operation-not-routed", "details":{"detail":{"verb":"unknown"}, "locus":{"kind":"invocation"}}})).unwrap();
+        assert_eq!(
+            expected_is_wholly_unsupported(&subject("tool", "unknown"), &unknown),
+            None
+        );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-336-AC-16")]
+    fn refusal_classifier_uses_the_owner_catalog_and_rejects_unknown_codes() {
+        for (code, classification) in [
+            ("unsupported_construct", Some(true)),
+            ("invalid-request", Some(false)),
+            ("unknown-code", None),
+        ] {
+            let expected: Expected = serde_json::from_value(json!({"disposition":"refusal", "code":code, "cause":"authored-cause", "details":{}})).unwrap();
+            assert_eq!(
+                expected_is_wholly_unsupported(&subject("tool", "analyze"), &expected),
+                classification,
+                "{code}"
+            );
+        }
+    }
+}
