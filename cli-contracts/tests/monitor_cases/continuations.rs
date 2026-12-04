@@ -392,7 +392,7 @@ fn timely_acks_leave_unbounded_always_pending_and_bounded_always_successful_at_f
 }
 
 #[test]
-#[trace("FSL-FR-643-AC-10", "FSL-FR-644-AC-2")]
+#[trace("FSL-FR-643-AC-10")]
 fn timed_order_refusals_preserve_checkpoint_and_the_next_counted_call() -> TestResult {
     for (bad, reason) in [
         (json!({"through":"100"}), "timed-through-before-last-stamp"),
@@ -505,7 +505,7 @@ temporal Due using p over (s: Pulse) clock "ticks" on origin { eventually[0,4] h
 }
 
 #[test]
-#[trace("FSL-FR-643-AC-4", "FSL-FR-644-AC-3", "FSL-FR-643-AC-10")]
+#[trace("FSL-FR-643-AC-4", "FSL-FR-643-AC-10")]
 fn timed_checkpoint_preserves_through_and_the_deciding_prefix() -> TestResult {
     let case = ack_case()?;
     let prefix = [
