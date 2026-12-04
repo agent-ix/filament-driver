@@ -173,8 +173,9 @@ fn missing_or_directory_record_files_refuse_instead_of_falling_back_to_stdin() -
     Ok(())
 }
 
-/// Provenance: QSL-2473; FSL FR-644 request admission under RunLimits, FR-624-AC-6:
-/// an oversized request is `incomplete`/`resource_exhausted`, exit 22.
+/// Provenance: QSL-2473; FSL FR-644 request admission under RunLimits,
+/// an oversized request is `incomplete`/`resource_exhausted`, exit 22
+/// (FSL FR-026 Outputs: a reached intake limit is never exit 20).
 #[test]
 fn oversized_request_reports_its_intake_limit_without_consuming_the_stream() -> TestResult {
     let case = case()?;

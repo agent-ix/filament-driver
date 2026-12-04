@@ -133,18 +133,18 @@ fn oversized_analyze_request_settles_incomplete_resource_exhausted() -> Result<(
     bytes.resize(1_048_576, b' ');
     bytes.push(b' ');
     case.write("data/request.json", &bytes)?;
-    let refused = document(
+    let incomplete = document(
         &case.run(&["analyze", "data/request.json", "--format", "json"])?,
         22,
         "incomplete",
     );
-    assert!(refused["items"].as_array().unwrap().is_empty());
-    assert_eq!(refused["diagnostics"][0]["code"], "resource_exhausted", "{refused}");
+    assert!(incomplete["items"].as_array().unwrap().is_empty());
+    assert_eq!(incomplete["diagnostics"][0]["code"], "resource_exhausted", "{incomplete}");
     assert!(
-        refused["diagnostics"][0]
+        incomplete["diagnostics"][0]
             .to_string()
             .contains("request_bytes"),
-        "{refused}"
+        "{incomplete}"
     );
     Ok(())
 }
