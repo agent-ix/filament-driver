@@ -2573,6 +2573,7 @@ fn generate_unknown_option_refuses_before_request_admission() {
 
 /// A request file `generate` cannot read refuses through FSL's native
 /// outcome rendering, in primary output on stdout with nothing on stderr.
+#[trace("TC-049", "FR-002-AC-28")]
 #[test]
 fn generate_unreadable_request_renders_the_native_input_refusal() {
     let output = Command::new(FSL)

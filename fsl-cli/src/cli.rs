@@ -2477,6 +2477,7 @@ fn generate(options: &GenerateOptions, format: OutputFormat) -> CommandResult {
     )
 }
 
+#[implements("FR-002-AC-28")]
 fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) -> CommandResult {
     let result = match failure {
         command::GenerateRunFailure::Admission(error) => {
