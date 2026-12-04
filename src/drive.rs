@@ -109,23 +109,18 @@ impl GenerateExecutor for GenerateDriver<'_> {
                             ));
                         }
                         let rows = package.requirement_rows();
-                        let claim = match rows.claim_context(&item.claim) {
-                            Ok(claim) => claim,
-                            Err(error) => {
-                                items.push(None);
-                                selections.push(GenerateSelection::Settled(
-                                    error.settlement_for_item(index, item, None),
-                                ));
-                                continue;
-                            }
-                        };
+                        // A function name is no table name: it resolves only
+                        // through `claim_route`, which takes the kind. A name
+                        // error outranks an invalid kind, as before.
+                        let claim_result = rows.claim_context(&item.claim);
                         let kind = match Capability::from_wire(&item.kind) {
                             Ok(kind) => kind,
                             Err(_) => {
                                 items.push(None);
-                                selections.push(GenerateSelection::Settled(
-                                    invalid_kind_settlement(index, item),
-                                ));
+                                selections.push(GenerateSelection::Settled(match &claim_result {
+                                    Err(error) => error.settlement_for_item(index, item, None),
+                                    Ok(_) => invalid_kind_settlement(index, item),
+                                }));
                                 continue;
                             }
                         };
@@ -142,23 +137,24 @@ impl GenerateExecutor for GenerateDriver<'_> {
                             },
                             None => None,
                         };
-                        let Some(row_index) = rows.row_index_for_claim(&item.claim, kind) else {
-                            items.push(None);
-                            selections.push(GenerateSelection::Settled(
-                                GeneratePackageItemError::ClaimKindUnresolved {
-                                    claim: item.claim.clone(),
-                                    kind: item.kind.clone(),
-                                }
-                                .settlement_for_item(
-                                    index,
-                                    item,
-                                    Some(&claim),
-                                ),
-                            ));
-                            continue;
+                        let claim = claim_result.ok();
+                        let route = match rows.claim_route(&item.claim, kind) {
+                            Ok(route) => route,
+                            Err(error) => {
+                                items.push(None);
+                                selections.push(GenerateSelection::Settled(match &claim {
+                                    Some(_) => GeneratePackageItemError::ClaimKindUnresolved {
+                                        claim: item.claim.clone(),
+                                        kind: item.kind.clone(),
+                                    }
+                                    .settlement_for_item(index, item, claim.as_ref()),
+                                    None => error.settlement_for_item(index, item, None),
+                                }));
+                                continue;
+                            }
                         };
-                        let (requirements, evidence, mut parts) = match package.route_context(
-                            row_index,
+                        let (requirements, evidence, mut parts) = match package.route_context_for(
+                            &route,
                             index,
                             &subject,
                             hybrid_work_limit,
@@ -167,7 +163,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                             Err(error) => {
                                 items.push(None);
                                 selections.push(GenerateSelection::Settled(
-                                    error.settlement_for_item(index, item, Some(&claim)),
+                                    error.settlement_for_item(index, item, claim.as_ref()),
                                 ));
                                 continue;
                             }
@@ -184,7 +180,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                             generic_unsupported_diagnostic(
                                 index,
                                 item,
-                                Some(&claim),
+                                claim.as_ref(),
                                 "selected backend generation adapter is not available for this target",
                             ),
                         )));
