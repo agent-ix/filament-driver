@@ -420,7 +420,7 @@ where
             })?;
         // The host admits only exact canonical frames. Re-encoding their
         // opaque body preserves every member while the host owns byte limits.
-        quire_canonical::to_vec(&result, quire_canonical::Limits::new(u64::MAX))
+        filament_canonical::to_vec(&result, filament_canonical::Limits::new(u64::MAX))
             .map_err(|_| HybridExchangeError::ToolFailure(ToolFailure::MalformedBody))
     }
     /// The admitted host's actual process-memory enforcement status.

@@ -117,7 +117,7 @@ pub enum DriverRefusal {
     Generation(RoutedGenerationError),
     /// A linked provider's admitted manifest could not be encoded canonically.
     #[error("linked provider manifest could not be encoded: {0}")]
-    ManifestEncoding(quire_canonical::Error),
+    ManifestEncoding(filament_canonical::Error),
     /// An upstream answer broke an invariant the driver relies on. Not a
     /// refusal of the input.
     #[error("internal fault: {0}")]
@@ -939,10 +939,10 @@ fn package_read_limit_mapping(limit: CheckedPackageLimit) -> Option<(&'static st
     }
 }
 
-fn manifest_encoding_exhausted(error: &quire_canonical::Error) -> bool {
+fn manifest_encoding_exhausted(error: &filament_canonical::Error) -> bool {
     matches!(
         error,
-        quire_canonical::Error::Limit(_) | quire_canonical::Error::Allocation { .. }
+        filament_canonical::Error::Limit(_) | filament_canonical::Error::Allocation { .. }
     )
 }
 

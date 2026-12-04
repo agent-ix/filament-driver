@@ -51,7 +51,7 @@ Test: `tests/dependency_edges.rs`, `tc_005_driver_edges_match_the_adr_011_allow_
 - The driver's normal and build dependencies are exactly `fsl-analyze`,
   `fsl-foundation`, `fsl-package`, `fsl-replay`, `fsl-route`, `fsl-semantics`,
   `filament-exact`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`,
-  `ix-trace-rs`, `quire-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`. `ix-trace-rs` compiles production `implements` attributes; `serde_json` is a
+  `ix-trace-rs`, `filament-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`. `ix-trace-rs` compiles production `implements` attributes; `serde_json` is a
   normal edge for production projection of FR-331's retained optional
   `bounds` member. The direct `filament-semantic-value` normal edge supplies
   existing shared catalog owner types after their ownership moved out of

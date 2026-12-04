@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use filament_canonical::{to_vec, Limits};
 use filament_exact::{Cancel, CancelCause};
-use quire_canonical::{to_vec, Limits};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1657,7 +1657,7 @@ pub enum FrameError {
     Json(#[from] serde_json::Error),
     /// Canonical encoding failed or exceeded its configured limit.
     #[error("plugin frame canonical encoding failed: {0}")]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
     /// An input or output operation failed.
     #[error("plugin frame I/O failed: {0}")]
     Io(#[from] io::Error),
