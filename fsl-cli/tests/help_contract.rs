@@ -21,7 +21,7 @@ mod options;
 use options::{table, VerbEntry};
 
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
-const NOT_ROUTED: [&str; 2] = ["prove", "generate"];
+const NOT_ROUTED: [&str; 1] = ["generate"];
 const EXTRA_REFUSED: [&str; 4] = ["--version", "-V", "--color", "--bogus"];
 const ESCAPE: u8 = 0x1B;
 
@@ -290,6 +290,27 @@ fn help_precedence() {
             assert!(text(&output).contains(option), "{} {option}", entry.verb);
             assert!(!text(&output).contains("could not read"), "{}", entry.verb);
         }
+    }
+}
+
+/// Routed prove help is generated from the same option table as its parser.
+#[test]
+#[trace("TC-049", "FR-002-AC-25", "FR-002-AC-32")]
+fn prove_help_aliases_show_the_routed_options() {
+    let routed = fsl(&["prove", "--help"]);
+    assert_eq!(routed.status.code(), Some(0));
+    assert!(routed.stderr.is_empty());
+    let expected = String::from_utf8(routed.stdout).expect("UTF-8 help");
+    assert!(expected.starts_with("Usage: fsl prove [options] <request-file>\n\nprove options:\n"));
+    assert!(expected.contains("--provider-config <path>"));
+    assert!(expected.contains("--provider-limit name=value (repeatable)"));
+    assert!(expected.contains("--require-certified"));
+    assert!(!expected.contains("not available"));
+    for arguments in [vec!["prove", "-h"], vec!["help", "prove"]] {
+        let output = fsl(&arguments);
+        assert_eq!(output.status.code(), Some(0), "{arguments:?}");
+        assert!(output.stderr.is_empty(), "{arguments:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{arguments:?}");
     }
 }
 

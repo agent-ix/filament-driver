@@ -906,12 +906,43 @@ impl AnalyzeRequest {
             .expect("run fsl analyze")
     }
 
+    fn run_prove(&self, format: &str) -> Output {
+        self.run_prove_with_options(format, &[])
+    }
+
+    fn run_prove_with_options(&self, format: &str, options: &[&str]) -> Output {
+        let path = self.path();
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("the native request"))
+                .expect("the request is JSON");
+        document["format"] = "native-prove/1".into();
+        std::fs::write(&path, document.to_string()).expect("write the prove request");
+        Command::new(FSL)
+            .arg("prove")
+            .arg(path)
+            .args(options)
+            .args(["--format", format])
+            .output()
+            .expect("run fsl prove")
+    }
+
     /// The machine-mode document and exit code.
     fn json(&self) -> (serde_json::Value, Option<i32>) {
         let output = self.run("json");
         let document = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
             panic!(
                 "one outcome document ({error}); stderr {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+        (document, output.status.code())
+    }
+
+    fn prove_json(&self) -> (serde_json::Value, Option<i32>) {
+        let output = self.run_prove("json");
+        let document = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+            panic!(
+                "one prove outcome document ({error}); stderr {}",
                 String::from_utf8_lossy(&output.stderr)
             )
         });
@@ -940,6 +971,434 @@ fn analyze_holds_prints_result_and_exit_zero() {
     assert_eq!(item["record"]["result"], "proved", "{item}");
     assert_eq!(item["record"]["basis"]["type"], "exhaustive", "{item}");
     assert!(item.get("counterexample").is_none(), "{item}");
+}
+
+/// FR-833 source admission returns the FSL prove document and its terminal
+/// accounting record without projecting through the analyze wire operation.
+#[trace(
+    "TC-036",
+    "FSpec-FR-833-AC-1",
+    "FSpec-FR-833-AC-14",
+    "FSpec-FR-833-AC-20"
+)]
+#[test]
+fn prove_source_preserves_the_native_prove_document() {
+    let request = AnalyzeRequest::new("prove-source", one_item("Bounded"), serde_json::json!({}));
+    let output = request.run_prove_with_options("json", &["--require-certified"]);
+    let document: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("prove outcome document");
+    let exit = output.status.code();
+    assert_eq!(exit, Some(0), "{document}");
+    assert_eq!(document["operation"], "prove");
+    assert_eq!(document["category"], "success");
+    assert_eq!(document["aggregate"]["status"], "complete");
+    let item = &document["items"][0];
+    assert_eq!(item["request_index"], 0);
+    assert_eq!(item["record"]["settled_by"], "result");
+    assert_eq!(item["record"]["result"], "proved");
+    assert_eq!(item["record"]["basis"]["type"], "exhaustive");
+    assert_eq!(document["items"].as_array().unwrap().len(), 1);
+
+    let explicit = AnalyzeRequest::new(
+        "prove-source-explicit-certification",
+        one_item("Bounded"),
+        serde_json::json!({"require_certified": true}),
+    );
+    let (explicit_document, explicit_exit) = explicit.prove_json();
+    assert_eq!(exit, explicit_exit);
+    assert_eq!(document, explicit_document);
+}
+
+/// FR-833's package route reads the producer's checked handoff through the
+/// public CLI and retains its typed per-item terminal record.
+#[trace("TC-036", "FSpec-FR-833-AC-2", "FSpec-FR-833-AC-20")]
+#[test]
+fn prove_package_reads_the_compiled_handoff() {
+    let request = AnalyzeRequest::new("prove-package", one_item("Bounded"), serde_json::json!({}));
+    let mut source_request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(request.path()).expect("the source request"))
+            .expect("the source request is JSON");
+    let compile = serde_json::json!({
+        "format": "native-compile/1",
+        "request": {
+            "models": source_request["request"]["models"].clone(),
+            "program": source_request["request"]["program"].clone(),
+            "output": {"package": "checked-package.json"},
+            "handoff": {
+                "directory": "handoff",
+                "package_name": "prove-package",
+                "native_join": {"work_units": 1099511627776_u64, "storage": 16777216_u64}
+            }
+        }
+    });
+    let compile_path = request.directory.0.join("compile.json");
+    std::fs::write(&compile_path, compile.to_string()).expect("write the compile request");
+    let compiled = Command::new(FSL)
+        .arg("compile")
+        .arg(&compile_path)
+        .args(["--format", "json"])
+        .output()
+        .expect("run fsl compile");
+    assert_eq!(compiled.status.code(), Some(0), "{compiled:?}");
+    assert!(
+        request
+            .directory
+            .0
+            .join("handoff/checked-package.json")
+            .is_file(),
+        "compile emits the checked handoff"
+    );
+
+    source_request["format"] = "native-prove/1".into();
+    source_request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("program");
+    source_request["request"]["package"] = serde_json::json!({"directory": "handoff"});
+    std::fs::write(request.path(), source_request.to_string()).expect("write the package request");
+    let output = request.run_prove("json");
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stderr)));
+    assert_eq!(output.status.code(), Some(0), "{document}");
+    assert_eq!(document["operation"], "prove");
+    assert_eq!(document["category"], "success");
+    assert_eq!(document["aggregate"]["status"], "complete");
+    assert_eq!(document["items"].as_array().unwrap().len(), 1);
+    let item = &document["items"][0];
+    assert_eq!(item["request_index"], 0);
+    assert_eq!(item["result"], "proved");
+    assert_eq!(item["record"]["settled_by"], "result");
+    assert_eq!(item["record"]["result"], "proved");
+    assert!(item["record"]["basis"].is_object(), "{item}");
+    assert!(item["record"]["certification"].is_string(), "{item}");
+
+    let text = request.run_prove("text");
+    assert_eq!(text.status.code(), Some(0));
+    assert!(text.stderr.is_empty(), "{:?}", text.stderr);
+    let lines: Vec<_> = String::from_utf8(text.stdout)
+        .expect("prove text is UTF-8")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert!(lines[0].starts_with("0 Bounded proved"), "{lines:?}");
+    assert_eq!(lines.last().map(String::as_str), Some("success"));
+}
+
+/// FR-833's CLI output is the same canonical document as the public library
+/// lifecycle for the identical prove request.
+#[trace("TC-036", "FSpec-FR-833-AC-20")]
+#[test]
+fn prove_document_equals_the_library_document() {
+    let request = AnalyzeRequest::new("prove-parity", one_item("Bounded"), serde_json::json!({}));
+    let path = request.path();
+    let mut input: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the request")).unwrap();
+    input["format"] = "native-prove/1".into();
+    std::fs::write(&path, input.to_string()).expect("write native prove request");
+    let library = fsl_command::command::prove_with_providers(
+        &path,
+        &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
+        filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap_or_else(|_| panic!("the prove request is admitted"));
+    let expected = format!(
+        "{}\n",
+        ix_cli_kit::json::encode_canonical(&library.outcome.as_json(), false)
+            .expect("canonical prove document")
+    );
+    let output = Command::new(FSL)
+        .arg("prove")
+        .arg(path)
+        .args(["--format", "json"])
+        .output()
+        .expect("run prove through the CLI");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+    assert_eq!(output.status.code(), Some(i32::from(library.exit_code)));
+}
+
+/// FR-290 distinguishes a backend absent from the admitted registry from an
+/// admitted backend with no matching capability.
+#[trace("TC-036", "FSpec-FR-833-AC-6", "FSpec-FR-833-AC-7")]
+#[test]
+fn prove_distinguishes_unknown_backend_from_missing_capability() {
+    let unknown = AnalyzeRequest::new(
+        "prove-unknown-backend",
+        serde_json::json!([{"claim": "Bounded", "backend": "no-such-backend"}]),
+        serde_json::json!({}),
+    );
+    let (document, exit) = unknown.prove_json();
+    assert_eq!(exit, Some(20), "{document}");
+    let item = &document["items"][0];
+    assert!(item.get("result").is_none(), "{item}");
+    assert_eq!(item["record"]["settled_by"], "disposition");
+    assert_eq!(item["record"]["diagnostic"]["code"], "invalid_capability");
+    assert_eq!(item["record"]["diagnostic"]["cause"], "unknown-backend");
+    assert_eq!(item["request"]["backend"], "no-such-backend");
+    assert_eq!(item["request"]["kind"], "temporal-satisfaction");
+    assert!(item["request"]["claim"]["node"].is_object(), "{item}");
+    assert!(item["request"]["claim"]["occurrence"].is_object(), "{item}");
+
+    let unavailable = AnalyzeRequest::new(
+        "prove-unavailable-capability",
+        serde_json::json!([{"claim": "Bounded", "backend": "contract-checker"}]),
+        serde_json::json!({}),
+    );
+    let (document, exit) = unavailable.prove_json();
+    assert_eq!(exit, Some(21), "{document}");
+    let item = &document["items"][0];
+    assert_eq!(item["record"]["result"], "unsupported");
+    assert_eq!(
+        item["record"]["diagnostic"]["code"],
+        "unsupported_projection"
+    );
+    assert_eq!(item["request"]["kind"], "temporal-satisfaction");
+    assert_eq!(
+        item["record"]["diagnostic"]["cause"],
+        "unsupported-requested-capability"
+    );
+    assert_eq!(item["request"]["backend"], "contract-checker");
+    assert_eq!(
+        item["request"]["candidates"]["backends"],
+        serde_json::json!([])
+    );
+    assert_eq!(item["record"]["settled_by"], "disposition");
+    assert!(item["request"]["claim"]["node"].is_object(), "{item}");
+    assert!(item["request"]["claim"]["occurrence"].is_object(), "{item}");
+}
+
+#[trace("TC-036", "FSpec-FR-833-AC-9", "FSpec-FR-833-AC-18")]
+#[test]
+fn prove_keeps_sibling_settlements_and_ranks_optional_refusals() {
+    let request = AnalyzeRequest::new(
+        "prove-sibling-settlements",
+        serde_json::json!([
+            {"claim": "Bounded"},
+            {"claim": "Bounded", "backend": "contract-checker"},
+            {"claim": "Bounded", "backend": "no-such-backend", "required": false}
+        ]),
+        serde_json::json!({}),
+    );
+    let (document, exit) = request.prove_json();
+    assert_eq!(exit, Some(20), "{document}");
+    let items = document["items"].as_array().expect("item settlements");
+    assert_eq!(items.len(), 3, "{document}");
+    for (index, item) in items.iter().enumerate() {
+        assert_eq!(item["request_index"], index, "{document}");
+    }
+    assert_eq!(items[0]["record"]["result"], "proved");
+    assert_eq!(items[1]["record"]["result"], "unsupported");
+    assert_eq!(items[2]["record"]["diagnostic"]["cause"], "unknown-backend");
+    let standalone = AnalyzeRequest::new(
+        "prove-standalone-settlement",
+        one_item("Bounded"),
+        serde_json::json!({}),
+    );
+    let (standalone, exit) = standalone.prove_json();
+    assert_eq!(exit, Some(0));
+    assert_eq!(items[0], standalone["items"][0]);
+}
+
+/// FR-561's prove-only preflight exception refuses before providers start and
+/// writes no primary-output bytes.
+#[trace("TC-036", "FSpec-FR-833-AC-17", "FR-006-AC-24", "FSpec-FR-561-AC-2")]
+#[test]
+fn prove_provider_configuration_refusal_has_empty_stdout() {
+    let request = AnalyzeRequest::new(
+        "prove-invalid-provider-config",
+        one_item("Bounded"),
+        serde_json::json!({}),
+    );
+    let marker = request.directory.0.join("provider-started");
+    let mut configured = serde_json::json!({
+        "format": "filament.provider-config/v1",
+        "providers": [{"path": "/usr/bin/touch", "arguments": [marker]}]
+    });
+    configured["limits"] = serde_json::json!({});
+    std::fs::write(
+        request.directory.0.join("unknown-member.json"),
+        configured.to_string(),
+    )
+    .expect("invalid configuration with a provider launch marker");
+    for (file, bytes) in [
+        ("malformed.json", "{"),
+        (
+            "missing-member.json",
+            r#"{"format":"filament.provider-config/v1"}"#,
+        ),
+        (
+            "entry-member.json",
+            r#"{"format":"filament.provider-config/v1","providers":[{"path":"/usr/bin/touch","env":{}}]}"#,
+        ),
+        (
+            "entry-path.json",
+            r#"{"format":"filament.provider-config/v1","providers":[{}]}"#,
+        ),
+        (
+            "unsupported-format.json",
+            r#"{"format":"filament.provider-config/v2","providers":[]}"#,
+        ),
+    ] {
+        std::fs::write(request.directory.0.join(file), bytes).expect("invalid config fixture");
+    }
+    for (file, member) in [
+        ("missing-provider-config.json", None),
+        ("malformed.json", None),
+        ("missing-member.json", Some("providers")),
+        ("unknown-member.json", Some("limits")),
+        ("entry-member.json", Some("env")),
+        ("entry-path.json", Some("path")),
+        (
+            "unsupported-format.json",
+            Some("filament.provider-config/v2"),
+        ),
+    ] {
+        for format in ["json", "text"] {
+            let output = Command::new(FSL)
+                .arg("prove")
+                .arg(request.path())
+                .arg("--provider-config")
+                .arg(request.directory.0.join(file))
+                .args(["--format", format])
+                .output()
+                .expect("run prove with an invalid provider configuration");
+            assert_eq!(
+                output.status.code(),
+                Some(20),
+                "{file} {format}: {output:?}"
+            );
+            assert!(output.stdout.is_empty(), "{file} {format}: {output:?}");
+            let diagnostic = String::from_utf8(output.stderr).expect("UTF-8 diagnostic");
+            assert!(diagnostic.contains(file), "{file} {format}: {diagnostic}");
+            if let Some(member) = member {
+                assert!(diagnostic.contains(member), "{file} {format}: {diagnostic}");
+            }
+            assert!(
+                !marker.exists(),
+                "{file} {format}: provider started before preflight"
+            );
+        }
+    }
+}
+
+/// FR-833 provider routing passes one run-wide provider deadline into the
+/// process provider's FR-331 request.
+#[trace("TC-036", "FSpec-FR-833-AC-16", "FR-006-AC-8")]
+#[test]
+fn prove_provider_limit_sets_the_process_request_deadline() {
+    let items = serde_json::json!([
+        {"claim": "Even", "kind": "value-validity", "backend": PROVIDER_BACKEND}]);
+    let request = AnalyzeRequest::new("prove-provider-limit", items, serde_json::json!({}))
+        .with_file("/request/program/source/file", "even.fsl", &even_program());
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(request.path()).expect("the request"))
+            .expect("the request is JSON");
+    document["format"] = "native-prove/1".into();
+    std::fs::write(request.path(), document.to_string()).expect("write prove request");
+    let log = request.directory.0.join("provider-request.json");
+    let log_text = log.to_string_lossy().into_owned();
+    let config = provider_config(
+        &request,
+        &[PROVIDER_BACKEND, "unbounded", "proved", &log_text],
+    );
+    let output = Command::new(FSL)
+        .arg("prove")
+        .arg(request.path())
+        .arg("--provider-config")
+        .arg(config)
+        .args(["--provider-limit", "deadline_ms=250", "--format", "json"])
+        .output()
+        .expect("run prove with a process provider");
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stderr)));
+    assert_eq!(output.status.code(), Some(0), "{response}");
+    assert_eq!(response["items"][0]["record"]["result"], "proved");
+    let request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(log).expect("provider request log"))
+            .expect("provider request JSON");
+    assert_eq!(request["request"]["deadline_ms"], 250, "{request}");
+}
+
+/// The linked Counter proof needs more than one state. A caller's exposed
+/// state ceiling stops that proof, and restoring the default lets it finish.
+#[trace("TC-010", "FR-003-AC-3", "FSpec-FR-833-AC-12")]
+#[test]
+fn prove_caller_state_limit_stops_the_linked_proof() {
+    let request = AnalyzeRequest::new(
+        "prove-caller-state-limit",
+        one_item("Bounded"),
+        serde_json::json!({}),
+    );
+    let limited = request.run_prove_with_options("json", &["--limit", "model_check.max_states=1"]);
+    let document = provider_document(&limited, 22);
+    assert!(limited.stderr.is_empty(), "{limited:?}");
+    assert_eq!(document["operation"], "prove", "{document}");
+    assert_eq!(document["category"], "incomplete", "{document}");
+    let items = document["items"].as_array().expect("one admitted claim");
+    assert_eq!(items.len(), 1, "{document}");
+    assert_eq!(items[0]["request_index"], 0, "{document}");
+    assert_eq!(items[0]["record"]["result"], "incomplete", "{document}");
+    let cause = &items[0]["record"]["cause"];
+    assert_eq!(cause["kind"], "limit-reached", "{document}");
+    assert_eq!(cause["limit"], "max_states", "{document}");
+    assert_eq!(cause["value"], 1, "{document}");
+    assert_eq!(cause["setting"], "model_check.max_states", "{document}");
+
+    let restored = request.run_prove("json");
+    let restored_document = provider_document(&restored, 0);
+    assert!(restored.stderr.is_empty(), "{restored:?}");
+    assert_eq!(
+        restored_document["category"], "success",
+        "{restored_document}"
+    );
+    assert_eq!(
+        restored_document["items"][0]["record"]["result"], "proved",
+        "{restored_document}"
+    );
+}
+
+/// A CLI certification override must change an uncertified proof's settlement,
+/// including when the request explicitly admits uncertified results.
+#[trace("TC-036", "FSpec-FR-833-AC-14")]
+#[test]
+fn prove_certification_override_changes_the_provider_settlement() {
+    let items = serde_json::json!([
+        {"claim": "Even", "kind": "value-validity", "backend": PROVIDER_BACKEND}]);
+    let request = AnalyzeRequest::new(
+        "prove-certification-override",
+        items,
+        serde_json::json!({"require_certified": false}),
+    )
+    .with_file("/request/program/source/file", "even.fsl", &even_program());
+    let config = provider_config(&request, &[PROVIDER_BACKEND, "unbounded", "proved"]);
+    let config = config.to_str().expect("provider config path");
+    let admitted = request.run_prove_with_options("json", &["--provider-config", config]);
+    let admitted = provider_document(&admitted, 0);
+    assert_eq!(admitted["items"][0]["record"]["result"], "proved");
+
+    let required = request.run_prove_with_options(
+        "json",
+        &["--provider-config", config, "--require-certified"],
+    );
+    let required_document = provider_document(&required, 22);
+    assert_eq!(
+        required_document["items"][0]["record"]["result"],
+        "inconclusive"
+    );
+    assert_eq!(
+        required_document["items"][0]["record"]["cause"]["kind"],
+        "proof-not-certified"
+    );
+
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(request.path()).expect("prove request"))
+            .expect("prove JSON");
+    document["request"]["require_certified"] = true.into();
+    std::fs::write(request.path(), document.to_string()).expect("explicit certified request");
+    let explicit = request.run_prove_with_options("json", &["--provider-config", config]);
+    assert_eq!(explicit.status.code(), required.status.code());
+    assert_eq!(explicit.stdout, required.stdout);
 }
 
 /// The checked finite-hyper clause reaches EN-1 with its original population
@@ -2665,9 +3124,7 @@ fn default_text_carries_the_fr_865_header_items_and_result() {
     assert!(compile.contains("  cause: unexpected-token"), "{compile}");
     let (code, compile) = text(&["compile", COMPILE_REQUEST]);
     assert_eq!(code, Some(0));
-    let (header, rest) = compile
-        .split_once('\n')
-        .expect("a header line");
+    let (header, rest) = compile.split_once('\n').expect("a header line");
     assert_eq!(header, "package: success (exit 0) at stage packaging");
     let (produced, rest) = rest.split_once('\n').expect("a produced line");
     assert!(
@@ -2681,14 +3138,20 @@ fn default_text_carries_the_fr_865_header_items_and_result() {
 
     let (code, run) = text(&["run", RUN_REQUEST]);
     assert_eq!(code, Some(0), "{run}");
-    assert!(run.starts_with("run: success (exit 0) at stage execution\n"), "{run}");
+    assert!(
+        run.starts_with("run: success (exit 0) at stage execution\n"),
+        "{run}"
+    );
     assert!(
         run.contains("result: completed {\"value\":{\"type\":\"boolean\",\"value\":true}}"),
         "{run}"
     );
     let (code, run) = text(&["run", RUN_REFUSED]);
     assert_eq!(code, Some(20), "{run}");
-    assert!(run.starts_with("run: refusal (exit 20) at stage execution\n"), "{run}");
+    assert!(
+        run.starts_with("run: refusal (exit 20) at stage execution\n"),
+        "{run}"
+    );
     assert!(run.contains("missing_declaration"), "{run}");
 }
 
@@ -3203,7 +3666,10 @@ fn analyze_unusable_provider_counterexample_is_reported_in_the_document() {
         "  diagnostic: invalid_result/invalid-value: provider counterexample unusable [claim-parameter-unassigned]: claim parameter has no assignment",
         "{shown}"
     );
-    assert!(at > 0 && !lines[at - 1].starts_with("  diagnostic"), "{shown}");
+    assert!(
+        at > 0 && !lines[at - 1].starts_with("  diagnostic"),
+        "{shown}"
+    );
 }
 
 const EXTENSION_HEADER: &str =

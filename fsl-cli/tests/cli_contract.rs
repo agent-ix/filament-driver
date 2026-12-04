@@ -344,7 +344,7 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
     let source = SourceIdentity::new("filament", path);
     let limits = SpineLimits::default();
     let dependencies = DependencyInput::default();
-    let packages = std::collections::BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let cancel = Cancel::new();
     let document = match parse(
         &ParseRequest {
@@ -2500,18 +2500,17 @@ fn root_help_identifies_current_command_availability_and_text_restrictions() {
     let replay_line = command_line("replay");
     assert!(replay_line.contains("native-replay/1"), "{replay_line}");
     assert!(command_line("inspect").contains("--handoff"));
-    for command in ["prove", "generate"] {
-        assert!(command_line(command).contains("unsupported_operation"));
-        let unavailable = Command::new(FSL)
-            .args([command, "--format", "json"])
-            .output()
-            .expect("observe the advertised unsupported command");
-        assert_eq!(
-            unavailable.status.code(),
-            Some(i32::from(Category::Unsupported.exit_code())),
-            "{command}"
-        );
-    }
+    let command = "generate";
+    assert!(command_line(command).contains("unsupported_operation"));
+    let unavailable = Command::new(FSL)
+        .args([command, "--format", "json"])
+        .output()
+        .expect("observe the advertised unsupported command");
+    assert_eq!(
+        unavailable.status.code(),
+        Some(i32::from(Category::Unsupported.exit_code())),
+        "{command}"
+    );
 }
 
 #[trace("TC-049", "FR-002-AC-29")]

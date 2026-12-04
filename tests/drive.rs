@@ -54,6 +54,9 @@ use ix_trace_rs::trace;
 #[path = "common/units.rs"]
 mod shared_units;
 
+#[path = "common/native_qualification.rs"]
+mod native_qualification;
+
 /// A unit: the `ix:native` header, the `v` profile selecting FSL's own
 /// root profile, then `body`.
 fn unit(body: &str) -> String {
@@ -254,7 +257,7 @@ struct Recorder {
     export_wrong_bound_at: Option<usize>,
     export_wrong_unbound_at: Option<usize>,
     export_short_result: bool,
-    export_keys: RefCell<Vec<fsl_foundation::source::provenance::OccurrenceKey>>,
+    export_keys: RefCell<Vec<filament_semantic_value::provenance::OccurrenceKey>>,
     calls: RefCell<Vec<Call>>,
     /// When set, the IR read answers this instead of reading.
     read_answer: Option<CheckedPackageDispatchResult>,
@@ -340,7 +343,7 @@ impl Upstream for Recorder {
     fn export_bindings(
         &self,
         _package: &fsl_package::CheckedPackage,
-        items: &[fsl_foundation::source::provenance::OccurrenceKey],
+        items: &[filament_semantic_value::provenance::OccurrenceKey],
     ) -> Result<
         Vec<Result<fsl_package::BoundItem, fsl_package::ExportRefusal>>,
         fsl_package::ExportRefusal,
@@ -543,7 +546,7 @@ impl Upstream for Recorder {
 }
 
 fn fixture_unbound(
-    item: &fsl_foundation::source::provenance::OccurrenceKey,
+    item: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> fsl_package::ExportRefusal {
     fsl_package::ExportRefusal::Unbound {
         item: item.clone(),
@@ -746,7 +749,7 @@ fn rr16_input(packages: &fsl_semantics::model::intake::PackageInput) -> CompileI
 /// `INT_UNIT` driven with an empty registry: its E5 package.
 fn int_package() -> Driven {
     let registry = build_registry(&[]).expect("an empty registry builds");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     drive(
         &FslCg,
         int_input(&packages),
@@ -887,7 +890,7 @@ fn tc_019_e5_receives_source_provision_and_checked_unit_retains_bounded_root() {
 /// `EQ_UNIT` driven with an empty registry: its E5 package.
 fn eq_package() -> Driven {
     let registry = build_registry(&[]).expect("an empty registry builds");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     drive(
         &FslCg,
         eq_input(&packages),
@@ -901,7 +904,7 @@ fn eq_package() -> Driven {
 /// `TWO_PARAM_UNIT` driven with an empty registry: its E5 package.
 fn two_param_package() -> Driven {
     let registry = build_registry(&[]).expect("an empty registry builds");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     drive(
         &FslCg,
         two_param_input(&packages),
@@ -915,7 +918,7 @@ fn two_param_package() -> Driven {
 /// `NEGATE_UNIT` driven with an empty registry: its E5 package.
 fn negate_package() -> Driven {
     let registry = build_registry(&[]).expect("an empty registry builds");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     drive(
         &FslCg,
         negate_input(&packages),
@@ -1028,7 +1031,7 @@ fn kani_candidate(driven: &Driven) -> filament_contract_codegen::Candidate {
 fn relationless_package_skips_export_and_has_no_item_refusals() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
     let driven = drive(
         &recorder,
@@ -1058,7 +1061,7 @@ fn relationless_package_skips_export_and_has_no_item_refusals() {
 fn export_partition_withholds_b_and_preserves_a_and_c_indices() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder {
         export_refused_at: vec![1],
         ..Recorder::default()
@@ -1190,7 +1193,7 @@ fn export_partition_withholds_b_and_preserves_a_and_c_indices() {
 fn all_export_refusals_send_zero_item_request_to_cg() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder {
         export_refused_at: vec![0, 1, 2],
         ..Recorder::default()
@@ -1218,7 +1221,7 @@ fn all_export_refusals_send_zero_item_request_to_cg() {
 fn export_run_refusal_and_unknown_driver_key_keep_their_distinct_outcomes() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let whole = Recorder {
         export_whole_refusal: true,
         ..Recorder::default()
@@ -1251,7 +1254,7 @@ fn export_run_refusal_and_unknown_driver_key_keep_their_distinct_outcomes() {
 fn malformed_export_results_stop_at_the_typed_boundary() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
 
     let short = Recorder {
         export_short_result: true,
@@ -1402,7 +1405,7 @@ fn tc_002_unknown_backend_refuses_before_negotiation_in_bytewise_order() {
         manifest("Zeta", &["operation-contract"]),
     ])
     .expect("the three manifests register");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
 
     let refusal = drive(
@@ -1455,7 +1458,7 @@ fn tc_001_tc_006_steps_run_in_order_through_generation() {
 
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
 
     let driven = drive(
@@ -1592,7 +1595,7 @@ fn tc_001_tc_006_steps_run_in_order_through_generation() {
 #[test]
 fn tc_001_caller_emit_ceiling_bounds_e4_and_admits_at_e5() {
     let registry = build_registry(&[]).expect("an empty registry builds");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let ordinary = drive(
         &FslCg,
         input(&packages),
@@ -1708,7 +1711,7 @@ fn tc_006_handoff_passes_domain_package_evidence_unchanged() {
 fn tc_001_a_named_unregistered_backend_settles_invalid_request() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
     let missing = BackendId::new("missing");
 
@@ -1793,7 +1796,7 @@ fn tc_001_a_named_unregistered_backend_settles_invalid_request() {
 fn tc_004_a_named_registered_backend_that_does_not_advertise_the_kind_settles_unsupported() {
     let registry = build_registry(&[manifest("kani", &["operation-contract"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
     let kani = BackendId::new("kani");
 
@@ -1850,7 +1853,7 @@ fn tc_006_x_plus_1_generation_passes_through_unchanged() {
     let add = expression(&checked, "binary");
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
 
     let recorder = Recorder::default();
     let driven = drive(
@@ -1903,7 +1906,7 @@ fn tc_006_kani_form_projects_exact_package_and_selected_node() {
     let add = expression(&checked, "binary");
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
 
     let driven = drive(
@@ -1948,7 +1951,7 @@ fn tc_006_kani_form_projects_exact_package_and_selected_node() {
 fn foreign_admitted_source_is_refused_by_negotiation_and_generation() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
     let original = drive(
         &recorder,
@@ -2032,7 +2035,7 @@ fn foreign_admitted_source_is_refused_by_negotiation_and_generation() {
 fn tc_006_rr16_preserves_each_occurrence_conversion_context() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
     let driven = drive(
         &recorder,
@@ -2184,7 +2187,7 @@ fn tc_006_rr16_preserves_each_occurrence_conversion_context() {
 fn tc_006_rr16_binds_each_exact_occurrence_to_its_generated_item() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let cancel = Cancel::new();
     let mut compile = rr16_input(&packages);
     compile.cancel = cancel.clone();
@@ -2317,7 +2320,7 @@ fn tc_006_rr16_binds_each_exact_occurrence_to_its_generated_item() {
 fn tc_006_no_selected_scalar_item_skips_binding_and_native_execution() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let call = FslCall {
         function: "f".to_owned(),
         arguments: Vec::new(),
@@ -2367,7 +2370,7 @@ fn tc_006_x_plus_y_generation_passes_through_unchanged() {
     let add = expression(&checked, "binary");
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
 
     let recorder = Recorder::default();
     let driven = drive(
@@ -2409,7 +2412,7 @@ fn tc_006_x_plus_1_settles_supported() {
     let add = expression(&checked, "binary");
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
 
     let driven = drive(&FslCg, int_input(&packages), &registry, None, kani_input())
         .expect("the run completes");
@@ -2466,7 +2469,7 @@ fn tc_006_x_plus_y_settles_supported_with_independent_argument_bounds() {
     let add = expression(&checked, "binary");
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
 
     let recorder = Recorder::default();
     let driven = drive(
@@ -2529,7 +2532,7 @@ fn tc_006_x_plus_y_settles_supported_with_independent_argument_bounds() {
 #[test]
 fn tc_006_x_plus_100_in_the_return_context_is_refused_at_check() {
     let registry = build_registry(&[]).expect("an empty registry builds");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
 
     let refusal = drive(
         &FslCg,
@@ -2572,7 +2575,7 @@ fn tc_006_x_plus_100_in_the_return_context_is_refused_at_check() {
 fn tc_006_x_plus_100_in_a_dead_branch_settles_result_bound_unreachable() {
     let checked = drive(
         &FslCg,
-        dead_branch_input(&BTreeMap::new()),
+        dead_branch_input(&fsl_semantics::model::intake::PackageInput::new()),
         &build_registry(&[]).expect("an empty registry builds"),
         None,
         GenerationInput::default(),
@@ -2583,7 +2586,7 @@ fn tc_006_x_plus_100_in_a_dead_branch_settles_result_bound_unreachable() {
     let x_bound = integer_range_bound(&checked, "0", "9");
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
 
     let driven = drive(
@@ -2657,7 +2660,7 @@ fn tc_006_x_plus_100_in_a_dead_branch_settles_result_bound_unreachable() {
 fn tc_007_generation_refusals_are_typed() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
 
     let recorder = Recorder::default();
     let refusal = drive(
@@ -2691,7 +2694,7 @@ fn tc_007_generation_refusals_are_typed() {
 fn tc_003_no_supported_item_means_no_route_call() {
     let registry = build_registry(&[manifest("kani", &["operation-contract"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
 
     let driven = drive(
@@ -2748,7 +2751,7 @@ fn tc_003_no_supported_item_means_no_route_call() {
 fn tc_003_route_and_generate_skip_a_negotiation_unsupported_item_by_request_index() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder {
         unsupported_at: Some(0),
         ..Recorder::default()
@@ -2841,7 +2844,7 @@ fn tc_003_route_and_generate_skip_a_negotiation_unsupported_item_by_request_inde
 #[test]
 fn tc_004_repeated_manifest_identity_from_negotiation_is_an_internal_fault() {
     let registry = build_registry(&[]).expect("an empty registry builds");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder {
         negotiate_answer: Some(EnvelopeRefusal::ManifestRepeatsBackendIdentity {
             identity: "plugin:example".to_owned(),
@@ -2872,6 +2875,47 @@ fn tc_004_repeated_manifest_identity_from_negotiation_is_an_internal_fault() {
     );
 }
 
+#[trace("TC-004", "FR-001-AC-22")]
+#[test]
+fn cg_host_allocation_failure_stops_after_negotiation_and_retains_its_owner() {
+    let registry = build_registry(&[]).expect("an empty registry builds");
+    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let original = EnvelopeRefusal::ContractPackageHostAllocationFailed {
+        stage: "graph",
+        locus: "graph_node:11".to_owned(),
+        form: "operand_rows".to_owned(),
+        requested: 256,
+        consumed: 4096,
+    };
+    let recorder = Recorder {
+        negotiate_answer: Some(original.clone()),
+        ..Recorder::default()
+    };
+    let refusal = drive(
+        &recorder,
+        int_input(&packages),
+        &registry,
+        None,
+        GenerationInput::default(),
+    )
+    .expect_err("CG's original host allocation failure stops the driver");
+    assert_eq!(refusal.stage(), DriverStage::PackageRead);
+    assert_eq!(refusal.code(), "runtime_invariant");
+    assert_eq!(refusal.kind(), OutcomeKind::Fault);
+    assert_eq!(refusal.fsl_category(), Some(Category::InternalFailure));
+    assert!(refusal.package_read_diagnostic().is_none());
+    assert!(refusal.package_read_limit().is_none());
+    let DriverRefusal::Envelope(retained) = refusal else {
+        panic!("the CG failure must retain its original envelope");
+    };
+    assert_eq!(*retained, original);
+    assert!(
+        matches!(recorder.calls().last(), Some(Call::Negotiate { .. })),
+        "no routing or generation follows the host allocation failure: {:?}",
+        recorder.calls()
+    );
+}
+
 /// FR-001-AC-3 and FR-001-AC-6 (TC-003): a unit with no scalar operation
 /// application writes no requirement record (FSL FR-075), so the driver
 /// routes nothing and calls neither `route` nor `generate` -- with no
@@ -2881,7 +2925,7 @@ fn tc_004_repeated_manifest_identity_from_negotiation_is_an_internal_fault() {
 fn tc_003_a_unit_with_no_scalar_applications_routes_nothing() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
 
     let driven = drive(
@@ -2912,7 +2956,7 @@ fn tc_003_a_unit_with_no_scalar_applications_routes_nothing() {
 #[test]
 fn tc_004_command_level_refusals_are_typed() {
     let registry = build_registry(&[]).expect("an empty registry builds");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
     let broken = CompileInput {
         bytes: b"language \"ix:native\" edition \"1-draft\";\nfunction {",
@@ -3009,7 +3053,7 @@ fn tc_004_command_level_refusals_are_typed() {
 #[test]
 fn tc_008_a_missing_import_refuses_at_compile_intake() {
     let registry = build_registry(&[]).expect("an empty registry builds");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let broken = CompileInput {
         bytes: IMPORT_UNIT.as_bytes(),
         ..input(&packages)
@@ -3030,7 +3074,7 @@ fn tc_008_a_missing_import_refuses_at_compile_intake() {
 #[test]
 fn tc_008_an_unknown_header_profile_refuses_with_its_cause() {
     let registry = build_registry(&[]).expect("an empty registry builds");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let source = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"test:unknown-profile\";\nfunction f using v(): Boolean pure { true }\n";
     let broken = CompileInput {
         bytes: source.as_bytes(),
@@ -3072,7 +3116,7 @@ fn registration_refusals(refusal: &DriverRefusal) -> Vec<(Candidate, Registratio
 fn tc_004_e5_refusal_is_a_fault() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let CheckedPackageDispatchResult::Refused(refusal) =
         filament_contract_model::read_checked_package(
             b"not a JSON document",
@@ -3114,7 +3158,7 @@ fn tc_004_e5_refusal_is_a_fault() {
 fn e5_host_allocation_failure_is_not_a_package_record() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let failure = filament_contract_model::CheckedPackageHostAllocationFailed {
         stage: filament_contract_model::PackageReadStage::Envelope,
         locus: filament_contract_model::NativeJoinLocus {
@@ -3159,7 +3203,7 @@ fn e5_host_allocation_failure_is_not_a_package_record() {
 #[test]
 fn tc_006_e5_admits_text_and_rational_units() {
     let registry = build_registry(&[]).expect("an empty registry builds");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     for declaration in [
         "function h using v(x: Text[1, 5; nfc]): Boolean pure { true }",
         "function g using v(x: Rational[0, 9; 1, 9]): Boolean pure { true }",
@@ -3193,7 +3237,7 @@ fn tc_006_typed_form_refusal_preserves_supported_sibling() {
 
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
 
     let driven = drive(
@@ -3320,7 +3364,7 @@ fn tc_006_typed_form_refusal_preserves_supported_sibling() {
 fn provider_trait_run_processes_a_selected_item() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the Kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let driven = drive(&FslCg, int_input(&packages), &registry, None, kani_input())
         .expect("the Kani item is generated");
     assert_eq!(driven.generation().items.len(), 1);
@@ -3354,7 +3398,7 @@ fn provider_trait_run_processes_a_selected_item() {
 fn current_owner_boundary_raw_slots_resolve_in_each_holding_row() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the native backend registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let recorder = Recorder::default();
     let driven = drive(
         &recorder,
@@ -3365,9 +3409,9 @@ fn current_owner_boundary_raw_slots_resolve_in_each_holding_row() {
     )
     .expect("each native operation resolves in its own admitted frame");
     let package = driven.checked();
-    let raw = &package.graph().nodes;
-    let collision = raw.iter().enumerate().find_map(|(left, first)| {
-        raw.iter()
+    let raw = package.graph();
+    let collision = raw.nodes().enumerate().find_map(|(left, first)| {
+        raw.nodes()
             .enumerate()
             .skip(left + 1)
             .find_map(|(right, second)| {
@@ -3384,8 +3428,10 @@ fn current_owner_boundary_raw_slots_resolve_in_each_holding_row() {
     });
     let (left, right) =
         collision.expect("authentic repeated operations have equal raw slots in distinct rows");
+    let left_node = raw.node(left).expect("the colliding row exists");
+    let right_node = raw.node(right).expect("the colliding row exists");
     assert!(
-        package.structural_key(&raw[left].node_id).is_none(),
+        package.structural_key(left_node.node_id.as_ref()).is_none(),
         "raw bytes alone cannot select a holder"
     );
     assert_ne!(
@@ -3393,12 +3439,14 @@ fn current_owner_boundary_raw_slots_resolve_in_each_holding_row() {
         package.document_held_id(right)
     );
     assert_eq!(
-        package.resolve_node_held(left, &raw[left].node_id).as_ref(),
+        package
+            .resolve_node_held(left, left_node.node_id.as_ref())
+            .as_ref(),
         package.structural_key_at(left)
     );
     assert_eq!(
         package
-            .resolve_node_held(right, &raw[right].node_id)
+            .resolve_node_held(right, right_node.node_id.as_ref())
             .as_ref(),
         package.structural_key_at(right)
     );
@@ -3430,7 +3478,7 @@ static GUARDED_UNIT: LazyLock<String> = LazyLock::new(|| {
 fn drive_unit(recorder: &Recorder, source: &str) -> Result<Driven, DriverRefusal> {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     drive(
         recorder,
         CompileInput {
@@ -3460,7 +3508,7 @@ fn resolve_node(driven: &Driven, key: &filament_exact::NodeKey) -> CheckedNodeId
 
 fn expected_occurrence(
     driven: &Driven,
-    key: &fsl_foundation::source::provenance::OccurrenceKey,
+    key: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> filament_contract_codegen::RequirementOccurrence {
     assert_eq!(key.origin().role().as_str(), "expression");
     filament_contract_codegen::RequirementOccurrence {
@@ -3487,7 +3535,7 @@ fn value_validity_records(
     driven: &Driven,
 ) -> Vec<(
     usize,
-    fsl_foundation::source::provenance::OccurrenceKey,
+    filament_semantic_value::provenance::OccurrenceKey,
     fsl_semantics::check::RequirementRecord,
 )> {
     driven
@@ -3768,8 +3816,8 @@ fn a_routed_item_without_a_record_refuses_before_generation() {
 fn rekey(
     map: fsl_semantics::check::RequirementMap,
     new_key: fn(
-        &fsl_foundation::source::provenance::OccurrenceKey,
-    ) -> fsl_foundation::source::provenance::OccurrenceKey,
+        &filament_semantic_value::provenance::OccurrenceKey,
+    ) -> filament_semantic_value::provenance::OccurrenceKey,
 ) -> fsl_semantics::check::RequirementMap {
     let mut done = false;
     map.iter()
@@ -3794,7 +3842,7 @@ fn an_unprojectable_record_refuses_before_negotiation() {
     let unknown_role = Recorder {
         requirement_rewrite: Some(|map| {
             rekey(map, |key| {
-                fsl_foundation::source::provenance::OccurrenceKey::new(
+                filament_semantic_value::provenance::OccurrenceKey::new(
                     key.node().clone(),
                     filament_exact::Origin::new(filament_exact::Role::new("nope"), 0),
                 )
@@ -3813,7 +3861,7 @@ fn an_unprojectable_record_refuses_before_negotiation() {
     let unknown_node = Recorder {
         requirement_rewrite: Some(|map| {
             rekey(map, |key| {
-                fsl_foundation::source::provenance::OccurrenceKey::new(
+                filament_semantic_value::provenance::OccurrenceKey::new(
                     filament_exact::NodeKey::new(
                         "missing".to_owned(),
                         vec![filament_exact::PathSegment::Text("n".to_owned())],
@@ -3877,7 +3925,7 @@ fn a_guard_whose_node_the_package_lacks_refuses_before_negotiation() {
                         return (key.clone(), record.clone());
                     }
                     let guard = fsl_semantics::check::PathGuard::new(
-                        fsl_foundation::source::provenance::OccurrenceKey::new(
+                        filament_semantic_value::provenance::OccurrenceKey::new(
                             filament_exact::NodeKey::new(
                                 "missing".to_owned(),
                                 vec![filament_exact::PathSegment::Text("guard".to_owned())],
@@ -4086,13 +4134,13 @@ fn two_capabilities_at_one_occurrence_project_only_the_value_validity_record() {
 
 type VvRecord = (
     usize,
-    fsl_foundation::source::provenance::OccurrenceKey,
+    filament_semantic_value::provenance::OccurrenceKey,
     fsl_semantics::check::RequirementRecord,
 );
 
 fn expected_requirement(
     driven: &Driven,
-    key: &fsl_foundation::source::provenance::OccurrenceKey,
+    key: &filament_semantic_value::provenance::OccurrenceKey,
     record: &fsl_semantics::check::RequirementRecord,
 ) -> filament_contract_codegen::RoutedRequirement {
     filament_contract_codegen::RoutedRequirement {
@@ -4130,7 +4178,7 @@ fn expected_item(
     recorder: &Recorder,
     driven: &Driven,
     request_index: usize,
-    key: &fsl_foundation::source::provenance::OccurrenceKey,
+    key: &filament_semantic_value::provenance::OccurrenceKey,
     record: &fsl_semantics::check::RequirementRecord,
 ) -> RoutedGenerationItem {
     let (package, positions) = recorder.generation_input();
@@ -4151,7 +4199,7 @@ fn expected_item(
 fn the_export_partition_vector_projects_a_and_c_and_not_b() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     for remove_b in [false, true] {
         let recorder = Recorder {
             export_refused_at: vec![1],
@@ -4244,7 +4292,7 @@ fn a_disagreeing_result_bound_is_cg_s_refusal_returned_unchanged() {
     };
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let refusal = drive(
         &recorder,
         rr16_input(&packages),

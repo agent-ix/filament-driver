@@ -387,10 +387,7 @@ const NOT_AVAILABLE: &str =
 fn help_for_a_verb_this_build_does_not_route_says_so_first_and_exits_zero(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = CliCase::from_environment()?;
-    for (verb, usage) in [
-        ("prove", "prove [options] <request-file>"),
-        ("generate", "generate [options]"),
-    ] {
+    for (verb, usage) in [("generate", "generate [options]")] {
         let expected = format!(
             "fsl {verb} {NOT_AVAILABLE}Usage: fsl {usage}\n\n{verb} options:\n  --format text|json\n"
         );

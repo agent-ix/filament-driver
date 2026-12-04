@@ -216,6 +216,7 @@ impl Verb {
         }
     }
 
+    #[implements("FR-002-AC-32")]
     fn help_description(self) -> &'static str {
         match self {
             Self::Parse => {
@@ -238,7 +239,8 @@ impl Verb {
             Self::Export => "Executes an export request; --output names its target file.",
             Self::Replay => "Executes a native-replay/1 request; --format json or text.",
             Self::Inspect => "Verifies a checked-package handoff; --handoff names its directory.",
-            Self::Prove | Self::Generate => {
+            Self::Prove => "Executes a native-prove/1 request; --format json or text.",
+            Self::Generate => {
                 "Recognized; this build does not route it and returns an unsupported_operation result."
             }
         }
@@ -837,7 +839,7 @@ fn run_setting_names() -> Vec<&'static str> {
     names
 }
 
-/// The settings an `analyze`, `monitor` or `replay` run takes from a caller:
+/// The settings an `analyze`, `prove`, `monitor` or `replay` run takes from a caller:
 /// the stage settings FSL's `CommandLimits` exposes for the operation
 /// (FSL FR-255 "Lifecycle caller-limit coverage") and the accounting
 /// settings every operation exposes.
@@ -849,10 +851,12 @@ fn command_setting_names(base: &CommandLimits) -> Vec<&'static str> {
 
 /// The `CommandLimits` of `verb` before any caller setting: the monitor's
 /// plan preparation starts at the driver's published defaults (FR-003).
+#[implements("FR-003-AC-1")]
 fn base_command_limits(verb: Verb) -> CommandLimits {
     match verb {
         Verb::Monitor => CommandLimits::monitor(MONITOR_PREPARATION_DEFAULTS),
         Verb::Replay => CommandLimits::replay(),
+        Verb::Prove => CommandLimits::prove(),
         _ => CommandLimits::analyze(),
     }
 }
@@ -978,12 +982,20 @@ impl RunOptions {
     }
 }
 
+/// Ownership of a recognized command's output streams.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum CommandOutput {
+    Primary,
+    ConfigurationPreflight,
+}
+
 /// One command's FSL category, optional outcome document, and diagnostic.
 struct CommandResult {
     category: Category,
     document: Option<OutcomeDocument>,
     diagnostic: Option<String>,
     diagnostic_on_stderr: bool,
+    output: CommandOutput,
     text_output: Option<String>,
     /// The FSL FR-621 `analyze` document, written in machine mode in place
     /// of `document`.
@@ -1002,6 +1014,7 @@ impl CommandResult {
             document: Some(document),
             diagnostic: None,
             diagnostic_on_stderr: false,
+            output: CommandOutput::Primary,
             text_output: None,
             analyze_document: None,
             render_sources: None,
@@ -1015,6 +1028,7 @@ impl CommandResult {
             document: None,
             diagnostic: Some(message.into()),
             diagnostic_on_stderr: true,
+            output: CommandOutput::Primary,
             text_output: None,
             analyze_document: None,
             render_sources: None,
@@ -1030,6 +1044,7 @@ impl CommandResult {
             document: None,
             diagnostic: None,
             diagnostic_on_stderr: false,
+            output: CommandOutput::Primary,
             text_output: Some(text),
             analyze_document: None,
             render_sources: None,
@@ -1043,6 +1058,7 @@ impl CommandResult {
             document: Some(document),
             diagnostic: None,
             diagnostic_on_stderr: false,
+            output: CommandOutput::Primary,
             text_output,
             analyze_document: None,
             render_sources: None,
@@ -1678,8 +1694,8 @@ fn read_source(path: impl AsRef<Path>, source_limit: usize) -> std::io::Result<V
     Ok(bytes)
 }
 
-/// The operands of `fsl analyze` and `fsl replay`: one request file
-/// (`native-analyze/1` or `native-replay/1`), an optional
+/// The operands of `fsl analyze`, `fsl prove` and `fsl replay`: one request file
+/// (`native-analyze/1`, `native-prove/1` or `native-replay/1`), an optional
 /// `--provider-config` file and the `--provider-limit` set. The request
 /// document carries every analysis or replay setting (FSL FR-620, FR-862);
 /// the provider configuration names the process providers registered beside
@@ -1689,9 +1705,12 @@ struct RequestOptions {
     providers: ProviderArguments,
     /// Each `--limit name=value` (FR-003).
     limits: LimitOverrides,
+    /// Whether `prove` must settle only certified results (FR-002/FR-1052).
+    require_certified: bool,
 }
 
 impl RequestOptions {
+    #[implements("FSpec-FR-833-AC-14")]
     fn from_scanned(verb: Verb, scanned: &Scanned) -> Result<Self, OptionRefusal> {
         let mut providers = ProviderArguments::default();
         providers.take_all(scanned)?;
@@ -1710,6 +1729,7 @@ impl RequestOptions {
             path: PathBuf::from(path),
             providers,
             limits,
+            require_certified: verb == Verb::Prove && scanned.has(options::REQUIRE_CERTIFIED),
         })
     }
 }
@@ -1746,6 +1766,18 @@ fn load_provider_config(
             _ => format!("invalid-request: invalid provider configuration: {error}"),
         };
         Box::new(CommandResult::failure(Category::Refusal, message))
+    })
+}
+
+/// FR-006's prove-specific FR-561 preflight exception: keep the refusal exit
+/// code while writing no primary-output bytes before provider startup.
+#[implements("FR-006-AC-24", "FSpec-FR-833-AC-17", "FSpec-FR-561-AC-2")]
+fn load_prove_provider_config(
+    arguments: &ProviderArguments,
+) -> Result<crate::provider_config::ProviderConfig, Box<CommandResult>> {
+    load_provider_config(arguments).map_err(|mut refusal| {
+        refusal.output = CommandOutput::ConfigurationPreflight;
+        refusal
     })
 }
 
@@ -2029,6 +2061,7 @@ fn start_configured_provider(
 /// The run is one signal-reporting session: SIGINT or SIGTERM cancels FSL's
 /// handle with cause `requested`, and the verb writes the outcome FSL settles
 /// for it (FSL FR-624 `cancelled`, exit 22) rather than dying by the signal.
+#[implements("FR-022-AC-6", "FSL-FR-567-AC-9")]
 fn analyze(options: &RequestOptions, format: OutputFormat) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Analyze)) {
         Ok(limits) => limits,
@@ -2044,7 +2077,7 @@ fn analyze(options: &RequestOptions, format: OutputFormat) -> CommandResult {
         &options.providers,
         true,
         move |negotiation, engines, provider_options, cancel| {
-            command::analyze_with_providers_and_limits(
+            filament_driver::analyze(
                 &path,
                 RunLimits::default(),
                 &caller,
@@ -2068,6 +2101,60 @@ fn analyze(options: &RequestOptions, format: OutputFormat) -> CommandResult {
     match written {
         Ok(result) => analyze_result(result.value.as_value().clone(), result.exit_code, format),
         Err(error) => CommandResult::document(error.outcome_document(Operation::Analyze)),
+    }
+}
+
+/// Read and settle one `native-prove/1` request through FSL's shared
+/// prove/provider lifecycle, preserving its typed outcome and exit category.
+#[implements(
+    "FSpec-FR-833-AC-1",
+    "FSpec-FR-833-AC-2",
+    "FSpec-FR-833-AC-6",
+    "FSpec-FR-833-AC-7",
+    "FSpec-FR-833-AC-14",
+    "FSpec-FR-833-AC-16"
+)]
+fn prove(options: &RequestOptions, format: OutputFormat) -> CommandResult {
+    let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Prove)) {
+        Ok(limits) => limits,
+        Err(message) => return CommandResult::input_refusal(Operation::Prove, message),
+    };
+    let config = match load_prove_provider_config(&options.providers) {
+        Ok(config) => config,
+        Err(refusal) => return *refusal,
+    };
+    let path = options.path.clone();
+    let require_certified = options.require_certified.then_some(true);
+    let ran = with_started_providers(
+        config,
+        &options.providers,
+        true,
+        move |negotiation, engines, provider_options, cancel| {
+            command::prove_with_providers_and_limits_and_certification(
+                &path,
+                RunLimits::default(),
+                &caller,
+                negotiation,
+                engines,
+                provider_options,
+                require_certified,
+                cancel,
+            )
+        },
+    );
+    let written = match ran {
+        Ok(Ok(written)) => written,
+        Ok(Err(failure)) => return failure.into_result(Operation::Prove),
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize process signal handling: {error}"),
+            );
+        }
+    };
+    match written {
+        Ok(result) => lifecycle_result(result.outcome.as_json(), result.exit_code, format, "prove"),
+        Err(error) => CommandResult::document(error.outcome_document(Operation::Prove)),
     }
 }
 
@@ -2270,6 +2357,7 @@ fn native_result(document: serde_json::Value, exit_code: u8) -> CommandResult {
         document: None,
         diagnostic: None,
         diagnostic_on_stderr: false,
+        output: CommandOutput::Primary,
         text_output: Some(document.to_string()),
         analyze_document: Some(document),
         render_sources: None,
@@ -2285,6 +2373,18 @@ fn analyze_result(
     exit_code: u8,
     format: OutputFormat,
 ) -> CommandResult {
+    lifecycle_result(document, exit_code, format, "analyze")
+}
+
+/// Validate a lifecycle document's category/exit pair and select its JSON or
+/// text projection without changing the FSL document.
+#[implements("FSpec-FR-833-AC-20")]
+fn lifecycle_result(
+    document: serde_json::Value,
+    exit_code: u8,
+    format: OutputFormat,
+    operation: &str,
+) -> CommandResult {
     let label = document["category"].as_str().unwrap_or_default();
     let Some(category) = Category::ALL
         .into_iter()
@@ -2292,7 +2392,7 @@ fn analyze_result(
     else {
         return CommandResult::failure(
             Category::InternalFailure,
-            format!("the analyze document's category `{label}` does not give exit {exit_code}"),
+            format!("the {operation} document's category `{label}` does not give exit {exit_code}"),
         );
     };
     let text_output = (format == OutputFormat::Text).then(|| analyze_text(&document, category));
@@ -2301,6 +2401,7 @@ fn analyze_result(
         document: None,
         diagnostic: None,
         diagnostic_on_stderr: false,
+        output: CommandOutput::Primary,
         text_output,
         analyze_document: Some(document),
         render_sources: None,
@@ -2679,6 +2780,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
         document: None,
         diagnostic: None,
         diagnostic_on_stderr: false,
+        output: CommandOutput::Primary,
         text_output: None,
         analyze_document: None,
         render_sources: None,
@@ -2692,6 +2794,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
 /// ran in [`parse_invocation`]; then an option the verb's table entry does
 /// not list refuses, a help option answers, the verb's operand and value
 /// checks refuse, and only then does the operation run.
+#[implements("FR-002-AC-28")]
 fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> CommandResult {
     let Some(entry) = options::entry(verb.name()) else {
         return unrouted_option_refusal(verb, raw_arguments)
@@ -2713,11 +2816,14 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
         return request_example(verb, &scanned);
     }
     match verb {
-        Verb::Analyze | Verb::Replay => match RequestOptions::from_scanned(verb, &scanned) {
-            Ok(options) if verb == Verb::Analyze => analyze(&options, format),
-            Ok(options) => replay(&options, format),
-            Err(error) => option_refusal(operation, &error),
-        },
+        Verb::Analyze | Verb::Prove | Verb::Replay => {
+            match RequestOptions::from_scanned(verb, &scanned) {
+                Ok(options) if verb == Verb::Analyze => analyze(&options, format),
+                Ok(options) if verb == Verb::Prove => prove(&options, format),
+                Ok(options) => replay(&options, format),
+                Err(error) => option_refusal(operation, &error),
+            }
+        }
         Verb::Monitor => match MonitorOptions::from_scanned(&scanned) {
             Ok(options) => monitor(&options, format),
             Err(error) => option_refusal(operation, &error),
@@ -2753,7 +2859,7 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
             Ok(options) => inspect(&options, format),
             Err(error) => CommandResult::input_refusal(operation, error),
         },
-        Verb::Prove | Verb::Generate => unrouted_verb(verb, format),
+        Verb::Generate => unrouted_verb(verb, format),
     }
 }
 
@@ -2844,9 +2950,9 @@ fn unrouted_help_request(verb: Verb, raw_arguments: &[OsString]) -> Option<Comma
 
 /// The library operation an accepted but unrouted verb names, `None` for a
 /// routed verb.
+#[implements("FR-002-AC-28")]
 fn unrouted_operation(verb: Verb) -> Option<Operation> {
     match verb {
-        Verb::Prove => Some(Operation::Prove),
         Verb::Generate => Some(Operation::Generate),
         Verb::Parse
         | Verb::Format
@@ -2855,6 +2961,7 @@ fn unrouted_operation(verb: Verb) -> Option<Operation> {
         | Verb::Run
         | Verb::Export
         | Verb::Analyze
+        | Verb::Prove
         | Verb::Inspect
         | Verb::Monitor
         | Verb::Replay => None,
@@ -2960,9 +3067,8 @@ fn observation_input_limit_hint(document: &OutcomeDocument) -> Option<String> {
 /// `unsupported_operation` document with cause `operation-not-routed` whose
 /// detail names the verb under machine output; its text rendering goes to
 /// stdout like every refusal (FR-002).
+#[implements("FSpec-FR-522-AC-1")]
 fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
-    const CODE: &str = "unsupported_operation";
-    const CAUSE: &str = "operation-not-routed";
     let Some(operation) = unrouted_operation(verb) else {
         return CommandResult::failure(
             Category::InternalFailure,
@@ -2970,9 +3076,7 @@ fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
         );
     };
     let name = verb.name();
-    let line = format!("fsl {name}: this build does not route the {name} operation ({CODE})");
-    let document = OutcomeDocument::new(operation, None, Category::Unsupported)
-        .with_diagnostics(vec![OutcomeDiagnostic::new(Some(CAUSE), CODE, None, line)]);
+    let document = filament_driver::outcome::unrouted_outcome(operation, name);
     let mut result = CommandResult::document(document.clone());
     if format == OutputFormat::Json {
         result.analyze_document = unrouted_wire(&document, name);
@@ -2991,10 +3095,15 @@ fn unrouted_wire(document: &OutcomeDocument, verb: &str) -> Option<serde_json::V
 
 /// Route a result to stdout in the selected output mode (FR-002): a refusal
 /// is written as its `filament-outcome/1` document in JSON mode and as the
-/// text rendering of that document in text mode, never to stderr. A result
+/// text rendering of that document in text mode. A configuration preflight
+/// retains its stderr diagnostic and empty stdout under FR-561. A result
 /// that carries only a message becomes such a document, and a document the
 /// command left unrendered is rendered in text mode.
+#[implements("FSpec-FR-561-AC-2")]
 fn finalize(mut result: CommandResult, verb: Verb, format: OutputFormat) -> CommandResult {
+    if result.output == CommandOutput::ConfigurationPreflight {
+        return result;
+    }
     result.diagnostic_on_stderr = false;
     let messageless = result.document.is_none()
         && result.analyze_document.is_none()
@@ -3066,7 +3175,13 @@ fn message_document(operation: Operation, category: Category, message: String) -
 }
 
 /// Emit one result document with the kit's canonical JSON and stream APIs.
+#[implements("FSpec-FR-561-AC-2")]
 fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
+    if result.output == CommandOutput::ConfigurationPreflight {
+        let mut stderr = io::stderr().lock();
+        let _ = write_result_diagnostics(result, format, &mut stderr);
+        return result.category;
+    }
     let plain = result.document.is_none() && result.analyze_document.is_none();
     let primary = if plain {
         result.text_output.clone()

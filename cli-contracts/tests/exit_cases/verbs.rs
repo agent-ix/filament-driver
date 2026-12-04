@@ -92,7 +92,7 @@ fn every_routed_verb_preserves_twenty_for_missing_input() -> Result<(), Contract
 fn recognized_unrouted_verbs_use_twenty_one_and_name_the_actual_verb() -> Result<(), ContractError>
 {
     let case = fixture()?;
-    for verb in ["prove", "generate"] {
+    for verb in ["generate"] {
         let value = outcome(
             &case.run(&[verb, "program.fsl", "--format", "json"])?,
             verb,
@@ -112,11 +112,10 @@ fn recognized_unrouted_verbs_use_twenty_one_and_name_the_actual_verb() -> Result
 }
 
 /// Trace: FR-002-AC-28
-/// Provenance: FSL FR-767-AC-7; an unknown option on an unrouted verb refuses
-/// exit 20 as an invalid-request outcome before the verb answers unsupported.
+/// Provenance: FSL FR-767-AC-7; an unknown option on prove refuses
+/// exit 20 as an invalid-request outcome before the request is read.
 #[test]
-fn unrouted_prove_refuses_an_unknown_option_before_answering_unsupported(
-) -> Result<(), ContractError> {
+fn prove_refuses_an_unknown_option_before_reading_the_request() -> Result<(), ContractError> {
     let case = fixture()?;
     for flag in ["--integer-division", "--bogus"] {
         let output = case.run(&["prove", "program.fsl", flag, "floor", "--format", "json"])?;

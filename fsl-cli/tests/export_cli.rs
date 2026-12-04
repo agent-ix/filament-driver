@@ -134,7 +134,7 @@ fn assert_counter_export_correspondence(source: &Value, selected: &Value, packag
     let selected_clause = clause("counter-unit", 5);
     // The wire holds operand slots; reports name document-held graph indices.
     // Use the owning reader's resolved view to check the reported references.
-    let documents = std::collections::BTreeMap::from([(
+    let documents = fsl_semantics::model::intake::PackageInput::from([(
         "example/counter".to_owned(),
         MODEL.as_bytes().to_vec(),
     )]);
