@@ -241,7 +241,11 @@ pub fn build_registry(manifests: &[ProviderManifest]) -> Result<AdmittedRegistry
             ManifestMembers {
                 domains: domain_labels.as_deref(),
                 fairness_kinds: fairness_labels.as_deref().map(FairnessKindsMember::List),
-                ..ManifestMembers::default()
+                // The carrier has no field for these yet (absent). Listed
+                // exhaustively so a new FSL member breaks this build at the bump.
+                evidence_kinds: None,
+                memory_models: None,
+                reductions: None,
             },
         );
         match admitted {
