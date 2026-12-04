@@ -29,6 +29,7 @@ unknown-git = "deny"
 allow-git = [
     "https://github.com/agent-ix/filament-exact",
     "https://github.com/agent-ix/filament-semantic-value",
+    "https://github.com/agent-ix/filament-canonical",
 ]
 
 [sources.allow-org]

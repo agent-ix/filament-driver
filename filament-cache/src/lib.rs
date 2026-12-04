@@ -8,13 +8,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
+use filament_canonical::{sha256_with_domain, to_vec, Limits, Sha256Digest};
 use filament_driver::{
     Cache, CacheEligibility, CacheFault, CacheLookup, CacheOperation, CacheRequest,
     CacheValueCodec, CacheWriteOutcome,
 };
 #[cfg(test)]
 use fsl_foundation::BackendId;
-use quire_canonical::{sha256_with_domain, to_vec, Limits, Sha256Digest};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -587,7 +587,7 @@ fn cache_fault(error: CacheError) -> CacheFault {
 pub enum CacheError {
     /// The canonical encoder refused a key or entry value.
     #[error("canonical cache encoding failed: {0}")]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
     /// A JSON value could not be parsed or serialized.
     #[error("cache JSON failed: {0}")]
     Json(#[from] serde_json::Error),

@@ -15,7 +15,7 @@ use ix_trace_rs::implements;
 
 use crate::{DriverRefusal, Provider};
 
-#[derive(serde::Serialize, quire_canonical::FixedShape)]
+#[derive(serde::Serialize, filament_canonical::FixedShape)]
 struct LinkedManifestWire<'a> {
     backend: &'a str,
     advertises: Vec<AdvertisedPairWire<'a>>,
@@ -27,7 +27,7 @@ struct LinkedManifestWire<'a> {
     fairness_kinds: Option<&'a Vec<String>>,
 }
 
-#[derive(serde::Serialize, quire_canonical::FixedShape)]
+#[derive(serde::Serialize, filament_canonical::FixedShape)]
 struct AdvertisedPairWire<'a> {
     kind: &'a str,
     mode: &'a str,
@@ -301,12 +301,12 @@ fn linked_manifest_wire(manifest: &ProviderManifest) -> Result<Arc<[u8]>, Driver
         bounds: manifest.bounds.as_ref(),
         fairness_kinds: manifest.fairness_kinds.as_ref(),
     };
-    let bytes = quire_canonical::to_vec(
+    let bytes = filament_canonical::to_vec(
         &descriptor,
         // FR-331 defines no linked-manifest byte ceiling. Linked manifests
         // are supplied by in-process providers; do not add a smaller driver
         // limit than the canonical encoder's representable byte range.
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
     )
     .map_err(DriverRefusal::ManifestEncoding)?;
     Ok(Arc::from(bytes))

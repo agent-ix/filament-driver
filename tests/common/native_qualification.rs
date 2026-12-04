@@ -47,7 +47,7 @@ impl Fixture {
     fn write(&self) {
         fs::write(
             self.corpus.join("complete-v1.json"),
-            quire_canonical::to_vec(&self.value, quire_canonical::Limits::new(1024 * 1024))
+            filament_canonical::to_vec(&self.value, filament_canonical::Limits::new(1024 * 1024))
                 .unwrap(),
         )
         .unwrap();

@@ -185,7 +185,7 @@ library never depends on its own cache.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ecosystem-dark.svg">
-  <img alt="The Filament repositories. The main chain runs from the standard, filament-specification, to the compiler, filament-spec-language, then filament-contract-ir, filament-contract-codegen and filament-contract-runtime. filament-spec-language also feeds filament-protocol, and filament-contract-ir feeds filament-analyze. filament-observation feeds filament-protocol and filament-mltl. Above the chain, filament-driver runs it, filament-integration tests it and filament-verification plans verification. Below it, shared libraries used throughout: filament-eval, filament-exact, filament-semantic-value, filament-walk, quire-canonical and filament-verification-contracts." src="docs/images/ecosystem-light.svg">
+  <img alt="The Filament repositories. The main chain runs from the standard, filament-specification, to the compiler, filament-spec-language, then filament-contract-ir, filament-contract-codegen and filament-contract-runtime. filament-spec-language also feeds filament-protocol, and filament-contract-ir feeds filament-analyze. filament-observation feeds filament-protocol and filament-mltl. Above the chain, filament-driver runs it, filament-integration tests it and filament-verification plans verification. Below it, shared libraries used throughout: filament-eval, filament-exact, filament-semantic-value, filament-walk, filament-canonical and filament-verification-contracts." src="docs/images/ecosystem-light.svg">
 </picture>
 
 filament-driver sits above the main chain and runs it. It
@@ -194,7 +194,7 @@ depends on the FSL layer crates from
 on [filament-contract-codegen](https://github.com/agent-ix/filament-contract-codegen),
 on the model crate of
 [filament-contract-ir](https://github.com/agent-ix/filament-contract-ir), and on
-[quire-canonical](https://github.com/agent-ix/quire-canonical) and
+[filament-canonical](https://github.com/agent-ix/quire-canonical) and
 [filament-exact](https://github.com/agent-ix/filament-exact). No FSL, IR or
 code-generator crate depends on it. It also uses `ix-cli-kit` for the
 command-line exit and stream conventions.

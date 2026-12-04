@@ -230,7 +230,7 @@ pub enum ManifestAdmissionError {
     Registration(#[from] fsl_route::RegistrationRefusal),
     /// Canonical manifest hashing refused the input or exceeded its byte bound.
     #[error("plugin hello manifest could not be canonically encoded: {0}")]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
 }
 
 impl ManifestStage {
@@ -269,9 +269,9 @@ impl ManifestStage {
         {
             return Err(invalid_member("tool", "names a nonempty name and version"));
         }
-        let limits = quire_canonical::Limits::new(max_frame_bytes);
+        let limits = filament_canonical::Limits::new(max_frame_bytes);
         let mut canonical_wire = Vec::new();
-        quire_canonical::encode(&mut canonical_wire, &**wire, limits)?;
+        filament_canonical::encode(&mut canonical_wire, &**wire, limits)?;
         let domain_labels = shape
             .domains
             .as_deref()

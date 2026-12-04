@@ -230,7 +230,7 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         "filament-contract-model",
         "filament-contract-runtime",
         "ix-trace-rs",
-        "quire-canonical",
+        "filament-canonical",
         "filament-observation",
         "filament-semantic-value",
         "serde",
