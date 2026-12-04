@@ -786,6 +786,7 @@ mod tests {
             advertises: vec![(Some("value-validity".into()), Some("bounded".into()))],
             domains: Some(vec!["integer".to_owned()]),
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         }])
         .expect("the real Kani provider manifest is admitted");
@@ -825,6 +826,7 @@ mod tests {
             advertises: Vec::new(),
             domains: None,
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         })
     }

@@ -591,6 +591,7 @@ mod tests {
             advertises: manifest.advertises.clone(),
             domains: manifest.domains.clone(),
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         };
         Ok((descriptor, retained))
