@@ -18,6 +18,7 @@ use fsl_route::{
     descriptor_from_manifest_with_dynamics, BackendDescriptor, Candidate, DynamicsMember,
     FairnessKindsMember, FairnessLabel, ProviderOrigin, SolverBounds,
 };
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -239,6 +240,7 @@ impl ManifestStage {
     /// capability, mode and domain admission; this method neither normalizes
     /// labels nor assigns an origin from wire data. Evidence-label admission
     /// remains FSL-owned without a driver-side vocabulary rule.
+    #[implements("FR-005-AC-23")]
     pub fn admit_process(
         &self,
         max_frame_bytes: u64,
@@ -329,6 +331,7 @@ impl ManifestStage {
                     .collect(),
                 domains: shape.domains,
                 bounds: shape.bounds,
+                fairness_kinds: shape.fairness_kinds,
                 wire: Some(Arc::<[u8]>::from(canonical_wire)),
             },
         })
@@ -468,6 +471,33 @@ mod tests {
             serde_json::from_slice(admitted.manifest().wire.as_deref().expect("retained wire"))
                 .expect("wire descriptor");
         assert_eq!(retained, wire);
+    }
+
+    #[trace("TC-012", "FR-005-AC-23")]
+    #[test]
+    fn process_hello_fairness_kinds_fill_the_retained_carrier() {
+        for (member, expected) in [
+            (Some(serde_json::json!([])), Some(Vec::<String>::new())),
+            (
+                Some(serde_json::json!(["weak", "strong"])),
+                Some(vec!["weak".to_owned(), "strong".to_owned()]),
+            ),
+            (None, None),
+        ] {
+            let mut wire = serde_json::json!({"backend": "value-process",
+                "advertises": [{"kind": "value-validity", "mode": "unbounded"}],
+                "tool": {"name": "fixture", "version": "1"}});
+            if let Some(member) = member {
+                wire["fairness_kinds"] = member;
+            }
+            let stage = ManifestStage {
+                contract_version: CONTRACT_VERSION.to_owned(),
+                capability_vocabulary: Some(CAPABILITY_VOCABULARY.to_owned()),
+                manifest: vec![Arc::new(wire)],
+            };
+            let admitted = stage.admit_process(65_536).expect("hello admitted");
+            assert_eq!(admitted.manifest().fairness_kinds, expected);
+        }
     }
 
     #[trace("TC-047", "FR-022-AC-11")]
