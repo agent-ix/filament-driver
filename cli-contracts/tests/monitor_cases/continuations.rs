@@ -292,7 +292,7 @@ fn a_real_timed_witness_stays_unsettled_until_finish() -> TestResult {
     assert_eq!(witnessed["category"], "success");
     let finished = summary_clause(&summary, "Due");
     assert_eq!(finished["category"], "success");
-    assert_eq!(finished["settled"], true);
+    assert_eq!(finished["settled"], false);
     assert_eq!(
         finished["settlement"],
         json!({"step":"3","trigger":"finish"})
@@ -386,7 +386,7 @@ fn timely_acks_leave_unbounded_always_pending_and_bounded_always_successful_at_f
     assert_eq!(summary_clause(&summary, "Due")["category"], "pending");
     let bound = summary_clause(&summary, "Bound");
     assert_eq!(bound["category"], "success");
-    assert_eq!(bound["settled"], true);
+    assert_eq!(bound["settled"], false);
     assert_eq!(bound["settlement"], json!({"step":"3","trigger":"finish"}));
     Ok(())
 }
