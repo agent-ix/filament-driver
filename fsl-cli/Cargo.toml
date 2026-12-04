@@ -42,7 +42,7 @@ filament-cache = { path = "../filament-cache" }
 filament-driver = { path = ".." }
 filament-exact = { version = "0.3.0", git = "https://github.com/agent-ix/filament-exact", rev = "cef7f7ba6064067474b9f286a5ec2d3c4f1a933f" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
-filament-canonical = { git = "https://github.com/agent-ix/quire-canonical", rev = "6f636b267b6795ca5fa0a035f68b0cd95d30e029", features = ["serde_json"] }
+filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", tag = "filament-canonical-v0.3.3", features = ["serde_json"] }
 filament-plugin-host = { path = "../filament-plugin-host" }
 serde = { version = "=1.0.229", features = ["derive", "rc"] }
 serde_json = { version = "=1.0.151", features = ["raw_value"] }
