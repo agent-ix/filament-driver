@@ -346,17 +346,6 @@ fn build() -> Vec<VerbEntry> {
             ],
         },
         VerbEntry {
-            verb: "replay",
-            usage: vec!["replay [options] <request-file>"],
-            options: vec![
-                limit(),
-                provider_config(),
-                provider_limit(),
-                example(),
-                format(),
-            ],
-        },
-        VerbEntry {
             verb: "prove",
             usage: vec!["prove [options] <request-file>"],
             options: vec![
@@ -364,6 +353,17 @@ fn build() -> Vec<VerbEntry> {
                 provider_config(),
                 provider_limit(),
                 OptionSpec::flag(REQUIRE_CERTIFIED),
+                format(),
+            ],
+        },
+        VerbEntry {
+            verb: "replay",
+            usage: vec!["replay [options] <request-file>"],
+            options: vec![
+                limit(),
+                provider_config(),
+                provider_limit(),
+                example(),
                 format(),
             ],
         },
