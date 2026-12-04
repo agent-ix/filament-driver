@@ -568,6 +568,7 @@ mod tests {
                                 advertises: Vec::new(),
                                 domains: None,
                                 bounds: None,
+                                fairness_kinds: None,
                                 wire: None,
                             },
                         ))

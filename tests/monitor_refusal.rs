@@ -442,9 +442,10 @@ fn invalid_indices_occurrences_and_selectors_keep_distinct_typed_failures() {
         .iter()
         .position(|original| &original.node_id == node)
         .unwrap();
-    let raw = &package.graph().nodes[position].node_id;
+    let raw = package.graph().node(position).unwrap().node_id;
     assert_ne!(
-        raw, node,
+        raw.as_ref(),
+        node,
         "the occurrence request uses a document-held identity"
     );
     assert!(
@@ -455,7 +456,7 @@ fn invalid_indices_occurrences_and_selectors_keep_distinct_typed_failures() {
         "the authentic node-held identity contains operand slots"
     );
     assert_eq!(
-        package.resolve_node_held(position, raw).as_ref(),
+        package.resolve_node_held(position, raw.as_ref()).as_ref(),
         package.structural_key_at(position)
     );
     let occurrence = package.resolved_graph().nodes[position]

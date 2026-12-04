@@ -4,12 +4,14 @@
 
 use fsl_foundation::BackendId;
 use fsl_route::{
-    descriptor_from_manifest, BackendDescriptor, Candidate, ManifestMembers, ProviderOrigin,
-    RegistrationRefusal, Registry,
+    descriptor_from_manifest, BackendDescriptor, Candidate, FairnessKindsMember, FairnessLabel,
+    ManifestMembers, ProviderOrigin, RegistrationRefusal, Registry,
 };
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::Arc;
+
+use ix_trace_rs::implements;
 
 use crate::{DriverRefusal, Provider};
 
@@ -21,6 +23,8 @@ struct LinkedManifestWire<'a> {
     domains: Option<&'a Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bounds: Option<&'a BTreeMap<String, u64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fairness_kinds: Option<&'a Vec<String>>,
 }
 
 #[derive(serde::Serialize, quire_canonical::FixedShape)]
@@ -50,6 +54,10 @@ pub struct ProviderManifest {
     pub domains: Option<Vec<String>>,
     /// FR-331 run-limit defaults retained for linked projection or process admission.
     pub bounds: Option<BTreeMap<String, u64>>,
+    /// FR-331 `fairness_kinds` labels exactly as the manifest states them:
+    /// `None` is an absent member and `Some(vec![])` the admitted empty list.
+    /// FSL owns every refusal of the labels (FR-005-AC-23).
+    pub fairness_kinds: Option<Vec<String>>,
     /// RFC 8785 bytes of the complete retained FR-331 descriptor.
     pub wire: Option<Arc<[u8]>>,
 }
@@ -201,6 +209,7 @@ impl Deref for AdmittedRegistry {
 /// the loop, then reads every duplicate-backend conflict once, after the
 /// loop, from `Registry::refusals` -- the registry's own stable, deduped
 /// account of every identity conflict it currently holds.
+#[implements("FR-005-AC-23")]
 pub fn build_registry(manifests: &[ProviderManifest]) -> Result<AdmittedRegistry, DriverRefusal> {
     let mut registry = Registry::new();
     let mut refusals = Vec::new();
@@ -216,6 +225,12 @@ pub fn build_registry(manifests: &[ProviderManifest]) -> Result<AdmittedRegistry
             .domains
             .as_deref()
             .map(|domains| domains.iter().map(String::as_str).collect::<Vec<_>>());
+        let fairness_labels = manifest.fairness_kinds.as_deref().map(|labels| {
+            labels
+                .iter()
+                .map(|label| FairnessLabel::Text(label))
+                .collect::<Vec<_>>()
+        });
         let admitted = descriptor_from_manifest(
             backend,
             ProviderOrigin::Linked,
@@ -225,7 +240,12 @@ pub fn build_registry(manifests: &[ProviderManifest]) -> Result<AdmittedRegistry
                 .map(|(kind, mode)| (kind.as_deref(), mode.as_deref())),
             ManifestMembers {
                 domains: domain_labels.as_deref(),
-                ..ManifestMembers::default()
+                fairness_kinds: fairness_labels.as_deref().map(FairnessKindsMember::List),
+                // The carrier has no field for these yet (absent). Listed
+                // exhaustively so a new FSL member breaks this build at the bump.
+                evidence_kinds: None,
+                memory_models: None,
+                reductions: None,
             },
         );
         match admitted {
@@ -258,6 +278,7 @@ pub fn build_registry(manifests: &[ProviderManifest]) -> Result<AdmittedRegistry
     }
 }
 
+#[implements("FR-005-AC-23")]
 fn linked_manifest_wire(manifest: &ProviderManifest) -> Result<Arc<[u8]>, DriverRefusal> {
     if let Some(wire) = &manifest.wire {
         return Ok(Arc::clone(wire));
@@ -278,6 +299,7 @@ fn linked_manifest_wire(manifest: &ProviderManifest) -> Result<Arc<[u8]>, Driver
         advertises,
         domains: manifest.domains.as_ref(),
         bounds: manifest.bounds.as_ref(),
+        fairness_kinds: manifest.fairness_kinds.as_ref(),
     };
     let bytes = quire_canonical::to_vec(
         &descriptor,
@@ -350,6 +372,7 @@ mod tests {
             )],
             domains: Some(vec!["integer".to_owned()]),
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         })
     }
@@ -388,6 +411,7 @@ mod tests {
             )],
             domains: None,
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         });
         let present_optional = KaniProvider::new(ProviderManifest {
@@ -398,6 +422,7 @@ mod tests {
             )],
             domains: Some(vec!["integer".to_owned()]),
             bounds: Some(BTreeMap::from([("max_states".to_owned(), 8)])),
+            fairness_kinds: None,
             wire: None,
         });
 
@@ -437,6 +462,7 @@ mod tests {
             )],
             domains: Some(vec!["integer".to_owned()]),
             bounds: None,
+            fairness_kinds: None,
             wire: Some(std::sync::Arc::clone(&wire)),
         });
 
@@ -458,6 +484,7 @@ mod tests {
             )],
             domains: Some(vec!["integer".to_owned()]),
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         });
 
@@ -479,6 +506,7 @@ mod tests {
             advertises: Vec::new(),
             domains: Some(vec!["integer".to_owned()]),
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         };
 
@@ -508,6 +536,7 @@ mod tests {
             )],
             domains: None,
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         };
         let refusal = super::build_registry(&[manifest])
@@ -523,6 +552,138 @@ mod tests {
         );
     }
 
+    fn temporal_manifest(fairness_kinds: Option<Vec<&str>>) -> ProviderManifest {
+        ProviderManifest {
+            identity: "agent-ix/provider/temporal".to_owned(),
+            advertises: vec![(
+                Some("temporal-satisfaction".to_owned()),
+                Some("bounded".to_owned()),
+            )],
+            domains: Some(vec!["integer".to_owned()]),
+            bounds: None,
+            fairness_kinds: fairness_kinds
+                .map(|labels| labels.into_iter().map(str::to_owned).collect()),
+            wire: None,
+        }
+    }
+
+    /// A temporal backend that states an empty `fairness_kinds` list is
+    /// admitted and advertises none; the member is not dropped.
+    #[ix_trace_rs::trace("TC-012", "FR-005-AC-23")]
+    #[test]
+    fn linked_temporal_manifest_with_an_empty_fairness_list_registers() {
+        let registry = super::build_registry(&[temporal_manifest(Some(Vec::new()))])
+            .expect("an empty fairness_kinds list is admitted by FSL");
+        let descriptor = registry.descriptors().next().expect("one descriptor");
+        assert!(descriptor.fairness_kinds().is_empty());
+        let wire: serde_json::Value = serde_json::from_slice(
+            registry.manifests()[0]
+                .wire
+                .as_deref()
+                .expect("retained wire"),
+        )
+        .expect("wire is JSON");
+        assert_eq!(wire["fairness_kinds"], serde_json::json!([]));
+    }
+
+    /// A manifest without the member keeps FSL's `absent` refusal and its
+    /// wire has no member (absent stays absent).
+    #[ix_trace_rs::trace("TC-012", "FR-005-AC-23")]
+    #[test]
+    fn linked_temporal_manifest_without_fairness_kinds_keeps_the_absent_refusal() {
+        let refusal = super::build_registry(&[temporal_manifest(None)])
+            .expect_err("a temporal backend needs fairness_kinds");
+        assert!(
+            matches!(refusal, crate::DriverRefusal::Registration(ref errors)
+            if errors.len() == 1 && errors[0].cause() == &fsl_route::RegistrationCause::InvalidFairnessKinds(
+                fsl_route::FairnessKindsDefect::Absent
+            ))
+        );
+        let mut manifest = temporal_manifest(None);
+        manifest.advertises = vec![(
+            Some("value-validity".to_owned()),
+            Some("bounded".to_owned()),
+        )];
+        let registry = super::build_registry(&[manifest]).expect("non-temporal backend");
+        let wire: serde_json::Value = serde_json::from_slice(
+            registry.manifests()[0]
+                .wire
+                .as_deref()
+                .expect("retained wire"),
+        )
+        .expect("wire is JSON");
+        assert!(wire.get("fairness_kinds").is_none());
+    }
+
+    /// Class-level: the `fairness_kinds` member reaches the descriptor and
+    /// the retained wire. The descriptor stores a sorted set, so order is not
+    /// observable there; order and non-deduplication are covered by FSL's
+    /// first-defect refusals (member order) and by the wire write.
+    #[ix_trace_rs::trace("TC-012", "FR-005-AC-23")]
+    #[test]
+    fn linked_manifest_carries_fairness_kinds_to_the_descriptor_and_wire() {
+        use filament_semantic_value::fairness::FairnessKind;
+        let registry = super::build_registry(&[temporal_manifest(Some(vec!["weak", "strong"]))])
+            .expect("known fairness kinds are admitted");
+        let descriptor = registry.descriptors().next().expect("one descriptor");
+        assert_eq!(
+            descriptor
+                .fairness_kinds()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![FairnessKind::Weak, FairnessKind::Strong]
+        );
+        let wire: serde_json::Value = serde_json::from_slice(
+            registry.manifests()[0]
+                .wire
+                .as_deref()
+                .expect("retained wire"),
+        )
+        .expect("wire is JSON");
+        assert_eq!(
+            wire["fairness_kinds"],
+            serde_json::json!(["weak", "strong"])
+        );
+
+        let causes = |labels: Vec<&str>| {
+            let crate::DriverRefusal::Registration(errors) =
+                super::build_registry(&[temporal_manifest(Some(labels))])
+                    .expect_err("FSL refuses the labels")
+            else {
+                panic!("FSL refusal remains typed");
+            };
+            assert_eq!(errors.len(), 1);
+            errors[0].cause().clone()
+        };
+        let invalid = fsl_route::RegistrationCause::InvalidFairnessKinds;
+        // Not deduplicated: a repeat reaches FSL and is refused by name.
+        assert_eq!(
+            causes(vec!["weak", "weak"]),
+            invalid(fsl_route::FairnessKindsDefect::DuplicateLabel(
+                "weak".to_owned()
+            ))
+        );
+        // Not reordered: FSL names the first unknown label in member order;
+        // a sorted list would name `alpha`.
+        assert_eq!(
+            causes(vec!["zeta", "alpha"]),
+            invalid(fsl_route::FairnessKindsDefect::UnknownLabel(
+                "zeta".to_owned()
+            ))
+        );
+        // The wire keeps member order.
+        let registry = super::build_registry(&[temporal_manifest(Some(vec!["strong", "weak"]))])
+            .expect("admitted");
+        let wire: serde_json::Value =
+            serde_json::from_slice(registry.manifests()[0].wire.as_deref().expect("wire"))
+                .expect("wire is JSON");
+        assert_eq!(
+            wire["fairness_kinds"],
+            serde_json::json!(["strong", "weak"])
+        );
+    }
+
     /// A bounded advertisement without FSL's required domain labels preserves
     /// the typed FR-290 admission cause instead of inventing a default domain.
     #[test]
@@ -535,6 +696,7 @@ mod tests {
             )],
             domains: None,
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         };
         let crate::DriverRefusal::Registration(refusals) =
@@ -580,6 +742,7 @@ mod tests {
                     )],
                     domains: Some(vec!["integer".to_owned()]),
                     bounds: None,
+                    fairness_kinds: None,
                     wire: None,
                 },
             )])
@@ -631,6 +794,7 @@ mod tests {
                         )],
                         domains: Some(vec!["integer".to_owned()]),
                         bounds: None,
+                        fairness_kinds: None,
                         wire: None,
                     },
                 ),
@@ -656,6 +820,7 @@ mod tests {
                         )],
                         domains: Some(vec!["integer".to_owned()]),
                         bounds: None,
+                        fairness_kinds: None,
                         wire: None,
                     },
                 ),
@@ -719,6 +884,7 @@ mod tests {
                         )],
                         domains: Some(vec!["integer".to_owned()]),
                         bounds: None,
+                        fairness_kinds: None,
                         wire: None,
                     },
                 ),
@@ -732,6 +898,7 @@ mod tests {
                         )],
                         domains: Some(vec!["integer".to_owned()]),
                         bounds: None,
+                        fairness_kinds: None,
                         wire: None,
                     },
                 ),

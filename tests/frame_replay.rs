@@ -203,6 +203,12 @@ impl Fixture {
                     identity: "frame".into(),
                     bytes: self.unit.as_bytes().to_vec(),
                 },
+                invocation: fsl_replay::InvocationDocumentRef {
+                    authority: "driver".into(),
+                    identity: "frame-replay-run".into(),
+                    revision_namespace: "fixture".into(),
+                    revision: "frame-1".into(),
+                },
                 dependencies: vec![],
                 accounting_limits: default_accounting(1_000_000),
                 stage_limits: BTreeMap::new(),

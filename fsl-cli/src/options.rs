@@ -13,6 +13,8 @@
 use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 
+use ix_trace_rs::implements;
+
 /// `check --markdown`.
 pub const MARKDOWN: &str = "--markdown";
 /// `check --model <identity>=<file>` (FSL FR-866).
@@ -33,7 +35,7 @@ pub const EXTENSIONS: &str = "--extensions";
 pub const FORMAT: &str = "--format";
 /// `compile` and `run` `--clocks <json-file>`.
 pub const CLOCKS: &str = "--clocks";
-/// `compile` and `export` `--output <file>`.
+/// `compile`, `export` and `generate` `--output` path.
 pub const OUTPUT: &str = "--output";
 /// `export --evidence <request-file>`.
 pub const EVIDENCE: &str = "--evidence";
@@ -43,6 +45,8 @@ pub const ENGINE: &str = "--engine";
 pub const PROVIDER_CONFIG: &str = "--provider-config";
 /// `--provider-limit name=value`.
 pub const PROVIDER_LIMIT: &str = "--provider-limit";
+/// `prove --require-certified` selects only certified provider results.
+pub const REQUIRE_CERTIFIED: &str = "--require-certified";
 /// `monitor --input <file>`.
 pub const INPUT: &str = "--input";
 /// `<request verb> --example`: print a minimal valid request (FR-028).
@@ -241,6 +245,7 @@ fn provider_limit() -> OptionSpec {
     OptionSpec::valued(PROVIDER_LIMIT, "name=value", "name=value").repeated()
 }
 
+#[implements("FR-002-AC-24", "FR-002-AC-25")]
 fn build() -> Vec<VerbEntry> {
     let bytes = |name| OptionSpec::valued(name, "<bytes>", "a non-negative byte count");
     vec![
@@ -341,6 +346,17 @@ fn build() -> Vec<VerbEntry> {
             ],
         },
         VerbEntry {
+            verb: "prove",
+            usage: vec!["prove [options] <request-file>"],
+            options: vec![
+                limit(),
+                provider_config(),
+                provider_limit(),
+                OptionSpec::flag(REQUIRE_CERTIFIED),
+                format(),
+            ],
+        },
+        VerbEntry {
             verb: "replay",
             usage: vec!["replay [options] <request-file>"],
             options: vec![
@@ -348,6 +364,17 @@ fn build() -> Vec<VerbEntry> {
                 provider_config(),
                 provider_limit(),
                 example(),
+                format(),
+            ],
+        },
+        VerbEntry {
+            verb: "generate",
+            usage: vec!["generate [options] <request-file>"],
+            options: vec![
+                OptionSpec::valued(OUTPUT, "<directory>", PATH),
+                limit(),
+                provider_config(),
+                provider_limit(),
                 format(),
             ],
         },
@@ -366,23 +393,11 @@ fn build() -> Vec<VerbEntry> {
 /// refuse as unknown like a routed verb's, so an unknown option exits 20
 /// before the verb answers unsupported; its help starts by saying so.
 #[must_use]
+#[implements("FR-002-AC-25")]
 pub fn unrouted_entry(verb: &str) -> Option<&'static VerbEntry> {
     static ENTRIES: OnceLock<Vec<VerbEntry>> = OnceLock::new();
     ENTRIES
-        .get_or_init(|| {
-            vec![
-                VerbEntry {
-                    verb: "prove",
-                    usage: vec!["prove [options] <request-file>"],
-                    options: vec![format()],
-                },
-                VerbEntry {
-                    verb: "generate",
-                    usage: vec!["generate [options]"],
-                    options: vec![format()],
-                },
-            ]
-        })
+        .get_or_init(Vec::new)
         .iter()
         .find(|entry| entry.verb == verb)
 }
@@ -535,6 +550,7 @@ impl Scanned {
 /// The root help text, generated from the table: invocation syntax, the
 /// verbs, the usage lines, the root options and each verb's options section.
 #[must_use]
+#[implements("FR-002-AC-24")]
 pub fn root_help(entries: &[VerbEntry], commands: &[(&str, &str)]) -> String {
     let mut help = String::from(concat!(
         "Usage: fsl <command> [arguments] [--format text|json]\n",

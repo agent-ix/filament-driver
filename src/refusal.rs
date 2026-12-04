@@ -17,8 +17,8 @@ use filament_exact::CancelCause;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::diagnostic::StageFailure;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{BackendId, Code, EmptyBackendIdentity};
 use fsl_package::ExportRefusal;
 use fsl_replay::spine::{BindRefusal, CompileRefusal, RunRefusal, SpineStage};
@@ -312,6 +312,7 @@ impl From<EnvelopeRefusal> for DriverRefusal {
 }
 
 impl From<Box<EnvelopeRefusal>> for DriverRefusal {
+    #[implements("FR-001-AC-22")]
     fn from(refusal: Box<EnvelopeRefusal>) -> Self {
         match refusal.as_ref() {
             EnvelopeRefusal::ContractPackageReadIncomplete { incomplete }
@@ -375,6 +376,7 @@ impl From<Box<EnvelopeRefusal>> for DriverRefusal {
 }
 
 impl DriverRefusal {
+    #[implements("FR-001-AC-22")]
     fn envelope_refusal(&self) -> Option<&EnvelopeRefusal> {
         match self {
             Self::Envelope(refusal) => Some(refusal.as_ref()),
@@ -536,6 +538,7 @@ impl PackageReadFailure {
 
 impl DriverRefusal {
     /// A FSL-owned category carried without translation by a typed refusal.
+    #[implements("FR-001-AC-22")]
     pub fn fsl_category(&self) -> Option<Category> {
         match self {
             Self::EmptyBackendIdentity(refusal) => Some(refusal.category()),
@@ -546,7 +549,8 @@ impl DriverRefusal {
             Self::HandoffCatalogUnavailable(_) => Some(Category::InternalFailure),
             Self::PackageRead(failure) => Some(failure.diagnostic().category()),
             Self::Envelope(refusal) => match refusal.as_ref() {
-                EnvelopeRefusal::ContractPackageCatalogUnavailable { .. } => {
+                EnvelopeRefusal::ContractPackageCatalogUnavailable { .. }
+                | EnvelopeRefusal::ContractPackageHostAllocationFailed { .. } => {
                     Some(Category::InternalFailure)
                 }
                 EnvelopeRefusal::ContractPackageReadRefused { .. } => Some(Category::Refusal),
@@ -576,6 +580,7 @@ impl DriverRefusal {
     /// For [`DriverRefusal::Registration`] this is the first refusal's code
     /// in identity order; each refusal in the vector
     /// carries its own `catalog_code()`.
+    #[implements("FR-001-AC-22")]
     pub fn code(&self) -> String {
         match self {
             Self::BindingsExport(refusal) => refusal.code().as_str().to_owned(),
@@ -603,7 +608,8 @@ impl DriverRefusal {
             Self::UnknownBackend { .. } => "invalid_capability/unknown-backend".to_owned(),
             Self::PackageRead(failure) => failure.diagnostic().code().to_owned(),
             Self::Envelope(refusal) => match refusal.as_ref() {
-                EnvelopeRefusal::ContractPackageCatalogUnavailable { .. } => {
+                EnvelopeRefusal::ContractPackageCatalogUnavailable { .. }
+                | EnvelopeRefusal::ContractPackageHostAllocationFailed { .. } => {
                     Code::RuntimeInvariant.as_str().to_owned()
                 }
                 EnvelopeRefusal::InvalidCapability { cause, .. } => {
@@ -641,6 +647,7 @@ impl DriverRefusal {
     }
 
     /// The step that refused.
+    #[implements("FR-001-AC-22")]
     pub fn stage(&self) -> DriverStage {
         match self {
             Self::BindingsExport(_) | Self::Fault(DriverFault::ExportCount { .. }) => {
@@ -671,6 +678,7 @@ impl DriverRefusal {
                     DriverStage::Negotiation
                 }
                 EnvelopeRefusal::ContractPackageCatalogUnavailable { .. }
+                | EnvelopeRefusal::ContractPackageHostAllocationFailed { .. }
                 | EnvelopeRefusal::ContractPackageReadRefused { .. }
                 | EnvelopeRefusal::ContractPackageReadIncomplete { .. } => DriverStage::PackageRead,
             },
@@ -708,6 +716,7 @@ impl DriverRefusal {
     }
 
     /// The outcome kind this refusal settles.
+    #[implements("FR-001-AC-22")]
     pub fn kind(&self) -> OutcomeKind {
         match self {
             Self::BindingsExport(ExportRefusal::Fault(_)) => OutcomeKind::Fault,
@@ -720,7 +729,8 @@ impl DriverRefusal {
             Self::ScalarBinding(refusal) => outcome_kind_for_fsl(refusal.code().category()),
             Self::PackageRead(failure) => failure.diagnostic().kind(),
             Self::Envelope(refusal) => match refusal.as_ref() {
-                EnvelopeRefusal::ContractPackageCatalogUnavailable { .. } => OutcomeKind::Fault,
+                EnvelopeRefusal::ContractPackageCatalogUnavailable { .. }
+                | EnvelopeRefusal::ContractPackageHostAllocationFailed { .. } => OutcomeKind::Fault,
                 EnvelopeRefusal::ContractPackageReadRefused { .. } => OutcomeKind::Refused,
                 EnvelopeRefusal::ContractPackageReadIncomplete { incomplete }
                     if incomplete.limit_kind == CheckedPackageLimit::Diagnostics =>
@@ -1100,8 +1110,7 @@ fn compile_cause(refusal: &CompileRefusal) -> Option<&'static str> {
         CompileRefusal::UnitList(refusal) => refusal.cause(),
         CompileRefusal::Limit(limit) => Some(limit.kind().catalog_cause()),
         CompileRefusal::Profile { refusals, .. } => refusals.first().map(|refusal| refusal.cause()),
-        CompileRefusal::Check { refusals, .. }
-        | CompileRefusal::CheckDiagnostics { refusals, .. } => {
+        CompileRefusal::Check { refusals } => {
             refusals.first().and_then(|refusal| refusal.cause.cause())
         }
         CompileRefusal::DependencyInput(refusal) => refusal.cause(),
@@ -1298,9 +1307,19 @@ fn kani_message(error: &KaniObligationError) -> String {
     }
 }
 
+#[implements("FR-001-AC-22")]
 fn envelope_message(refusal: &EnvelopeRefusal) -> String {
     match refusal {
         EnvelopeRefusal::ContractPackageCatalogUnavailable { path, message } => format!("CG owner catalog unavailable at `{path}`: {message}"),
+        EnvelopeRefusal::ContractPackageHostAllocationFailed {
+            stage,
+            locus,
+            form,
+            requested,
+            consumed,
+        } => format!(
+            "CG ContractPackage reader host allocation failed during {stage} at `{locus}` ({form}): requested {requested} bytes after {consumed} bytes were admitted"
+        ),
         EnvelopeRefusal::InvalidCapability {
             cause,
             member,
@@ -1359,6 +1378,43 @@ mod tests {
             if path == "operations[3].constraints[1].kind" && message == "unknown catalog member")
         );
         assert!(refusal.to_string().contains("unknown catalog member"));
+    }
+
+    #[trace("TC-004", "FR-001-AC-22")]
+    #[test]
+    fn cg_host_allocation_failure_retains_the_complete_operational_payload() {
+        let original = EnvelopeRefusal::ContractPackageHostAllocationFailed {
+            stage: "checked_term_data",
+            locus: "package_read:checked_term_data:7".to_owned(),
+            form: "tuple_row".to_owned(),
+            requested: 192,
+            consumed: 8192,
+        };
+        let refusal = DriverRefusal::from(original.clone());
+        assert_eq!(refusal.envelope_refusal(), Some(&original));
+        let DriverRefusal::Envelope(retained) = &refusal else {
+            panic!("the CG outcome must remain its original typed envelope");
+        };
+        assert_eq!(retained.as_ref(), &original);
+        assert_eq!(refusal.code(), "runtime_invariant");
+        assert_eq!(refusal.stage(), DriverStage::PackageRead);
+        assert_eq!(refusal.kind(), OutcomeKind::Fault);
+        assert_eq!(refusal.fsl_category(), Some(Category::InternalFailure));
+        assert_eq!(
+            refusal
+                .fsl_category()
+                .expect("the category is retained")
+                .exit_code(),
+            30
+        );
+        assert!(refusal.package_read_diagnostic().is_none());
+        assert!(refusal.package_read_cause().is_none());
+        assert!(refusal.package_read_refusal_projection().is_none());
+        assert!(refusal.package_read_limit().is_none());
+        assert_eq!(
+            refusal.to_string(),
+            "CG ContractPackage reader host allocation failed during checked_term_data at `package_read:checked_term_data:7` (tuple_row): requested 192 bytes after 8192 bytes were admitted"
+        );
     }
 
     #[trace("FR-001-AC-5")]

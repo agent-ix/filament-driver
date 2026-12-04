@@ -123,27 +123,28 @@ fn request_byte_boundary_is_admitted() -> Result<(), ContractError> {
 }
 
 /// Trace: FR-022-AC-5
-/// FSL FR-624 Analyze refusals: admission byte limits refuse with exit 20.
+/// FSL FR-624-AC-6: one byte over `request_bytes` is a document-level `incomplete`
+/// `resource_exhausted`, exit 22, never a refusal or exit 20.
 #[test]
-#[ignore = "QSL-2662: analyze intake misclassifies request bytes as incomplete exit 22"]
-fn oversized_analyze_request_is_an_admission_refusal() -> Result<(), ContractError> {
+fn oversized_analyze_request_settles_incomplete_resource_exhausted() -> Result<(), ContractError> {
     let (case, mut request) = setup()?;
     request["request"]["items"] = json!([{"claim":"WithinCapacity"}]);
     let mut bytes = serde_json::to_vec(&request)?;
     bytes.resize(1_048_576, b' ');
     bytes.push(b' ');
     case.write("data/request.json", &bytes)?;
-    let refused = document(
+    let incomplete = document(
         &case.run(&["analyze", "data/request.json", "--format", "json"])?,
-        20,
-        "refusal",
+        22,
+        "incomplete",
     );
-    assert!(refused["items"].as_array().unwrap().is_empty());
+    assert!(incomplete["items"].as_array().unwrap().is_empty());
+    assert_eq!(incomplete["diagnostics"][0]["code"], "resource_exhausted", "{incomplete}");
     assert!(
-        refused["diagnostics"][0]
+        incomplete["diagnostics"][0]
             .to_string()
             .contains("request_bytes"),
-        "{refused}"
+        "{incomplete}"
     );
     Ok(())
 }

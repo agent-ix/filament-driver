@@ -173,9 +173,10 @@ fn missing_or_directory_record_files_refuse_instead_of_falling_back_to_stdin() -
     Ok(())
 }
 
-/// Provenance: QSL-2473; FSL FR-644 request admission under RunLimits
+/// Provenance: QSL-2473; FSL FR-644 request admission under RunLimits,
+/// an oversized request is `incomplete`/`resource_exhausted`, exit 22
+/// (FSL FR-026 Outputs: a reached intake limit is never exit 20).
 #[test]
-#[ignore = "QSL-2674: request-byte admission must refuse with exit 20 rather than incomplete/22"]
 fn oversized_request_reports_its_intake_limit_without_consuming_the_stream() -> TestResult {
     let case = case()?;
     let mut input = serde_json::to_vec(&request())?;
@@ -185,7 +186,8 @@ fn oversized_request_reports_its_intake_limit_without_consuming_the_stream() -> 
         &["monitor", "inputs/huge.json", "--format", "json"],
         &records(&[9], true),
     )?;
-    let document = request_refusal(&output, 20)?;
+    let document = request_refusal(&output, 22)?;
+    assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted", "{document}");
     assert!(document["last_stage"].is_null());
     assert!(
         document.to_string().contains("request_bytes") && document.to_string().contains("1048576")
@@ -337,7 +339,6 @@ fn explicit_end_prevents_later_observations_from_changing_the_prefix_reading() -
 
 /// Provenance: QSL-2473; FSL FR-644 malformed closed-object records
 #[test]
-#[ignore = "QSL-2671: explicit blank records require a refusal event, not silent omission"]
 fn blank_records_are_distinct_from_an_empty_trace() -> TestResult {
     for line in [b"".as_slice(), b"   "] {
         let case = case()?;

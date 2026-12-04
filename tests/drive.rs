@@ -54,6 +54,9 @@ use ix_trace_rs::trace;
 #[path = "common/units.rs"]
 mod shared_units;
 
+#[path = "common/native_qualification.rs"]
+mod native_qualification;
+
 /// A unit: the `ix:native` header, the `v` profile selecting FSL's own
 /// root profile, then `body`.
 fn unit(body: &str) -> String {
@@ -254,7 +257,7 @@ struct Recorder {
     export_wrong_bound_at: Option<usize>,
     export_wrong_unbound_at: Option<usize>,
     export_short_result: bool,
-    export_keys: RefCell<Vec<fsl_foundation::source::provenance::OccurrenceKey>>,
+    export_keys: RefCell<Vec<filament_semantic_value::provenance::OccurrenceKey>>,
     calls: RefCell<Vec<Call>>,
     /// When set, the IR read answers this instead of reading.
     read_answer: Option<CheckedPackageDispatchResult>,
@@ -340,7 +343,7 @@ impl Upstream for Recorder {
     fn export_bindings(
         &self,
         _package: &fsl_package::CheckedPackage,
-        items: &[fsl_foundation::source::provenance::OccurrenceKey],
+        items: &[filament_semantic_value::provenance::OccurrenceKey],
     ) -> Result<
         Vec<Result<fsl_package::BoundItem, fsl_package::ExportRefusal>>,
         fsl_package::ExportRefusal,
@@ -543,7 +546,7 @@ impl Upstream for Recorder {
 }
 
 fn fixture_unbound(
-    item: &fsl_foundation::source::provenance::OccurrenceKey,
+    item: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> fsl_package::ExportRefusal {
     fsl_package::ExportRefusal::Unbound {
         item: item.clone(),
@@ -568,6 +571,7 @@ fn manifest(identity: &str, kinds: &[&str]) -> ProviderManifest {
             .collect(),
         domains: Some(vec!["integer".to_owned()]),
         bounds: None,
+        fairness_kinds: None,
         wire: None,
     }
 }
@@ -2872,6 +2876,47 @@ fn tc_004_repeated_manifest_identity_from_negotiation_is_an_internal_fault() {
     );
 }
 
+#[trace("TC-004", "FR-001-AC-22")]
+#[test]
+fn cg_host_allocation_failure_stops_after_negotiation_and_retains_its_owner() {
+    let registry = build_registry(&[]).expect("an empty registry builds");
+    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let original = EnvelopeRefusal::ContractPackageHostAllocationFailed {
+        stage: "graph",
+        locus: "graph_node:11".to_owned(),
+        form: "operand_rows".to_owned(),
+        requested: 256,
+        consumed: 4096,
+    };
+    let recorder = Recorder {
+        negotiate_answer: Some(original.clone()),
+        ..Recorder::default()
+    };
+    let refusal = drive(
+        &recorder,
+        int_input(&packages),
+        &registry,
+        None,
+        GenerationInput::default(),
+    )
+    .expect_err("CG's original host allocation failure stops the driver");
+    assert_eq!(refusal.stage(), DriverStage::PackageRead);
+    assert_eq!(refusal.code(), "runtime_invariant");
+    assert_eq!(refusal.kind(), OutcomeKind::Fault);
+    assert_eq!(refusal.fsl_category(), Some(Category::InternalFailure));
+    assert!(refusal.package_read_diagnostic().is_none());
+    assert!(refusal.package_read_limit().is_none());
+    let DriverRefusal::Envelope(retained) = refusal else {
+        panic!("the CG failure must retain its original envelope");
+    };
+    assert_eq!(*retained, original);
+    assert!(
+        matches!(recorder.calls().last(), Some(Call::Negotiate { .. })),
+        "no routing or generation follows the host allocation failure: {:?}",
+        recorder.calls()
+    );
+}
+
 /// FR-001-AC-3 and FR-001-AC-6 (TC-003): a unit with no scalar operation
 /// application writes no requirement record (FSL FR-075), so the driver
 /// routes nothing and calls neither `route` nor `generate` -- with no
@@ -3365,9 +3410,9 @@ fn current_owner_boundary_raw_slots_resolve_in_each_holding_row() {
     )
     .expect("each native operation resolves in its own admitted frame");
     let package = driven.checked();
-    let raw = &package.graph().nodes;
-    let collision = raw.iter().enumerate().find_map(|(left, first)| {
-        raw.iter()
+    let raw = package.graph();
+    let collision = raw.nodes().enumerate().find_map(|(left, first)| {
+        raw.nodes()
             .enumerate()
             .skip(left + 1)
             .find_map(|(right, second)| {
@@ -3384,8 +3429,10 @@ fn current_owner_boundary_raw_slots_resolve_in_each_holding_row() {
     });
     let (left, right) =
         collision.expect("authentic repeated operations have equal raw slots in distinct rows");
+    let left_node = raw.node(left).expect("the colliding row exists");
+    let right_node = raw.node(right).expect("the colliding row exists");
     assert!(
-        package.structural_key(&raw[left].node_id).is_none(),
+        package.structural_key(left_node.node_id.as_ref()).is_none(),
         "raw bytes alone cannot select a holder"
     );
     assert_ne!(
@@ -3393,12 +3440,14 @@ fn current_owner_boundary_raw_slots_resolve_in_each_holding_row() {
         package.document_held_id(right)
     );
     assert_eq!(
-        package.resolve_node_held(left, &raw[left].node_id).as_ref(),
+        package
+            .resolve_node_held(left, left_node.node_id.as_ref())
+            .as_ref(),
         package.structural_key_at(left)
     );
     assert_eq!(
         package
-            .resolve_node_held(right, &raw[right].node_id)
+            .resolve_node_held(right, right_node.node_id.as_ref())
             .as_ref(),
         package.structural_key_at(right)
     );
@@ -3460,7 +3509,7 @@ fn resolve_node(driven: &Driven, key: &filament_exact::NodeKey) -> CheckedNodeId
 
 fn expected_occurrence(
     driven: &Driven,
-    key: &fsl_foundation::source::provenance::OccurrenceKey,
+    key: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> filament_contract_codegen::RequirementOccurrence {
     assert_eq!(key.origin().role().as_str(), "expression");
     filament_contract_codegen::RequirementOccurrence {
@@ -3487,7 +3536,7 @@ fn value_validity_records(
     driven: &Driven,
 ) -> Vec<(
     usize,
-    fsl_foundation::source::provenance::OccurrenceKey,
+    filament_semantic_value::provenance::OccurrenceKey,
     fsl_semantics::check::RequirementRecord,
 )> {
     driven
@@ -3768,8 +3817,8 @@ fn a_routed_item_without_a_record_refuses_before_generation() {
 fn rekey(
     map: fsl_semantics::check::RequirementMap,
     new_key: fn(
-        &fsl_foundation::source::provenance::OccurrenceKey,
-    ) -> fsl_foundation::source::provenance::OccurrenceKey,
+        &filament_semantic_value::provenance::OccurrenceKey,
+    ) -> filament_semantic_value::provenance::OccurrenceKey,
 ) -> fsl_semantics::check::RequirementMap {
     let mut done = false;
     map.iter()
@@ -3794,7 +3843,7 @@ fn an_unprojectable_record_refuses_before_negotiation() {
     let unknown_role = Recorder {
         requirement_rewrite: Some(|map| {
             rekey(map, |key| {
-                fsl_foundation::source::provenance::OccurrenceKey::new(
+                filament_semantic_value::provenance::OccurrenceKey::new(
                     key.node().clone(),
                     filament_exact::Origin::new(filament_exact::Role::new("nope"), 0),
                 )
@@ -3813,7 +3862,7 @@ fn an_unprojectable_record_refuses_before_negotiation() {
     let unknown_node = Recorder {
         requirement_rewrite: Some(|map| {
             rekey(map, |key| {
-                fsl_foundation::source::provenance::OccurrenceKey::new(
+                filament_semantic_value::provenance::OccurrenceKey::new(
                     filament_exact::NodeKey::new(
                         "missing".to_owned(),
                         vec![filament_exact::PathSegment::Text("n".to_owned())],
@@ -3877,7 +3926,7 @@ fn a_guard_whose_node_the_package_lacks_refuses_before_negotiation() {
                         return (key.clone(), record.clone());
                     }
                     let guard = fsl_semantics::check::PathGuard::new(
-                        fsl_foundation::source::provenance::OccurrenceKey::new(
+                        filament_semantic_value::provenance::OccurrenceKey::new(
                             filament_exact::NodeKey::new(
                                 "missing".to_owned(),
                                 vec![filament_exact::PathSegment::Text("guard".to_owned())],
@@ -4086,13 +4135,13 @@ fn two_capabilities_at_one_occurrence_project_only_the_value_validity_record() {
 
 type VvRecord = (
     usize,
-    fsl_foundation::source::provenance::OccurrenceKey,
+    filament_semantic_value::provenance::OccurrenceKey,
     fsl_semantics::check::RequirementRecord,
 );
 
 fn expected_requirement(
     driven: &Driven,
-    key: &fsl_foundation::source::provenance::OccurrenceKey,
+    key: &filament_semantic_value::provenance::OccurrenceKey,
     record: &fsl_semantics::check::RequirementRecord,
 ) -> filament_contract_codegen::RoutedRequirement {
     filament_contract_codegen::RoutedRequirement {
@@ -4130,7 +4179,7 @@ fn expected_item(
     recorder: &Recorder,
     driven: &Driven,
     request_index: usize,
-    key: &fsl_foundation::source::provenance::OccurrenceKey,
+    key: &filament_semantic_value::provenance::OccurrenceKey,
     record: &fsl_semantics::check::RequirementRecord,
 ) -> RoutedGenerationItem {
     let (package, positions) = recorder.generation_input();

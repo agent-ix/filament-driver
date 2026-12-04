@@ -307,7 +307,6 @@ fn binary_refusals_equal_the_library_refusals_for_a_malformed_source() {
 /// identity, and its refusal equals the library's under that identity.
 #[test]
 #[trace("TC-043", "FR-002-AC-19")]
-#[ignore = "QSL-2423: check_outcome names a malformed source fsl-command/check-source instead of filament and the path as given"]
 fn a_malformed_check_source_is_named_by_the_supplied_path() {
     let (_directory, path) = source_file("malformed-identity", MALFORMED_SOURCE);
     let output = fsl(&["check", &path]);

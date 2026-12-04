@@ -10,7 +10,8 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
-const UNROUTED: [&str; 2] = ["prove", "generate"];
+// No verb is unrouted once generate routes; the loops stay for a future one.
+const UNROUTED: [&str; 0] = [];
 const ALL_VERBS: [&str; 11] = [
     "parse", "format", "check", "compile", "run", "analyze", "monitor", "prove", "replay",
     "generate", "inspect",

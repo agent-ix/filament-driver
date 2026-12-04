@@ -2462,7 +2462,7 @@ fn root_help_selectors_print_the_same_informative_help_without_an_operation() {
     }
 }
 
-#[trace("TC-009", "FR-002-AC-17")]
+#[trace("TC-009", "FR-002-AC-17", "FR-002-AC-32")]
 #[test]
 fn root_help_identifies_current_command_availability_and_text_restrictions() {
     let output = Command::new(FSL)
@@ -2500,18 +2500,10 @@ fn root_help_identifies_current_command_availability_and_text_restrictions() {
     let replay_line = command_line("replay");
     assert!(replay_line.contains("native-replay/1"), "{replay_line}");
     assert!(command_line("inspect").contains("--handoff"));
-    for command in ["prove", "generate"] {
-        assert!(command_line(command).contains("unsupported_operation"));
-        let unavailable = Command::new(FSL)
-            .args([command, "--format", "json"])
-            .output()
-            .expect("observe the advertised unsupported command");
-        assert_eq!(
-            unavailable.status.code(),
-            Some(i32::from(Category::Unsupported.exit_code())),
-            "{command}"
-        );
-    }
+    assert_eq!(
+        command_line("generate").trim(),
+        "generate   Executes a native-generate/1 request and returns typed per-item generation results; --output names the artifact directory."
+    );
 }
 
 #[trace("TC-049", "FR-002-AC-29")]
@@ -2548,6 +2540,155 @@ fn informative_help_does_not_replace_invalid_command_or_format_refusals() {
             "arguments: {arguments:?}"
         );
     }
+}
+
+/// FR-002-AC-28: routed `generate` checks its option vocabulary before it
+/// reads the named request file.
+#[trace("TC-049", "FR-002-AC-28")]
+#[test]
+fn generate_unknown_option_refuses_before_request_admission() {
+    let output = Command::new(FSL)
+        .args([
+            "generate",
+            "qsl-4100-does-not-exist.json",
+            "--bogus",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run generate with an unknown option");
+    assert_eq!(output.status.code(), Some(20));
+    assert!(output.stderr.is_empty());
+    let document: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("selected JSON refusal");
+    assert_eq!(document["operation"], "generate");
+    assert_eq!(document["diagnostics"][0]["code"], "invalid-request");
+    let diagnostic = document.to_string();
+    assert!(diagnostic.contains("--bogus"), "{diagnostic}");
+    assert!(
+        !diagnostic.contains("could not read") && !diagnostic.contains("does-not-exist"),
+        "request admission ran before option refusal: {diagnostic}"
+    );
+}
+
+/// A request file `generate` cannot read refuses through FSL's native
+/// outcome rendering, in primary output on stdout with nothing on stderr.
+#[trace("TC-049", "FR-002-AC-28")]
+#[test]
+fn generate_unreadable_request_renders_the_native_input_refusal() {
+    let output = Command::new(FSL)
+        .args([
+            "generate",
+            "qsl-4100-does-not-exist.json",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run generate on a missing request file");
+    assert_eq!(output.status.code(), Some(20));
+    assert!(output.stderr.is_empty());
+    let document: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("native outcome document");
+    assert_eq!(document["format"], "filament-outcome/1");
+    assert_eq!(document["operation"], "generate");
+    assert_eq!(document["category"], "refusal");
+}
+
+/// A bad `--provider-config` refuses routed `generate` through FR-561's
+/// preflight exception (exit 20, empty stdout) and starts no provider, in
+/// both output modes.
+#[trace("TC-049", "FR-002-AC-28", "FR-006-AC-24", "FSpec-FR-561-AC-2")]
+#[test]
+fn generate_provider_configuration_refusal_has_empty_stdout() {
+    let directory = tempfile::tempdir().expect("create provider config directory");
+    let marker = directory.path().join("provider-started");
+    std::fs::write(
+        directory.path().join("unknown-member.json"),
+        serde_json::json!({
+            "format": "filament.provider-config/v1",
+            "providers": [{"path": "/usr/bin/touch", "arguments": [marker]}],
+            "limits": {}
+        })
+        .to_string(),
+    )
+    .expect("write the configuration with an unknown member");
+    std::fs::write(directory.path().join("malformed.json"), "{").expect("write malformed config");
+    for (file, member) in [
+        ("missing-provider-config.json", None),
+        ("malformed.json", None),
+        ("unknown-member.json", Some("limits")),
+    ] {
+        for format in ["json", "text"] {
+            let output = Command::new(FSL)
+                .args(["generate", "qsl-4100-does-not-exist.json"])
+                .arg("--provider-config")
+                .arg(directory.path().join(file))
+                .args(["--format", format])
+                .output()
+                .expect("run generate with an invalid provider configuration");
+            assert_eq!(
+                output.status.code(),
+                Some(20),
+                "{file} {format}: {output:?}"
+            );
+            assert!(output.stdout.is_empty(), "{file} {format}: {output:?}");
+            let diagnostic = String::from_utf8(output.stderr).expect("UTF-8 diagnostic");
+            assert!(diagnostic.contains(file), "{file} {format}: {diagnostic}");
+            if let Some(member) = member {
+                assert!(diagnostic.contains(member), "{file} {format}: {diagnostic}");
+            }
+            assert!(
+                !marker.exists(),
+                "{file} {format}: provider started before preflight"
+            );
+        }
+    }
+}
+
+/// A configured process provider named `kani` collides with the built-in
+/// registration and keeps FSL's typed duplicate-backend refusal (exit 20)
+/// rather than an internal failure, and its session is shut down.
+#[trace("TC-049", "FR-005-AC-4")]
+#[test]
+fn generate_refuses_a_configured_provider_that_collides_with_the_built_in_kani() {
+    let directory = tempfile::tempdir().expect("create provider config directory");
+    let config = directory.path().join("providers.json");
+    let shutdown = directory.path().join("shutdown");
+    std::fs::write(
+        &config,
+        serde_json::json!({
+            "format": "filament.provider-config/v1", "providers": [{
+                "path": test_provider_path::executable(),
+                "arguments": ["kani", "hybrid", "unsat", "-", shutdown.to_str().expect("path")]
+            }]
+        })
+        .to_string(),
+    )
+    .expect("provider config");
+    let output = Command::new(FSL)
+        .args(["generate", "qsl-4100-does-not-exist.json"])
+        .arg("--provider-config")
+        .arg(&config)
+        .args(["--format", "json"])
+        .output()
+        .expect("run generate with a colliding provider");
+    assert_eq!(output.status.code(), Some(20), "{output:?}");
+    let document: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("refusal document");
+    assert_eq!(document["operation"], "generate", "{document}");
+    assert_eq!(document["category"], "refusal", "{document}");
+    assert_eq!(
+        document["diagnostics"][0]["code"], "invalid_capability",
+        "{document}"
+    );
+    assert_eq!(
+        document["diagnostics"][0]["cause"], "duplicate-backend",
+        "{document}"
+    );
+    assert_eq!(
+        std::fs::read(shutdown).expect("colliding session shut down"),
+        b"shutdown"
+    );
 }
 
 /// Trace: FR-002-AC-12, the built binary agrees with its Cargo package version.

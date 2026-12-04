@@ -21,7 +21,7 @@ impl fsl_analyze::provider::ExternalProvider for Capture {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         let body = self
             .0
             .lock()
@@ -30,7 +30,10 @@ impl fsl_analyze::provider::ExternalProvider for Capture {
         if let Some(body) = body {
             body(request);
         }
-        vec![fsl_analyze::provider::ProviderVerdict::Unknown; request.items().len()]
+        crate::analyze_provider::answers(vec![
+            fsl_analyze::provider::ProviderVerdict::Unknown;
+            request.items().len()
+        ])
     }
 }
 

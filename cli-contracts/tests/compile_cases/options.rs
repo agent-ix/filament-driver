@@ -233,7 +233,6 @@ fn output_directory_and_missing_parent_refuse_without_partial_files() -> TestRes
 /// Trace: FR-002-AC-1
 /// Provenance: QSL-2470; FSL FR-027-AC-7
 #[test]
-#[ignore = "QSL-2658: compile must preserve the typed unknown_language refusal"]
 fn unknown_language_preserves_its_documented_refusal_code() -> TestResult {
     let case = parcel()?;
     case.write(

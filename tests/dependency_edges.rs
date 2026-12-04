@@ -218,11 +218,13 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         .collect();
     let expected: BTreeSet<&str> = [
         "fsl-analyze",
+        "fsl-command",
         "fsl-foundation",
         "fsl-package",
         "fsl-replay",
         "fsl-route",
         "fsl-semantics",
+        "xtask",
         "filament-exact",
         "filament-contract-codegen",
         "filament-contract-model",
@@ -240,9 +242,19 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
     assert_eq!(direct, expected);
     assert_eq!(
         graph.driver_dev_dependencies,
-        ["fsl-semantics".to_owned(), "filament-checked".to_owned()]
-            .into_iter()
-            .collect()
+        [
+            "fsl-semantics",
+            "filament-checked",
+            "xtask",
+            "fsl-conformance",
+            "fsl-eval",
+            "filament-spec-language",
+            "filament-eval",
+            "tempfile"
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
     );
     assert!(
         graph.reachable_from(&graph.root).iter().all(|id| !matches!(
@@ -252,7 +264,11 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         "the filament-driver transitive dependency closure reaches a downstream implementation crate"
     );
     let driver_fsl: Vec<&Package> = graph.deps_of(&graph.root).filter(|p| p.is_fsl()).collect();
-    assert_eq!(driver_fsl.len(), 6, "six FSL layer edges, by source");
+    assert_eq!(
+        driver_fsl.len(),
+        8,
+        "FSL layer and qualification host edges, by source"
+    );
     assert!(driver_fsl.iter().all(|p| p.name != FSL_ROOT));
 
     let runtime = graph.ids_named("filament-contract-runtime");
@@ -295,12 +311,12 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         );
     }
 
-    // §7.1 / FB-05 (FSL T12-A): CG's normal and build edges into FSL are `fsl-package` and `fsl-replay`.
+    // CG borrows the public evaluation and admitted-package/replay owners.
     let cg = graph.ids_named("filament-contract-codegen");
     assert_eq!(cg.len(), 1, "one CG revision");
     let cg_fsl: Vec<&Package> = graph.deps_of(cg[0]).filter(|p| p.is_fsl()).collect();
     let cg_fsl_names: Vec<&str> = cg_fsl.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(cg_fsl_names, ["fsl-package", "fsl-replay"]);
+    assert_eq!(cg_fsl_names, ["fsl-eval", "fsl-package", "fsl-replay"]);
 
     // The driver's model crate is the one CG's IR crate re-exports, so a
     // `CheckedPackageV2` the driver reads is the type CG generates from.

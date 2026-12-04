@@ -55,21 +55,26 @@ mod handoff;
 pub mod limits;
 pub mod monitor;
 pub mod monitor_refusal;
+pub mod outcome;
 mod process_provider;
 pub mod provider;
+pub mod qualification;
 mod refusal;
 mod registry;
 mod upstream;
 
-pub use analyze::{run_engines, AnalyzeNegotiation};
+/// The version of this crate, the tool version the linked Kani manifest reports.
+pub const DRIVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub use analyze::{analyze, run_engines, AnalyzeNegotiation};
 pub use cache::{
     run_cached, Cache, CacheCodecError, CacheEligibility, CacheExclusion, CacheFault, CacheLookup,
     CacheOperation, CacheRequest, CacheRequestError, CacheValueCodec, CacheWriteOutcome,
     CachedRunError,
 };
 pub use drive::{
-    drive, CompileInput, Driven, GenerationInput, ItemRefusal, KaniInput, Routed, ScalarExecution,
-    ScalarExecutionInput, ScalarNativeInput,
+    drive, CompileInput, Driven, GenerateDriver, GeneratePreparedState, GenerationInput,
+    ItemRefusal, KaniInput, Routed, ScalarExecution, ScalarExecutionInput, ScalarNativeInput,
 };
 pub use execute::{execute, ExecutionEngine, ExecutionFailure, ExecutionRequest, ExecutionResult};
 pub use filament_contract_codegen::RoutedItemOutput;

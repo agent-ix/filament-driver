@@ -397,7 +397,6 @@ fn explicit_stdin_file_is_read_once_and_keeps_the_absolute_program_selection(
 /// Provenance: QSL-2474
 /// FSL FR-1039: source_package is checked before selected-file I/O.
 #[test]
-#[ignore = "QSL-2672: export rejects package before required source_package admission"]
 fn package_source_reference_is_closed_and_typed_before_opening_the_package(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = fixture()?;

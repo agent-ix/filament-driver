@@ -359,7 +359,6 @@ fn a_decisive_event_is_flushed_before_later_records_or_stdin_eof() -> TestResult
 
 /// Provenance: QSL-2473; FSL FR-644 Outputs/Published schemas (QSL-2477)
 #[test]
-#[ignore = "QSL-2477: finite summary must omit ledger and unrequested item/registry members"]
 fn finite_summary_omits_unapplicable_optional_members() -> TestResult {
     let case = case()?;
     let output = case.run_stdin(

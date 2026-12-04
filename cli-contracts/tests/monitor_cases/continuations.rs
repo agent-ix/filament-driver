@@ -6,7 +6,6 @@ use ix_trace_rs::trace;
 
 /// Provenance: QSL-2473; FSL FR-644-AC-3 checkpoint/resume
 #[test]
-#[ignore = "QSL-2673: resumed events reset observation position instead of preserving the checkpoint prefix"]
 fn checkpoint_resumption_preserves_trace_positions_deciding_prefix_and_finality() -> TestResult {
     let case = case()?;
     case.write("inputs/checkpoints/keep", b"owned state directory")?;
