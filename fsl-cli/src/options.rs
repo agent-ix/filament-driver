@@ -246,7 +246,6 @@ fn provider_limit() -> OptionSpec {
 }
 
 #[implements("FR-002-AC-24", "FR-002-AC-25")]
-#[implements("FR-002-AC-24")]
 fn build() -> Vec<VerbEntry> {
     let bytes = |name| OptionSpec::valued(name, "<bytes>", "a non-negative byte count");
     vec![
