@@ -611,9 +611,10 @@ mod tests {
         assert!(wire.get("fairness_kinds").is_none());
     }
 
-    /// Class-level: every manifest member reaches the descriptor and the
-    /// retained wire. Labels are carried in order; a label FSL does not know
-    /// is its refusal, not the driver's.
+    /// Class-level: the `fairness_kinds` member reaches the descriptor and
+    /// the retained wire. The descriptor stores a sorted set, so order is not
+    /// observable there; order and non-deduplication are covered by FSL's
+    /// first-defect refusals (member order) and by the wire write.
     #[ix_trace_rs::trace("TC-012", "FR-005-AC-23")]
     #[test]
     fn linked_manifest_carries_fairness_kinds_to_the_descriptor_and_wire() {
@@ -641,13 +642,41 @@ mod tests {
             serde_json::json!(["weak", "strong"])
         );
 
-        let refusal = super::build_registry(&[temporal_manifest(Some(vec!["weak", "bogus"]))])
-            .expect_err("FSL refuses an unknown label");
-        assert!(
-            matches!(refusal, crate::DriverRefusal::Registration(ref errors)
-            if errors.len() == 1 && matches!(errors[0].cause(),
-                fsl_route::RegistrationCause::InvalidFairnessKinds(
-                    fsl_route::FairnessKindsDefect::UnknownLabel(_))))
+        let causes = |labels: Vec<&str>| {
+            let crate::DriverRefusal::Registration(errors) =
+                super::build_registry(&[temporal_manifest(Some(labels))])
+                    .expect_err("FSL refuses the labels")
+            else {
+                panic!("FSL refusal remains typed");
+            };
+            assert_eq!(errors.len(), 1);
+            errors[0].cause().clone()
+        };
+        let invalid = fsl_route::RegistrationCause::InvalidFairnessKinds;
+        // Not deduplicated: a repeat reaches FSL and is refused by name.
+        assert_eq!(
+            causes(vec!["weak", "weak"]),
+            invalid(fsl_route::FairnessKindsDefect::DuplicateLabel(
+                "weak".to_owned()
+            ))
+        );
+        // Not reordered: FSL names the first unknown label in member order;
+        // a sorted list would name `alpha`.
+        assert_eq!(
+            causes(vec!["zeta", "alpha"]),
+            invalid(fsl_route::FairnessKindsDefect::UnknownLabel(
+                "zeta".to_owned()
+            ))
+        );
+        // The wire keeps member order.
+        let registry = super::build_registry(&[temporal_manifest(Some(vec!["strong", "weak"]))])
+            .expect("admitted");
+        let wire: serde_json::Value =
+            serde_json::from_slice(registry.manifests()[0].wire.as_deref().expect("wire"))
+                .expect("wire is JSON");
+        assert_eq!(
+            wire["fairness_kinds"],
+            serde_json::json!(["strong", "weak"])
         );
     }
 

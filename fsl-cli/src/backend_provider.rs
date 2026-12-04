@@ -18,6 +18,7 @@ use fsl_route::{
     descriptor_from_manifest_with_dynamics, BackendDescriptor, Candidate, DynamicsMember,
     FairnessKindsMember, FairnessLabel, ProviderOrigin, SolverBounds,
 };
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -239,6 +240,7 @@ impl ManifestStage {
     /// capability, mode and domain admission; this method neither normalizes
     /// labels nor assigns an origin from wire data. Evidence-label admission
     /// remains FSL-owned without a driver-side vocabulary rule.
+    #[implements("FR-005-AC-23")]
     pub fn admit_process(
         &self,
         max_frame_bytes: u64,
@@ -471,7 +473,7 @@ mod tests {
         assert_eq!(retained, wire);
     }
 
-    #[trace("TC-013", "FR-005-AC-23")]
+    #[trace("TC-012", "FR-005-AC-23")]
     #[test]
     fn process_hello_fairness_kinds_fill_the_retained_carrier() {
         for (member, expected) in [
