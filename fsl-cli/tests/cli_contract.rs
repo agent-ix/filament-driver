@@ -2682,6 +2682,10 @@ fn generate_refuses_a_configured_provider_that_collides_with_the_built_in_kani()
         "{document}"
     );
     assert_eq!(
+        document["diagnostics"][0]["cause"], "duplicate-backend",
+        "{document}"
+    );
+    assert_eq!(
         std::fs::read(shutdown).expect("colliding session shut down"),
         b"shutdown"
     );
