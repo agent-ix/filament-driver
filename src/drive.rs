@@ -35,7 +35,7 @@ use serde_json::Value;
 
 use crate::handoff::handoff;
 use crate::{
-    AdmittedRegistry, DriverFault, DriverRefusal, RequirementRecordUnresolvedCause, Upstream,
+    AdmittedRegistry, DriverFault, DriverRefusal, FslCg, RequirementRecordUnresolvedCause, Upstream,
 };
 
 /// Driver implementation of FSL's native-generate lifecycle callback.
@@ -95,9 +95,11 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     )
                 }
                 GenerateAdmittedInputs::Package(package) => {
-                    let checked = Arc::clone(package.package());
+                    let checked = Arc::new(package.package().clone());
                     let mut items = Vec::with_capacity(requested.len());
                     let mut selections = Vec::with_capacity(requested.len());
+                    let subject = package.subject().clone();
+                    let hybrid_work_limit = package.limits().read.work;
                     for (index, item) in requested.iter().enumerate() {
                         if cancel.poll() {
                             return Err(incomplete_settlement(
@@ -158,8 +160,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                         let (requirements, evidence, mut parts) = match package.route_context(
                             row_index,
                             index,
-                            package.subject(),
-                            package.limits().read.work,
+                            &subject,
+                            hybrid_work_limit,
                         ) {
                             Ok(context) => context,
                             Err(error) => {
@@ -320,7 +322,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 &packed_items,
                 &partition,
                 &package.requirement_rows(),
-            )?;
+            )
+            .map_err(driver_refusal_settlement)?;
             lower_driver_request_from_projection(&checked, &packed_items, &partition, projection)
         }
         .map_err(driver_refusal_settlement)?;
@@ -394,7 +397,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     "CG refused the strict checked package item before FR-290 negotiation",
                 ));
             };
-            let (disposition, diagnostic) = crate::AnalyzeNegotiation::read_codegen_disposition(
+            let (disposition, diagnostic) = crate::analyze::read_codegen_disposition(
                 &prepared_envelope.generation_descriptors,
                 match Capability::from_wire(&item.kind) {
                     Ok(kind) => kind,
@@ -2083,7 +2086,7 @@ fn project_package_requirements(
     let mut records = BTreeMap::new();
     for row in rows.value_validity_records() {
         let Some(key) = row.record_occurrence() else {
-            return Err(DriverRefusal::ContractLoweringIncomplete);
+            return Err(DriverRefusal::Fault(DriverFault::ContractLoweringIncomplete));
         };
         let occurrence = record_occurrence(checked, &key, &key)?;
         let conversion = row
@@ -2095,13 +2098,16 @@ fn project_package_requirements(
             .path_condition()
             .iter()
             .map(|guard| {
+                // The pinned model view carries the guard's node and its
+                // expression-occurrence ordinal; they are the guard's
+                // checked identity.
                 Ok(cg::RequirementGuard {
-                    occurrence: cg::RequirementOccurrence::from(&record_occurrence(
-                        checked,
-                        &key,
-                        guard.occurrence(),
-                    )?),
-                    holds: guard.holds(),
+                    occurrence: cg::RequirementOccurrence {
+                        node_id: guard.guard.clone(),
+                        role: filament_contract_model::CheckedOccurrenceRole::Expression,
+                        ordinal: guard.occurrence,
+                    },
+                    holds: guard.holds,
                 })
             })
             .collect::<Result<Vec<_>, DriverRefusal>>()?;
@@ -2738,7 +2744,7 @@ fn envelope(
             ),
             CandidateOutcome::UnknownBackend(id) => (
                 cg::Candidates::UnknownBackend(id.as_str().to_owned()),
-                registry_entries,
+                Vec::new(),
                 None,
             ),
         };

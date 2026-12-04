@@ -24,8 +24,8 @@ use fsl_foundation::diagnostic::Staged;
 use fsl_foundation::source::{SourceReadCause, SourceReadError, SourceReadRefusal};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{
-    AccountingSetting, Setting, SettingLimits, SettingName, Source, SourceIdentity, UsageCause,
-    UsageRefusal,
+    AccountingSetting, BackendId, Setting, SettingLimits, SettingName, Source, SourceIdentity,
+    UsageCause, UsageRefusal,
 };
 use fsl_replay::spine::{
     check_native_fences, parse, parse_selecting_extensions, CheckLimits, CompileRefusal,
@@ -238,11 +238,9 @@ impl Verb {
             }
             Self::Export => "Executes an export request; --output names its target file.",
             Self::Replay => "Executes a native-replay/1 request; --format json or text.",
+            Self::Generate => "Executes a native-generate/1 request and returns typed per-item generation results; --output names the artifact directory.",
             Self::Inspect => "Verifies a checked-package handoff; --handoff names its directory.",
             Self::Prove => "Executes a native-prove/1 request; --format json or text.",
-            Self::Generate => {
-                "Recognized; this build does not route it and returns an unsupported_operation result."
-            }
         }
     }
 }
@@ -857,6 +855,7 @@ fn base_command_limits(verb: Verb) -> CommandLimits {
         Verb::Monitor => CommandLimits::monitor(MONITOR_PREPARATION_DEFAULTS),
         Verb::Replay => CommandLimits::replay(),
         Verb::Prove => CommandLimits::prove(),
+        Verb::Generate => CommandLimits::generate(),
         _ => CommandLimits::analyze(),
     }
 }
@@ -1734,6 +1733,40 @@ impl RequestOptions {
     }
 }
 
+/// The operands of `fsl generate`: an admitted native-generate/1 request,
+/// the optional atomically published artifact directory, process-provider
+/// configuration and caller stage limits.
+struct GenerateOptions {
+    path: PathBuf,
+    output: Option<PathBuf>,
+    providers: ProviderArguments,
+    limits: LimitOverrides,
+}
+
+impl GenerateOptions {
+    fn from_scanned(scanned: &Scanned) -> Result<Self, OptionRefusal> {
+        let mut providers = ProviderArguments::default();
+        providers.take_all(scanned)?;
+        let limit_operands = limit_operands(scanned)?;
+        let limits = LimitOverrides::parse(&limit_operands).map_err(|error| {
+            limit_usage_message(
+                &error,
+                "generate",
+                &command_setting_names(&base_command_limits(Verb::Generate)),
+            )
+        })?;
+        let [path] = scanned.positionals.as_slice() else {
+            return Err(entry_usage(Verb::Generate).into());
+        };
+        Ok(Self {
+            path: PathBuf::from(path),
+            output: scanned.value(options::OUTPUT).map(PathBuf::from),
+            providers,
+            limits,
+        })
+    }
+}
+
 /// The CLI result of a refused provider option: a usage refusal is the
 /// verb's typed `invalid-request` document; a refused `--provider-limit`
 /// is that document too, naming the option and argument (FSL FR-287; FR-006).
@@ -1788,6 +1821,7 @@ struct StartedProviders {
     engines: Vec<fsl_analyze::analyze::Engine>,
     sessions: Vec<crate::analyze_provider::SharedSession>,
     descriptors: Vec<fsl_route::BackendDescriptor>,
+    manifests: Vec<filament_driver::ProviderManifest>,
 }
 
 /// Startup retains platform refusals separately from invalid provider registration.
@@ -1928,6 +1962,7 @@ fn start_providers(
         engines: Vec::new(),
         sessions: Vec::new(),
         descriptors: Vec::new(),
+        manifests: manifest.to_vec(),
     };
     let mut refusal = None;
     for session in started {
@@ -2212,6 +2247,29 @@ fn with_started_providers<T: Send + 'static>(
     })
 }
 
+/// Start process providers for generation, retain their admitted descriptor
+/// and FR-331 manifest pairs for the driver registry, and always shut down
+/// every started session after FSL settles the request.
+fn with_started_generation_providers<T: Send + 'static>(
+    config: crate::provider_config::ProviderConfig,
+    arguments: &ProviderArguments,
+    entry: impl FnOnce(&[fsl_route::BackendDescriptor], &[filament_driver::ProviderManifest], &Cancel) -> T
+        + Send
+        + 'static,
+) -> io::Result<Result<T, ProviderStartFailure>> {
+    let limits = arguments.limits;
+    let memory_limit_requested = arguments.memory_limit_requested();
+    crate::signals::run(move |signals| {
+        let cancel = Cancel::new();
+        let _session = signals.activate_reporting(cancel.clone());
+        let providers =
+            start_providers(config, &limits, memory_limit_requested, &signals, &cancel)?;
+        let result = entry(&providers.descriptors, &providers.manifests, &cancel);
+        providers.close();
+        Ok(result)
+    })
+}
+
 /// Start configured process providers around the public run coordinator.
 fn run_with_providers(
     options: RunOptions,
@@ -2318,6 +2376,147 @@ fn replay(options: &RequestOptions, format: OutputFormat) -> CommandResult {
             format,
         ),
     }
+}
+
+/// Run FSL's ordered native-generate lifecycle with a driver-owned executor.
+/// FSL owns request/input admission, selected-path resolution, settlement and
+/// artifact publication; the CLI supplies only caller limits, the optional
+/// output path and process-provider admissions.
+#[implements("FR-002-AC-28")]
+fn generate(options: &GenerateOptions, format: OutputFormat) -> CommandResult {
+    let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Generate)) {
+        Ok(limits) => limits,
+        Err(message) => {
+            return with_format(
+                CommandResult::input_refusal(Operation::Generate, message),
+                format,
+            );
+        }
+    };
+    let config = match load_provider_config(&options.providers) {
+        Ok(config) => config,
+        Err(refusal) => return *refusal,
+    };
+    let path = options.path.clone();
+    let output = options.output.clone();
+    let ran = with_started_generation_providers(
+        config,
+        &options.providers,
+        move |descriptors, manifests, cancel| {
+            let mut linked = match build_linked_providers(&[]) {
+                Ok(linked) => linked,
+                Err(error) => {
+                    return Err(format!(
+                        "could not initialize generation registry: {error:?}"
+                    ));
+                }
+            };
+            let kani_manifest = kani_generation_manifest();
+            let kani_domain_labels = kani_manifest
+                .domains
+                .as_deref()
+                .map(|domains| domains.iter().map(String::as_str).collect::<Vec<_>>());
+            let kani = fsl_route::descriptor_from_manifest(
+                fsl_route::Candidate::new(BackendId::new("kani")),
+                fsl_route::ProviderOrigin::Linked,
+                kani_manifest
+                    .advertises
+                    .iter()
+                    .map(|(kind, mode)| (kind.as_deref(), mode.as_deref())),
+                fsl_route::ManifestMembers {
+                    domains: kani_domain_labels.as_deref(),
+                    ..fsl_route::ManifestMembers::default()
+                },
+            )
+            .map_err(|error| format!("built-in Kani manifest was refused: {error:?}"))?;
+            linked
+                .register_admitted([(kani, kani_manifest)])
+                .map_err(|error| format!("built-in Kani manifest was refused: {error:?}"))?;
+            let admissions = descriptors.iter().filter_map(|descriptor| {
+                manifests
+                    .iter()
+                    .find(|manifest| manifest.identity == descriptor.id().as_str())
+                    .cloned()
+                    .map(|manifest| (descriptor.clone(), manifest))
+            });
+            if let Err(error) = linked.register_admitted(admissions) {
+                return Err(format!(
+                    "could not initialize generation registry: {error:?}"
+                ));
+            }
+            let mut executor = filament_driver::GenerateDriver::new(linked.registry());
+            Ok(command::generate_from_path(
+                &path,
+                output.as_deref(),
+                &mut executor,
+                &caller,
+                RunLimits::default(),
+                cancel,
+            ))
+        },
+    );
+    let result = match ran {
+        Ok(Ok(Ok(Ok(result)))) => result,
+        Ok(Ok(Ok(Err(failure)))) => return generate_failure(failure, format),
+        Ok(Ok(Err(message))) => {
+            return CommandResult::failure(Category::InternalFailure, message);
+        }
+        Ok(Err(failure)) => return failure.into_result(Operation::Generate),
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize process signal handling: {error}"),
+            );
+        }
+    };
+    lifecycle_result(
+        result.outcome.as_json(),
+        result.exit_code,
+        format,
+        "generate",
+    )
+}
+
+fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) -> CommandResult {
+    let result = match failure {
+        command::GenerateRunFailure::Admission(error) => {
+            CommandResult::input_refusal(Operation::Generate, error.to_string())
+        }
+        // The typed read cause renders through FSL's native outcome path,
+        // never through a message string.
+        command::GenerateRunFailure::InputAdmission(cause) => {
+            let error = command::RunError {
+                cause: *cause,
+                sources: Default::default(),
+            };
+            CommandResult::document(error.outcome_document(Operation::Generate))
+        }
+        command::GenerateRunFailure::OutputExists { path } => CommandResult::input_refusal(
+            Operation::Generate,
+            format!("the output directory already exists: {}", path.display()),
+        ),
+        command::GenerateRunFailure::SelectionPlan => CommandResult::failure(
+            Category::InternalFailure,
+            "the driver returned an invalid generation selection plan".to_owned(),
+        ),
+        command::GenerateRunFailure::Outcome(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("the generated outcome failed strict readback: {error}"),
+        ),
+        command::GenerateRunFailure::OutcomeWrite(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("the generated outcome could not be written: {error}"),
+        ),
+        command::GenerateRunFailure::Settlement(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("the native-generate outcome could not be assembled: {error}"),
+        ),
+        command::GenerateRunFailure::Encoding(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("the generated outcome could not be encoded: {error}"),
+        ),
+    };
+    with_format(result, format)
 }
 
 /// The `format` of the request file at `path` when it is a JSON object
@@ -2824,6 +3023,10 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
                 Err(error) => option_refusal(operation, &error),
             }
         }
+        Verb::Generate => match GenerateOptions::from_scanned(&scanned) {
+            Ok(options) => generate(&options, format),
+            Err(error) => option_refusal(operation, &error),
+        },
         Verb::Monitor => match MonitorOptions::from_scanned(&scanned) {
             Ok(options) => monitor(&options, format),
             Err(error) => option_refusal(operation, &error),
@@ -2859,7 +3062,6 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
             Ok(options) => inspect(&options, format),
             Err(error) => CommandResult::input_refusal(operation, error),
         },
-        Verb::Generate => unrouted_verb(verb, format),
     }
 }
 
@@ -2902,6 +3104,7 @@ fn request_example(verb: Verb, scanned: &Scanned) -> CommandResult {
         (Verb::Analyze, _) => (WireFormat::AnalyzeRequest, None),
         (Verb::Monitor, _) => (WireFormat::MonitorRequest, None),
         (Verb::Replay, _) => (WireFormat::ReplayRequest, None),
+        (Verb::Generate, _) => (WireFormat::GenerateRequest, None),
         _ => (WireFormat::RunRequest, None),
     };
     match command::request_example(format.as_str(), selection) {
@@ -2953,7 +3156,6 @@ fn unrouted_help_request(verb: Verb, raw_arguments: &[OsString]) -> Option<Comma
 #[implements("FR-002-AC-28")]
 fn unrouted_operation(verb: Verb) -> Option<Operation> {
     match verb {
-        Verb::Generate => Some(Operation::Generate),
         Verb::Parse
         | Verb::Format
         | Verb::Check
@@ -2962,6 +3164,7 @@ fn unrouted_operation(verb: Verb) -> Option<Operation> {
         | Verb::Export
         | Verb::Analyze
         | Verb::Prove
+        | Verb::Generate
         | Verb::Inspect
         | Verb::Monitor
         | Verb::Replay => None,
@@ -3082,6 +3285,67 @@ fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
         result.analyze_document = unrouted_wire(&document, name);
     }
     result
+}
+
+fn kani_generation_manifest() -> filament_driver::ProviderManifest {
+    filament_driver::ProviderManifest {
+        identity: "kani".to_owned(),
+        advertises: vec![(
+            Some("value-validity".to_owned()),
+            Some("bounded".to_owned()),
+        )],
+        domains: Some(vec!["integer".to_owned()]),
+        bounds: None,
+        wire: Some(std::sync::Arc::<[u8]>::from(
+            serde_json::to_vec(&serde_json::json!({
+                "backend": "kani",
+                "advertises": [{
+                    "kind": "value-validity",
+                    "mode": "bounded"
+                }],
+                "domains": ["integer"],
+                "tool": {
+                    "name": "filament-driver",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            }))
+            .expect("the built-in Kani manifest has a fixed JSON shape"),
+        )),
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed assertion is the test failure report"
+)]
+mod generate_registry_tests {
+    use ix_trace_rs::trace;
+
+    use super::kani_generation_manifest;
+
+    /// Trace: FSpec-FR-834-AC-1.
+    #[trace("FSpec-FR-834-AC-1")]
+    #[test]
+    fn linked_kani_registry_wire_carries_the_driver_tool_record() {
+        let manifest = kani_generation_manifest();
+        let wire: serde_json::Value = serde_json::from_slice(
+            manifest
+                .wire
+                .as_deref()
+                .expect("the linked Kani manifest retains its tool record"),
+        )
+        .expect("the retained manifest is JSON");
+
+        assert_eq!(
+            wire["tool"],
+            serde_json::json!({
+                "name": "filament-driver",
+                "version": env!("CARGO_PKG_VERSION")
+            })
+        );
+    }
 }
 
 /// The wire form of `document` with the verb as the first diagnostic's

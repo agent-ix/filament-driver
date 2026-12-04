@@ -71,11 +71,12 @@ command-line design:
 | `parse`, `check`, `compile`, `run` | works | Run the FSL stage of that name on one source file and print FSL's result document. Use `--format json`. |
 | `format` | works | Print the source in FSL's canonical layout. |
 | `analyze`, `monitor`, `prove`, `replay` | works | Read a `native-analyze/1`, `native-monitor/1`, `native-prove/1` or `native-replay/1` request file and print FSL's result. `prove` accepts `--require-certified` to require certified provider results. |
+| `generate` | works | Read a `native-generate/1` request file and print typed per-item results; `--output` writes generated artifacts to a new directory. |
 | `inspect` | works | `fsl inspect --handoff <directory>` verifies a checked-package handoff written by `compile` and prints FSL's result. It takes a handoff directory only, and `--format text` or `--format json`. |
-| `generate` | planned | Recognized, and ends as `unsupported` (exit 21) with a typed `unsupported_operation` result naming the verb. |
 
 The [`native-prove/1` route](https://github.com/agent-ix/filament-specification/blob/main/spec/functional/tooling/FR-833-carry-prove-requests-and-results-as-documents.md)
-returns per-item settlements. `generate` remains unrouted.
+returns per-item settlements. `generate` routes `native-generate/1` and
+preserves each item's target, artifact and source-map data in its outcome.
 
 `parse` and `format` take two logical source labels followed by the file path:
 

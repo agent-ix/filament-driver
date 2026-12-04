@@ -331,10 +331,21 @@ fn inconsistent(request: &cg::RequestItem) -> Diagnostic {
 }
 
 /// CG's disposition as the disposition and diagnostic FSL takes.
-#[implements("FSpec-FR-290-AC-14")]
 fn read_back(
     manifest: &[cg::BackendDescriptor],
     item: &ClaimItem,
+    request: &cg::RequestItem,
+    disposition: cg::Disposition,
+) -> (Disposition, Option<Diagnostic>) {
+    read_codegen_disposition(manifest, item.kind, request, disposition)
+}
+
+/// Read a Codegen FR-290 disposition into the driver's typed FSL disposition
+/// and FR-272 diagnostic. Native-generate uses the same mapping as analyze.
+#[implements("FSpec-FR-290-AC-14")]
+pub(crate) fn read_codegen_disposition(
+    manifest: &[cg::BackendDescriptor],
+    kind: Capability,
     request: &cg::RequestItem,
     disposition: cg::Disposition,
 ) -> (Disposition, Option<Diagnostic>) {
@@ -355,11 +366,11 @@ fn read_back(
         ),
         cg::Disposition::Unsupported { cause } => (
             Disposition::Unsupported,
-            Some(cause_diagnostic(manifest, item, request, cause)),
+            Some(cause_diagnostic_for_kind(manifest, kind, request, cause)),
         ),
         cg::Disposition::InvalidRequest { cause } => (
             Disposition::InvalidRequest,
-            Some(cause_diagnostic(manifest, item, request, cause)),
+            Some(cause_diagnostic_for_kind(manifest, kind, request, cause)),
         ),
     }
 }
@@ -392,16 +403,15 @@ fn unbounded(manifest: &[cg::BackendDescriptor], kind: Capability, backend: Stri
     }
 }
 
-/// The FR-272 code and payload CG's `cause` is reported under.
-fn cause_diagnostic(
+fn cause_diagnostic_for_kind(
     manifest: &[cg::BackendDescriptor],
-    item: &ClaimItem,
+    kind: Capability,
     request: &cg::RequestItem,
     cause: cg::Cause,
 ) -> Diagnostic {
     let unsupported = |cause| Diagnostic {
         code: CatalogCode::new("unsupported_projection", cause),
-        payload: Payload::Kind(item.kind),
+        payload: Payload::Kind(kind),
     };
     let invalid = |cause| Diagnostic::new(CatalogCode::new("invalid_capability", cause));
     match cause {
@@ -418,7 +428,7 @@ fn cause_diagnostic(
         cg::Cause::AbsentExtent => invalid("absent-extent"),
         cg::Cause::AbsentEvidenceKind => invalid("absent-evidence-kind"),
         cg::Cause::UnknownEvidenceKind { .. } => invalid("unknown-evidence-kind"),
-        cg::Cause::UnboundedExtent { backend, .. } => unbounded(manifest, item.kind, backend),
+        cg::Cause::UnboundedExtent { backend, .. } => unbounded(manifest, kind, backend),
         cg::Cause::UnsupportedRequestedCapability { .. }
         | cg::Cause::UnsupportedRequirement { .. }
         | cg::Cause::UnsupportedDomain { .. }

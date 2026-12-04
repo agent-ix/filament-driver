@@ -2462,7 +2462,7 @@ fn root_help_selectors_print_the_same_informative_help_without_an_operation() {
     }
 }
 
-#[trace("TC-009", "FR-002-AC-17")]
+#[trace("TC-009", "FR-002-AC-17", "FR-002-AC-32")]
 #[test]
 fn root_help_identifies_current_command_availability_and_text_restrictions() {
     let output = Command::new(FSL)
@@ -2500,16 +2500,9 @@ fn root_help_identifies_current_command_availability_and_text_restrictions() {
     let replay_line = command_line("replay");
     assert!(replay_line.contains("native-replay/1"), "{replay_line}");
     assert!(command_line("inspect").contains("--handoff"));
-    let command = "generate";
-    assert!(command_line(command).contains("unsupported_operation"));
-    let unavailable = Command::new(FSL)
-        .args([command, "--format", "json"])
-        .output()
-        .expect("observe the advertised unsupported command");
     assert_eq!(
-        unavailable.status.code(),
-        Some(i32::from(Category::Unsupported.exit_code())),
-        "{command}"
+        command_line("generate").trim(),
+        "generate   Executes a native-generate/1 request and returns typed per-item generation results; --output names the artifact directory."
     );
 }
 
@@ -2547,6 +2540,35 @@ fn informative_help_does_not_replace_invalid_command_or_format_refusals() {
             "arguments: {arguments:?}"
         );
     }
+}
+
+/// FR-002-AC-28: routed `generate` checks its option vocabulary before it
+/// reads the named request file.
+#[trace("TC-049", "FR-002-AC-28")]
+#[test]
+fn generate_unknown_option_refuses_before_request_admission() {
+    let output = Command::new(FSL)
+        .args([
+            "generate",
+            "qsl-4100-does-not-exist.json",
+            "--bogus",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run generate with an unknown option");
+    assert_eq!(output.status.code(), Some(20));
+    assert!(output.stderr.is_empty());
+    let document: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("selected JSON refusal");
+    assert_eq!(document["operation"], "generate");
+    assert_eq!(document["diagnostics"][0]["code"], "invalid-request");
+    let diagnostic = document.to_string();
+    assert!(diagnostic.contains("--bogus"), "{diagnostic}");
+    assert!(
+        !diagnostic.contains("could not read") && !diagnostic.contains("does-not-exist"),
+        "request admission ran before option refusal: {diagnostic}"
+    );
 }
 
 /// Trace: FR-002-AC-12, the built binary agrees with its Cargo package version.

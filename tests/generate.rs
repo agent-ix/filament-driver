@@ -149,7 +149,7 @@ fn source_and_checked_package_generation_preserve_the_same_item_artifacts_and_ma
     assert_eq!(source_item["request_index"], 0);
     assert_eq!(source_item["target"], "proof-harness");
     assert_eq!(source_item["result"], "generated");
-    assert_eq!(source_result.outcome.artifacts(), &[]);
+    assert!(source_result.outcome.artifacts().is_empty());
     let source_artifacts = source_item["artifacts"]
         .as_array()
         .expect("generated item carries artifacts");

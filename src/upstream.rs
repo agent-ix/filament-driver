@@ -17,8 +17,8 @@ use filament_contract_model::{
     CheckedPackageReadLimits, CheckedPackageV2, ContractPackageV1,
 };
 use filament_exact::Cancel;
-use fsl_foundation::diagnostic::StageFailure;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{BoundItem, CheckedPackage, ExportRefusal};
 use fsl_replay::spine::{
