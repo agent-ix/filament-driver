@@ -353,6 +353,7 @@ mod tests {
             )],
             domains: Some(vec!["integer".to_owned()]),
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         }])
         .expect("manifest is admitted");
@@ -439,6 +440,7 @@ mod tests {
                 )],
                 domains: Some(vec!["integer".to_owned()]),
                 bounds: None,
+                fairness_kinds: None,
                 wire: None,
             },
             crate::ProviderManifest {
@@ -449,6 +451,7 @@ mod tests {
                 )],
                 domains: Some(vec!["integer".to_owned()]),
                 bounds: None,
+                fairness_kinds: None,
                 wire: None,
             },
         ])
@@ -484,6 +487,7 @@ mod tests {
             advertises: Vec::new(),
             domains: Some(vec!["integer".to_owned()]),
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         }]);
         assert!(registration.is_err());

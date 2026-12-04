@@ -16,7 +16,7 @@ used by non-Kani providers. Full routed invocation and process-provider
 terminal integration remain planned.
 
 Scope: FR-005-AC-1 through FR-005-AC-11, FR-005-AC-16 through FR-005-AC-17,
-and FR-005-AC-20 through FR-005-AC-22.
+and FR-005-AC-20 through FR-005-AC-23.
 
 ## Test Procedure
 
@@ -97,6 +97,14 @@ and FR-005-AC-20 through FR-005-AC-22.
     `NotTractable` item has no terminal record, so `outcome_bytes` fails the
     whole batch as it does for an `Execution` refusal; CG ships no terminal map
     for `DecidedRunRefusal` and the driver adds none. FR-005-AC-22.
+
+13. Build a registry from a linked manifest advertising
+    `temporal-satisfaction` `bounded` with `fairness_kinds` of `[]`, and verify
+    it registers; the same manifest with `fairness_kinds` of `None` is refused
+    `invalid-fairness-kinds` cause `absent`. Build one with `["weak","strong"]`
+    and verify the registered descriptor advertises exactly those kinds and the
+    retained wire carries the list in order; with `None` the wire has no
+    `fairness_kinds` member. FR-005-AC-23.
 
 Test location: `src/registry.rs`, `src/drive.rs`, `src/provider.rs`,
 `fsl-cli/src/backend_provider.rs`, `fsl-cli/src/process_provider.rs`, and

@@ -571,6 +571,7 @@ fn manifest(identity: &str, kinds: &[&str]) -> ProviderManifest {
             .collect(),
         domains: Some(vec!["integer".to_owned()]),
         bounds: None,
+        fairness_kinds: None,
         wire: None,
     }
 }

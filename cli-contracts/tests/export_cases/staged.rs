@@ -21,14 +21,14 @@ fn bin_model() -> Value {
     let used = format!("{bin}/used");
     let population = format!("{base}/bins");
     let kind = |name: &str| json!({"module":"contracts/bins","name":name});
-    let constructs=[("object","filament.meaning.model.object-type/v1"),("population","filament.meaning.model.population/v1"),("integer","filament.meaning.model.value-type/v1")].iter().map(|(name,meaning)|json!({"kind":kind(name),"moduleVersion":"1.0.0","construct":{"identity":"none","shape":"record","members":{},"meaning":meaning}})).collect::<Vec<_>>();
+    let constructs=[("object_type","filament.meaning.model.object-type/v1"),("population","filament.meaning.model.population/v1"),("value_type","filament.meaning.model.value-type/v1")].iter().map(|(name,meaning)|json!({"kind":kind(name),"moduleVersion":"1.0.0","construct":{"identity":"none","shape":"record","members":{},"meaning":meaning}})).collect::<Vec<_>>();
     let constraints=[("min","0"),("max","4")].iter().map(|(name,value)|json!({"identity":format!("{fill}/{name}"),"keyword":name,"operands":{"value":value},"appliesTo":"ix://filament/native/Integer","diagnosticCode":format!("bound.{name}"),"origin":origin(&fill)})).collect::<Vec<_>>();
     json!({"contractVersion":"2.0.0","canonicalization":{"algorithm":"rfc8785-v1"},
         "source":{"identity":format!("{base}/source"),"version":"1.0.0","dialect":"spec-bundle"},
         "package":{"identity":"contracts/bins","version":"1.0.0","mappingVersions":[],"profileVersions":[]},
         "constructs":constructs,"occurrences":[],"extensions":[],
-        "types":[{"identity":fill,"displayName":"Fill","kind":kind("integer"),"roles":[],"origin":origin(&fill),"constraints":constraints,"extensions":[],"unknownPolicy":"reject","scalar":"integer"},
-        {"identity":bin,"displayName":"Bin","kind":kind("object"),"roles":[],"origin":origin(&bin),"constraints":[],"extensions":[],"unknownPolicy":"reject","supertypes":[],
+        "types":[{"identity":fill,"displayName":"Fill","kind":kind("value_type"),"roles":[],"origin":origin(&fill),"constraints":constraints,"extensions":[],"unknownPolicy":"reject","scalar":"integer"},
+        {"identity":bin,"displayName":"Bin","kind":kind("object_type"),"roles":[],"origin":origin(&bin),"constraints":[],"extensions":[],"unknownPolicy":"reject","supertypes":[],
             "fields":[{"identity":used,"name":"used","typeRef":fill,"presence":"required","nullable":false,"defaultKind":"none","multiplicity":{"lower":1,"upper":1,"ordered":false,"unique":true},"origin":origin(&used)}],
             "operations":[{"identity":format!("{bin}/add"),"name":"add","params":[],"pre":[],"post":[],"origin":{"source":{"sourceIdentity":format!("{base}/source"),"path":"bins.spec","startLine":1,"startColumn":1}},"frame":{"modifies":[used],"creates":[],"deletes":[]}}],"relationships":[]}],
         "populations":[{"identity":population,"displayName":"Bins","kind":kind("population"),"members":[bin],"extent":"closed","origin":origin(&population)}]
@@ -67,7 +67,6 @@ fn assembled(output: &Captured) -> Value {
 /// Trace: FR-027-AC-1
 /// Provenance: QSL-2474
 #[test]
-#[ignore = "QSL-4119: source export lowering does not support model/object_type"]
 fn source_export_output_option_and_request_member_write_the_actual_target(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = bin_fixture()?;
@@ -103,7 +102,6 @@ fn source_export_output_option_and_request_member_write_the_actual_target(
 /// Trace: FR-027-AC-4
 /// Provenance: QSL-2474
 #[test]
-#[ignore = "QSL-4119: source export lowering does not support model/object_type"]
 fn assembled_text_names_exact_destination_and_written_byte_count(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = bin_fixture()?;
@@ -117,7 +115,6 @@ fn assembled_text_names_exact_destination_and_written_byte_count(
 /// Trace: FR-027-AC-3
 /// Provenance: QSL-2474
 #[test]
-#[ignore = "QSL-4119: source export lowering does not support model/object_type"]
 fn target_byte_limit_prevents_partial_output_and_a_sufficient_limit_assembles(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = bin_fixture()?;
@@ -158,8 +155,9 @@ fn target_byte_limit_prevents_partial_output_and_a_sufficient_limit_assembles(
 /// Trace: FR-027-AC-1
 /// Provenance: QSL-2474
 /// FSL FR-1039: a public checked package replaces source for export.
+/// FSL FR-1039-AC-4: a package holding an equality application is selected with
+/// its handoff `equality` file; without it the export refuses `missing-file`.
 #[test]
-#[ignore = "QSL-4127: current-main checked-package export refuses missing equality input"]
 fn checked_package_export_uses_its_selected_source_reference_without_source_fallback(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = bin_fixture()?;
@@ -169,7 +167,8 @@ fn checked_package_export_uses_its_selected_source_reference_without_source_fall
         &case,
         "compile.json",
         &json!({"format":"native-compile/1","request":{
-        "models":input["request"]["models"],"program":input["request"]["program"],"output":{"package":"bin.package.json"}}}),
+        "models":input["request"]["models"],"program":input["request"]["program"],"output":{"package":"bin.package.json"},
+        "handoff":{"directory":"handoff","package_name":"bin-capacity","native_join":{"work_units":1_000_000,"storage":1_000_000}}}}),
     )?;
     let compiled = case.run(&["compile", "compile.json", "--format", "json"])?;
     assert_eq!(compiled.0.status.code(), Some(0), "{compiled:?}");
@@ -178,7 +177,7 @@ fn checked_package_export_uses_its_selected_source_reference_without_source_fall
         .as_object_mut()
         .expect("request")
         .remove("program");
-    packaged["request"]["package"] = json!({"file":"bin.package.json","source_package":{"identity":"contracts:bin-capacity","version":"1"}});
+    packaged["request"]["package"] = json!({"file":"bin.package.json","equality":"handoff/equality.json","source_package":{"identity":"contracts:bin-capacity","version":"1"}});
     write_json(&case, "package-export.json", &packaged)?;
     std::fs::remove_file(case.directory().join("bin.fsl"))?;
     let value = assembled(&run(
@@ -205,7 +204,6 @@ fn checked_package_export_uses_its_selected_source_reference_without_source_fall
 /// Trace: FR-002-AC-1, FSL-FR-286-AC-23
 /// Provenance: QSL-2474
 #[test]
-#[ignore = "QSL-4119: source export lowering does not support model/object_type"]
 fn unavailable_output_parent_returns_internal_failure_without_partial_target(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = bin_fixture()?;

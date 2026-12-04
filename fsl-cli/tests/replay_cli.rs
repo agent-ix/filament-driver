@@ -251,7 +251,13 @@ fn replay_request(package: &Value) -> Value {
     let graph = fsl_replay::WireGraph::of_package_value(package).expect("the package graph");
     let occurrence = &site.site.declaration;
     let obligation = site.site.obligation_identity();
+    // FSL FR-071-AC-33: a function request carries the product invocation. The
+    // plain call is claim-free: an Input source asserts a violation (FR-072), so
+    // a successful call over it would settle inconclusive.
+    let invocation = json!({"authority": AUTHORITY, "identity": "replay-run",
+        "revision_namespace": "fixture", "revision": "replay-1"});
     json!({"format": "native-replay/1", "request": {
+        "invocation": invocation,
         "profile_selections": [],
         "package": package,
         "dependencies": [{"identity": LIBRARY,
@@ -264,7 +270,7 @@ fn replay_request(package: &Value) -> Value {
                 "role": occurrence.origin().role().as_str(),
                 "ordinal": occurrence.origin().ordinal().to_string()},
             "over": null},
-        "source": {"kind": "input", "assignments": []},
+        "source": {"kind": "claim_free"},
         "obligation_identity": {
             "node_id": graph.wire_value(obligation.node()).expect("a node id"),
             "model": null,
@@ -289,7 +295,6 @@ fn replay_request(package: &Value) -> Value {
 #[trace("TC-037", "FR-862-AC-1", "FSpec-FR-715-AC-1")]
 #[trace("TC-042", "FR-026-AC-1")]
 #[test]
-#[ignore = "QSL-4117: replayed success disagrees with proved violation, yielding inconclusive settlement"]
 fn a_replay_request_over_a_compiled_package_replays() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
@@ -322,7 +327,6 @@ fn a_replay_request_over_a_compiled_package_replays() {
 /// `replayed` result, as one canonical line.
 #[trace("TC-042", "FR-026-AC-1")]
 #[test]
-#[ignore = "QSL-4117: current candidate refuses missing invocation at /replay/source/invocation (exit 20)"]
 fn machine_mode_writes_the_results_document_as_one_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
@@ -351,7 +355,6 @@ fn machine_mode_writes_the_results_document_as_one_line() {
 /// row.
 #[trace("TC-042", "FR-026-AC-2")]
 #[test]
-#[ignore = "QSL-4117: current candidate refuses missing invocation at /replay/source/invocation (exit 20)"]
 fn text_mode_writes_the_header_and_one_result_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());

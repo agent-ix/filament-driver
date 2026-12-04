@@ -2384,6 +2384,7 @@ mod scalar_native_tractability_tests {
             )],
             domains: Some(vec!["integer".to_owned()]),
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         }])
         .expect("the Kani provider registers");
@@ -2554,6 +2555,7 @@ mod native_receipt_integration_tests {
             )],
             domains: Some(vec!["integer".to_owned()]),
             bounds: None,
+            fairness_kinds: None,
             wire: None,
         }])
         .expect("the Kani provider registers");
