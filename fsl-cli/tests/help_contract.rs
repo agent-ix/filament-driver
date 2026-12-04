@@ -21,7 +21,8 @@ mod options;
 use options::{table, VerbEntry};
 
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
-const NOT_ROUTED: [&str; 1] = ["generate"];
+// No verb is unrouted once generate routes; the loops stay for a future one.
+const NOT_ROUTED: [&str; 0] = [];
 const EXTRA_REFUSED: [&str; 4] = ["--version", "-V", "--color", "--bogus"];
 const ESCAPE: u8 = 0x1B;
 

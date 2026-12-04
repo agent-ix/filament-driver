@@ -35,7 +35,7 @@ pub const EXTENSIONS: &str = "--extensions";
 pub const FORMAT: &str = "--format";
 /// `compile` and `run` `--clocks <json-file>`.
 pub const CLOCKS: &str = "--clocks";
-/// `compile` and `export` `--output <file>`.
+/// `compile`, `export` and `generate` `--output` path.
 pub const OUTPUT: &str = "--output";
 /// `export --evidence <request-file>`.
 pub const EVIDENCE: &str = "--evidence";
@@ -368,6 +368,17 @@ fn build() -> Vec<VerbEntry> {
             ],
         },
         VerbEntry {
+            verb: "generate",
+            usage: vec!["generate [options] <request-file>"],
+            options: vec![
+                OptionSpec::valued(OUTPUT, "<directory>", PATH),
+                limit(),
+                provider_config(),
+                provider_limit(),
+                format(),
+            ],
+        },
+        VerbEntry {
             verb: "inspect",
             usage: vec!["inspect [options] --handoff <directory>"],
             options: vec![
@@ -386,13 +397,7 @@ fn build() -> Vec<VerbEntry> {
 pub fn unrouted_entry(verb: &str) -> Option<&'static VerbEntry> {
     static ENTRIES: OnceLock<Vec<VerbEntry>> = OnceLock::new();
     ENTRIES
-        .get_or_init(|| {
-            vec![VerbEntry {
-                verb: "generate",
-                usage: vec!["generate [options]"],
-                options: vec![format()],
-            }]
-        })
+        .get_or_init(Vec::new)
         .iter()
         .find(|entry| entry.verb == verb)
 }
