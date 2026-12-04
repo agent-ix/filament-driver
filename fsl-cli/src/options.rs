@@ -246,6 +246,7 @@ fn provider_limit() -> OptionSpec {
 }
 
 #[implements("FR-002-AC-24", "FR-002-AC-25")]
+#[implements("FR-002-AC-24")]
 fn build() -> Vec<VerbEntry> {
     let bytes = |name| OptionSpec::valued(name, "<bytes>", "a non-negative byte count");
     vec![
@@ -545,6 +546,7 @@ impl Scanned {
 /// The root help text, generated from the table: invocation syntax, the
 /// verbs, the usage lines, the root options and each verb's options section.
 #[must_use]
+#[implements("FR-002-AC-24")]
 pub fn root_help(entries: &[VerbEntry], commands: &[(&str, &str)]) -> String {
     let mut help = String::from(concat!(
         "Usage: fsl <command> [arguments] [--format text|json]\n",
