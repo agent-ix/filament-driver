@@ -275,6 +275,7 @@ fn native_analysis_preserves_caller_limits() {
 
 #[test]
 #[trace("FSL-FR-567-AC-9", "FSL-FR-567-AC-12", "FSL-FR-352-AC-3")]
+#[ignore = "QSL-4195: FSL be0b9e5e JIT faults jit-function-result-type-matches on generated parity units; un-ignore when the selected FSL carries the fix"]
 fn native_analysis_host_keeps_full_assembly_and_same_build_subject_version() {
     let fixture = native_analysis_fixture(false);
     fixture.write();
