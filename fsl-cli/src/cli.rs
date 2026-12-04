@@ -1802,10 +1802,11 @@ fn load_provider_config(
     })
 }
 
-/// FR-006's prove-specific FR-561 preflight exception: keep the refusal exit
-/// code while writing no primary-output bytes before provider startup.
+/// FR-006's FR-561 preflight exception for routed `prove` and `generate`:
+/// keep the refusal exit code while writing no primary-output bytes before
+/// provider startup.
 #[implements("FR-006-AC-24", "FSpec-FR-833-AC-17", "FSpec-FR-561-AC-2")]
-fn load_prove_provider_config(
+fn load_routed_provider_config(
     arguments: &ProviderArguments,
 ) -> Result<crate::provider_config::ProviderConfig, Box<CommandResult>> {
     load_provider_config(arguments).map_err(|mut refusal| {
@@ -2154,7 +2155,7 @@ fn prove(options: &RequestOptions, format: OutputFormat) -> CommandResult {
         Ok(limits) => limits,
         Err(message) => return CommandResult::input_refusal(Operation::Prove, message),
     };
-    let config = match load_prove_provider_config(&options.providers) {
+    let config = match load_routed_provider_config(&options.providers) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
@@ -2393,7 +2394,7 @@ fn generate(options: &GenerateOptions, format: OutputFormat) -> CommandResult {
             );
         }
     };
-    let config = match load_provider_config(&options.providers) {
+    let config = match load_routed_provider_config(&options.providers) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
@@ -2406,9 +2407,9 @@ fn generate(options: &GenerateOptions, format: OutputFormat) -> CommandResult {
             let mut linked = match build_linked_providers(&[]) {
                 Ok(linked) => linked,
                 Err(error) => {
-                    return Err(format!(
+                    return Err(GenerateSetupError::Internal(format!(
                         "could not initialize generation registry: {error:?}"
-                    ));
+                    )));
                 }
             };
             let kani_manifest = kani_generation_manifest();
@@ -2428,10 +2429,18 @@ fn generate(options: &GenerateOptions, format: OutputFormat) -> CommandResult {
                     ..fsl_route::ManifestMembers::default()
                 },
             )
-            .map_err(|error| format!("built-in Kani manifest was refused: {error:?}"))?;
+            .map_err(|error| {
+                GenerateSetupError::Internal(format!(
+                    "built-in Kani manifest was refused: {error:?}"
+                ))
+            })?;
             linked
                 .register_admitted([(kani, kani_manifest)])
-                .map_err(|error| format!("built-in Kani manifest was refused: {error:?}"))?;
+                .map_err(|error| {
+                    GenerateSetupError::Internal(format!(
+                        "built-in Kani manifest was refused: {error:?}"
+                    ))
+                })?;
             let admissions = descriptors.iter().filter_map(|descriptor| {
                 manifests
                     .iter()
@@ -2439,10 +2448,10 @@ fn generate(options: &GenerateOptions, format: OutputFormat) -> CommandResult {
                     .cloned()
                     .map(|manifest| (descriptor.clone(), manifest))
             });
-            if let Err(error) = linked.register_admitted(admissions) {
-                return Err(format!(
-                    "could not initialize generation registry: {error:?}"
-                ));
+            // A configured provider that collides with a built-in registration
+            // keeps FSL's typed duplicate-backend refusal (FR-005-AC-4).
+            if let Err(refusal) = linked.register_admitted(admissions) {
+                return Err(GenerateSetupError::Registration(Box::new(refusal)));
             }
             let mut executor = filament_driver::GenerateDriver::new(linked.registry());
             Ok(command::generate_from_path(
@@ -2458,8 +2467,11 @@ fn generate(options: &GenerateOptions, format: OutputFormat) -> CommandResult {
     let result = match ran {
         Ok(Ok(Ok(Ok(result)))) => result,
         Ok(Ok(Ok(Err(failure)))) => return generate_failure(failure, format),
-        Ok(Ok(Err(message))) => {
+        Ok(Ok(Err(GenerateSetupError::Internal(message)))) => {
             return CommandResult::failure(Category::InternalFailure, message);
+        }
+        Ok(Ok(Err(GenerateSetupError::Registration(refusal)))) => {
+            return with_format(generate_registration_refusal(&refusal), format);
         }
         Ok(Err(failure)) => return failure.into_result(Operation::Generate),
         Err(error) => {
@@ -2469,11 +2481,36 @@ fn generate(options: &GenerateOptions, format: OutputFormat) -> CommandResult {
             );
         }
     };
-    lifecycle_result(
+    lifecycle_result_with(
         result.outcome.as_json(),
         result.exit_code,
         format,
         "generate",
+        generate_text,
+    )
+}
+
+/// Why the generation registry could not be assembled around the run.
+enum GenerateSetupError {
+    /// A fault in the driver's own registration.
+    Internal(String),
+    /// A configured provider's registration FSL refused, such as a backend
+    /// identity the registry already holds.
+    Registration(Box<filament_driver::DriverRefusal>),
+}
+
+/// The typed registration refusal as one generate outcome document: the
+/// catalog code and cause the driver preserved, exit 20, nothing started.
+fn generate_registration_refusal(refusal: &filament_driver::DriverRefusal) -> CommandResult {
+    let code = refusal.code();
+    let (head, cause) = match code.split_once('/') {
+        Some((head, cause)) => (head, Some(cause)),
+        None => (code.as_str(), None),
+    };
+    let message = format!("generation provider registration refused: {code}");
+    CommandResult::document(
+        OutcomeDocument::new(Operation::Generate, None, Category::Refusal)
+            .with_diagnostics(vec![OutcomeDiagnostic::new(cause, head, None, message)]),
     )
 }
 
@@ -2585,6 +2622,18 @@ fn lifecycle_result(
     format: OutputFormat,
     operation: &str,
 ) -> CommandResult {
+    lifecycle_result_with(document, exit_code, format, operation, analyze_text)
+}
+
+/// [`lifecycle_result`] with the operation's own text projection.
+#[implements("FSpec-FR-833-AC-20")]
+fn lifecycle_result_with(
+    document: serde_json::Value,
+    exit_code: u8,
+    format: OutputFormat,
+    operation: &str,
+    text: fn(&serde_json::Value, Category) -> String,
+) -> CommandResult {
     let label = document["category"].as_str().unwrap_or_default();
     let Some(category) = Category::ALL
         .into_iter()
@@ -2595,7 +2644,7 @@ fn lifecycle_result(
             format!("the {operation} document's category `{label}` does not give exit {exit_code}"),
         );
     };
-    let text_output = (format == OutputFormat::Text).then(|| analyze_text(&document, category));
+    let text_output = (format == OutputFormat::Text).then(|| text(&document, category));
     CommandResult {
         category,
         document: None,
@@ -2661,6 +2710,39 @@ fn analyze_text(document: &serde_json::Value, category: Category) -> String {
                 text.push_str(&line);
                 text.push('\n');
             }
+        }
+    }
+    text.push_str(category.as_str());
+    text.push('\n');
+    text
+}
+
+/// The text rendering of a native-generate outcome: one line per item,
+/// `<request_index> <target> <result>` with the artifact count when the item
+/// generated any, the item's diagnostics, then the document category.
+fn generate_text(document: &serde_json::Value, category: Category) -> String {
+    let mut text = String::new();
+    for item in document["items"].as_array().into_iter().flatten() {
+        let index = item["request_index"].as_u64().map_or_else(
+            || item["request_index"].to_string(),
+            |index| index.to_string(),
+        );
+        let target = item["target"].as_str().unwrap_or("-");
+        let result = item["result"].as_str().unwrap_or("-");
+        text.push_str(&format!("{index} {target} {result}"));
+        let artifacts = item["artifacts"].as_array().map_or(0, Vec::len);
+        if artifacts > 0 {
+            text.push_str(&format!(" artifacts={artifacts}"));
+        }
+        text.push('\n');
+        for diagnostic in item["diagnostics"].as_array().into_iter().flatten() {
+            let code = diagnostic["code"].as_str().unwrap_or("-");
+            let label = match diagnostic["cause"].as_str() {
+                Some(cause) => format!("{code}/{cause}"),
+                None => code.to_owned(),
+            };
+            let message = diagnostic["message"].as_str().unwrap_or_default();
+            text.push_str(&format!("  diagnostic: {label}: {message}\n"));
         }
     }
     text.push_str(category.as_str());
@@ -3297,6 +3379,7 @@ fn kani_generation_manifest() -> filament_driver::ProviderManifest {
         )],
         domains: Some(vec!["integer".to_owned()]),
         bounds: None,
+        fairness_kinds: None,
         wire: Some(std::sync::Arc::<[u8]>::from(
             serde_json::to_vec(&serde_json::json!({
                 "backend": "kani",
@@ -3307,7 +3390,7 @@ fn kani_generation_manifest() -> filament_driver::ProviderManifest {
                 "domains": ["integer"],
                 "tool": {
                     "name": "filament-driver",
-                    "version": env!("CARGO_PKG_VERSION")
+                    "version": filament_driver::DRIVER_VERSION
                 }
             }))
             .expect("the built-in Kani manifest has a fixed JSON shape"),
@@ -3322,12 +3405,32 @@ fn kani_generation_manifest() -> filament_driver::ProviderManifest {
     reason = "a failed assertion is the test failure report"
 )]
 mod generate_registry_tests {
-    use ix_trace_rs::trace;
+    use super::{generate_text, kani_generation_manifest, Category};
 
-    use super::kani_generation_manifest;
+    /// `--format text` names each generate item's index, target and result,
+    /// the artifact count and the item's diagnostics, not analyze's
+    /// `<index> - -`. No acceptance criterion is asserted here.
+    #[test]
+    fn generate_text_names_the_item_fields() {
+        let document = serde_json::json!({"items": [
+            {"request_index": 0, "target": "proof-harness", "result": "generated",
+             "required": true, "artifacts": [{"bytes": "", "source_map": []}]},
+            {"request_index": 1, "target": "aot-crate", "result": "unsupported",
+             "required": true, "artifacts": [], "diagnostics": [{
+                "code": "unsupported_projection", "cause": "unsupported-requested-capability",
+                "message": "no generator arm"}]}
+        ]});
+        assert_eq!(
+            generate_text(&document, Category::Unsupported),
+            "0 proof-harness generated artifacts=1\n\
+             1 aot-crate unsupported\n\
+             \x20 diagnostic: unsupported_projection/unsupported-requested-capability: no generator arm\n\
+             unsupported\n"
+        );
+    }
 
-    /// Trace: FSpec-FR-834-AC-1.
-    #[trace("FSpec-FR-834-AC-1")]
+    /// The built-in Kani tool record names the driver crate and its version,
+    /// not this binary's. No acceptance criterion is asserted here.
     #[test]
     fn linked_kani_registry_wire_carries_the_driver_tool_record() {
         let manifest = kani_generation_manifest();
@@ -3343,7 +3446,7 @@ mod generate_registry_tests {
             wire["tool"],
             serde_json::json!({
                 "name": "filament-driver",
-                "version": env!("CARGO_PKG_VERSION")
+                "version": filament_driver::DRIVER_VERSION
             })
         );
     }

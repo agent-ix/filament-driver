@@ -63,6 +63,9 @@ mod refusal;
 mod registry;
 mod upstream;
 
+/// The version of this crate, the tool version the linked Kani manifest reports.
+pub const DRIVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub use analyze::{analyze, run_engines, AnalyzeNegotiation};
 pub use cache::{
     run_cached, Cache, CacheCodecError, CacheEligibility, CacheExclusion, CacheFault, CacheLookup,
@@ -70,8 +73,8 @@ pub use cache::{
     CachedRunError,
 };
 pub use drive::{
-    drive, CompileInput, Driven, GenerateDriver, GeneratePreparedState, GenerationInput, ItemRefusal, KaniInput, Routed,
-    ScalarExecution, ScalarExecutionInput, ScalarNativeInput,
+    drive, CompileInput, Driven, GenerateDriver, GeneratePreparedState, GenerationInput,
+    ItemRefusal, KaniInput, Routed, ScalarExecution, ScalarExecutionInput, ScalarNativeInput,
 };
 pub use execute::{execute, ExecutionEngine, ExecutionFailure, ExecutionRequest, ExecutionResult};
 pub use filament_contract_codegen::RoutedItemOutput;

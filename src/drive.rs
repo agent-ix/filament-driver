@@ -290,25 +290,20 @@ impl GenerateExecutor for GenerateDriver<'_> {
             .enumerate()
             .filter_map(|(request_index, item)| item.as_ref().map(|_| request_index))
             .collect::<Vec<_>>();
-        let packed_items = request_indexes
-            .iter()
-            .enumerate()
-            .map(|(packed_index, request_index)| {
-                let mut parts = selected_items[*request_index]
-                    .as_ref()
-                    .expect("request index came from a present item")
-                    .parts();
-                parts.index = fsl_foundation::RequestIndex::new(packed_index);
-                RequirementItem::from_parts(
-                    parts,
-                    selected_items[*request_index]
-                        .as_ref()
-                        .expect("request index came from a present item")
-                        .candidates()
-                        .clone(),
-                )
-            })
-            .collect::<Vec<_>>();
+        let mut packed_items = Vec::with_capacity(request_indexes.len());
+        for (packed_index, request_index) in request_indexes.iter().enumerate() {
+            let Some(selected) = selected_items[*request_index].as_ref() else {
+                return Err(internal_generate_settlement(
+                    "a selected request index lost its item before lowering",
+                ));
+            };
+            let mut parts = selected.parts();
+            parts.index = fsl_foundation::RequestIndex::new(packed_index);
+            packed_items.push(RequirementItem::from_parts(
+                parts,
+                selected.candidates().clone(),
+            ));
+        }
         let partition = ExportPartition {
             bound_indices: (0..packed_items.len()).collect(),
             item_refusals: Vec::new(),
@@ -316,15 +311,19 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let lowered = if let Some(requirement_map) = requirement_map.as_ref() {
             lower_driver_request(&checked, &packed_items, &partition, requirement_map)
         } else {
-            let package = package_projection.expect("package route retains its admitted inputs");
-            let projection = project_package_requirements(
-                &checked,
-                &packed_items,
-                &partition,
-                &package.requirement_rows(),
-            )
-            .map_err(driver_refusal_settlement)?;
-            lower_driver_request_from_projection(&checked, &packed_items, &partition, projection)
+            let Some(package) = package_projection else {
+                return Err(internal_generate_settlement(
+                    "the checked-package route lost its admitted inputs",
+                ));
+            };
+            lower_driver_request_with(&checked, &packed_items, &partition, || {
+                project_package_requirements(
+                    &checked,
+                    &packed_items,
+                    &partition,
+                    &package.requirement_rows(),
+                )
+            })
         }
         .map_err(driver_refusal_settlement)?;
         let named_backends = request_indexes
@@ -522,9 +521,11 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 );
             }
         };
+        let Some(memory_bytes) = std::num::NonZeroU64::new(kani.memory_bytes) else {
+            return internal_generate_execution("the admitted Kani memory ceiling is zero");
+        };
         let ceilings = cg::ProofCeilings {
-            memory_bytes: std::num::NonZeroU64::new(kani.memory_bytes)
-                .expect("FSL admits positive memory bytes"),
+            memory_bytes,
             wall_clock: std::time::Duration::from_millis(kani.wall_clock_ms),
         };
         let contexts = cg::GenerationContexts {
@@ -841,14 +842,13 @@ fn registry_entries(
     reason = "a failed assertion is the test failure report"
 )]
 mod generate_registry_tests {
-    use ix_trace_rs::trace;
     use std::sync::Arc;
 
     use super::{registry_entries, GenerateRegistryEntry};
     use crate::{build_registry, ProviderManifest};
 
-    /// Trace: FSpec-FR-834-AC-1.
-    #[trace("FSpec-FR-834-AC-1")]
+    /// The registry retains the admitted Kani manifest's tool object on its
+    /// wire entry. No acceptance criterion is asserted here.
     #[test]
     fn registry_wire_carries_the_admitted_kani_tool_object() {
         let manifest = ProviderManifest {
@@ -859,6 +859,7 @@ mod generate_registry_tests {
             )],
             domains: Some(vec!["integer".to_owned()]),
             bounds: None,
+            fairness_kinds: None,
             wire: Some(Arc::<[u8]>::from(
                 serde_json::to_vec(&serde_json::json!({
                     "backend": "kani",
@@ -991,7 +992,7 @@ fn internal_generate_execution(message: &str) -> GenerateExecution {
     }
 }
 
-fn incomplete_settlement(_cause: filament_exact::CancelCause) -> GenerateSettlement {
+fn incomplete_settlement(cause: filament_exact::CancelCause) -> GenerateSettlement {
     GenerateSettlement::from_diagnostic(
         GenerateTerminal::Incomplete,
         fsl_replay::outcome::OutcomeDiagnostic::new(
@@ -999,7 +1000,11 @@ fn incomplete_settlement(_cause: filament_exact::CancelCause) -> GenerateSettlem
             "incomplete",
             None,
             "generation was cancelled before completion",
-        ),
+        )
+        .with_details(Some(serde_json::Map::from_iter([(
+            "cancel_cause".to_owned(),
+            serde_json::json!(format!("{cause:?}")),
+        )]))),
     )
 }
 
@@ -1042,8 +1047,8 @@ fn front_end_failure_settlement(failure: fsl_replay::spine::FrontEndFailure) -> 
     }
 }
 
-fn driver_refusal_settlement(_refusal: DriverRefusal) -> GenerateSettlement {
-    let terminal = match _refusal.kind() {
+fn driver_refusal_settlement(refusal: DriverRefusal) -> GenerateSettlement {
+    let terminal = match refusal.kind() {
         crate::OutcomeKind::Limit | crate::OutcomeKind::Cancelled => GenerateTerminal::Incomplete,
         crate::OutcomeKind::Fault => GenerateTerminal::InternalFailure,
         crate::OutcomeKind::Refused => GenerateTerminal::Refusal,
@@ -1052,9 +1057,9 @@ fn driver_refusal_settlement(_refusal: DriverRefusal) -> GenerateSettlement {
         terminal,
         fsl_replay::outcome::OutcomeDiagnostic::new(
             None,
-            _refusal.code(),
+            refusal.code(),
             None,
-            _refusal.to_string(),
+            refusal.to_string(),
         ),
     )
 }
@@ -2086,7 +2091,9 @@ fn project_package_requirements(
     let mut records = BTreeMap::new();
     for row in rows.value_validity_records() {
         let Some(key) = row.record_occurrence() else {
-            return Err(DriverRefusal::Fault(DriverFault::ContractLoweringIncomplete));
+            return Err(DriverRefusal::Fault(
+                DriverFault::ContractLoweringIncomplete,
+            ));
         };
         let occurrence = record_occurrence(checked, &key, &key)?;
         let conversion = row
@@ -2144,19 +2151,22 @@ fn lower_driver_request(
     partition: &ExportPartition,
     map: &RequirementMap,
 ) -> Result<LoweredDriverRequest, DriverRefusal> {
-    let projection = project_requirements(checked, items, partition, map)?;
-    lower_driver_request_from_projection(checked, items, partition, projection)
+    lower_driver_request_with(checked, items, partition, || {
+        project_requirements(checked, items, partition, map)
+    })
 }
 
-/// Lower the request positions against a projection already derived from the
-/// caller's admitted requirement source. Source compilation uses the
-/// `RequirementMap` adapter above; native-generate's strict package route
-/// supplies the equivalent typed projection from its admitted V2 rows.
-fn lower_driver_request_from_projection(
+/// Lower the request positions, deriving the requirement projection through
+/// `project` only after every item's own FR-001 checks have passed. Source
+/// compilation supplies the `RequirementMap` adapter above; native-generate's
+/// strict package route supplies the equivalent typed projection from its
+/// admitted V2 rows. The order is the same on both routes, so which fault a
+/// request with several is refused with does not depend on the route.
+fn lower_driver_request_with(
     checked: &CheckedPackageV2,
     items: &[RequirementItem],
     partition: &ExportPartition,
-    projection: RequirementProjection,
+    project: impl FnOnce() -> Result<RequirementProjection, DriverRefusal>,
 ) -> Result<LoweredDriverRequest, DriverRefusal> {
     // FR-001 first: every item's own application, occurrence and conversion
     // resolve (request-indexed faults) before any package record is read.
@@ -2176,6 +2186,7 @@ fn lower_driver_request_from_projection(
             .transpose()?;
         frames.push((application, Some((application_occurrence, conversion))));
     }
+    let projection = project()?;
     let mut roots = Vec::new();
     let mut positions = Vec::new();
     let mut result_selections = Vec::with_capacity(items.len());
@@ -2337,6 +2348,132 @@ mod scalar_receipt_tests {
             "kani-obligations/example.json",
             "record",
         ));
+    }
+}
+
+/// Both routes lower through `lower_driver_request_with`, so one test of its
+/// order covers the source route (`drive`) and the generate package route.
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed assertion is the test failure report"
+)]
+mod lowering_order_tests {
+    use super::*;
+    use filament_contract_codegen::ProofCeilings;
+    use std::cell::Cell;
+    use std::num::NonZeroU64;
+
+    fn driven_unit() -> Driven {
+        let source = "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             function inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n";
+        let packages = fsl_semantics::model::intake::PackageInput::new();
+        let registry = crate::build_registry(&[crate::ProviderManifest {
+            identity: "kani".to_owned(),
+            advertises: vec![(
+                Some("value-validity".to_owned()),
+                Some("bounded".to_owned()),
+            )],
+            domains: Some(vec!["integer".to_owned()]),
+            bounds: None,
+            fairness_kinds: None,
+            wire: None,
+        }])
+        .expect("the Kani provider registers");
+        drive(
+            &crate::FslCg,
+            CompileInput {
+                source: SourceIdentity::new("agent-ix", "qsl-4100"),
+                package_name: "lowering-order",
+                path: "lowering-order.native",
+                bytes: source.as_bytes(),
+                packages: &packages,
+                limits: fsl_replay::spine::SpineLimits::default(),
+                cancel: Cancel::new(),
+            },
+            &registry,
+            None,
+            GenerationInput {
+                kani: Some(KaniInput {
+                    ceilings: ProofCeilings {
+                        memory_bytes: NonZeroU64::new(1 << 30).expect("positive limit"),
+                        wall_clock: std::time::Duration::from_secs(60),
+                    },
+                    subject_path: "crate::subject",
+                    unwind: 3,
+                }),
+                scalar_execution: None,
+            },
+        )
+        .expect("the unit drives")
+    }
+
+    /// An item's own FR-001 checks refuse before the requirement projection
+    /// runs; with a valid item the projection runs next, once.
+    #[test]
+    fn an_items_own_checks_run_before_the_requirement_projection() {
+        let driven = driven_unit();
+        let item = driven.request_items.first().expect("one request item");
+        let partition = ExportPartition {
+            bound_indices: vec![0],
+            item_refusals: Vec::new(),
+        };
+        let projected = Cell::new(0_usize);
+        let project = || {
+            projected.set(projected.get() + 1);
+            Err(DriverRefusal::Fault(
+                DriverFault::ContractLoweringIncomplete,
+            ))
+        };
+
+        let mut parts = item.parts();
+        parts.occurrence = OccurrenceKey::new(
+            filament_exact::NodeKey::new(
+                "missing".to_owned(),
+                vec![filament_exact::PathSegment::Text("n".to_owned())],
+                0,
+            )
+            .expect("a fixture key"),
+            parts.occurrence.origin().clone(),
+        );
+        let bad = RequirementItem::from_parts(parts, item.candidates().clone());
+        let refusal = lower_driver_request_with(&driven.checked, &[bad], &partition, project)
+            .err()
+            .expect("the item's own node is unknown");
+        assert!(
+            matches!(
+                refusal,
+                DriverRefusal::Fault(DriverFault::UnknownNode {
+                    request_index: 0,
+                    ..
+                })
+            ),
+            "{refusal:?}"
+        );
+        assert_eq!(
+            projected.get(),
+            0,
+            "the projection ran before the item check"
+        );
+
+        let refusal = lower_driver_request_with(
+            &driven.checked,
+            std::slice::from_ref(item),
+            &partition,
+            project,
+        )
+        .err()
+        .expect("the projection's own refusal is returned");
+        assert!(
+            matches!(
+                refusal,
+                DriverRefusal::Fault(DriverFault::ContractLoweringIncomplete)
+            ),
+            "{refusal:?}"
+        );
+        assert_eq!(projected.get(), 1);
     }
 }
 

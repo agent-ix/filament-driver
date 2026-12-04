@@ -52,6 +52,7 @@ fn kani_registry() -> filament_driver::LinkedProviders<'static> {
         )],
         domains: Some(vec!["integer".to_owned()]),
         bounds: None,
+        fairness_kinds: Some(vec!["weak".to_owned(), "strong".to_owned()]),
         wire: Some(Arc::<[u8]>::from(wire)),
     };
     let mut linked = build_linked_providers(&[]).expect("empty linked provider set");
