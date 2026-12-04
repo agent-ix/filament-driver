@@ -2571,6 +2571,23 @@ fn generate_unknown_option_refuses_before_request_admission() {
     );
 }
 
+/// A request file `generate` cannot read refuses through FSL's native
+/// outcome rendering, in primary output on stdout with nothing on stderr.
+#[test]
+fn generate_unreadable_request_renders_the_native_input_refusal() {
+    let output = Command::new(FSL)
+        .args(["generate", "qsl-4100-does-not-exist.json", "--format", "json"])
+        .output()
+        .expect("run generate on a missing request file");
+    assert_eq!(output.status.code(), Some(20));
+    assert!(output.stderr.is_empty());
+    let document: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("native outcome document");
+    assert_eq!(document["format"], "filament-outcome/1");
+    assert_eq!(document["operation"], "generate");
+    assert_eq!(document["category"], "refusal");
+}
+
 /// Trace: FR-002-AC-12, the built binary agrees with its Cargo package version.
 #[test]
 fn built_binary_version_agrees_with_cargo_package_version() {
