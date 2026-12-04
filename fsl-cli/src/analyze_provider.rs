@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 use filament_driver::{ProcessProviderRequest, ProcessProviderSession as _, ProviderManifest};
 use filament_exact::{Cancel, Integer, NodeKey, Value};
 use fsl_analyze::provider::{
-    ExternalProvider, ProviderRequest, ProviderTarget, ProviderVerdict, UnusableCounterexample,
+    ExternalProvider, ProviderAnswer, ProviderRequest, ProviderTarget, ProviderVerdict,
+    UnusableCounterexample,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::value_check::{ParameterDomain, ValueTarget};
@@ -46,17 +47,17 @@ impl std::fmt::Debug for SessionProvider {
 }
 
 impl ExternalProvider for SessionProvider {
-    fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderVerdict> {
+    fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderAnswer> {
         // An unreadable response leaves every item undecided, while an
         // observed process death is retained as a typed tool failure.
         // An exchange the run's cancellation
         // ended is charged to the handle, so FSL settles the items
         // `incomplete` with the cancellation's cause (FSL FR-635 "Budgets and
         // cancellation").
-        self.exchange(request, cancel).unwrap_or_else(|| {
+        answers(self.exchange(request, cancel).unwrap_or_else(|| {
             let _ = cancel.poll();
             vec![ProviderVerdict::Unknown; request.items().len()]
-        })
+        }))
     }
 }
 
@@ -414,6 +415,19 @@ fn structural_entry(
         }
     }
     Ok(entry)
+}
+
+/// Wrap `verdicts`, one per item in request order, as FSL's provider answers
+/// keyed by provider-local request position. A verdict FSL cannot account
+/// leaves the list short, which FSL settles as `Unknown` for every item.
+pub(crate) fn answers(verdicts: Vec<ProviderVerdict>) -> Vec<ProviderAnswer> {
+    verdicts
+        .into_iter()
+        .enumerate()
+        .filter_map(|(position, verdict)| {
+            ProviderAnswer::new(RequestIndex::new(position), verdict).ok()
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -75,6 +75,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
     #[implements("FSpec-FR-834-AC-1")]
     #[implements("FSpec-FR-834-AC-2")]
     #[implements("FSpec-FR-834-AC-6")]
+    #[implements("FSpec-FR-834-AC-23")]
     fn prepare(
         &mut self,
         inputs: &mut GenerateAdmittedInputs,
@@ -109,26 +110,33 @@ impl GenerateExecutor for GenerateDriver<'_> {
                             ));
                         }
                         let rows = package.requirement_rows();
-                        let claim = match rows.claim_context(&item.claim) {
-                            Ok(claim) => claim,
-                            Err(error) => {
-                                items.push(None);
-                                selections.push(GenerateSelection::Settled(
-                                    error.settlement_for_item(index, item, None),
-                                ));
-                                continue;
-                            }
-                        };
+                        // A function name is no table name: it resolves only
+                        // through `claim_route`, which takes the kind. A name
+                        // error outranks an invalid kind, as before.
+                        let claim_result = rows.claim_context(&item.claim);
                         let kind = match Capability::from_wire(&item.kind) {
                             Ok(kind) => kind,
                             Err(_) => {
                                 items.push(None);
-                                selections.push(GenerateSelection::Settled(
-                                    invalid_kind_settlement(index, item),
-                                ));
+                                selections.push(GenerateSelection::Settled(match &claim_result {
+                                    Err(error) => error.settlement_for_item(index, item, None),
+                                    Ok(_) => invalid_kind_settlement(index, item),
+                                }));
                                 continue;
                             }
                         };
+                        // Error order, as before the function route: an
+                        // unresolved name, then an invalid backend, then a
+                        // name with no row of the kind.
+                        let claim = claim_result.ok();
+                        let route = rows.claim_route(&item.claim, kind);
+                        if let (Err(error), None) = (&route, &claim) {
+                            items.push(None);
+                            selections.push(GenerateSelection::Settled(
+                                error.settlement_for_item(index, item, None),
+                            ));
+                            continue;
+                        }
                         let named = match item.backend.as_deref() {
                             Some(name) => match BackendId::from_wire(name) {
                                 Ok(backend) => Some(backend),
@@ -142,7 +150,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                             },
                             None => None,
                         };
-                        let Some(row_index) = rows.row_index_for_claim(&item.claim, kind) else {
+                        let Ok(route) = route else {
                             items.push(None);
                             selections.push(GenerateSelection::Settled(
                                 GeneratePackageItemError::ClaimKindUnresolved {
@@ -152,13 +160,13 @@ impl GenerateExecutor for GenerateDriver<'_> {
                                 .settlement_for_item(
                                     index,
                                     item,
-                                    Some(&claim),
+                                    claim.as_ref(),
                                 ),
                             ));
                             continue;
                         };
-                        let (requirements, evidence, mut parts) = match package.route_context(
-                            row_index,
+                        let (requirements, evidence, mut parts) = match package.route_context_for(
+                            &route,
                             index,
                             &subject,
                             hybrid_work_limit,
@@ -167,7 +175,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                             Err(error) => {
                                 items.push(None);
                                 selections.push(GenerateSelection::Settled(
-                                    error.settlement_for_item(index, item, Some(&claim)),
+                                    error.settlement_for_item(index, item, claim.as_ref()),
                                 ));
                                 continue;
                             }
@@ -184,7 +192,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                             generic_unsupported_diagnostic(
                                 index,
                                 item,
-                                Some(&claim),
+                                claim.as_ref(),
                                 "selected backend generation adapter is not available for this target",
                             ),
                         )));
@@ -405,11 +413,11 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 request,
                 cg_disposition,
             );
-            let claim = rows
-                .claim_context(&item.claim)
-                .map_err(|error| error.settlement_for_item(index, item, None))?;
+            // A function name has no table occurrence: its diagnostic carries no
+            // claim locus, as a name error does.
+            let claim = rows.claim_context(&item.claim).ok();
             let diagnostic = diagnostic.map(|diagnostic| {
-                GenerateDispositionDiagnostic::new(outcome_diagnostic(diagnostic, Some(&claim)))
+                GenerateDispositionDiagnostic::new(outcome_diagnostic(diagnostic, claim.as_ref()))
             });
             selections[index] = GenerateSelection::from_disposition(disposition, diagnostic)
                 .map_err(|_| {

@@ -2173,8 +2173,10 @@ fn prove(options: &RequestOptions, format: OutputFormat) -> CommandResult {
                 negotiation,
                 engines,
                 provider_options,
-                require_certified,
-                cancel,
+                command::ProveRunControls {
+                    require_certified,
+                    cancel,
+                },
             )
         },
     );
