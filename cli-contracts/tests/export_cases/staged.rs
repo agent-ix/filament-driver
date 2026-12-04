@@ -158,8 +158,10 @@ fn target_byte_limit_prevents_partial_output_and_a_sufficient_limit_assembles(
 /// Trace: FR-027-AC-1
 /// Provenance: QSL-2474
 /// FSL FR-1039: a public checked package replaces source for export.
+/// FSL FR-1039-AC-4: a package holding an equality application is selected with
+/// its handoff `equality` file; without it the export refuses `missing-file`.
 #[test]
-#[ignore = "QSL-4127: current-main checked-package export refuses missing equality input"]
+#[ignore = "QSL-4119: source export lowering does not support model/object_type"]
 fn checked_package_export_uses_its_selected_source_reference_without_source_fallback(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = bin_fixture()?;
@@ -169,7 +171,8 @@ fn checked_package_export_uses_its_selected_source_reference_without_source_fall
         &case,
         "compile.json",
         &json!({"format":"native-compile/1","request":{
-        "models":input["request"]["models"],"program":input["request"]["program"],"output":{"package":"bin.package.json"}}}),
+        "models":input["request"]["models"],"program":input["request"]["program"],"output":{"package":"bin.package.json"},
+        "handoff":{"directory":"handoff","package_name":"bin-capacity","native_join":{"work_units":1_000_000,"storage":1_000_000}}}}),
     )?;
     let compiled = case.run(&["compile", "compile.json", "--format", "json"])?;
     assert_eq!(compiled.0.status.code(), Some(0), "{compiled:?}");
@@ -178,7 +181,7 @@ fn checked_package_export_uses_its_selected_source_reference_without_source_fall
         .as_object_mut()
         .expect("request")
         .remove("program");
-    packaged["request"]["package"] = json!({"file":"bin.package.json","source_package":{"identity":"contracts:bin-capacity","version":"1"}});
+    packaged["request"]["package"] = json!({"file":"bin.package.json","equality":"handoff/equality.json","source_package":{"identity":"contracts:bin-capacity","version":"1"}});
     write_json(&case, "package-export.json", &packaged)?;
     std::fs::remove_file(case.directory().join("bin.fsl"))?;
     let value = assembled(&run(
