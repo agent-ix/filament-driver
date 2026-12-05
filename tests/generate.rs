@@ -134,14 +134,14 @@ fn value_validity_registry() -> filament_driver::LinkedProviders<'static> {
 /// the package route of a handoff compiled from a unit with a Boolean
 /// function `Small`.
 fn package_route_result(claims: &[&str]) -> command::GenerateResult {
-    package_route_result_to(claims, None)
+    package_route_result_to(claims, None).0
 }
 
 /// As [`package_route_result`], writing to `output` when it is given.
 fn package_route_result_to(
     claims: &[&str],
     output: Option<&std::path::Path>,
-) -> command::GenerateResult {
+) -> (command::GenerateResult, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(
         directory.path().join("unit.native"),
@@ -185,7 +185,7 @@ fn package_route_result_to(
     .expect("write the generate request");
     let linked = value_validity_registry();
     let mut executor = GenerateDriver::new(linked.registry());
-    command::generate_from_path(
+    let result = command::generate_from_path(
         &request,
         output,
         &mut executor,
@@ -193,7 +193,8 @@ fn package_route_result_to(
         RunLimits::default(),
         &Cancel::new(),
     )
-    .expect("a typed outcome")
+    .expect("a typed outcome");
+    (result, directory)
 }
 
 /// Each item's first diagnostic cause for `package_route_result`.
@@ -234,19 +235,35 @@ fn a_function_claim_name_resolves_on_the_package_route_and_an_unknown_name_does_
 fn a_boolean_function_claim_settles_unsupported_with_an_empty_output_directory() {
     let scratch = tempfile::tempdir().expect("a scratch directory");
     let output = scratch.path().join("out");
-    let result = package_route_result_to(&["Small"], Some(&output));
+    let (result, package_directory) = package_route_result_to(&["Small"], Some(&output));
     let item = &result.outcome.items()[0];
     assert_eq!(result.exit_code, 21, "{item}");
     assert_ac6_diagnostic(item, "value-validity", Some("kani"), "proof-harness");
     assert_eq!(item["result"], "unsupported", "{item}");
     assert!(item["artifacts"].as_array().unwrap().is_empty(), "{item}");
     assert!(result.outcome.artifacts().is_empty());
+    // The locus is the occurrence `claim_route` resolved for the name.
+    let admitted = fsl_command::checked_handoff::compile(&package_directory.path().join("handoff"))
+        .expect("the emitted handoff strictly reads back");
+    let rows = command::GeneratePackageRequirementRows::new(admitted.admitted());
+    let command::ClaimRoute::FunctionClause(claim) = rows
+        .claim_route("Small", fsl_semantics::check::Capability::ValueValidity)
+        .expect("a Boolean function resolves through claim_route")
+    else {
+        panic!("a function name routes as a function clause");
+    };
+    let expected = match &claim {
+        fsl_analyze::analyze::document::ValueClaim::Clause { claim, .. } => claim,
+        other => panic!("the Small clause resolves as a clause: {other:?}"),
+    };
     let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
-    assert!(occurrence["node"].is_string(), "{item}");
-    assert!(
-        ["claim", "declaration"].contains(&occurrence["role"].as_str().unwrap_or_default()),
+    assert_eq!(occurrence["node"], expected.node().to_string(), "{item}");
+    assert_eq!(
+        occurrence["role"],
+        expected.origin().role().as_str(),
         "{item}"
     );
+    assert_eq!(occurrence["ordinal"], expected.origin().ordinal(), "{item}");
     assert!(output.is_dir(), "{item}");
     assert_eq!(std::fs::read_dir(&output).expect("read output").count(), 0);
 }
@@ -425,6 +442,14 @@ fn a_temporal_clause_under_the_scalar_claim_form_settles_unsupported_without_art
     let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
     assert_eq!(occurrence["node"], expected_node, "{item}");
     assert_eq!(occurrence["role"], "claim");
+    // FND-010: the clause node is a `temporal_clause`, not an `expression`, so
+    // it never takes the value-clause form and stays under the scalar form's
+    // `NoFiniteEncoding{temporal}` refusal. The wire diagnostic carries no
+    // refusal detail, so the node tag is what this test can assert.
+    assert!(
+        expected_node.contains("[\"temporal\",\"temporal_clause\","),
+        "{expected_node}"
+    );
 }
 
 #[trace("FSpec-FR-834-AC-6")]

@@ -3023,7 +3023,6 @@ fn value_clause_role(
 mod value_clause_role_tests {
     use super::value_clause_role;
     use filament_contract_model::CheckedOccurrenceRole;
-    use ix_trace_rs::trace;
 
     /// FR-484 "Forms": the occurrence selects the form together with the
     /// node. One expression node is a value clause at a declaration (or claim)
@@ -3032,7 +3031,6 @@ mod value_clause_role_tests {
     /// clause, so it stays under the scalar form's `NoFiniteEncoding{temporal}`
     /// refusal.
     #[test]
-    #[trace("FSpec-FR-834-AC-6")]
     fn the_same_node_selects_the_form_by_occurrence_role() {
         assert_eq!(
             value_clause_role("declaration", true),
