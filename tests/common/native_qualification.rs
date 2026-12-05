@@ -32,7 +32,7 @@ impl Fixture {
         fs::write(corpus.join("inputs/unit.native"), source).unwrap();
         let value = json!({
             "contract_version":"filament.conformance-corpus/v1",
-            "vectors":[{"id":"V1-TOOL-004-operation", "capability_id":"V1-TOOL-004", "class":"positive", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":[subject]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":expected}],
+            "vectors":[{"id":"V1-TOOL-004-operation", "capability_id":"V1-TOOL-004", "class":"positive", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":[subject]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":expected}, {"id":"V1-TOOL-004-other-class", "capability_id":"V1-TOOL-004", "class":"refusal", "subject":{"consumer_type":"monitor","operation":operation}, "applicability":{"consumer_types":["monitor"]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":{"disposition":"value","value":{}}}],
             "results":[], "coverage":{"primary":[{"capability_id":"V1-TOOL-004","applicability":{"consumer_types":[subject],"semantic_profiles":["filament.value.complete/v1"]}}],"criteria_rollups":[],"consumer_rollups":[]}
         });
         Self {
@@ -122,6 +122,7 @@ fn native_analysis_fixture(refusal: bool) -> Fixture {
         "last_stage":"S4", "artifacts":[], "diagnostics":[], "result":null,
         "items":if refusal { json!([{
             "request_index":0, "claim_name":"Missing", "request":null,
+            "accounting":{"request_index":0, "settled_by":"disposition"},
             "category":"refusal", "record":{
                 "diagnostic":{"code":"invalid_capability", "cause":"unknown-claim", "detail":{"name":"Missing"}},
                 "settled_by":"disposition"
@@ -134,6 +135,7 @@ fn native_analysis_fixture(refusal: bool) -> Fixture {
     let mut fixture = Fixture::new("runtime", "analyze", COUNTER, expected);
     if refusal {
         fixture.value["vectors"][0]["class"] = json!("refusal");
+        fixture.value["vectors"][1]["class"] = json!("positive");
     }
     fixture.file("input", "inputs/analyze.json", &serde_json::to_vec(&json!({
         "format":"native-analyze/1", "request":{
