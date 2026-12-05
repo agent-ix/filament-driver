@@ -423,13 +423,22 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 request,
                 cg_disposition,
             );
-            // A function name has no table occurrence: its diagnostic carries no
-            // claim locus, as a name error does.
+            // A table claim names its occurrence. A function name has no table
+            // row: its locus is the occurrence `claim_route` resolved, which the
+            // item packed for it carries (FSpec FR-834-AC-6).
             let claim = rows.claim_context(&item.claim).ok();
+            let locus = claim
+                .as_ref()
+                .map(GenerateClaimContext::occurrence)
+                .or_else(|| {
+                    packed_items
+                        .get(packed_index)
+                        .map(RequirementItem::occurrence)
+                });
             let diagnostic = diagnostic.map(|diagnostic| {
                 GenerateDispositionDiagnostic::new(outcome_diagnostic(
                     diagnostic,
-                    claim.as_ref(),
+                    locus,
                     item.target.as_str(),
                     selected_backend,
                 ))
@@ -972,7 +981,7 @@ fn generic_unsupported_diagnostic(
 
 fn outcome_diagnostic(
     diagnostic: fsl_analyze::analyze::Diagnostic,
-    claim: Option<&GenerateClaimContext>,
+    claim: Option<&OccurrenceKey>,
     target: &str,
     backend: Option<String>,
 ) -> fsl_replay::outcome::OutcomeDiagnostic {
@@ -982,11 +991,8 @@ fn outcome_diagnostic(
         "backend".to_owned(),
         backend.map_or(Value::Null, Value::String),
     );
-    if let Some(claim) = claim {
-        detail.insert(
-            "claim_occurrence".to_owned(),
-            claim_occurrence_detail(claim),
-        );
+    if let Some(occurrence) = claim {
+        detail.insert("claim_occurrence".to_owned(), occurrence_detail(occurrence));
     }
     fsl_replay::outcome::OutcomeDiagnostic::new(
         Some(diagnostic.code.cause()),
@@ -998,7 +1004,10 @@ fn outcome_diagnostic(
 }
 
 fn claim_occurrence_detail(claim: &GenerateClaimContext) -> Value {
-    let occurrence = claim.occurrence();
+    occurrence_detail(claim.occurrence())
+}
+
+fn occurrence_detail(occurrence: &OccurrenceKey) -> Value {
     serde_json::json!({
         "node": occurrence.node().to_string(),
         "role": occurrence.origin().role().as_str(),
@@ -2918,7 +2927,13 @@ fn envelope(
             ),
         };
         candidate_sets.push(set);
-        let kani_form = project_kani_form(checked, item.node(), request_index, lowered)?;
+        let kani_form = project_kani_form(
+            checked,
+            item.node(),
+            item.occurrence(),
+            request_index,
+            lowered,
+        )?;
         request_items.push(cg::RequestItem {
             kind,
             extent,
@@ -2950,13 +2965,36 @@ fn envelope(
 
 /// Project the admitted checked node selected by FSL into CG's typed Kani
 /// source form. The form is source evidence, never a driver classification.
+///
+/// The node and the occurrence select the form together (FSpec FR-484
+/// "Forms"): a Boolean `expression` node at a `claim` or `declaration`
+/// occurrence, such as a Boolean function's body root, is a value clause;
+/// every other item, including a scalar operation at its `expression`
+/// occurrence, a temporal clause and a state clause, keeps the scalar form.
+#[implements("FSpec-FR-834-AC-6")]
 fn project_kani_form(
     checked: &Arc<CheckedPackageV2>,
     node: &filament_exact::NodeKey,
+    occurrence: &OccurrenceKey,
     request_index: usize,
     lowered: &LoweredDriverRequest,
 ) -> Result<cg::KaniForm, DriverRefusal> {
+    use filament_contract_model::CheckedOccurrence;
     let selected = resolve_checked_node(checked_node_keys(checked), node, request_index)?;
+    let is_expression =
+        checked.resolved_graph().nodes.iter().any(|candidate| {
+            &candidate.node_id == selected && &*candidate.node_tag == "expression"
+        });
+    if let Some(role) = value_clause_role(occurrence.origin().role().as_str(), is_expression) {
+        return Ok(cg::KaniForm::V2ValueClause {
+            package: Arc::clone(checked),
+            node_id: selected.clone(),
+            occurrence: CheckedOccurrence {
+                role,
+                ordinal: occurrence.origin().ordinal(),
+            },
+        });
+    }
     Ok(cg::KaniForm::V2ScalarClaim {
         package: Arc::clone(checked),
         contract: Box::new(lowered.contract_package.clone()),
@@ -2964,6 +3002,48 @@ fn project_kani_form(
         request_index,
         node_id: selected.clone(),
     })
+}
+
+/// The occurrence role that makes an `expression` node a value clause: a
+/// `claim` or `declaration` occurrence. Any other role, and any node that is
+/// not an `expression` (a temporal or state clause), keeps the scalar form.
+fn value_clause_role(
+    role: &str,
+    is_expression: bool,
+) -> Option<filament_contract_model::CheckedOccurrenceRole> {
+    use filament_contract_model::CheckedOccurrenceRole;
+    match (role, is_expression) {
+        ("claim", true) => Some(CheckedOccurrenceRole::Claim),
+        ("declaration", true) => Some(CheckedOccurrenceRole::Declaration),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod value_clause_role_tests {
+    use super::value_clause_role;
+    use filament_contract_model::CheckedOccurrenceRole;
+
+    /// FR-484 "Forms": the occurrence selects the form together with the
+    /// node. One expression node is a value clause at a declaration (or claim)
+    /// occurrence and a scalar claim at its expression occurrence; a node
+    /// that is not an expression (a temporal clause) never becomes a value
+    /// clause, so it stays under the scalar form's `NoFiniteEncoding{temporal}`
+    /// refusal.
+    #[test]
+    fn the_same_node_selects_the_form_by_occurrence_role() {
+        assert_eq!(
+            value_clause_role("declaration", true),
+            Some(CheckedOccurrenceRole::Declaration)
+        );
+        assert_eq!(
+            value_clause_role("claim", true),
+            Some(CheckedOccurrenceRole::Claim)
+        );
+        assert_eq!(value_clause_role("expression", true), None);
+        assert_eq!(value_clause_role("claim", false), None);
+        assert_eq!(value_clause_role("declaration", false), None);
+    }
 }
 
 fn resolve_checked_node<'a>(
