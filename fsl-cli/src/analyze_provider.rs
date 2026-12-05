@@ -11,13 +11,14 @@ use std::sync::{Arc, Mutex};
 use filament_driver::{ProcessProviderRequest, ProcessProviderSession as _, ProviderManifest};
 use filament_exact::{Cancel, Integer, NodeKey, Value};
 use fsl_analyze::provider::{
-    ExternalProvider, ProviderAnswer, ProviderRequest, ProviderTarget, ProviderVerdict,
-    UnusableCounterexample,
+    ExternalProvider, ProviderAnswer, ProviderPluginInput, ProviderRequest, ProviderTarget,
+    ProviderVerdict, UnusableCounterexample,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::value_check::{ParameterDomain, ValueTarget};
 use fsl_replay::WitnessValue;
 use fsl_semantics::check::wire_id::WireGraph;
+use ix_trace_rs::implements;
 
 use crate::process_provider::{
     Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome,
@@ -47,6 +48,15 @@ impl std::fmt::Debug for SessionProvider {
 }
 
 impl ExternalProvider for SessionProvider {
+    #[implements(
+        "FR-005-AC-11",
+        "FR-006-AC-14",
+        "FR-006-AC-16",
+        "FR-006-AC-19",
+        "FR-006-AC-21",
+        "FR-006-AC-22",
+        "FR-006-AC-23"
+    )]
     fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderAnswer> {
         // An unreadable response leaves every item undecided, while an
         // observed process death is retained as a typed tool failure.
@@ -54,19 +64,31 @@ impl ExternalProvider for SessionProvider {
         // ended is charged to the handle, so FSL settles the items
         // `incomplete` with the cancellation's cause (FSL FR-635 "Budgets and
         // cancellation").
-        answers(self.exchange(request, cancel).unwrap_or_else(|| {
-            let _ = cancel.poll();
-            vec![ProviderVerdict::Unknown; request.items().len()]
-        }))
+        match self.exchange(request, cancel) {
+            Some(answers) => answers,
+            None => {
+                let _ = cancel.poll();
+                answers(vec![ProviderVerdict::Unknown; request.items().len()])
+            }
+        }
     }
 }
 
 impl SessionProvider {
+    #[implements(
+        "FR-005-AC-11",
+        "FR-006-AC-14",
+        "FR-006-AC-16",
+        "FR-006-AC-19",
+        "FR-006-AC-21",
+        "FR-006-AC-22",
+        "FR-006-AC-23"
+    )]
     fn exchange(
         &self,
         request: &ProviderRequest<'_>,
         cancel: &Cancel,
-    ) -> Option<Vec<ProviderVerdict>> {
+    ) -> Option<Vec<ProviderAnswer>> {
         let mut guard = self.session.lock().ok()?;
         let session = guard.as_mut()?;
         let results = match session.invoke(ProcessProviderRequest {
@@ -76,7 +98,8 @@ impl SessionProvider {
         }) {
             Ok(results) => results,
             Err(error) => {
-                return process_failure(&error).map(|failure| vec![failure; request.items().len()])
+                return process_failure(&error)
+                    .map(|failure| answers(vec![failure; request.items().len()]));
             }
         };
         let backend = request.backend();
@@ -86,18 +109,27 @@ impl SessionProvider {
                 .items()
                 .iter()
                 .zip(request.targets())
-                .map(|(item, target)| match target {
-                    ProviderTarget::Value(target) => {
-                        verdict(&results.items, item.index(), backend, target, package)
-                            .unwrap_or(ProviderVerdict::Unknown)
-                    }
-                    // This adapter admits only value-validity verdicts; a
-                    // contract target has no value-parameter assignment here.
-                    ProviderTarget::Contract(_) => ProviderVerdict::Unknown,
-                    ProviderTarget::Composition(_) => {
-                        composition_verdict(&results.items, item.index())
-                            .unwrap_or(ProviderVerdict::Unknown)
-                    }
+                .enumerate()
+                .filter_map(|(position, (item, target))| {
+                    let index = item.index();
+                    let verdict = match target {
+                        ProviderTarget::Value(target) => {
+                            verdict(&results.items, index, backend, target, package)
+                                .unwrap_or(ProviderVerdict::Unknown)
+                        }
+                        // This adapter admits only value-validity verdicts; a
+                        // contract target has no value-parameter assignment here.
+                        ProviderTarget::Contract(_) => ProviderVerdict::Unknown,
+                        ProviderTarget::Composition(_) => {
+                            composition_verdict(&results.items, index)
+                                .unwrap_or(ProviderVerdict::Unknown)
+                        }
+                    };
+                    let answer = ProviderAnswer::new(RequestIndex::new(position), verdict).ok()?;
+                    Some(match owner_input(&results.items, index, backend) {
+                        Some(input) => answer.with_plugin_input(input),
+                        None => answer,
+                    })
                 })
                 .collect(),
         )
@@ -183,6 +215,108 @@ fn composition_verdict(
         },
         _ => None,
     }
+}
+
+/// Pass FSL's owner-validated refusal terminal through its existing provider
+/// input. The FR-331 routing projection above still owns only the capability
+/// and result-kind dispatch; FSL's result-entry reader owns terminal meaning.
+#[implements(
+    "FR-005-AC-11",
+    "FR-006-AC-14",
+    "FR-006-AC-16",
+    "FR-006-AC-19",
+    "FR-006-AC-21",
+    "FR-006-AC-22",
+    "FR-006-AC-23"
+)]
+fn owner_input(
+    results: &[filament_driver::ProviderItemResult<ProcessProviderOutcome, String>],
+    index: RequestIndex,
+    backend: &BackendId,
+) -> Option<ProviderPluginInput> {
+    let outcome = results
+        .iter()
+        .find(|item| item.request_index == index.get())?
+        .result
+        .as_ref()
+        .ok()?;
+    let needs_owner = matches!(
+        &outcome.item,
+        ProcessProviderItemOutcome::Result {
+            kind: Fr331ResultKind::Declined
+                | Fr331ResultKind::Failed
+                | Fr331ResultKind::Incomplete
+                | Fr331ResultKind::Unsupported
+                | Fr331ResultKind::Inconclusive,
+            ..
+        }
+    );
+    if !needs_owner {
+        return None;
+    }
+
+    let received_index = u64::try_from(index.get()).ok()?;
+    let entry = outcome
+        .response
+        .get("results")?
+        .as_array()?
+        .iter()
+        .find(|entry| {
+            entry
+                .get("request_index")
+                .and_then(serde_json::Value::as_u64)
+                == Some(received_index)
+                && entry.get("backend").and_then(serde_json::Value::as_str)
+                    == Some(backend.as_str())
+        })?;
+    let received = entry
+        .get("result")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let owner_entry = match fsl_replay::planner::read_result_entry(
+        entry,
+        index.get(),
+        fsl_replay::planner::EntryOrigin::Plugin,
+    ) {
+        Ok(entry) => entry,
+        Err(refusal) => {
+            return Some(ProviderPluginInput::EntryRefusal { refusal, received });
+        }
+    };
+
+    let value = owner_entry.record.value().clone();
+    match value {
+        value @ (fsl_replay::TerminalValue::Declined { .. }
+        | fsl_replay::TerminalValue::Failed
+        | fsl_replay::TerminalValue::Incomplete(_)
+        | fsl_replay::TerminalValue::Unsupported(_)
+        | fsl_replay::TerminalValue::ToolFailed(_)) => {
+            let diagnostic = owner_entry.diagnostic.as_ref().and_then(fr272_diagnostic);
+            Some(ProviderPluginInput::Terminal {
+                value: Box::new(value),
+                diagnostic: diagnostic.map(Box::new),
+            })
+        }
+        // Supported inconclusive causes have no plugin terminal arm. FSL's
+        // normal unknown verdict retains its existing settlement; owner
+        // refusals above still arrive as typed EntryRefusal inputs.
+        _ => None,
+    }
+}
+
+/// FR-331's owner reader validates this FR-272 `{code, cause, detail}` value.
+/// Project its present fields into FSL's typed diagnostic without inventing a
+/// locus or message absent from the plugin diagnostic.
+#[implements("FR-006-AC-16", "FR-006-AC-22")]
+fn fr272_diagnostic(value: &serde_json::Value) -> Option<fsl_replay::OutcomeDiagnostic> {
+    let diagnostic = value.as_object()?;
+    let cause = diagnostic.get("cause")?.as_str()?;
+    let code = diagnostic.get("code")?.as_str()?;
+    let details = diagnostic.get("detail")?.as_object()?.clone();
+    Some(
+        fsl_replay::OutcomeDiagnostic::new(Some(cause), code, None, "").with_details(Some(details)),
+    )
 }
 
 /// The package graph of one exchange, parsed on first use and shared by every
@@ -408,9 +542,10 @@ fn structural_entry(
         for assignment in values {
             // A parameter that is no node id is the reader's to refuse as malformed.
             if let Some(parameter) = assignment.get_mut("parameter").filter(|p| p.is_object()) {
-                *parameter = package.get()?.structural_value(parameter).map_err(|_| {
-                    Unreadable::Unusable(UnusableCounterexample::NodeIdUnresolved)
-                })?;
+                *parameter = package
+                    .get()?
+                    .structural_value(parameter)
+                    .map_err(|_| Unreadable::Unusable(UnusableCounterexample::NodeIdUnresolved))?;
             }
         }
     }
@@ -438,12 +573,12 @@ pub(crate) fn answers(verdicts: Vec<ProviderVerdict>) -> Vec<ProviderAnswer> {
 )]
 mod tests {
     use super::{
-        assignment_values, ClaimParameter, PackageGraph, ParameterKind, Unreadable,
-        UnusableCounterexample,
+        ClaimParameter, PackageGraph, ParameterKind, Unreadable, UnusableCounterexample,
+        assignment_values,
     };
     use filament_exact::{Cancel, Integer, NodeKey, Value};
     use fsl_foundation::SourceIdentity;
-    use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+    use fsl_replay::spine::{DependencyInput, ParseRequest, SpineLimits, check, parse, select};
     use ix_trace_rs::trace;
 
     /// The emitted package of one function over two `Integer` parameters, with
@@ -590,15 +725,13 @@ mod tests {
             key_of(&bytes, &parameters[0]),
             key_of(&bytes, &parameters[1]),
         ];
-        let boolean = |parameter: &serde_json::Value| {
-            serde_json::json!({"parameter": parameter, "value": {"type": "boolean", "value": true}})
-        };
+        let boolean = |parameter: &serde_json::Value| serde_json::json!({"parameter": parameter, "value": {"type": "boolean", "value": true}});
         let entry = serde_json::json!({"request_index": 0, "backend": "p", "counterexample": {
-            "type": "assignments", "values": [
-                boolean(&parameters[0]),
-                serde_json::json!({"parameter": parameters[1],
-                    "value": {"type": "integer", "value": "0"}}),
-            ]}});
+        "type": "assignments", "values": [
+            boolean(&parameters[0]),
+            serde_json::json!({"parameter": parameters[1],
+                "value": {"type": "integer", "value": "0"}}),
+        ]}});
         let reason = unusable(assignment_values(&entry, &graph, &claim(&keys)));
         assert_eq!(reason, UnusableCounterexample::ParameterValueKindMismatch);
         let mixed = [
@@ -618,7 +751,10 @@ mod tests {
             &graph,
             &mixed,
         ));
-        assert_eq!(both_missing, UnusableCounterexample::ClaimParameterUnassigned);
+        assert_eq!(
+            both_missing,
+            UnusableCounterexample::ClaimParameterUnassigned
+        );
     }
 
     /// Trace: FR-022-AC-13; a provider id carrying an ESC byte and ten

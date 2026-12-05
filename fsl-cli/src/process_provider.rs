@@ -16,6 +16,7 @@ use filament_plugin_host::{
     FrameLimits, PluginError, PluginSession, RunLimits, SessionFinished, SessionStart,
 };
 use fsl_route::{BackendDescriptor, ProviderOrigin};
+use ix_trace_rs::implements;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
@@ -153,7 +154,8 @@ pub(crate) enum ProcessProviderItemOutcome {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+// This is a routing projection, not the owning FSL result-body reader.
+// Flattened members remain opaque in the retained response for that reader.
 struct Fr331ResponseItem {
     request_index: u64,
     backend: String,
@@ -168,6 +170,7 @@ struct Fr331ResponseItem {
     _members: serde_json::Map<String, serde_json::Value>,
 }
 
+#[implements("FR-006-AC-18", "FR-006-AC-19")]
 fn retain_fr331_response(
     response: serde_json::Value,
 ) -> Result<ProviderResults<ProcessProviderOutcome, String>, String> {
@@ -539,6 +542,7 @@ where
     reason = "an adapter fixture mismatch is the test failure report"
 )]
 mod tests {
+    use ix_trace_rs::trace;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
@@ -719,6 +723,7 @@ mod tests {
     }
 
     /// Trace: FR-005-AC-5, FR-005-AC-12, FR-005-AC-13, FR-005-AC-14, FR-005-AC-15.
+    #[trace("FR-005-AC-12", "FR-005-AC-13", "FR-005-AC-14", "FR-005-AC-15")]
     #[test]
     fn fr331_hello_is_admitted_once_and_retained_for_registry_snapshot() {
         use crate::backend_provider::{ManifestAdmissionError, ManifestStage};
@@ -866,6 +871,96 @@ mod tests {
             rejected,
             "adapter preserves typed result validation refusal"
         );
+    }
+
+    /// Valid request-body refusals remain provider data, including their
+    /// diagnostics; FSL's reader supplies the typed terminal value.
+    #[trace("FR-006-AC-18", "FR-006-AC-19")]
+    #[test]
+    fn request_body_refusals_retain_the_owner_result_and_diagnostic() {
+        use fsl_replay::planner::{read_result_entry, EntryOrigin};
+        use fsl_replay::{DeclineCode, TerminalValue};
+
+        for result in ["declined", "failed"] {
+            let diagnostic = serde_json::json!({
+                "code":"invalid_runtime_input", "cause":"invalid-value",
+                "detail":{"node":"vv.narrow", "kind":"value-validity"}
+            });
+            let mut entry = serde_json::json!({
+                "request_index":7, "backend":"agent-ix/provider/refusal",
+                "kind":"value-validity", "result":result,
+                "diagnostic":diagnostic
+            });
+            if result == "declined" {
+                entry["cause"] = serde_json::json!({"type":"invalid-input"});
+            }
+            let response = serde_json::json!({
+                "contract_version":"filament.backend-provider/v1",
+                "capability_vocabulary":"filament.capability-kind/v1",
+                "results":[entry], "dispositions":[], "counterexamples":[]
+            });
+            let owner = read_result_entry(&response["results"][0], 7, EntryOrigin::Plugin)
+                .expect("the refusal fixture is valid at the owning FSL boundary");
+            assert_eq!(owner.diagnostic, Some(diagnostic));
+            let retained = super::convert_fr331_response(response.clone()).unwrap();
+            let [item] = retained.items.as_slice() else {
+                panic!("one routed item");
+            };
+            assert_eq!(item.request_index, 7);
+            assert_eq!(item.backend.identity, "agent-ix/provider/refusal");
+            let outcome = item
+                .result
+                .as_ref()
+                .expect("not a synthesized host failure");
+            assert_eq!(*outcome.response, response);
+            if result == "declined" {
+                assert!(matches!(
+                    owner.record.value(),
+                    TerminalValue::Declined {
+                        code: DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                        ..
+                    }
+                ));
+            } else {
+                assert_eq!(owner.record.value(), &TerminalValue::Failed);
+            }
+        }
+    }
+
+    /// FSL recognizes this wire cause but has no plugin terminal mapping
+    /// for it; retaining the provider carrier must not replace its data.
+    #[trace("FR-006-AC-15")]
+    #[test]
+    fn an_unmapped_plugin_cause_remains_in_the_typed_result() {
+        let cause = serde_json::json!({"type":"well-definedness-unchecked"});
+        assert!(matches!(
+            fsl_replay::read_plugin_inconclusive_cause(&cause),
+            Err(fsl_replay::PluginResultRefusal::Unsupported { .. })
+        ));
+        let response = serde_json::json!({
+            "contract_version":"filament.backend-provider/v1",
+            "capability_vocabulary":"filament.capability-kind/v1",
+            "results":[{
+                "request_index":7, "backend":"agent-ix/provider/unmapped",
+                "kind":"value-validity", "result":"inconclusive", "cause":cause
+            }],
+            "dispositions":[], "counterexamples":[]
+        });
+        let retained = super::convert_fr331_response(response.clone()).unwrap();
+        let [item] = retained.items.as_slice() else {
+            panic!("one routed item");
+        };
+        assert_eq!(item.request_index, 7);
+        assert_eq!(item.backend.identity, "agent-ix/provider/unmapped");
+        let outcome = item.result.as_ref().expect("a typed provider result");
+        assert!(matches!(
+            &outcome.item,
+            super::ProcessProviderItemOutcome::Result {
+                capability_kind,
+                kind: super::Fr331ResultKind::Inconclusive
+            } if capability_kind == "value-validity"
+        ));
+        assert_eq!(*outcome.response, response);
     }
 
     #[test]
