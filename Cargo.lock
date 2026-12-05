@@ -812,35 +812,6 @@ dependencies = [
 [[package]]
 name = "filament-contract-codegen"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=505cd193ff1a8a7f48fb3cb4279eccf9c34d4298#505cd193ff1a8a7f48fb3cb4279eccf9c34d4298"
-dependencies = [
- "filament-canonical",
- "filament-contract-ir",
- "filament-contract-model",
- "filament-contract-runtime",
- "filament-eval",
- "filament-exact",
- "filament-semantic-value",
- "fsl-eval",
- "fsl-package",
- "fsl-replay",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
- "libc",
- "num-bigint",
- "quote",
- "rustix",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "syn 2.0.119",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "filament-contract-codegen"
-version = "0.1.0"
 source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=a1616665d4c214daf11d71db378e0026495bbdeb#a1616665d4c214daf11d71db378e0026495bbdeb"
 dependencies = [
  "filament-canonical",
@@ -921,7 +892,7 @@ version = "0.2.0"
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-contract-codegen 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=a1616665d4c214daf11d71db378e0026495bbdeb)",
+ "filament-contract-codegen",
  "filament-contract-model",
  "filament-contract-runtime",
  "filament-eval",
@@ -1190,7 +1161,7 @@ dependencies = [
  "base64 0.23.1",
  "filament-cache",
  "filament-canonical",
- "filament-contract-codegen 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=505cd193ff1a8a7f48fb3cb4279eccf9c34d4298)",
+ "filament-contract-codegen",
  "filament-contract-model",
  "filament-driver",
  "filament-exact",

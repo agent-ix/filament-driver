@@ -132,8 +132,8 @@ fn value_validity_registry() -> filament_driver::LinkedProviders<'static> {
 
 /// Settle `claims` (all `value-validity`, backend kani, proof-harness) over
 /// the package route of a handoff compiled from a unit with a Boolean
-/// function `Small`, and return each item's first diagnostic cause.
-fn package_route_causes(claims: &[&str]) -> Vec<String> {
+/// function `Small`.
+fn package_route_result(claims: &[&str]) -> command::GenerateResult {
     let directory = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(
         directory.path().join("unit.native"),
@@ -177,7 +177,7 @@ fn package_route_causes(claims: &[&str]) -> Vec<String> {
     .expect("write the generate request");
     let linked = value_validity_registry();
     let mut executor = GenerateDriver::new(linked.registry());
-    let result = command::generate_from_path(
+    command::generate_from_path(
         &request,
         None,
         &mut executor,
@@ -185,8 +185,12 @@ fn package_route_causes(claims: &[&str]) -> Vec<String> {
         RunLimits::default(),
         &Cancel::new(),
     )
-    .expect("a typed outcome");
-    result
+    .expect("a typed outcome")
+}
+
+/// Each item's first diagnostic cause for `package_route_result`.
+fn package_route_causes(claims: &[&str]) -> Vec<String> {
+    package_route_result(claims)
         .outcome
         .items()
         .iter()
@@ -269,10 +273,18 @@ fn generate(
     path: &std::path::Path,
     registry: &filament_driver::AdmittedRegistry,
 ) -> command::GenerateResult {
+    generate_to(path, registry, None)
+}
+
+fn generate_to(
+    path: &std::path::Path,
+    registry: &filament_driver::AdmittedRegistry,
+    output: Option<&std::path::Path>,
+) -> command::GenerateResult {
     let mut executor = GenerateDriver::new(registry);
     command::generate_from_path(
         path,
-        None,
+        output,
         &mut executor,
         &CommandLimits::generate(),
         RunLimits::default(),
@@ -282,6 +294,25 @@ fn generate(
 }
 
 /// Compile `UNIT` into the strict checked-package handoff the generate
+/// FR-834-AC-6: the unsupported item's diagnostic carries code `unsupported_projection`, cause
+/// `unsupported-requested-capability`, and names the requested kind, the selected backend (null
+/// when none was selected or named) and the requested target.
+fn assert_ac6_diagnostic(item: &Value, kind: &str, backend: Option<&str>, target: &str) {
+    let diagnostic = &item["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "unsupported_projection", "{item}");
+    assert_eq!(
+        diagnostic["cause"], "unsupported-requested-capability",
+        "{item}"
+    );
+    assert_eq!(diagnostic["details"]["kind"], kind, "{item}");
+    assert_eq!(
+        diagnostic["details"]["backend"],
+        backend.map_or(Value::Null, |backend| json!(backend)),
+        "{item}"
+    );
+    assert_eq!(diagnostic["details"]["target"], target, "{item}");
+}
+
 /// package route reads, then remove the source so a hidden recompile fails.
 fn compile_handoff(directory: &std::path::Path) {
     std::fs::write(directory.join("unit.native"), UNIT).expect("write source unit");
@@ -343,9 +374,14 @@ fn a_temporal_clause_under_the_scalar_claim_form_settles_unsupported_without_art
         "package-generate.json",
         package_request("proof-harness", Some("kani")),
     );
-    let result = generate(&path, registry);
+    let output = directory.path().join("out");
+    let result = generate_to(&path, registry, Some(&output));
     let item = &result.outcome.items()[0];
     assert_eq!(result.exit_code, 21, "{item}");
+    // FR-834-AC-14: `--output` writes an empty directory when every item is unsupported.
+    assert!(output.is_dir(), "{item}");
+    assert_eq!(std::fs::read_dir(&output).expect("read output").count(), 0);
+    assert_ac6_diagnostic(item, "temporal-satisfaction", Some("kani"), "proof-harness");
     assert_eq!(item["request_index"], 0);
     assert_eq!(item["target"], "proof-harness");
     assert_eq!(item["result"], "unsupported", "{item}");
@@ -373,6 +409,7 @@ fn selected_backend_without_a_generator_for_target_settles_unsupported_without_a
     let item = &result.outcome.items()[0];
     assert_eq!(item["target"], "aot-crate");
     assert_eq!(item["result"], "unsupported");
+    assert_ac6_diagnostic(item, "temporal-satisfaction", Some("kani"), "aot-crate");
     assert!(item["artifacts"].as_array().unwrap().is_empty());
     let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
     assert!(occurrence["node"]
@@ -398,6 +435,7 @@ fn empty_candidate_settlement_retains_the_authenticated_claim_occurrence() {
     assert_eq!(result.exit_code, 21);
     let item = &result.outcome.items()[0];
     assert_eq!(item["result"], "unsupported");
+    assert_ac6_diagnostic(item, "temporal-satisfaction", None, "proof-harness");
     let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
     assert!(occurrence["node"]
         .as_str()
