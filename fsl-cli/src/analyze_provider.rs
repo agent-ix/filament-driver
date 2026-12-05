@@ -59,6 +59,7 @@ pub(crate) struct Answered {
     pub(crate) index: RequestIndex,
     pub(crate) kind: Capability,
     pub(crate) verdict: ProviderVerdict,
+    pub(crate) plugin_input: Option<fsl_analyze::provider::ProviderPluginInput>,
 }
 
 impl ExternalProvider for SessionProvider {
@@ -152,10 +153,12 @@ fn answered_results(
                 Some(result) => result_answer(item.kind(), result, target, backend, package),
                 None => (item.kind(), tool_failed(ToolFailure::MissingTerminalRecord)),
             };
+            let plugin_input = found.and_then(|_| owner_input(&results.items, item.index(), backend));
             Answered {
                 index: item.index(),
                 kind,
                 verdict,
+                plugin_input,
             }
         })
         .collect();
@@ -184,6 +187,7 @@ fn answered_results(
             index: RequestIndex::new(result.request_index),
             kind,
             verdict: ProviderVerdict::Unknown,
+            plugin_input: None,
         });
     }
     answered
@@ -203,8 +207,97 @@ fn every_item(request: &ProviderRequest<'_>, verdict: ProviderVerdict) -> Vec<An
             index: item.index(),
             kind: item.kind(),
             verdict: verdict.clone(),
+            plugin_input: None,
         })
         .collect()
+}
+
+/// Pass FSL's owner-validated refusal terminal through its existing provider
+/// input. The FR-331 routing projection owns dispatch; FSL owns terminal meaning.
+#[implements("FR-005-AC-11", "FR-006-AC-14", "FR-006-AC-16", "FR-006-AC-19", "FR-006-AC-21", "FR-006-AC-22", "FR-006-AC-23")]
+fn owner_input(
+    results: &[filament_driver::ProviderItemResult<ProcessProviderOutcome, String>],
+    index: RequestIndex,
+    backend: &BackendId,
+) -> Option<fsl_analyze::provider::ProviderPluginInput> {
+    use fsl_analyze::provider::ProviderPluginInput;
+
+    let outcome = results
+        .iter()
+        .find(|item| item.request_index == index.get())?
+        .result
+        .as_ref()
+        .ok()?;
+    let needs_owner = matches!(
+        &outcome.item,
+        ProcessProviderItemOutcome::Result {
+            kind: Fr331ResultKind::Declined
+                | Fr331ResultKind::Failed
+                | Fr331ResultKind::Incomplete
+                | Fr331ResultKind::Unsupported
+                | Fr331ResultKind::Inconclusive,
+            ..
+        }
+    );
+    if !needs_owner {
+        return None;
+    }
+
+    let received_index = u64::try_from(index.get()).ok()?;
+    let entry = outcome
+        .response
+        .get("results")?
+        .as_array()?
+        .iter()
+        .find(|entry| {
+            entry
+                .get("request_index")
+                .and_then(serde_json::Value::as_u64)
+                == Some(received_index)
+                && entry.get("backend").and_then(serde_json::Value::as_str)
+                    == Some(backend.as_str())
+        })?;
+    let received = entry
+        .get("result")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let owner_entry = match fsl_replay::planner::read_result_entry(
+        entry,
+        index.get(),
+        fsl_replay::planner::EntryOrigin::Plugin,
+    ) {
+        Ok(entry) => entry,
+        Err(refusal) => return Some(ProviderPluginInput::EntryRefusal { refusal, received }),
+    };
+
+    let value = owner_entry.record.value().clone();
+    match value {
+        value @ (fsl_replay::TerminalValue::Declined { .. }
+        | fsl_replay::TerminalValue::Failed
+        | fsl_replay::TerminalValue::Incomplete(_)
+        | fsl_replay::TerminalValue::Unsupported(_)
+        | fsl_replay::TerminalValue::ToolFailed(_)) => {
+            let diagnostic = owner_entry.diagnostic.as_ref().and_then(fr272_diagnostic);
+            Some(ProviderPluginInput::Terminal {
+                value: Box::new(value),
+                diagnostic: diagnostic.map(Box::new),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Project the owner's FR-272 diagnostic without inventing absent fields.
+#[implements("FR-006-AC-16", "FR-006-AC-22")]
+fn fr272_diagnostic(value: &serde_json::Value) -> Option<fsl_replay::OutcomeDiagnostic> {
+    let diagnostic = value.as_object()?;
+    let cause = diagnostic.get("cause")?.as_str()?;
+    let code = diagnostic.get("code")?.as_str()?;
+    let details = diagnostic.get("detail")?.as_object()?.clone();
+    Some(
+        fsl_replay::OutcomeDiagnostic::new(Some(cause), code, None, "").with_details(Some(details)),
+    )
 }
 
 /// The kind a result answers and the verdict it gives the routed item.
@@ -532,7 +625,13 @@ pub(crate) fn answers(
 ) -> Result<Vec<ProviderAnswer>, fsl_replay::outcome::accounting::AccountingError> {
     answered
         .into_iter()
-        .map(|answer| ProviderAnswer::new(answer.index, answer.kind, answer.verdict))
+        .map(|answer| {
+            let mut provider_answer = ProviderAnswer::new(answer.index, answer.kind, answer.verdict)?;
+            if let Some(input) = answer.plugin_input {
+                provider_answer = provider_answer.with_plugin_input(input);
+            }
+            Ok(provider_answer)
+        })
         .collect()
 }
 

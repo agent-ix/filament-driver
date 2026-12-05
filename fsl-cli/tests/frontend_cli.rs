@@ -1989,7 +1989,7 @@ fn analyze_with_config(request: &AnalyzeRequest, config: &std::path::Path) -> Ou
 }
 
 /// A valid plugin decline retains its native code through settlement.
-#[trace("FR-006-AC-14")]
+#[trace("FR-006-AC-14", "FR-006-AC-16")]
 #[test]
 fn a_declined_process_result_preserves_its_native_code() {
     let request = AnalyzeRequest::new(
@@ -2011,6 +2011,21 @@ fn a_declined_process_result_preserves_its_native_code() {
         "{document}"
     );
     assert_eq!(record["backend"], PROVIDER_BACKEND, "{document}");
+    assert_eq!(
+        document["items"][0]["diagnostics"][0]["code"],
+        "invalid_runtime_input",
+        "{document}"
+    );
+    assert_eq!(
+        document["items"][0]["diagnostics"][0]["cause"],
+        "invalid-value",
+        "{document}"
+    );
+    assert_eq!(
+        document["items"][0]["diagnostics"][0]["details"],
+        serde_json::json!({"node":"vv.narrow", "kind":"value-validity"}),
+        "{document}"
+    );
     assert_eq!(output.status.code(), Some(20), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
     let (without, _) = request.json();
@@ -2053,6 +2068,11 @@ fn a_failed_process_body_refusal_preserves_its_diagnostic() {
         "{document}"
     );
     assert_eq!(diagnostics[0]["cause"], "invalid-value", "{document}");
+    assert_eq!(
+        diagnostics[0]["details"],
+        serde_json::json!({"node":"vv.narrow", "kind":"value-validity"}),
+        "{document}"
+    );
     assert_eq!(
         output.status.code(),
         Some(i32::from(Category::InternalFailure.exit_code())),
