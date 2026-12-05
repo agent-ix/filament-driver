@@ -2243,6 +2243,7 @@ fn with_started_providers<T: Send + 'static>(
         };
         let options = fsl_analyze::provider::ProviderOptions {
             provider_limits: limits,
+            ..fsl_analyze::provider::ProviderOptions::default()
         };
         let written = entry(&negotiation, engines, &options, &cancel);
         providers.close();
