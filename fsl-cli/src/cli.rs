@@ -12,7 +12,6 @@ use filament_driver::{
     build_linked_providers, ExecutionEngine, ExecutionFailure, LimitOverrides, ProcessProvider,
     ProcessProviderLimits, ProcessProviderRequest, ProviderResults,
 };
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::provider::UnusableCounterexample;
 use fsl_command::command::{
@@ -31,6 +30,7 @@ use fsl_replay::spine::{
     check_native_fences, parse, parse_selecting_extensions, CheckLimits, CompileRefusal,
     DependencyInput, NativeFenceRequest, ParseRequest, ProfileCatalogInput, SpineLimits,
 };
+use fsl_replay::Cancel;
 use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
 use fsl_semantics::library::bundle::PackageLimits;
 use ix_cli_kit::exit::{caller_exit_code, RESERVED_COMMAND_NOT_FOUND};
@@ -1463,7 +1463,7 @@ fn check_markdown_source(
             );
         }
     };
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_model_intake::ModelPackageInput::new();
     let dependencies = DependencyInput::default();
     let cancel = Cancel::new();
     let catalog = if extensions.is_empty() {

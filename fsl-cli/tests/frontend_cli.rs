@@ -573,7 +573,7 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
         &negotiation,
         filament_driver::run_engines(Vec::new()).expect("reference engine registration"),
         &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
+        &fsl_replay::Cancel::new(),
     )
     .expect_err("the checked source declares no selected abstract model");
     match &error.cause {
@@ -651,7 +651,7 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                 call: input.call,
                 integer_division: input.integer_division,
                 object_environment: &ObjectEnvironment::default(),
-                cancel: filament_exact::Cancel::new(),
+                cancel: fsl_replay::Cancel::new(),
                 engine: ExecutionEngine::Interpreter,
             });
             match result {
@@ -1100,7 +1100,7 @@ fn prove_document_equals_the_library_document() {
         &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
         filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
+        &fsl_replay::Cancel::new(),
     )
     .unwrap_or_else(|_| panic!("the prove request is admitted"));
     let expected = format!(
@@ -1651,7 +1651,7 @@ fn timed_event_profile_cause_removed() {
         &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
         filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
+        &fsl_replay::Cancel::new(),
     )
     .expect_err("the frontend refuses model time over an untimed model");
     let frontend_document =
@@ -2324,7 +2324,7 @@ fn analyze_document_equals_the_library_document() {
         &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
         filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
+        &fsl_replay::Cancel::new(),
     )
     .unwrap_or_else(|_| panic!("the request is accepted"));
     let expected = format!(
@@ -2820,7 +2820,7 @@ fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        &fsl_replay::Cancel::new(),
     )
     .expect("the FR-865 rendering")
     .into_value()
@@ -2841,7 +2841,7 @@ fn core_check_text(source_path: &str) -> String {
     let bytes = std::fs::read(source_path).expect("the check source");
     let source = fsl_foundation::SourceIdentity::new("filament", source_path);
     let limits = SpineLimits::default();
-    let cancel = filament_exact::Cancel::new();
+    let cancel = fsl_replay::Cancel::new();
     let parsed = parse(
         &ParseRequest {
             source: &source,
@@ -2853,8 +2853,7 @@ fn core_check_text(source_path: &str) -> String {
     )
     .expect("parse")
     .into_value();
-    let packages =
-        fsl_semantics::model::intake::package_input(Vec::<&[u8]>::new()).expect("no models");
+    let packages = fsl_model_intake::package_input(Vec::<&[u8]>::new()).expect("no models");
     let selected = select(&parsed, &packages, limits.model, &cancel)
         .expect("select")
         .into_value();

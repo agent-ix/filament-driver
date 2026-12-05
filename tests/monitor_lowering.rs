@@ -9,11 +9,12 @@ use filament_contract_runtime::monitor::{FunctionId, Operation};
 use filament_driver::monitor::{
     lowering::lower_scalar_functions, MonitorPreparationError, MonitorPreparationLimits,
 };
-use filament_exact::{Cancel, CancelCause, OrderingOperator, ValueType};
+use filament_exact::{OrderingOperator, ValueType};
 use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
+use fsl_model_intake::package_input;
 use fsl_package::emit_checked;
 use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
-use fsl_semantics::model::intake::package_input;
+use fsl_replay::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 
 /// These native views are acquired in explicit setup, outside any assembly

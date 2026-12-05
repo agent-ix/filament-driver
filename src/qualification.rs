@@ -26,7 +26,7 @@ impl xtask::qualify::NativeAnalysis for DriverAnalysis {
         path: &Path,
         limits: RunLimits,
         caller: &CommandLimits,
-        cancel: &filament_exact::Cancel,
+        cancel: &fsl_replay::Cancel,
     ) -> Result<RunResult, Box<RunError>> {
         let registration_fault = |_| {
             Box::new(RunError {
@@ -53,7 +53,7 @@ impl xtask::qualify::NativeAnalysis for DriverAnalysis {
         path: &Path,
         limits: RunLimits,
         overrides: &fsl_command::command::RequestOverrides<'_>,
-        cancel: &filament_exact::Cancel,
+        cancel: &fsl_replay::Cancel,
     ) -> Result<RunResult, Box<RunError>> {
         let registration_fault = |_| {
             Box::new(RunError {

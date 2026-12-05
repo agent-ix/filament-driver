@@ -9,9 +9,10 @@ use filament_contract_model::{
     SelectedMonitorTypeClosureErrorCode,
 };
 use filament_contract_runtime::monitor::ProgramRefusal;
-use filament_exact::{CancelCause, InvalidNodeKey};
+use filament_exact::InvalidNodeKey;
 use fsl_analyze::monitor_root::PlanAuthorityRefusal;
 use fsl_package::{IdentityFileRefusal, NativeRowError, NativeRowErrorCode};
+use fsl_replay::CancelCause;
 
 use filament_semantic_value::declaration::EnvironmentFailure;
 

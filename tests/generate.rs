@@ -11,8 +11,8 @@
 use std::sync::Arc;
 
 use filament_driver::{build_linked_providers, build_registry, GenerateDriver, ProviderManifest};
-use filament_exact::Cancel;
 use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
+use fsl_replay::Cancel;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

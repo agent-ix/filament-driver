@@ -13,12 +13,12 @@ use filament_contract_model::{
     SelectedSourceCollectionRow, SelectedSourceEnumRow, SelectedSourceRecordRow,
     SelectedSourceTupleRow, SelectedSourceUnionRow,
 };
-use filament_exact::Cancel;
 use filament_observation::authority::progress;
 use fsl_analyze::monitor_root::{
     AdmittedPlanAuthority, PlanAuthoritySelection, PlanAuthorityValidationCaps, PlanRoot,
 };
 use fsl_package::{ReadEqualityRows, ReadIdentityRows};
+use fsl_replay::Cancel;
 
 use super::{MonitorPreparationError as Error, MonitorPreparationLimits};
 

@@ -21,7 +21,7 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
         function read using v(r: Reading): Integer pure { r.amount }\n";
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_model_intake::ModelPackageInput::new();
     let parsed = parse(
         &ParseRequest {
             source: &source,

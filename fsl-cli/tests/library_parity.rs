@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 use filament_driver::{
     execute, ExecutionEngine, ExecutionFailure, ExecutionRequest, ObjectEnvironment,
 };
-use filament_exact::{Cancel, Integer, Value};
+use filament_exact::{Integer, Value};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::SourceIdentity;
@@ -15,6 +15,7 @@ use fsl_replay::spine::{
     check, default_accounting, package, parse, select, Call, CallArgument, DependencyInput,
     PackageLimits, ParseRequest, SpineLimits, DEFAULT_WORK_UNITS,
 };
+use fsl_replay::Cancel;
 use fsl_replay::OutcomeDocument;
 use ix_trace_rs::trace;
 
@@ -74,7 +75,7 @@ fn library_check(path: &str, bytes: &[u8]) -> OutcomeDocument {
     let source = SourceIdentity::new("filament", path);
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_model_intake::ModelPackageInput::new();
     let parsed = match parse(
         &ParseRequest {
             source: &source,
@@ -105,7 +106,7 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
     let source = SourceIdentity::new("filament", path);
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_model_intake::ModelPackageInput::new();
     let parsed = match parse(
         &ParseRequest {
             source: &source,
@@ -159,7 +160,7 @@ fn library_execute_with_law(
     arguments: Vec<CallArgument>,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
 ) -> OutcomeDocument {
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_model_intake::ModelPackageInput::new();
     let dependencies = DependencyInput::default();
     let request = ExecutionRequest {
         source: SourceIdentity::new("filament", path),

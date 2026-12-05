@@ -15,8 +15,9 @@ use filament_contract_model::{
 use filament_contract_runtime::monitor::{
     Entries, Expression, ExpressionId, Function, FunctionId, LocalId, Operation,
 };
-use filament_exact::{Cancel, Integer, MemberId, MemberOwner, ValueType};
+use filament_exact::{Integer, MemberId, MemberOwner, ValueType};
 use filament_semantic_value::declaration::CheckedEquality;
+use fsl_replay::Cancel;
 
 use super::{key, operation, Budget, Error, MonitorPreparationLimits};
 use crate::monitor::ClosureFacts;

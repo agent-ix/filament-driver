@@ -10,9 +10,9 @@ use filament_contract_codegen::{
     KaniInstallation, KindOutput, ReplaySettlement, RoutedItemOutput, TerminalPairError,
     TractabilityLoadError, TractabilityTable, UnsupportedObligation,
 };
-use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::BackendId;
 use fsl_package::EmittedPackage;
+use fsl_replay::{Cancel, CancelCause};
 use fsl_replay::{
     Certification, Operation, OutcomeDocument, OutcomeItem, OutcomeStage, OutcomeWriteError,
     ProofBasis, RequestIndex, TerminalRecord, TerminalValue,
@@ -487,7 +487,7 @@ mod tests {
         KaniExecutableHarness, KaniFailureCause, KaniFailurePhase, KaniNoVerdictDiagnostics,
         KaniStreamExcerpt, ReplaySettlement,
     };
-    use filament_exact::{Cancel, CancelCause, Integer, Rational};
+    use filament_exact::{Integer, Rational};
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::SpineLimits;
     use fsl_replay::statistical::{
@@ -499,6 +499,7 @@ mod tests {
         OutcomeDocument, OutcomeItem, OutcomeStage, ProofBasis, ReplayLimits, StageLimits,
         TerminalValue,
     };
+    use fsl_replay::{Cancel, CancelCause};
     use ix_trace_rs::trace;
     use serde_json::Value;
 
@@ -532,7 +533,7 @@ mod tests {
                     path: "provider.native",
                     bytes: source.as_bytes(),
                 },
-                [],
+                &fsl_model_intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
                 StageLimits::default(),
                 ReplayLimits::default(),
@@ -780,7 +781,7 @@ mod tests {
              function f using v(x: Int[0, 9]): Int[0, 10] pure {{ x + 1 }}\n",
             "filament.value.complete/v1"
         );
-        let packages = fsl_semantics::model::intake::PackageInput::new();
+        let packages = fsl_model_intake::ModelPackageInput::new();
         let registry = crate::build_registry(&[ProviderManifest {
             identity: "kani".to_owned(),
             advertises: vec![(Some("value-validity".into()), Some("bounded".into()))],

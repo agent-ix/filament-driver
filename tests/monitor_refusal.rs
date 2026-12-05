@@ -11,10 +11,11 @@ use filament_contract_model::{
 use filament_driver::monitor_refusal::{
     target_mismatch_at, unsupported_at, MonitorLocusErrorCode, TargetPremise,
 };
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Integer, Rational};
 use fsl_foundation::SourceIdentity;
 use fsl_package::{emit_checked, emit_monitor_plan_over, Emission, MonitorPlanWire, V2ReadLimits};
 use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+use fsl_replay::Cancel;
 use fsl_semantics::{library::LibraryName, model::intake::package_input};
 use ix_trace_rs::trace;
 

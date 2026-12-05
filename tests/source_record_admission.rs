@@ -12,11 +12,12 @@ use filament_driver::monitor::source_record::{
 use filament_driver::monitor::{
     MonitorPreparationError, MonitorPreparationErrorCode, MonitorPreparationLimits,
 };
-use filament_exact::{Cancel, Presence, ValueType};
+use filament_exact::{Presence, ValueType};
 use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
+use fsl_model_intake::package_input;
 use fsl_package::{emit_checked, Emission};
 use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
-use fsl_semantics::model::intake::package_input;
+use fsl_replay::Cancel;
 use ix_trace_rs::trace;
 
 #[path = "common/dependency_fixtures.rs"]

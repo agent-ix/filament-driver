@@ -108,7 +108,7 @@ pub(super) fn own_key(source: &CheckedNodeId, budget: &mut Budget<'_>) -> Result
 mod tests {
     use super::*;
     use crate::monitor::MonitorPreparationLimits;
-    use filament_exact::Cancel;
+    use fsl_replay::Cancel;
 
     #[ix_trace_rs::trace("FR-016-AC-10", "FR-016-AC-11")]
     #[test]

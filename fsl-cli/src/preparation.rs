@@ -105,7 +105,7 @@ mod tests {
             refused.exceeded().setting(),
             Setting::MonitorPreparationWorkUnits
         );
-        let cancelled = MonitorPreparationError::Cancelled(filament_exact::CancelCause::Requested);
+        let cancelled = MonitorPreparationError::Cancelled(fsl_replay::CancelCause::Requested);
         assert!(refusal(&cancelled, &caller(1)).is_none());
     }
 }

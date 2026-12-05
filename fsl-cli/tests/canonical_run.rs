@@ -39,7 +39,7 @@ fn assert_owner_parity(path: &Path, overrides: &RequestOverrides<'_>, actual: &O
         &negotiation,
         filament_driver::run_engines(Vec::new()).expect("driver engines"),
         &fsl_analyze::provider::ProviderOptions::default(),
-        &filament_exact::Cancel::new(),
+        &fsl_replay::Cancel::new(),
     ) {
         Ok(result) => {
             let value = match result.outcome {

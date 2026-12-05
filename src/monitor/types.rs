@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedRational, SelectedMonitorTypeClosure,
 };
-use filament_exact::{Cancel, Integer, NodeKey, Rational, ValueType};
+use filament_exact::{Integer, NodeKey, Rational, ValueType};
 use filament_semantic_value::{
     declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
@@ -16,6 +16,7 @@ use filament_semantic_value::{
     quantity::UnitTable,
     unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
+use fsl_replay::Cancel;
 
 use super::{
     closure::ClosureFacts, lowering::node_key, MonitorPreparationError as Error,

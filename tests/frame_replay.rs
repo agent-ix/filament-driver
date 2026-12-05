@@ -12,9 +12,10 @@ use filament_contract_codegen::{
 use filament_driver::{
     build_registry, drive, CompileInput, Driven, FrameReplayFailure, FslCg, GenerationInput,
 };
-use filament_exact::{Cancel, Origin, Role};
+use filament_exact::{Origin, Role};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{default_accounting, DependencyInput, RequestClocks, SpineLimits};
+use fsl_replay::Cancel;
 use fsl_replay::{
     CallSiteContext, ClaimedChange, ClauseName, DocumentRef, Identifier, OperationName,
     ReplayLimits, SelectedObject,
@@ -89,7 +90,7 @@ impl Fixture {
         } else {
             unit.replace("on M::Child::touch", "on M::Base::touch")
         };
-        let packages = fsl_semantics::model::intake::package_input([domain.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([domain.as_slice()]).unwrap();
         let driven = drive(
             &FslCg,
             CompileInput {

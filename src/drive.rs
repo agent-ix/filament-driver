@@ -11,7 +11,6 @@ use filament_contract_codegen::{
     RoutedGeneration,
 };
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
-use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_command::command::{
     GenerateAdmittedInputs, GenerateArtifact, GenerateClaimContext, GenerateDispositionDiagnostic,
@@ -25,6 +24,7 @@ use fsl_package::{EmittedPackage, ExportRefusal};
 use fsl_replay::spine::{
     AdmittedModels, BindOutcome, Call, CheckedUnit, ScalarOccurrence, SpineLimits,
 };
+use fsl_replay::Cancel;
 use fsl_route::request::{items_from_requirements, ExtentClassification, RequirementItem};
 use fsl_route::routing::Disposition as RouteDisposition;
 use fsl_route::{Candidate, CandidateOutcome, CandidateSet, EvidenceKind, Mode, Registry};
@@ -104,9 +104,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     for (index, item) in requested.iter().enumerate() {
                         if cancel.poll() {
                             return Err(incomplete_settlement(
-                                cancel
-                                    .cause()
-                                    .unwrap_or(filament_exact::CancelCause::Requested),
+                                cancel.cause().unwrap_or(fsl_replay::CancelCause::Requested),
                             ));
                         }
                         let rows = package.requirement_rows();
@@ -210,9 +208,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             for (request_index, item) in requested.iter().enumerate() {
                 if cancel.poll() {
                     return Err(incomplete_settlement(
-                        cancel
-                            .cause()
-                            .unwrap_or(filament_exact::CancelCause::Requested),
+                        cancel.cause().unwrap_or(fsl_replay::CancelCause::Requested),
                     ));
                 }
                 let claim = match rows.claim_context(&item.claim) {
@@ -682,14 +678,12 @@ impl GenerateDriver<'_> {
         };
         if cancel.poll() {
             return Err(incomplete_settlement(
-                cancel
-                    .cause()
-                    .unwrap_or(filament_exact::CancelCause::Requested),
+                cancel.cause().unwrap_or(fsl_replay::CancelCause::Requested),
             ));
         }
         let models = fsl_replay::spine::select(
             &parsed,
-            source.package_input(),
+            source.model_packages(),
             source.spine_limits().model,
             cancel,
         )
@@ -1031,7 +1025,7 @@ fn internal_generate_execution(message: &str) -> GenerateExecution {
     }
 }
 
-fn incomplete_settlement(cause: filament_exact::CancelCause) -> GenerateSettlement {
+fn incomplete_settlement(cause: fsl_replay::CancelCause) -> GenerateSettlement {
     GenerateSettlement::from_diagnostic(
         GenerateTerminal::Incomplete,
         fsl_replay::outcome::OutcomeDiagnostic::new(
@@ -1132,7 +1126,7 @@ pub struct CompileInput<'a> {
     /// The checked package's name; FSL's check names the package it builds.
     pub package_name: &'a str,
     /// FR-056's package input: domain package documents by model identity.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub packages: &'a fsl_model_intake::ModelPackageInput,
     /// The S1 to S3 stage limits.
     pub limits: SpineLimits,
     /// The caller-owned FSL cancellation handle. Pass a clone when the caller
@@ -1730,6 +1724,7 @@ fn native_scalar_limits(
         value_occurrences: limits.value_occurrences,
         work_units: limits.work_units,
         result_units: limits.result_units,
+        projection_bytes: limits.projection_bytes,
     }
 }
 
@@ -2408,7 +2403,7 @@ mod lowering_order_tests {
         let source = "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
              function inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n";
-        let packages = fsl_semantics::model::intake::PackageInput::new();
+        let packages = fsl_model_intake::ModelPackageInput::new();
         let registry = crate::build_registry(&[crate::ProviderManifest {
             identity: "kani".to_owned(),
             advertises: vec![(
@@ -2533,7 +2528,7 @@ mod scalar_native_tractability_tests {
              function inc using v(x: Int[0, 9]): Int[0, 10] pure {{ x + 1 }}\n",
             "filament.value.complete/v1"
         );
-        let packages = fsl_semantics::model::intake::PackageInput::new();
+        let packages = fsl_model_intake::ModelPackageInput::new();
         let call = Call {
             function: "inc".to_owned(),
             arguments: vec![CallArgument {
@@ -2703,7 +2698,7 @@ mod native_receipt_integration_tests {
              function inc using v(x: Int[4, 4]): Int[5, 5] pure {{ x + 1 }}\n",
             "filament.value.complete/v1"
         );
-        let packages = fsl_semantics::model::intake::PackageInput::new();
+        let packages = fsl_model_intake::ModelPackageInput::new();
         let cancel = Cancel::new();
         let call = Call {
             function: "inc".to_owned(),

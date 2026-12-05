@@ -6,7 +6,7 @@ use filament_contract_model::{
     CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageV2, CheckedSelectionRole, CheckedTerm,
     ClockConfiguration, LawRole, NativeJoinBudget,
 };
-use filament_exact::Cancel;
+use fsl_replay::Cancel;
 
 use crate::monitor_refusal::{target_mismatch_at, TargetPremise};
 
