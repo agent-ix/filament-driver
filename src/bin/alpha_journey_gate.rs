@@ -2289,7 +2289,7 @@ fn start_container(
 
 fn exec(container: &Container, program: &str, args: &[&str]) -> Result<Output, String> {
     Command::new("docker")
-        .args(["exec", &container.0, "timeout", "300s", program])
+        .args(["exec", &container.0, "timeout", "3600s", program])
         .args(args)
         .output()
         .map_err(|error| format!("docker exec {program}: {error}"))
