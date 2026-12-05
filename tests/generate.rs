@@ -134,6 +134,14 @@ fn value_validity_registry() -> filament_driver::LinkedProviders<'static> {
 /// the package route of a handoff compiled from a unit with a Boolean
 /// function `Small`.
 fn package_route_result(claims: &[&str]) -> command::GenerateResult {
+    package_route_result_to(claims, None)
+}
+
+/// As [`package_route_result`], writing to `output` when it is given.
+fn package_route_result_to(
+    claims: &[&str],
+    output: Option<&std::path::Path>,
+) -> command::GenerateResult {
     let directory = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(
         directory.path().join("unit.native"),
@@ -179,7 +187,7 @@ fn package_route_result(claims: &[&str]) -> command::GenerateResult {
     let mut executor = GenerateDriver::new(linked.registry());
     command::generate_from_path(
         &request,
-        None,
+        output,
         &mut executor,
         &CommandLimits::generate(),
         RunLimits::default(),
@@ -216,6 +224,33 @@ fn a_function_claim_name_resolves_on_the_package_route_and_an_unknown_name_does_
     assert_ne!(causes[0], "invalid-request", "{causes:?}");
     assert_eq!(causes[1], "invalid-request", "{causes:?}");
 }
+/// FR-834-AC-6, AC-14 and AC-23: a Boolean function claim on the Small
+/// package route settles as the typed `unsupported` outcome (exit 21), not
+/// `inconsistent-candidates` (exit 20). The item carries the AC-6 diagnostic,
+/// the `claim_route` occurrence, no artifact, and `--output` is an empty
+/// directory. The generator is not called: nothing is written.
+#[test]
+#[trace("FSpec-FR-834-AC-6", "FSpec-FR-834-AC-14", "FSpec-FR-834-AC-23")]
+fn a_boolean_function_claim_settles_unsupported_with_an_empty_output_directory() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let output = scratch.path().join("out");
+    let result = package_route_result_to(&["Small"], Some(&output));
+    let item = &result.outcome.items()[0];
+    assert_eq!(result.exit_code, 21, "{item}");
+    assert_ac6_diagnostic(item, "value-validity", Some("kani"), "proof-harness");
+    assert_eq!(item["result"], "unsupported", "{item}");
+    assert!(item["artifacts"].as_array().unwrap().is_empty(), "{item}");
+    assert!(result.outcome.artifacts().is_empty());
+    let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
+    assert!(occurrence["node"].is_string(), "{item}");
+    assert!(
+        ["claim", "declaration"].contains(&occurrence["role"].as_str().unwrap_or_default()),
+        "{item}"
+    );
+    assert!(output.is_dir(), "{item}");
+    assert_eq!(std::fs::read_dir(&output).expect("read output").count(), 0);
+}
+
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile ep = \"filament.temporal.event-position.false-extension/v1\";\n\
     record Sample { ok: Boolean; }\n\
