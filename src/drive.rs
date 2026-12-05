@@ -399,6 +399,16 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 .backend
                 .as_ref()
                 .map(|backend| backend.disposition.clone());
+            // FR-834-AC-6: the diagnostic names the selected backend. A Kani form
+            // refusal can only come from the selected Kani backend; otherwise the
+            // diagnostic names the backend the request named, if any.
+            let selected_backend = match &cg_disposition {
+                Some(cg::Disposition::Unsupported {
+                    cause:
+                        cg::Cause::KaniFormRefused { .. } | cg::Cause::KaniStateFrameRefused { .. },
+                }) => Some("kani".to_owned()),
+                _ => item.backend.clone(),
+            };
             let Some(cg_disposition) = cg_disposition else {
                 return Err(internal_generate_settlement(
                     "CG refused the strict checked package item before FR-290 negotiation",
@@ -417,7 +427,12 @@ impl GenerateExecutor for GenerateDriver<'_> {
             // claim locus, as a name error does.
             let claim = rows.claim_context(&item.claim).ok();
             let diagnostic = diagnostic.map(|diagnostic| {
-                GenerateDispositionDiagnostic::new(outcome_diagnostic(diagnostic, claim.as_ref()))
+                GenerateDispositionDiagnostic::new(outcome_diagnostic(
+                    diagnostic,
+                    claim.as_ref(),
+                    item.target.as_str(),
+                    selected_backend,
+                ))
             });
             selections[index] = GenerateSelection::from_disposition(disposition, diagnostic)
                 .map_err(|_| {
@@ -958,8 +973,15 @@ fn generic_unsupported_diagnostic(
 fn outcome_diagnostic(
     diagnostic: fsl_analyze::analyze::Diagnostic,
     claim: Option<&GenerateClaimContext>,
+    target: &str,
+    backend: Option<String>,
 ) -> fsl_replay::outcome::OutcomeDiagnostic {
     let mut detail = diagnostic.payload.detail();
+    detail.insert("target".to_owned(), serde_json::json!(target));
+    detail.insert(
+        "backend".to_owned(),
+        backend.map_or(Value::Null, Value::String),
+    );
     if let Some(claim) = claim {
         detail.insert(
             "claim_occurrence".to_owned(),

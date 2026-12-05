@@ -812,7 +812,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-codegen"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=505cd193ff1a8a7f48fb3cb4279eccf9c34d4298#505cd193ff1a8a7f48fb3cb4279eccf9c34d4298"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=a1616665d4c214daf11d71db378e0026495bbdeb#a1616665d4c214daf11d71db378e0026495bbdeb"
 dependencies = [
  "filament-canonical",
  "filament-contract-ir",
