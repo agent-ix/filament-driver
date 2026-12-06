@@ -54,6 +54,7 @@ serde_path_to_error = "=0.1.20"
 signal-hook = "=0.4.6"
 
 [dev-dependencies]
+xtask = { git = "https://github.com/agent-ix/filament-spec-language", rev = "3243b38f6a5eaab3d05705817a9a3b4d1ce34109" }
 tempfile = "=3.27.0"
 libc = "=0.2.191"
 filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "a498426aeabc8289a653a6ce005ee303bb49a46b" }

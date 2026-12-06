@@ -14,7 +14,10 @@ fn main() {
     };
     if kind == "descendant" {
         run_descendant();
-    } else if matches!(kind.as_str(), "echo" | "fr331" | "wrong-result" | "signal") {
+    } else if matches!(
+        kind.as_str(),
+        "echo" | "fr331" | "wrong-result" | "signal" | "hybrid-exit"
+    ) {
         run_plugin_fixture(&kind);
     }
 }
@@ -69,6 +72,21 @@ fn run_plugin_fixture(kind: &str) {
                 }]
             }),
         ),
+        "hybrid-exit" => (
+            "qualification.hybrid-exit",
+            json!({
+                "contract_version": "filament.backend-provider/v1",
+                "capability_vocabulary": "filament.capability-kind/v1",
+                "manifest": [{
+                    "backend": "qualification.hybrid-exit",
+                    "advertises": [{"kind": "temporal-satisfaction", "mode": "unbounded"}],
+                    "dynamics": ["hybrid"],
+                    "fairness_kinds": [],
+                    "bounds": {"max_solver_steps": 1000, "max_solver_time": 1},
+                    "tool": {"name": "qualification-hybrid-exit", "version": "1"}
+                }]
+            }),
+        ),
         "signal" => (
             "agent-ix/provider/signal-test",
             json!({"identity": "agent-ix/provider/signal-test", "advertises": []}),
@@ -95,6 +113,15 @@ fn run_plugin_fixture(kind: &str) {
             }
             "cancel" => continue,
             "request" => {
+                if kind == "hybrid-exit" {
+                    let log = std::env::args().nth(2).expect("hybrid request log path");
+                    std::fs::write(
+                        log,
+                        serde_json::to_vec(&request["body"]).expect("request bytes"),
+                    )
+                    .expect("retain the received temporal request");
+                    std::process::exit(23);
+                }
                 if kind == "signal" {
                     run_signal_request();
                 }

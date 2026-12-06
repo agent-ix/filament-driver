@@ -3956,6 +3956,89 @@ mod tests {
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
+    #[test]
+    #[trace("FR-022-AC-14", "FR-006-AC-19")]
+    fn configured_hybrid_process_exit_reaches_the_qualification_host() {
+        use xtask::qualify::NativeAnalysis;
+
+        let directory = tempfile::tempdir().expect("qualification input directory");
+        let request_log = directory.path().join("provider-request.json");
+        std::fs::write(
+            directory.path().join("braking.native"),
+            include_str!("../tests/fixtures/qualification-hybrid-exit.native"),
+        )
+        .expect("literal hybrid source");
+        let request_path = directory.path().join("analyze.json");
+        std::fs::write(
+            &request_path,
+            serde_json::to_vec(&serde_json::json!({
+                "format":"native-analyze/1",
+                "request":{
+                    "program":{"source":{"file":"braking.native","authority":"test",
+                        "identity":"qualification/hybrid-exit","document":"Braking","formal_revision":1}},
+                    "items":[{"claim":"SlowEnough","backend":"qualification.hybrid-exit"}]
+                }
+            }))
+            .expect("analysis request bytes"),
+        )
+        .expect("analysis request");
+        let options = fsl_analyze::provider::ProviderOptions::default();
+        let cancel = super::Cancel::new();
+        let mut providers = super::start_providers(
+            crate::provider_config::ProviderConfig {
+                format: crate::provider_config::FORMAT.to_owned(),
+                providers: vec![crate::provider_config::ProviderEntry {
+                    path: crate::process_provider::fixture_executable(),
+                    arguments: vec!["hybrid-exit".to_owned(), request_log.display().to_string()],
+                }],
+            },
+            &options.provider_limits,
+            false,
+            &crate::signals::SignalContext::default(),
+            &cancel,
+        )
+        .expect("the production startup admits the temporal process manifest");
+        let negotiation =
+            filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors)
+                .expect("the actual admitted backend participates in negotiation");
+        let host = filament_driver::qualification::DriverAnalysis::with_providers(
+            negotiation,
+            std::mem::take(&mut providers.engines),
+            options,
+        );
+        let result = host.analyze(
+            &request_path,
+            fsl_command::command::RunLimits::default(),
+            &fsl_command::command::CommandLimits::analyze(),
+            &cancel,
+        );
+        drop(host);
+        providers.close();
+        let result = result.expect("the public request is admitted before the provider exits");
+        let outcome: serde_json::Value =
+            serde_json::from_slice(&result.value.to_bytes().expect("complete outcome bytes"))
+                .expect("complete outcome JSON");
+        let received: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(request_log).expect("the eligible process received its real request"),
+        )
+        .expect("received request JSON");
+        assert_eq!(received["contract_version"], "filament.backend-provider/v1");
+        assert_eq!(outcome["category"], "internal-failure", "{outcome}");
+        assert_eq!(
+            outcome["items"][0]["record"]["result"], "failed",
+            "{outcome}"
+        );
+        assert_eq!(
+            outcome["items"][0]["record"]["backend"],
+            "qualification.hybrid-exit"
+        );
+        assert_eq!(
+            outcome["items"][0]["record"]["cause"],
+            serde_json::json!({"kind":"tool-failure","defect":"nonzero-exit"}),
+            "{outcome}"
+        );
+    }
+
     fn scanned(verb: &str, arguments: &[OsString]) -> Result<crate::options::Scanned, String> {
         let entry = crate::options::entry(verb).expect("verb has an option table entry");
         match crate::options::scan(entry, arguments)

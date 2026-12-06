@@ -1192,6 +1192,7 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "thiserror",
+ "xtask",
 ]
 
 [[package]]
