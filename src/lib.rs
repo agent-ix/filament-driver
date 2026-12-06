@@ -79,7 +79,21 @@ pub use drive::{
 pub use execute::{execute, ExecutionEngine, ExecutionFailure, ExecutionRequest, ExecutionResult};
 pub use filament_contract_codegen::RoutedItemOutput;
 pub use filament_contract_codegen::{Candidate, ProofCeilings};
+/// Original checked-package reader and model types used by monitor preparation.
+pub use filament_contract_model as contract_model;
+/// Original runtime program and monitor types returned by preparation.
+pub use filament_contract_runtime as runtime;
 pub use frame_replay::{FrameReplayFailure, FrameReplayFailureCode};
+/// Original producer for the monitor root supplied to preparation.
+pub use fsl_analyze::monitor_root;
+/// Original model intake for the selected monitor source packages.
+pub use fsl_model_intake as model_intake;
+/// Original package emission and retained producer witnesses.
+pub use fsl_package as package;
+/// Original monitor subject, target, cancellation and source identity types.
+pub use fsl_replay as replay;
+/// Original checked source and library types used by monitor compilation.
+pub use fsl_semantics as semantics;
 pub use fsl_semantics::model::object_environment::ObjectEnvironment;
 pub use limits::{LimitError, LimitOverrides};
 pub use process_provider::{
