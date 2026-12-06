@@ -20,6 +20,8 @@ pins, publish a release, or establish acceptance for an unavailable candidate.
 
 - A release tag, expected version, and full expected FSL revision.
 - A checkout of filament-examples containing `install-test/steps.md`.
+- The checkout's `examples/shop` tree, including the running
+  `refinement-charge-twice` case and its referenced source and data files.
 - Docker and the public `ubuntu:26.04` image, with public network access.
 
 ## Behavior
@@ -43,6 +45,13 @@ pins, publish a release, or establish acceptance for an unavailable candidate.
   before deadline enforcement. Local binaries and archives cannot
   substitute for the downloaded release. Harness fixtures are not evidence of
   acceptance of a published candidate.
+- **FR-031-AC-4:** After the selected release is installed, the route shall
+  stage the `examples/shop` tree from the supplied checkout into the same
+  disposable container without a host mount, then run the manifest's
+  `refinement-charge-twice` command using the installed `fsl`. It shall require
+  the manifest's expected exit status and actual output for
+  `DuplicateChargesAgain` with `replay.reproduced == true`; checked-in expected
+  output alone shall not satisfy the check.
 
 ## Acceptance Criteria
 
@@ -51,6 +60,7 @@ pins, publish a release, or establish acceptance for an unavailable candidate.
 | FR-031-AC-1 | The release install blocks execute inside a container with no mounts and a clean environment, downloading the selected release and checking its checksum. | Test |
 | FR-031-AC-2 | Both installed programs are executable, version and revision match exactly, and a model-free check succeeds. | Test |
 | FR-031-AC-3 | Invalid inputs and failing download, checksum, installation, version or verb checks refuse success, including an archive lacking the launcher. | Test |
+| FR-031-AC-4 | The installed release runs the `refinement-charge-twice` example from the supplied public examples checkout and its actual `DuplicateChargesAgain` result reports `replay.reproduced == true`. | Test |
 
 ## Dependencies
 
