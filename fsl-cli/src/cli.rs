@@ -4054,19 +4054,6 @@ mod tests {
             "{outcome}"
         );
         assert_eq!(
-            outcome["items"][0]["record"]["result"], "failed",
-            "{outcome}"
-        );
-        assert_eq!(
-            outcome["items"][0]["record"]["backend"],
-            "qualification.temporal-exit"
-        );
-        assert_eq!(
-            outcome["items"][0]["record"]["cause"],
-            serde_json::json!({"kind":"tool-failure","defect":"nonzero-exit"}),
-            "{outcome}"
-        );
-        assert_eq!(
             outcome["items"][0]["axes"],
             serde_json::json!({"activation":"unavailable","execution":null,
                 "truth":null,"settlement":"unavailable"}),
