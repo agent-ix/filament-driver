@@ -277,6 +277,7 @@ fn composition_projection(result: &fsl_replay::planner::PlannerResult) -> Value 
 }
 
 #[test]
+#[trace("FR-022-AC-15")]
 fn hosted_composition_preserves_public_vector_and_refusal_oracles_for_source_and_package() {
     use fsl_analyze::analyze::document::CompositionSettlementRefusal;
     use fsl_command::command::RunCause;
@@ -325,6 +326,7 @@ fn hosted_composition_preserves_public_vector_and_refusal_oracles_for_source_and
 }
 
 #[test]
+#[trace("FR-022-AC-15")]
 fn hosted_composition_preserves_original_require_certified_policy() {
     let (directory, source, package) = composition_fixture();
     let bytes = composition_bytes(&directory, "inputs", "composition-settlement.json");
@@ -343,6 +345,7 @@ fn hosted_composition_preserves_original_require_certified_policy() {
 }
 
 #[test]
+#[trace("FR-022-AC-15")]
 fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellation() {
     use fsl_analyze::analyze::document::CompositionSettlementRefusal;
     use fsl_command::command::RunCause;

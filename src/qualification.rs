@@ -108,6 +108,7 @@ impl xtask::qualify::NativeAnalysis for DriverAnalysis {
         )
     }
 
+    #[implements("FR-022-AC-15")]
     fn settle_composition(
         &self,
         path: &Path,
