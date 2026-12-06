@@ -22,6 +22,9 @@ const RELEASED_ARCHIVE_DOCS_COMMIT: &str = "e97efc3b6131c745b099432b333b854b6f9d
 const RELEASED_ARCHIVE_EXAMPLES_COMMIT: &str = "f9fa95608c9b436dfb384d8a8ffe0c6f35f1c04c";
 const RELEASED_ARCHIVE_VERSION: &str = "0.2.0";
 const HOST_INSTALL_SKIPS: &str = "prerequisites,build-tools,rust,driver-target,driver-download,driver-verify,driver-source,clone,check-release,check-source";
+const STRANGER_REPLAY_CASE_ID: &str = "refinement-charge-twice";
+const STRANGER_REPLAY_RULE: &str = "DuplicateChargesAgain";
+const STRANGER_REPLAY_COMMAND: &str = "analyze requests/analyze/client-charges-twice.json";
 
 #[derive(Debug, PartialEq, Eq)]
 enum OutputView {
@@ -121,7 +124,7 @@ fn main() {
     }
 }
 
-#[implements("FR-031-AC-1", "FR-031-AC-3")]
+#[implements("FR-031-AC-1", "FR-031-AC-3", "FR-031-AC-4")]
 fn run_stranger_release(args: &[String]) -> Result<(), String> {
     let mut values = HashMap::new();
     let mut pairs = args.iter();
@@ -155,6 +158,8 @@ fn run_stranger_release(args: &[String]) -> Result<(), String> {
         version,
         revision,
     )?;
+    let shop = examples.join("examples/shop");
+    let case = stranger_replay_case(&read(&shop.join("example.toml"))?)?;
     println!("stranger release: {tag}; expected version: {version}; FSL revision: {revision}");
     println!("examples commit: {}", git_commit(examples)?);
     let docker_config = TemporaryDirectory::create("fsl-stranger-docker")?;
@@ -173,9 +178,32 @@ fn run_stranger_release(args: &[String]) -> Result<(), String> {
     if container.0.is_empty() {
         return Err("docker returned an empty container id".to_owned());
     }
-    execute_stranger_script(container, &script, Duration::from_secs(300))?;
-    println!("PASS stranger release {tag}: anonymous download, checksum, both executables, exact version/revision, fsl check");
+    let limit = Duration::from_secs(300);
+    execute_stranger_script(&container, &script, limit)?;
+    stage_stranger_examples(&container, &shop, limit)?;
+    let replay = run_stranger_replay(&container, &case, limit)?;
+    println!(
+        "PASS stranger release {tag}: anonymous install, checksum, both executables, exact version/revision, fsl check, {} exit {}, replay {}",
+        STRANGER_REPLAY_CASE_ID, case.expected_exit, replay
+    );
     Ok(())
+}
+
+#[implements("FR-031-AC-4")]
+fn stranger_replay_case(manifest: &str) -> Result<Case, String> {
+    let mut cases = manifest_cases(manifest);
+    let case = cases
+        .remove(STRANGER_REPLAY_CASE_ID)
+        .ok_or_else(|| format!("missing running example case {STRANGER_REPLAY_CASE_ID}"))?;
+    if case.status != "running"
+        || case.rule != STRANGER_REPLAY_RULE
+        || case.command != STRANGER_REPLAY_COMMAND
+    {
+        return Err(format!(
+            "examples case {STRANGER_REPLAY_CASE_ID} must be running rule {STRANGER_REPLAY_RULE} with command `{STRANGER_REPLAY_COMMAND}`"
+        ));
+    }
+    Ok(case)
 }
 
 #[implements("FR-031-AC-3")]
@@ -209,9 +237,9 @@ fn wait_bounded(mut child: Child, limit: Duration) -> Result<ExitStatus, String>
     }
 }
 
-#[implements("FR-031-AC-1", "FR-031-AC-3")]
+#[implements("FR-031-AC-1", "FR-031-AC-3", "FR-031-AC-4")]
 fn execute_stranger_script(
-    container: Container,
+    container: &Container,
     script: &str,
     limit: Duration,
 ) -> Result<(), String> {
@@ -245,6 +273,170 @@ fn execute_stranger_script(
         return Err(format!("stranger install failed: {status}"));
     }
     Ok(())
+}
+
+#[implements("FR-031-AC-4")]
+fn stage_stranger_examples(
+    container: &Container,
+    shop: &Path,
+    limit: Duration,
+) -> Result<(), String> {
+    let shop = shop
+        .canonicalize()
+        .map_err(|error| format!("resolve examples/shop: {error}"))?;
+    if !shop.is_dir() {
+        return Err(format!("{} is not a directory", shop.display()));
+    }
+    let destination = format!("{}:/tmp/fsl-stranger/", container.0);
+    let status = run_bounded(
+        Command::new("docker")
+            .arg("cp")
+            .arg(&shop)
+            .arg(destination)
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit()),
+        limit,
+    )?;
+    if !status.success() {
+        return Err(format!(
+            "stage examples/shop into stranger container: {status}"
+        ));
+    }
+    Ok(())
+}
+
+#[implements("FR-031-AC-4")]
+fn run_stranger_replay(
+    container: &Container,
+    case: &Case,
+    limit: Duration,
+) -> Result<Value, String> {
+    let command_args = case.command.split_ascii_whitespace().collect::<Vec<_>>();
+    if command_args != ["analyze", "requests/analyze/client-charges-twice.json"] {
+        return Err(format!(
+            "unsupported examples case command `{}`",
+            case.command
+        ));
+    }
+    let script = r#"set -euo pipefail
+cd /tmp/fsl-stranger/shop
+set +e
+fsl "$@" --format json > /tmp/fsl-stranger/replay-output.json
+status=$?
+printf '%s\n' "$status" > /tmp/fsl-stranger/replay-exit-status
+exit 0
+"#;
+    let timeout = format!("{}s", limit.as_secs_f64());
+    let mut command = Command::new("docker");
+    command.args([
+        "exec",
+        &container.0,
+        "timeout",
+        "--kill-after=1s",
+        &timeout,
+        "env",
+        "-i",
+        "HOME=/tmp/fsl-stranger",
+        "PATH=/tmp/fsl-stranger/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "bash",
+        "-c",
+        script,
+        "fsl",
+    ]);
+    command.args(command_args);
+    let status = run_bounded(
+        command.stdout(Stdio::null()).stderr(Stdio::inherit()),
+        limit + Duration::from_secs(2),
+    )?;
+    if !status.success() {
+        return Err(format!("run installed fsl example: {status}"));
+    }
+
+    let output_dir = TemporaryDirectory::create("fsl-stranger-replay")?;
+    let output_path = output_dir.path().join("replay-output.json");
+    let status_path = output_dir.path().join("replay-exit-status");
+    copy_from_stranger_container(
+        container,
+        "/tmp/fsl-stranger/replay-output.json",
+        &output_path,
+        limit,
+    )?;
+    copy_from_stranger_container(
+        container,
+        "/tmp/fsl-stranger/replay-exit-status",
+        &status_path,
+        limit,
+    )?;
+    let actual_status = read(&status_path)?
+        .trim()
+        .parse::<i32>()
+        .map_err(|error| format!("invalid example exit status: {error}"))?;
+    if actual_status != case.expected_exit {
+        return Err(format!(
+            "example {} exited {actual_status}, expected {}",
+            STRANGER_REPLAY_CASE_ID, case.expected_exit
+        ));
+    }
+    require_reproduced_replay(&read(&output_path)?, &case.rule)
+}
+
+#[implements("FR-031-AC-4")]
+fn copy_from_stranger_container(
+    container: &Container,
+    source: &str,
+    destination: &Path,
+    limit: Duration,
+) -> Result<(), String> {
+    let source = format!("{}:{source}", container.0);
+    let status = run_bounded(
+        Command::new("docker")
+            .arg("cp")
+            .arg(source)
+            .arg(destination)
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit()),
+        limit,
+    )?;
+    if !status.success() {
+        return Err(format!(
+            "copy stranger replay result from container: {status}"
+        ));
+    }
+    Ok(())
+}
+
+#[implements("FR-031-AC-4")]
+fn require_reproduced_replay(output: &str, rule: &str) -> Result<Value, String> {
+    let output = serde_json::from_str::<Value>(output)
+        .map_err(|error| format!("parse actual example output as JSON: {error}"))?;
+    let items = output
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "actual example output has no items array".to_owned())?;
+    let matches = items
+        .iter()
+        .filter(|item| item.get("claim_name").and_then(Value::as_str) == Some(rule))
+        .collect::<Vec<_>>();
+    let [item] = matches.as_slice() else {
+        return Err(format!(
+            "actual example output must contain exactly one {rule} item"
+        ));
+    };
+    let replay = item
+        .get("replay")
+        .ok_or_else(|| format!("actual {rule} item has no replay result"))?;
+    if replay
+        .get("target")
+        .and_then(|target| target.get("state_clause"))
+        .and_then(Value::as_str)
+        != Some(rule)
+    {
+        return Err(format!("actual replay result does not target {rule}"));
+    }
+    if replay.get("reproduced") != Some(&Value::Bool(true)) {
+        return Err(format!("actual {rule} replay.reproduced is not true"));
+    }
+    Ok(replay.clone())
 }
 
 #[implements("FR-031-AC-1", "FR-031-AC-2", "FR-031-AC-3")]
@@ -2606,6 +2798,83 @@ expect_exit = 10
         assert_eq!(cases["quoted"].expected_exit, 10);
     }
 
+    #[trace("FR-031-AC-4")]
+    #[test]
+    fn stranger_release_uses_the_manifest_case_and_requires_its_actual_replay() {
+        let manifest = r#"[[case]]
+id = "refinement-charge-twice"
+rule = "DuplicateChargesAgain"
+command = "analyze requests/analyze/client-charges-twice.json"
+file = "rules/refinement-charge-twice.fsl"
+status = "running"
+expect_exit = 10
+"#;
+        let case = stranger_replay_case(manifest).expect("selected manifest case");
+        assert_eq!(case.command, STRANGER_REPLAY_COMMAND);
+        assert_eq!(case.expected_exit, 10);
+
+        let output = serde_json::json!({
+            "items": [{
+                "claim_name": STRANGER_REPLAY_RULE,
+                "replay": {
+                    "reproduced": true,
+                    "target": {"state_clause": STRANGER_REPLAY_RULE}
+                }
+            }]
+        });
+        assert_eq!(
+            require_reproduced_replay(&output.to_string(), STRANGER_REPLAY_RULE)
+                .expect("actual replay result"),
+            output["items"][0]["replay"]
+        );
+
+        let not_reproduced = serde_json::json!({
+            "items": [{
+                "claim_name": STRANGER_REPLAY_RULE,
+                "replay": {
+                    "reproduced": false,
+                    "target": {"state_clause": STRANGER_REPLAY_RULE}
+                }
+            }]
+        });
+        assert!(
+            require_reproduced_replay(&not_reproduced.to_string(), STRANGER_REPLAY_RULE)
+                .expect_err("false replay must fail")
+                .contains("replay.reproduced is not true")
+        );
+    }
+
+    #[trace("FR-031-AC-4")]
+    #[test]
+    fn stranger_release_rejects_a_different_manifest_case_or_replay_target() {
+        let manifest = r#"[[case]]
+id = "refinement-charge-twice"
+rule = "OtherRule"
+command = "analyze requests/analyze/client-charges-twice.json"
+file = "rules/refinement-charge-twice.fsl"
+status = "running"
+expect_exit = 10
+"#;
+        assert!(stranger_replay_case(manifest)
+            .expect_err("different rule is not the selected case")
+            .contains("must be running rule"));
+
+        let wrong_target = serde_json::json!({
+            "items": [{
+                "claim_name": STRANGER_REPLAY_RULE,
+                "replay": {
+                    "reproduced": true,
+                    "target": {"state_clause": "OtherRule"}
+                }
+            }]
+        });
+        assert!(
+            require_reproduced_replay(&wrong_target.to_string(), STRANGER_REPLAY_RULE)
+                .expect_err("different replay target must fail")
+                .contains("does not target DuplicateChargesAgain")
+        );
+    }
+
     #[test]
     fn render_output_supports_summary_and_output_fields() {
         let value: Value = serde_json::from_str(
@@ -2818,9 +3087,12 @@ expect_exit = 10
                 "printf '%s\n' '{stage}'\nsleep infinity\n{}",
                 "# padding\n".repeat(131072)
             );
-            let error =
-                execute_stranger_script(Container(id.clone()), &script, Duration::from_millis(100))
-                    .expect_err("stalled step must time out");
+            let error = execute_stranger_script(
+                &Container(id.clone()),
+                &script,
+                Duration::from_millis(100),
+            )
+            .expect_err("stalled step must time out");
             assert!(
                 error.contains("124") || error.contains("deadline"),
                 "{stage}: {error}"
