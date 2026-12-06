@@ -358,6 +358,6 @@ fn native_analysis_external_protocol_oracles_and_item_mutations() {
     );
     xtask::qualification::native_analysis_controls::assert_protocol_oracles(
         &fspec,
-        &filament_driver::qualification::DriverAnalysis,
+        &filament_driver::qualification::DriverAnalysis::default(),
     );
 }

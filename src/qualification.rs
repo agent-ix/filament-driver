@@ -8,7 +8,33 @@ use ix_trace_rs::implements;
 
 /// Driver's production native-analysis operation for the qualification runner.
 /// This does not replace the parity reference or select a test backend.
-pub struct DriverAnalysis;
+#[derive(Default)]
+pub struct DriverAnalysis {
+    negotiation: Option<crate::AnalyzeNegotiation>,
+    providers: Vec<fsl_analyze::analyze::Engine>,
+    options: fsl_analyze::provider::ProviderOptions,
+}
+
+impl DriverAnalysis {
+    /// Retain the negotiation, started providers and options assembled by the caller.
+    ///
+    /// As for the public analysis operation, the negotiation must describe the
+    /// registry containing these providers. The host neither starts processes
+    /// nor reads a separate configuration. Engine clones retain their original
+    /// shared transports for subsequent qualification calls.
+    #[implements("FR-022-AC-14")]
+    pub fn with_providers(
+        negotiation: crate::AnalyzeNegotiation,
+        providers: Vec<fsl_analyze::analyze::Engine>,
+        options: fsl_analyze::provider::ProviderOptions,
+    ) -> Self {
+        Self {
+            negotiation: Some(negotiation),
+            providers,
+            options,
+        }
+    }
+}
 
 impl xtask::qualify::NativeAnalysis for DriverAnalysis {
     #[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
@@ -83,5 +109,5 @@ impl xtask::qualify::NativeAnalysis for DriverAnalysis {
 pub fn qualify(
     inputs: &xtask::qualify::QualifyInputs<'_>,
 ) -> xtask::error::Result<xtask::qualification::Execution> {
-    xtask::qualify::execute_with_analysis(inputs, Some(&DriverAnalysis))
+    xtask::qualify::execute_with_analysis(inputs, Some(&DriverAnalysis::default()))
 }
