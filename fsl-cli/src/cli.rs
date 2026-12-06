@@ -1878,9 +1878,10 @@ impl StartedProviders {
 /// Start each configured provider and admit its `hello` manifest with
 /// `Process` origin (FSL FR-635 "Where provider manifests come from"). A
 /// provider that does not start, or advertises neither unbounded value
-/// validity nor unbounded hybrid temporal satisfaction, fails registration;
+/// validity nor unbounded temporal satisfaction, fails registration;
 /// the providers already started are shut down. Every
 /// session works under the run's one limit set (FSpec FR-777).
+#[implements("FR-006-AC-25", "FR-022-AC-15")]
 fn start_providers(
     config: crate::provider_config::ProviderConfig,
     limits: &fsl_analyze::provider::ProviderLimits,
@@ -1993,6 +1994,10 @@ fn start_providers(
             kind == fsl_semantics::check::Capability::ValueValidity
                 && mode == fsl_route::Mode::Unbounded
         });
+        let temporal = descriptor.advertises().any(|(kind, mode)| {
+            kind == fsl_semantics::check::Capability::TemporalSatisfaction
+                && mode == fsl_route::Mode::Unbounded
+        });
         let engine = if hybrid && value {
             Err(format!(
                 "`{}` advertises both unbounded value-validity and unbounded \
@@ -2007,7 +2012,7 @@ fn start_providers(
                 Box::new(crate::analyze_provider::HybridSessionProvider { session: shared }),
             )
             .map_err(|error| error.to_string())
-        } else if value {
+        } else if value || temporal {
             let provider = crate::analyze_provider::SessionProvider {
                 session: shared,
                 manifest: std::sync::Arc::clone(&manifest),
@@ -2017,7 +2022,7 @@ fn start_providers(
         } else {
             Err(format!(
                 "`{}` advertises neither unbounded value-validity nor unbounded \
-                temporal-satisfaction with hybrid dynamics",
+                temporal-satisfaction",
                 descriptor.id().as_str()
             ))
         };
@@ -3957,7 +3962,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     #[test]
-    #[trace("FR-022-AC-14", "FR-006-AC-19")]
+    #[trace("FR-022-AC-14", "FR-022-AC-15", "FR-006-AC-19")]
     fn configured_unbounded_temporal_process_exit_reaches_the_qualification_host() {
         use xtask::qualify::NativeAnalysis;
 
@@ -3994,30 +3999,7 @@ mod tests {
         .expect("analysis request");
         let options = fsl_analyze::provider::ProviderOptions::default();
         let cancel = super::Cancel::new();
-        let mut providers = super::start_providers(
-            crate::provider_config::ProviderConfig {
-                format: crate::provider_config::FORMAT.to_owned(),
-                providers: vec![crate::provider_config::ProviderEntry {
-                    path: crate::process_provider::fixture_executable(),
-                    arguments: vec![
-                        "temporal-exit".to_owned(),
-                        request_log.display().to_string(),
-                    ],
-                }],
-            },
-            &options.provider_limits,
-            false,
-            &crate::signals::SignalContext::default(),
-            &cancel,
-        )
-        .unwrap_or_else(|error| match error {
-            super::ProviderStartFailure::Registration(message) => {
-                panic!("the production startup refused the temporal manifest: {message}")
-            }
-            super::ProviderStartFailure::UnsupportedPlatform { limit, platform } => {
-                panic!("provider limit {limit} is unsupported on {platform}")
-            }
-        });
+        let mut providers = temporal_exit_provider(&request_log, &options, &cancel);
         let negotiation =
             filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors)
                 .expect("the actual admitted backend participates in negotiation");
@@ -4038,10 +4020,13 @@ mod tests {
         let outcome: serde_json::Value =
             serde_json::from_slice(&result.value.to_bytes().expect("complete outcome bytes"))
                 .expect("complete outcome JSON");
-        let received: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(request_log).expect("the eligible process received its real request"),
-        )
-        .expect("received request JSON");
+        let received: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(request_log).unwrap_or_else(|error| {
+                panic!(
+                    "the selected process never received its temporal request: {error}; {outcome}"
+                )
+            }))
+            .expect("received request JSON");
         assert_eq!(received["contract_version"], "filament.backend-provider/v1");
         assert_eq!(
             received["request"]["items"][0]["kind"],
@@ -4071,6 +4056,60 @@ mod tests {
                 "truth":null,"settlement":"unavailable"}),
             "{outcome}"
         );
+    }
+
+    fn temporal_exit_provider(
+        request_log: &Path,
+        options: &fsl_analyze::provider::ProviderOptions,
+        cancel: &super::Cancel,
+    ) -> super::StartedProviders {
+        super::start_providers(
+            crate::provider_config::ProviderConfig {
+                format: crate::provider_config::FORMAT.to_owned(),
+                providers: vec![crate::provider_config::ProviderEntry {
+                    path: crate::process_provider::fixture_executable(),
+                    arguments: vec![
+                        "temporal-exit".to_owned(),
+                        request_log.display().to_string(),
+                    ],
+                }],
+            },
+            &options.provider_limits,
+            false,
+            &crate::signals::SignalContext::default(),
+            cancel,
+        )
+        .unwrap_or_else(|error| match error {
+            super::ProviderStartFailure::Registration(message) => {
+                panic!("the production startup refused the temporal manifest: {message}")
+            }
+            super::ProviderStartFailure::UnsupportedPlatform { limit, platform } => {
+                panic!("provider limit {limit} is unsupported on {platform}")
+            }
+        })
+    }
+
+    #[test]
+    #[trace("FR-006-AC-25", "FR-022-AC-15")]
+    fn configured_unbounded_temporal_manifest_is_registered_without_dispatch() {
+        let directory = tempfile::tempdir().expect("provider input directory");
+        let request_log = directory.path().join("request.json");
+        let providers = temporal_exit_provider(
+            &request_log,
+            &fsl_analyze::provider::ProviderOptions::default(),
+            &super::Cancel::new(),
+        );
+        assert_eq!(providers.descriptors.len(), 1);
+        assert_eq!(
+            providers.descriptors[0].id().as_str(),
+            "qualification.temporal-exit"
+        );
+        assert_eq!(
+            providers.descriptors[0].origin(),
+            fsl_route::ProviderOrigin::Process
+        );
+        assert!(!request_log.exists(), "registration never starts analysis");
+        providers.close();
     }
 
     fn scanned(verb: &str, arguments: &[OsString]) -> Result<crate::options::Scanned, String> {
