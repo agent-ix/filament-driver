@@ -106,6 +106,14 @@ Repeated calls SHALL retain the configured provider transports and supplied
 limits. Its default SHALL retain an empty configured-provider list and the
 existing linked/reference provider assembly.
 
+The hosted composition-settlement operation SHALL use FSL's original admitted
+analyze execution with that same negotiation, retained providers and options. It
+SHALL forward the caller's run limits, command limits, cancellation handle, actual
+request index, complete settlement bytes, read limits and planner budget, and
+return FSL's typed result or refusal with original sources unchanged. Original
+component certification policy and cumulative native allowances SHALL remain
+effective throughout settlement. FSL owns composition semantics.
+
 ### Decision: a signal is reported, not re-raised
 
 `fsl analyze` runs as one signal-reporting session. SIGINT and SIGTERM cancel
@@ -260,6 +268,8 @@ with counter `a` at 0.
 | FR-022-AC-12 | With no `--provider-config`, `fsl analyze` over a timed Counter subject with one item named `TimedLiveness`, whose clause is the unbounded `always (holds(c.value = 0) implies eventually holds(c.value = 0))` on `model-time`, writes one item settled `proved` by `en-6`; the record includes FR-632's `non_zeno` member, the document category is `success`, and the process exits 0. | Test |
 | FR-022-AC-13 | With `--provider-config` starting a process provider that reports a refuted verdict with each FR-290 unusable-counterexample reason, the JSON item is `inconclusive`/`replay-parity`, has no `counterexample` or `replay`, and carries exactly one item-level diagnostic `{"code":"invalid_result","cause":"invalid-value","reason":R}`; text mode prints immediately after that item's line `  diagnostic: invalid_result/invalid-value: provider counterexample unusable [<R>]: <fixed reason phrase>` using FR-022's phrase for `R`, with no provider-supplied text. Mapped assignments that replay to a violation remain `refuted`. | Test (TC-036) |
 | FR-022-AC-14 | A `DriverAnalysis` host supplied the existing negotiation, started provider engines and provider options registers and invokes the explicitly named provider through the public analysis operation. Two calls retain the same configured transport and deliver the supplied limits. The default host does not register that provider. Its specialized run operation uses the same configuration; caller limits, cancellation and complete result/error values remain those of the public operations (FSL FR-567-AC-12/13). | Test and Inspection |
+
+| FR-022-AC-15 | Hosted composition settlement over source and genuine admitted-package requests uses the original FSL analyze execution with the configured negotiation, retained started providers and options. It forwards the actual request index, full settlement bytes, caller run/command limits and cancellation, read limits and planner budget; original certification policy and cumulative native allowances remain effective. Valid public premises settle, wrong-subject and unmet-assumption premises refuse, and typed command/planner refusals and original sources are returned unchanged. | Test and Inspection |
 
 ## Dependencies
 
