@@ -341,10 +341,39 @@ fn hosted_composition_preserves_public_vector_and_refusal_oracles_for_source_and
                         json!({"code":refusal.code(),"cause":refusal.cause(),"pointer":refusal.pointer()}),
                         oracle
                     );
-                    assert!(
-                        !error.sources.is_empty(),
-                        "original admitted sources survive the connector"
-                    );
+                    let original = fsl_command::command::with_analyze_execution(
+                        &path,
+                        RunLimits::default(),
+                        &CommandLimits::analyze(),
+                        &filament_driver::AnalyzeNegotiation::fsl().unwrap(),
+                        filament_driver::run_engines(Vec::new()).unwrap(),
+                        &ProviderOptions::default(),
+                        &Cancel::new(),
+                        |operation| {
+                            operation.settle_composition(
+                                0,
+                                &bytes,
+                                &fsl_replay::planner::ReadLimits::default(),
+                                fsl_replay::planner::Budget::default(),
+                            )
+                        },
+                    )
+                    .unwrap()
+                    .unwrap_err();
+                    let sources = |sources: &fsl_command::Sources| {
+                        sources
+                            .as_slice()
+                            .iter()
+                            .map(|source| {
+                                (
+                                    source.identity().clone(),
+                                    source.path().to_owned(),
+                                    source.text().to_owned(),
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(sources(&error.sources), sources(&original.sources));
                 }
             }
         }
