@@ -183,11 +183,37 @@ fn configured_provider_reaches_the_provider_aware_run_port() {
 
 const COMPOSITION_ROOT: &str = "proposals/conformance-corpus-v1/drafts/protocol-residuals/";
 
-fn composition_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+fn composition_fixture(
+    certified: bool,
+) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let directory = xtask::published_fspec::directory(COMPOSITION_ROOT);
     let root = directory.path().join(COMPOSITION_ROOT);
     let path = root.join("inputs/composition-context-analyze.json");
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    if certified {
+        request["request"]
+            .as_object_mut()
+            .unwrap()
+            .remove("require_certified");
+        let source = path.with_file_name(
+            request["request"]["program"]["source"]["file"]
+                .as_str()
+                .unwrap(),
+        );
+        let text = std::fs::read_to_string(&source).unwrap();
+        let header = "language \"ix:native\" edition \"1-draft\";";
+        assert!(text.starts_with(header));
+        std::fs::write(
+            &source,
+            text.replacen(
+                header,
+                &format!("{header}\nprofile assurance = \"filament.assurance.certified/v1\";"),
+                1,
+            ),
+        )
+        .unwrap();
+        std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    }
     let mut compile = serde_json::Map::new();
     for name in [
         "program",
@@ -281,7 +307,7 @@ fn composition_projection(result: &fsl_replay::planner::PlannerResult) -> Value 
 fn hosted_composition_preserves_public_vector_and_refusal_oracles_for_source_and_package() {
     use fsl_analyze::analyze::document::CompositionSettlementRefusal;
     use fsl_command::command::RunCause;
-    let (directory, source, package) = composition_fixture();
+    let (directory, source, package) = composition_fixture(false);
     let (host, _, _) = configured();
     for path in [source, package] {
         for (input, expected) in [
@@ -328,12 +354,11 @@ fn hosted_composition_preserves_public_vector_and_refusal_oracles_for_source_and
 #[test]
 #[trace("FR-022-AC-15")]
 fn hosted_composition_preserves_original_require_certified_policy() {
-    let (directory, source, package) = composition_fixture();
+    let (directory, source, package) = composition_fixture(true);
     let bytes = composition_bytes(&directory, "inputs", "composition-settlement.json");
     for path in [source, package] {
-        let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        request["request"]["require_certified"] = json!(true);
-        std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(request["request"].get("require_certified").is_none());
         let result = settle(&DriverAnalysis::default(), &path, &bytes).unwrap();
         assert_eq!(result.value.as_str(), "inconclusive");
         assert!(result.certification.is_none());
@@ -349,7 +374,7 @@ fn hosted_composition_preserves_original_require_certified_policy() {
 fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellation() {
     use fsl_analyze::analyze::document::CompositionSettlementRefusal;
     use fsl_command::command::RunCause;
-    let (directory, source, package) = composition_fixture();
+    let (directory, source, package) = composition_fixture(false);
     let bytes = composition_bytes(&directory, "inputs", "composition-settlement.json");
     let host = DriverAnalysis::default();
     for path in [source, package] {
