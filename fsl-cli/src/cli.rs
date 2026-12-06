@@ -4054,6 +4054,11 @@ mod tests {
             "{outcome}"
         );
         assert_eq!(
+            outcome["items"][0]["accounting"],
+            serde_json::json!({"request_index":0,"settled_by":"result"}),
+            "the exited process supplied no producer method, limits or tool record: {outcome}"
+        );
+        assert_eq!(
             outcome["items"][0]["axes"],
             serde_json::json!({"activation":"unavailable","execution":null,
                 "truth":null,"settlement":"unavailable"}),
