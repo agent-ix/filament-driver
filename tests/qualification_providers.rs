@@ -72,9 +72,11 @@ fn analyze(host: &DriverAnalysis, path: &std::path::Path) -> Value {
     serde_json::from_slice(&result.value.to_bytes().unwrap()).unwrap()
 }
 
-#[test]
-#[trace("FR-022-AC-14", "FSL-FR-567-AC-12")]
-fn configured_provider_and_limits_reach_repeated_hosted_analysis() {
+fn configured() -> (
+    DriverAnalysis,
+    Arc<Mutex<Vec<ProviderLimits>>>,
+    ProviderOptions,
+) {
     let descriptor = BackendDescriptor::new(
         Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
         ProviderOrigin::Process,
@@ -105,6 +107,13 @@ fn configured_provider_and_limits_reach_repeated_hosted_analysis() {
         ..ProviderOptions::default()
     };
     let host = DriverAnalysis::with_providers(negotiation, vec![provider], options);
+    (host, seen, options)
+}
+
+#[test]
+#[trace("FR-022-AC-14", "FSL-FR-567-AC-12")]
+fn configured_provider_and_limits_reach_repeated_hosted_analysis() {
+    let (host, seen, options) = configured();
     let (_directory, path) = request();
     for call in 1..=2 {
         let outcome = analyze(&host, &path);
@@ -134,4 +143,28 @@ fn default_host_keeps_the_configured_provider_list_empty() {
         .unwrap()
         .iter()
         .any(|entry| entry["backend"] == BACKEND));
+}
+
+#[test]
+#[trace("FR-022-AC-14", "FSL-FR-567-AC-13")]
+fn configured_provider_reaches_the_specialized_run_counterpart() {
+    let (host, seen, options) = configured();
+    let (_directory, path) = request();
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["format"] = json!("native-run/1");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let result = host
+        .run_specialized(
+            &path,
+            RunLimits::default(),
+            &fsl_command::command::RequestOverrides::default(),
+            &Cancel::new(),
+        )
+        .expect("the actual provider-aware run admits the request");
+    let outcome: Value = serde_json::from_slice(&result.value.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        outcome["items"][0]["record"]["backend"], BACKEND,
+        "{outcome}"
+    );
+    assert_eq!(*seen.lock().unwrap(), vec![options.provider_limits]);
 }
