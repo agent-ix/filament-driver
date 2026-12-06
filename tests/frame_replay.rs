@@ -111,7 +111,7 @@ impl Fixture {
             .call_site(
                 source(),
                 fsl_replay::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
-                [domain.as_slice()],
+                &packages,
                 &DependencyInput::default(),
                 &RequestClocks::default(),
                 &operation("touch"),
@@ -121,7 +121,7 @@ impl Fixture {
             .call_site(
                 source(),
                 fsl_replay::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
-                [domain.as_slice()],
+                &packages,
                 &DependencyInput::default(),
                 &RequestClocks::default(),
                 &ClauseName(Identifier::new("Holds").unwrap()),
@@ -367,11 +367,12 @@ fn frame_projection_rejects_missing_changed_and_caller_populated_associations() 
 #[test]
 fn frame_projection_preserves_fsl_refusal_before_any_join_or_codegen_check() {
     let fixture = Fixture::new(false);
+    let packages = fsl_model_intake::package_input([fixture.domain.as_slice()]).unwrap();
     let expected = CallSiteContext::new()
         .call_site(
             source(),
             fsl_replay::CallSiteUnit::new("frame", "frame", fixture.unit.as_bytes()),
-            [fixture.domain.as_slice()],
+            &packages,
             &DependencyInput::default(),
             &RequestClocks::default(),
             &operation("missing"),
