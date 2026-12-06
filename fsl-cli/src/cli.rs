@@ -4010,7 +4010,14 @@ mod tests {
             &crate::signals::SignalContext::default(),
             &cancel,
         )
-        .expect("the production startup admits the temporal process manifest");
+        .unwrap_or_else(|error| match error {
+            super::ProviderStartFailure::Registration(message) => {
+                panic!("the production startup refused the temporal manifest: {message}")
+            }
+            super::ProviderStartFailure::UnsupportedPlatform { limit, platform } => {
+                panic!("provider limit {limit} is unsupported on {platform}")
+            }
+        });
         let negotiation =
             filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors)
                 .expect("the actual admitted backend participates in negotiation");
