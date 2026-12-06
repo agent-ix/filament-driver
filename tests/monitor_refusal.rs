@@ -13,10 +13,11 @@ use filament_driver::monitor_refusal::{
 };
 use filament_exact::{Integer, Rational};
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::package_input;
 use fsl_package::{emit_checked, emit_monitor_plan_over, Emission, MonitorPlanWire, V2ReadLimits};
 use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::Cancel;
-use fsl_semantics::{library::LibraryName, model::intake::package_input};
+use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 
 #[path = "common/dependency_fixtures.rs"]
