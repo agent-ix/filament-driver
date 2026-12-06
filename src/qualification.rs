@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Driver-hosted complete FSL qualification assembly (FSL FR-567).
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use fsl_command::command::{CommandLimits, RunCause, RunError, RunLimits, RunResult};
@@ -34,6 +35,30 @@ impl DriverAnalysis {
             options,
         }
     }
+
+    #[implements("FR-022-AC-14")]
+    fn prepare(
+        &self,
+    ) -> Result<
+        (
+            Cow<'_, crate::AnalyzeNegotiation>,
+            Vec<fsl_analyze::analyze::Engine>,
+        ),
+        Box<RunError>,
+    > {
+        let registration_fault = |_| {
+            Box::new(RunError {
+                cause: RunCause::AnalyzeFault,
+                sources: fsl_command::Sources::default(),
+            })
+        };
+        let negotiation = match &self.negotiation {
+            Some(negotiation) => Cow::Borrowed(negotiation),
+            None => Cow::Owned(crate::AnalyzeNegotiation::fsl().map_err(registration_fault)?),
+        };
+        let engines = crate::run_engines(self.providers.clone()).map_err(registration_fault)?;
+        Ok((negotiation, engines))
+    }
 }
 
 impl xtask::qualify::NativeAnalysis for DriverAnalysis {
@@ -46,56 +71,47 @@ impl xtask::qualify::NativeAnalysis for DriverAnalysis {
         crate::outcome::expected_is_wholly_unsupported(subject, expected)
     }
 
-    #[implements("FSL-FR-567-AC-9", "FSL-FR-567-AC-11", "FSL-FR-567-AC-12")]
+    #[implements(
+        "FR-022-AC-14",
+        "FSL-FR-567-AC-9",
+        "FSL-FR-567-AC-11",
+        "FSL-FR-567-AC-12"
+    )]
     fn analyze(
         &self,
         path: &Path,
         limits: RunLimits,
         caller: &CommandLimits,
-        cancel: &fsl_replay::Cancel,
+        cancel: &filament_exact::Cancel,
     ) -> Result<RunResult, Box<RunError>> {
-        let registration_fault = |_| {
-            Box::new(RunError {
-                cause: RunCause::AnalyzeFault,
-                sources: fsl_command::Sources::default(),
-            })
-        };
-        let negotiation = crate::AnalyzeNegotiation::fsl().map_err(registration_fault)?;
-        let engines = crate::run_engines(Vec::new()).map_err(registration_fault)?;
+        let (negotiation, engines) = self.prepare()?;
         crate::analyze(
             path,
             limits,
             caller,
             &negotiation,
             engines,
-            &fsl_analyze::provider::ProviderOptions::default(),
+            &self.options,
             cancel,
         )
     }
 
-    #[implements("FSL-FR-567-AC-13")]
+    #[implements("FR-022-AC-14", "FSL-FR-567-AC-13")]
     fn run_specialized(
         &self,
         path: &Path,
         limits: RunLimits,
         overrides: &fsl_command::command::RequestOverrides<'_>,
-        cancel: &fsl_replay::Cancel,
+        cancel: &filament_exact::Cancel,
     ) -> Result<RunResult, Box<RunError>> {
-        let registration_fault = |_| {
-            Box::new(RunError {
-                cause: RunCause::AnalyzeFault,
-                sources: fsl_command::Sources::default(),
-            })
-        };
-        let negotiation = crate::AnalyzeNegotiation::fsl().map_err(registration_fault)?;
-        let engines = crate::run_engines(Vec::new()).map_err(registration_fault)?;
+        let (negotiation, engines) = self.prepare()?;
         fsl_command::command::run_with_providers_and_limits_and_overrides(
             path,
             limits,
             overrides,
             &negotiation,
             engines,
-            &fsl_analyze::provider::ProviderOptions::default(),
+            &self.options,
             cancel,
         )
     }
