@@ -16,7 +16,7 @@ fn main() {
         run_descendant();
     } else if matches!(
         kind.as_str(),
-        "echo" | "fr331" | "wrong-result" | "signal" | "hybrid-exit"
+        "echo" | "fr331" | "wrong-result" | "signal" | "temporal-exit"
     ) {
         run_plugin_fixture(&kind);
     }
@@ -72,21 +72,17 @@ fn run_plugin_fixture(kind: &str) {
                 }]
             }),
         ),
-        "hybrid-exit" => (
-            "qualification.hybrid-exit",
+        "temporal-exit" => (
+            "qualification.temporal-exit",
             json!({
                 "contract_version": "filament.backend-provider/v1",
                 "capability_vocabulary": "filament.capability-kind/v1",
                 "manifest": [{
-                    "backend": "qualification.hybrid-exit",
-                    "advertises": [
-                        {"kind": "temporal-satisfaction", "mode": "bounded"},
-                        {"kind": "temporal-satisfaction", "mode": "unbounded"}
-                    ],
-                    "dynamics": ["hybrid"],
+                    "backend": "qualification.temporal-exit",
+                    "advertises": [{"kind": "temporal-satisfaction", "mode": "unbounded"}],
+                    "dynamics": ["discrete"],
                     "fairness_kinds": [],
-                    "bounds": {"max_solver_steps": 1000, "max_solver_time": 1},
-                    "tool": {"name": "qualification-hybrid-exit", "version": "1"}
+                    "tool": {"name": "qualification-temporal-exit", "version": "1"}
                 }]
             }),
         ),
@@ -116,8 +112,8 @@ fn run_plugin_fixture(kind: &str) {
             }
             "cancel" => continue,
             "request" => {
-                if kind == "hybrid-exit" {
-                    let log = std::env::args().nth(2).expect("hybrid request log path");
+                if kind == "temporal-exit" {
+                    let log = std::env::args().nth(2).expect("temporal request log path");
                     std::fs::write(
                         log,
                         serde_json::to_vec(&request["body"]).expect("request bytes"),

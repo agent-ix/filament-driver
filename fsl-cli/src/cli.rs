@@ -3958,28 +3958,38 @@ mod tests {
 
     #[test]
     #[trace("FR-022-AC-14", "FR-006-AC-19")]
-    fn configured_hybrid_process_exit_reaches_the_qualification_host() {
+    fn configured_unbounded_temporal_process_exit_reaches_the_qualification_host() {
         use xtask::qualify::NativeAnalysis;
 
         let directory = tempfile::tempdir().expect("qualification input directory");
         let request_log = directory.path().join("provider-request.json");
-        std::fs::write(
-            directory.path().join("braking.native"),
-            include_str!("../tests/fixtures/qualification-hybrid-exit.native"),
-        )
-        .expect("literal hybrid source");
+        for (file, bytes) in [
+            (
+                "analyze-counter.fsl",
+                include_bytes!("../tests/fixtures/analyze-counter.fsl").as_slice(),
+            ),
+            (
+                "analyze-counter.semantic-ir.json",
+                include_bytes!("../tests/fixtures/analyze-counter.semantic-ir.json").as_slice(),
+            ),
+            (
+                "analyze-counter-start.json",
+                include_bytes!("../tests/fixtures/analyze-counter-start.json").as_slice(),
+            ),
+        ] {
+            std::fs::write(directory.path().join(file), bytes)
+                .expect("literal model-subject input");
+        }
+        let mut request: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/analyze-counter.json"))
+                .expect("the existing public model-subject request");
+        request["request"]["items"] = serde_json::json!([
+            {"claim":"Bounded","backend":"qualification.temporal-exit"}
+        ]);
         let request_path = directory.path().join("analyze.json");
         std::fs::write(
             &request_path,
-            serde_json::to_vec(&serde_json::json!({
-                "format":"native-analyze/1",
-                "request":{
-                    "program":{"source":{"file":"braking.native","authority":"test",
-                        "identity":"qualification/hybrid-exit","document":"Braking","formal_revision":1}},
-                    "items":[{"claim":"SlowEnough","backend":"qualification.hybrid-exit"}]
-                }
-            }))
-            .expect("analysis request bytes"),
+            serde_json::to_vec(&request).expect("analysis request bytes"),
         )
         .expect("analysis request");
         let options = fsl_analyze::provider::ProviderOptions::default();
@@ -3989,7 +3999,10 @@ mod tests {
                 format: crate::provider_config::FORMAT.to_owned(),
                 providers: vec![crate::provider_config::ProviderEntry {
                     path: crate::process_provider::fixture_executable(),
-                    arguments: vec!["hybrid-exit".to_owned(), request_log.display().to_string()],
+                    arguments: vec![
+                        "temporal-exit".to_owned(),
+                        request_log.display().to_string(),
+                    ],
                 }],
             },
             &options.provider_limits,
@@ -4023,6 +4036,14 @@ mod tests {
         )
         .expect("received request JSON");
         assert_eq!(received["contract_version"], "filament.backend-provider/v1");
+        assert_eq!(
+            received["request"]["items"][0]["kind"],
+            "temporal-satisfaction"
+        );
+        assert_eq!(
+            received["request"]["items"][0]["extent"]["classification"],
+            "unbounded"
+        );
         assert_eq!(outcome["category"], "internal-failure", "{outcome}");
         assert_eq!(
             outcome["items"][0]["record"]["result"], "failed",
@@ -4030,7 +4051,7 @@ mod tests {
         );
         assert_eq!(
             outcome["items"][0]["record"]["backend"],
-            "qualification.hybrid-exit"
+            "qualification.temporal-exit"
         );
         assert_eq!(
             outcome["items"][0]["record"]["cause"],
