@@ -8,6 +8,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use ix_trace_rs::implements;
+
 use filament_driver::{ProcessProviderRequest, ProcessProviderSession as _, ProviderManifest};
 use filament_exact::{Integer, NodeKey, Value};
 use fsl_analyze::provider::{
@@ -63,6 +65,7 @@ impl ExternalProvider for SessionProvider {
 }
 
 impl SessionProvider {
+    #[implements("FR-022-AC-15")]
     fn exchange(
         &self,
         request: &ProviderRequest<'_>,
@@ -95,6 +98,8 @@ impl SessionProvider {
                     // This adapter admits only value-validity verdicts; a
                     // contract target has no value-parameter assignment here.
                     ProviderTarget::Contract(_) => ProviderVerdict::Unknown,
+                    ProviderTarget::Temporal(_) => temporal_verdict(&results.items, item.index())
+                        .unwrap_or(ProviderVerdict::Unknown),
                     ProviderTarget::Composition(_) => {
                         composition_verdict(&results.items, item.index())
                             .unwrap_or(ProviderVerdict::Unknown)
@@ -156,6 +161,27 @@ fn verdict(
         } if capability_kind == VALUE_VALIDITY => {
             counterexample(index, backend, target, &outcome.response, package)
         }
+        _ => None,
+    }
+}
+
+#[implements("FR-022-AC-15")]
+fn temporal_verdict(
+    results: &[filament_driver::ProviderItemResult<ProcessProviderOutcome, String>],
+    index: RequestIndex,
+) -> Option<ProviderVerdict> {
+    let outcome = results
+        .iter()
+        .find(|item| item.request_index == index.get())?
+        .result
+        .as_ref()
+        .ok()?;
+    match &outcome.item {
+        ProcessProviderItemOutcome::Result {
+            capability_kind,
+            kind: Fr331ResultKind::Proved,
+        } if capability_kind == "temporal-satisfaction" => Some(ProviderVerdict::Proved),
+        // This adapter has no temporal trace replay input. Other answers stay undecided.
         _ => None,
     }
 }
@@ -448,6 +474,31 @@ mod tests {
     use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
     use fsl_replay::Cancel;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-022-AC-15")]
+    fn temporal_result_mapping_keeps_the_item_kind_index_and_unreplayed_refusal_boundary() {
+        let results = crate::process_provider::convert_fr331_response(serde_json::json!({
+            "contract_version":"filament.backend-provider/v1",
+            "capability_vocabulary":"filament.capability-kind/v1",
+            "results":[
+                {"request_index":3,"backend":"temporal-provider","kind":"temporal-satisfaction","result":"proved"},
+                {"request_index":4,"backend":"temporal-provider","kind":"value-validity","result":"proved"},
+                {"request_index":5,"backend":"temporal-provider","kind":"temporal-satisfaction","result":"refuted"}
+            ],"dispositions":[]
+        })).expect("retained original FR-331 response");
+        assert!(matches!(
+            super::temporal_verdict(&results.items, fsl_foundation::RequestIndex::new(3)),
+            Some(fsl_analyze::provider::ProviderVerdict::Proved)
+        ));
+        for index in [0, 4, 5] {
+            assert!(
+                super::temporal_verdict(&results.items, fsl_foundation::RequestIndex::new(index))
+                    .is_none(),
+                "absent item, different capability and unreplayed refutation stay undecided"
+            );
+        }
+    }
 
     /// The emitted package of one function over two `Integer` parameters, with
     /// the package JSON's node ids of those parameters.

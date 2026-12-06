@@ -4073,9 +4073,9 @@ fn hybrid_process_preserves_malformed_results_for_fsl_refusal() {
     }
 }
 
-#[trace("TC-047", "FR-022-AC-11")]
+#[trace("TC-047", "FR-022-AC-11", "FR-022-AC-15")]
 #[test]
-fn hybrid_provider_unsuitable_hello_is_refused_and_started_sessions_are_closed() {
+fn hybrid_mode_and_dynamics_do_not_grant_missing_capabilities() {
     for mode in ["hybrid-bounded", "hybrid-no-dynamics"] {
         let request = hybrid_braking_request(
             &format!("hybrid-hello-{mode}"),
@@ -4094,7 +4094,16 @@ fn hybrid_provider_unsuitable_hello_is_refused_and_started_sessions_are_closed()
                     PROVIDER_BACKEND, mode, "unsat", "-", shutdown.to_str().expect("path")]}
             ]}).to_string()).expect("configuration");
         let output = analyze_with_config(&request, &config);
-        assert_eq!(output.status.code(), Some(20), "{output:?}");
+        let expected_exit = if mode == "hybrid-bounded" { 20 } else { 21 };
+        assert_eq!(output.status.code(), Some(expected_exit), "{output:?}");
+        if mode == "hybrid-no-dynamics" {
+            let outcome: serde_json::Value = serde_json::from_slice(&output.stdout)
+                .expect("a discrete provider does not decide a hybrid claim");
+            assert_eq!(
+                outcome["items"][0]["record"]["result"], "unsupported",
+                "{outcome}"
+            );
+        }
         assert_eq!(
             std::fs::read(first_shutdown).expect("earlier session shutdown"),
             b"shutdown"
