@@ -36,6 +36,18 @@ impl DriverAnalysis {
         }
     }
 
+    /// Run every qualification part through this configured production host.
+    ///
+    /// # Errors
+    /// Returns the qualification library's original refusal or report error.
+    #[implements("FR-022-AC-14", "FSL-FR-567-AC-9", "FSL-FR-567-AC-12")]
+    pub fn qualify(
+        &self,
+        inputs: &xtask::qualify::QualifyInputs<'_>,
+    ) -> xtask::error::Result<xtask::qualification::Execution> {
+        xtask::qualify::execute_with_analysis(inputs, Some(self))
+    }
+
     #[implements("FR-022-AC-14")]
     fn prepare(
         &self,
@@ -125,5 +137,5 @@ impl xtask::qualify::NativeAnalysis for DriverAnalysis {
 pub fn qualify(
     inputs: &xtask::qualify::QualifyInputs<'_>,
 ) -> xtask::error::Result<xtask::qualification::Execution> {
-    xtask::qualify::execute_with_analysis(inputs, Some(&DriverAnalysis::default()))
+    DriverAnalysis::default().qualify(inputs)
 }
