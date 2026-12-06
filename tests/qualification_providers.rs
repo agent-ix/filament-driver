@@ -40,7 +40,8 @@ fn request() -> (tempfile::TempDir, std::path::PathBuf) {
         directory.path().join("unit.native"),
         "language \"ix:native\" edition \"1-draft\";\n\
          profile values = \"filament.value.complete/v1\";\n\
-         function Law using values(n: Integer): Boolean pure { n + 1 > n }\n",
+         function Law using values(n: Integer): Boolean pure { n + 1 > n }\n\
+         function sq using values(x: Int[0, 9]): Integer pure { (x + 1) * (x + 1) }\n",
     )
     .unwrap();
     let path = directory.path().join("analyze.json");
@@ -152,6 +153,10 @@ fn configured_provider_reaches_the_specialized_run_counterpart() {
     let (_directory, path) = request();
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     request["format"] = json!("native-run/1");
+    request["request"].as_object_mut().unwrap().remove("items");
+    request["request"]["call"] = json!({"function":"sq",
+        "arguments":[{"parameter":"x","value":{"type":"integer","value":"3"}}],
+        "requirements":{"backend":BACKEND}});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     let result = host
         .run_specialized(
@@ -161,7 +166,14 @@ fn configured_provider_reaches_the_specialized_run_counterpart() {
             &Cancel::new(),
         )
         .expect("the actual provider-aware run admits the request");
-    let outcome: Value = serde_json::from_slice(&result.value.to_bytes().unwrap()).unwrap();
+    let outcome: Value = serde_json::from_slice(
+        &result
+            .outcome
+            .expect("the function run retains its actual lifecycle outcome")
+            .to_bytes()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         outcome["items"][0]["record"]["backend"], BACKEND,
         "{outcome}"
