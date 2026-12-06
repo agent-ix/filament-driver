@@ -95,6 +95,17 @@ settles `proved` (certification `trusted`); its `refuted` carries its
 `refuted`; any other result, or an exchange that fails, leaves the claim
 undecided and settles `inconclusive`, never `proved`.
 
+### Hosted qualification
+
+The production `DriverAnalysis` host of FSL FR-567 SHALL accept the caller's
+existing `AnalyzeNegotiation`, started provider engines and `ProviderOptions`.
+It SHALL use them for its analysis and specialized provider-aware run calls,
+through the same public operations and engine assembly used by native analysis.
+The host SHALL NOT read a provider configuration or start a replacement session.
+Repeated calls SHALL retain the configured provider transports and supplied
+limits. Its default SHALL retain an empty configured-provider list and the
+existing linked/reference provider assembly.
+
 ### Decision: a signal is reported, not re-raised
 
 `fsl analyze` runs as one signal-reporting session. SIGINT and SIGTERM cancel
@@ -248,6 +259,7 @@ with counter `a` at 0.
 | FR-022-AC-11 | With no `--provider-config`, `fsl analyze` over FSL's `examples/hybrid-braking/slow-enough.analyze.json` with `--format json` writes one item settled `proved` with certification `certified` and backend `fsl-hybrid-reference`, category `success`, exit 0, and over `too-slow.analyze.json` one item settled `refuted` with backend `fsl-hybrid-reference`, category `violation`, exit 10; neither writes `HybridProviderAbsent`, and the document's `registry` lists `fsl-hybrid-reference` and `en-1`. The process-provider half depends on FSL's `Engine::hybrid_process` (FSL FR-750): with `--provider-config` starting a fixture process provider whose `hello` advertises (`temporal-satisfaction`, `unbounded`) with `dynamics` `["hybrid"]` and that answers `delta-complete` `unsat` covering horizon 10 with certification `trusted`, the slow-enough item rewritten to name that provider's backend is sent to it as one FR-447 request and settles `proved`, `bounded-solver`, `trusted`, naming the fixture backend, exit 0, with no `ambiguous-backend`; the item naming `fsl-hybrid-reference` settles `proved`, `certified`, exit 0; the item naming neither settles `invalid-request` with `invalid_capability`/`ambiguous-backend` naming both backends, exit 20 (FSL FR-1019-AC-5); a provider whose `hello` advertises neither (`value-validity`, `unbounded`) nor (`temporal-satisfaction`, `unbounded`) with `dynamics` `["hybrid"]` refuses with exit 20 before any item runs. | Test (TC-047) |
 | FR-022-AC-12 | With no `--provider-config`, `fsl analyze` over a timed Counter subject with one item named `TimedLiveness`, whose clause is the unbounded `always (holds(c.value = 0) implies eventually holds(c.value = 0))` on `model-time`, writes one item settled `proved` by `en-6`; the record includes FR-632's `non_zeno` member, the document category is `success`, and the process exits 0. | Test |
 | FR-022-AC-13 | With `--provider-config` starting a process provider that reports a refuted verdict with each FR-290 unusable-counterexample reason, the JSON item is `inconclusive`/`replay-parity`, has no `counterexample` or `replay`, and carries exactly one item-level diagnostic `{"code":"invalid_result","cause":"invalid-value","reason":R}`; text mode prints immediately after that item's line `  diagnostic: invalid_result/invalid-value: provider counterexample unusable [<R>]: <fixed reason phrase>` using FR-022's phrase for `R`, with no provider-supplied text. Mapped assignments that replay to a violation remain `refuted`. | Test (TC-036) |
+| FR-022-AC-14 | A `DriverAnalysis` host supplied the existing negotiation, started provider engines and provider options registers and invokes the explicitly named provider through the public analysis operation. Two calls retain the same configured transport and deliver the supplied limits. The default host does not register that provider. Its specialized run operation uses the same configuration; caller limits, cancellation and complete result/error values remain those of the public operations (FSL FR-567-AC-12/13). | Test and Inspection |
 
 ## Dependencies
 
