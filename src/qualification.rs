@@ -108,6 +108,32 @@ impl xtask::qualify::NativeAnalysis for DriverAnalysis {
         )
     }
 
+    fn settle_composition(
+        &self,
+        path: &Path,
+        limits: RunLimits,
+        caller: &CommandLimits,
+        cancel: &filament_exact::Cancel,
+        request_index: u64,
+        settlement: &[u8],
+        read_limits: &fsl_replay::planner::ReadLimits,
+        budget: fsl_replay::planner::Budget,
+    ) -> Result<fsl_replay::planner::PlannerResult, Box<RunError>> {
+        let (negotiation, engines) = self.prepare()?;
+        fsl_command::command::with_analyze_execution(
+            path,
+            limits,
+            caller,
+            negotiation.as_ref(),
+            engines,
+            &self.options,
+            cancel,
+            |operation| {
+                operation.settle_composition(request_index, settlement, read_limits, budget)
+            },
+        )?
+    }
+
     #[implements("FR-022-AC-14", "FSL-FR-567-AC-13")]
     fn run_specialized(
         &self,
