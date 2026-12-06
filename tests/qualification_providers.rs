@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Caller-configured providers through the production qualification host.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use filament_driver::qualification::DriverAnalysis;
@@ -81,11 +82,9 @@ fn configured() -> (
     let descriptor = BackendDescriptor::new(
         Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
         ProviderOrigin::Process,
-        [(
-            fsl_semantics::check::Capability::ValueValidity,
-            Mode::Unbounded,
-        )],
-        None,
+        [Mode::Unbounded, Mode::Bounded]
+            .map(|mode| (fsl_semantics::check::Capability::ValueValidity, mode)),
+        Some(BTreeSet::from([fsl_foundation::bound::DomainKind::Integer])),
         None,
     )
     .unwrap();
