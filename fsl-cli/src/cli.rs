@@ -4037,6 +4037,22 @@ mod tests {
             "unbounded"
         );
         assert_eq!(outcome["category"], "internal-failure", "{outcome}");
+        assert_eq!(outcome["last_stage"], serde_json::Value::Null, "{outcome}");
+        assert_eq!(
+            outcome["items"][0]["record"],
+            serde_json::json!({
+                "result":"failed","backend":"qualification.temporal-exit",
+                "settled_by":"result","cause":{"kind":"tool-failure","defect":"nonzero-exit"}
+            }),
+            "{outcome}"
+        );
+        assert_eq!(
+            outcome["aggregate"],
+            serde_json::json!({"status":"incomplete","gaps":[
+                {"request_index":0,"reason":"not-proved","result":"failed"}
+            ]}),
+            "{outcome}"
+        );
         assert_eq!(
             outcome["items"][0]["record"]["result"], "failed",
             "{outcome}"
