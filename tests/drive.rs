@@ -1677,7 +1677,7 @@ fn tc_006_handoff_passes_domain_package_evidence_unchanged() {
     let mut expected = CheckedPackageEvidence::new();
     let (identity, document) = packages.iter().next().expect("one supplied domain package");
     expected
-        .insert_domain_package_document(identity.as_str(), document.as_slice())
+        .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
         .expect("the evidence map contains one document per identity");
     expected.support_feature("filament.value.complete/v1");
 

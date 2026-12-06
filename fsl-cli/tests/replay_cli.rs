@@ -242,7 +242,7 @@ fn replay_request(package: &Value) -> Value {
             "unit.native",
             PROGRAM.as_bytes(),
         ),
-        std::iter::empty::<&[u8]>(),
+        &fsl_model_intake::ModelPackageInput::new(),
         &dependencies,
         &fsl_replay::RequestClocks::default(),
         &entry(),
