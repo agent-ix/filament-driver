@@ -13,7 +13,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::time::Duration;
 
-use filament_exact::Cancel;
+use fsl_replay::Cancel;
 use fsl_route::BackendDescriptor;
 
 use crate::{ProviderManifest, ProviderResults};

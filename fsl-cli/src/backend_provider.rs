@@ -654,7 +654,7 @@ mod tests {
         use crate::test_support::{with_provider_request, CAPTURE_BACKEND};
         let (framed, expected, missing) = with_provider_request(|request| {
             let manifest = [process_manifest(CAPTURE_BACKEND)];
-            let cancel = filament_exact::Cancel::new();
+            let cancel = fsl_replay::Cancel::new();
             let framed =
                 RequestStage::from_process_request(&filament_driver::ProcessProviderRequest {
                     request,

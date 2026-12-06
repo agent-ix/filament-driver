@@ -23,9 +23,9 @@ use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use filament_exact::Cancel;
+use fsl_replay::Cancel;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use filament_exact::CancelCause;
+use fsl_replay::CancelCause;
 
 /// Shared cancellation state used by the CLI operation and process adapter.
 #[derive(Clone, Default)]
@@ -219,7 +219,7 @@ mod tests {
     //! permissions.
 
     use super::{lock_active, SignalContext};
-    use filament_exact::Cancel;
+    use fsl_replay::Cancel;
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn read_child_output(child: &mut std::process::Child) -> (Vec<u8>, Vec<u8>) {
@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn dropping_one_session_keeps_other_sessions_active() {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        use filament_exact::CancelCause;
+        use fsl_replay::CancelCause;
 
         let context = SignalContext::default();
         let first = Cancel::new();
@@ -314,7 +314,7 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn handled_signal_cancels_the_active_fsl_handle_and_retains_its_number() {
-        use filament_exact::CancelCause;
+        use fsl_replay::CancelCause;
         use signal_hook::consts::signal::SIGTERM;
 
         let context = SignalContext::default();
@@ -506,8 +506,8 @@ mod tests {
             ProcessProvider, ProcessProviderLimits, ProcessProviderRequest, ProcessProviderSession,
             ProviderManifest, ProviderResults,
         };
-        use filament_exact::Cancel;
         use fsl_foundation::BackendId;
+        use fsl_replay::Cancel;
         use fsl_route::{descriptor_from_manifest, Candidate, ProviderOrigin};
         use serde_json::Value;
 

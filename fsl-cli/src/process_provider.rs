@@ -11,10 +11,10 @@ use filament_driver::{
     ProcessProvider, ProcessProviderLimits, ProcessProviderRequest, ProcessProviderSession,
     ProviderItemResult, ProviderResults,
 };
-use filament_exact::Cancel;
 use filament_plugin_host::{
     FrameLimits, PluginError, PluginSession, RunLimits, SessionFinished, SessionStart,
 };
+use fsl_replay::Cancel;
 use fsl_route::{BackendDescriptor, ProviderOrigin};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -547,8 +547,8 @@ mod tests {
         build_linked_providers, ProcessProvider, ProcessProviderLimits, ProcessProviderRequest,
         ProcessProviderSession, ProviderItemResult, ProviderManifest, ProviderResults,
     };
-    use filament_exact::Cancel;
     use fsl_foundation::BackendId;
+    use fsl_replay::Cancel;
     use fsl_route::{descriptor_from_manifest, BackendDescriptor, Candidate, ProviderOrigin};
     use serde::Deserialize;
 

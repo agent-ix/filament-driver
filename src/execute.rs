@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The driver's selected FSL execution engine (FR-004).
 
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{Call, CallOutcome, DependencyInput, RunRefusal, SpineLimits};
+use fsl_replay::Cancel;
 use fsl_replay::{OutcomeDocument, OutcomeWriteError};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
@@ -61,7 +61,7 @@ pub struct ExecutionRequest<'a> {
     /// The checked package's name.
     pub package_name: &'a str,
     /// Domain package documents by model identity.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub packages: &'a fsl_model_intake::ModelPackageInput,
     /// Caller-supplied library dependencies.
     pub dependencies: &'a DependencyInput,
     /// Effective lifecycle limits.
@@ -184,20 +184,21 @@ fn execute_using(
 mod tests {
     use std::sync::LazyLock;
 
-    use filament_exact::{Cancel, CancelCause, Value};
+    use filament_exact::Value;
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::object_closure::ObjectClosure;
     use fsl_foundation::Setting;
     use fsl_foundation::SourceIdentity;
+    use fsl_model_intake::package_input;
     use fsl_replay::spine::{
         default_accounting, Call, CallArgument, CallOutcome, CallValue, DependencyInput,
         SpineLimits,
     };
     use fsl_replay::spine::{CompileRefusal, RunRefusal};
     use fsl_replay::OutcomeDocument;
+    use fsl_replay::{Cancel, CancelCause};
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
-    use fsl_semantics::model::intake::package_input;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::model::population::{
         admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
@@ -238,8 +239,8 @@ mod tests {
         }
     }
 
-    static EMPTY_PACKAGES: LazyLock<fsl_semantics::model::intake::PackageInput> =
-        LazyLock::new(fsl_semantics::model::intake::PackageInput::new);
+    static EMPTY_PACKAGES: LazyLock<fsl_model_intake::ModelPackageInput> =
+        LazyLock::new(fsl_model_intake::ModelPackageInput::new);
     static NO_DEPENDENCIES: LazyLock<DependencyInput> = LazyLock::new(DependencyInput::default);
     static EMPTY_OBJECT_ENVIRONMENT: LazyLock<ObjectEnvironment> =
         LazyLock::new(ObjectEnvironment::default);
@@ -261,7 +262,7 @@ mod tests {
 
     struct ObjectContextFixture {
         source: String,
-        packages: fsl_semantics::model::intake::PackageInput,
+        packages: fsl_model_intake::ModelPackageInput,
         population: filament_exact::PopulationId,
         empty_population_id: filament_exact::PopulationId,
         reference: filament_exact::ObjectReference,

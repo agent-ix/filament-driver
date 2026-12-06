@@ -16,19 +16,19 @@ use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2, ContractPackageV1,
 };
-use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::ModelPackageInput;
 use fsl_package::{BoundItem, CheckedPackage, ExportRefusal};
 use fsl_replay::spine::{
     check, package, parse, refusal_or_fault, select, AdmittedModels, CheckedUnit, DependencyInput,
     EmittedUnit, FrontEndFailure, ParseRequest, SpineLimits, SpineStage,
 };
+use fsl_replay::Cancel;
 use fsl_route::routing::{route, Disposition};
 use fsl_route::Candidate;
 use fsl_semantics::check::RequirementMap;
-use fsl_semantics::model::intake::PackageInput;
 
 use crate::{DriverFault, DriverRefusal};
 
@@ -88,7 +88,7 @@ pub trait Upstream {
         path: &str,
         bytes: &[u8],
         package_name: &str,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal>;
@@ -159,7 +159,7 @@ impl Upstream for FslCg {
         path: &str,
         bytes: &[u8],
         package_name: &str,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
@@ -253,7 +253,7 @@ impl Upstream for NativeRouteFslCg {
         path: &str,
         bytes: &[u8],
         package_name: &str,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
@@ -298,11 +298,11 @@ impl Upstream for NativeRouteFslCg {
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::CancelCause;
     use filament_semantic_value::catalog::InternalFault;
     use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
     use fsl_foundation::Setting;
     use fsl_replay::spine::CompileRefusal;
+    use fsl_replay::CancelCause;
 
     use super::{driver_refusal, DriverFault, DriverRefusal, LifecycleOperation, SpineStage};
     use crate::{DriverStage, OutcomeKind};

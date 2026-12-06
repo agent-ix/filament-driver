@@ -15,7 +15,8 @@ use filament_contract_model::{
     NativeJoinBudget, SelectedExactIdentities,
 };
 use filament_contract_runtime::monitor::{Expression, ExpressionId, Function, FunctionId};
-use filament_exact::{Cancel, ValueType};
+use filament_exact::ValueType;
+use fsl_replay::Cancel;
 
 use super::{budget::Budget, MonitorPreparationError as Error, MonitorPreparationLimits};
 use crate::monitor_refusal::unsupported_at;

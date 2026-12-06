@@ -13,7 +13,6 @@ use filament_contract_model::{
     CheckedPackageLimit, CheckedPackageRefusal, CheckedPackageRefusalCause,
     CheckedPackageRefusalCode,
 };
-use filament_exact::CancelCause;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
@@ -22,6 +21,7 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{BackendId, Code, EmptyBackendIdentity};
 use fsl_package::ExportRefusal;
 use fsl_replay::spine::{BindRefusal, CompileRefusal, RunRefusal, SpineStage};
+use fsl_replay::CancelCause;
 use fsl_route::RegistrationRefusal;
 use ix_trace_rs::implements;
 
@@ -1070,6 +1070,7 @@ fn owner_path_code(code: CheckedFunctionErrorCode) -> Code {
         | CheckedFunctionErrorCode::NominalDeclaration
         | CheckedFunctionErrorCode::OwnerPackage
         | CheckedFunctionErrorCode::FacadeLookup
+        | CheckedFunctionErrorCode::ModelIntake
         | CheckedFunctionErrorCode::NestedCallSiteRefused
         | CheckedFunctionErrorCode::RegistrationNotAccepted => Code::InvalidRequest,
     }

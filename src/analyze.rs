@@ -36,7 +36,7 @@ pub fn analyze(
     negotiation: &AnalyzeNegotiation,
     engines: Vec<fsl_analyze::analyze::Engine>,
     options: &fsl_analyze::provider::ProviderOptions,
-    cancel: &filament_exact::Cancel,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
     fsl_command::command::analyze_with_providers_and_limits(
         path,

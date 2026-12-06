@@ -18,7 +18,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use filament_driver::{execute, ExecutionEngine, ExecutionRequest, ObjectEnvironment};
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::diagnostic::Code;
@@ -28,6 +27,7 @@ use fsl_replay::spine::{check, parse, select, ParseRequest};
 use fsl_replay::spine::{
     default_accounting, Call, DependencyInput, SpineLimits, DEFAULT_WORK_UNITS,
 };
+use fsl_replay::Cancel;
 use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
 
 #[path = "common/test_provider_path.rs"]
@@ -267,7 +267,7 @@ fn expected_overflow_check_document(path: &str, bytes: &[u8]) -> Vec<u8> {
     let source = SourceIdentity::new("filament", path);
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_model_intake::ModelPackageInput::new();
     let result = parse(
         &ParseRequest {
             source: &source,
@@ -503,7 +503,7 @@ fn machine_run_writes_the_canonical_fsl_outcome() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
 
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_model_intake::ModelPackageInput::new();
     let dependencies = DependencyInput::default();
     let source_bytes = std::fs::read(SOURCE).expect("read source fixture");
     let request = ExecutionRequest {

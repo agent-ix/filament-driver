@@ -4,7 +4,7 @@
 use filament_contract_model::{
     CheckedTerm, ExactTypeProjection, NativeJoinBudget, SelectedExactIdentities,
 };
-use filament_exact::Cancel;
+use fsl_replay::Cancel;
 
 use super::budget::Budget;
 use super::{AdmittedMonitorSelection, MonitorPreparationError as Error};

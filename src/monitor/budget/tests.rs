@@ -7,7 +7,7 @@ use std::sync::{
 };
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
-use filament_exact::CancelCause;
+use fsl_replay::CancelCause;
 use ix_trace_rs::trace;
 
 use super::*;

@@ -242,7 +242,7 @@ fn replay_request(package: &Value) -> Value {
             "unit.native",
             PROGRAM.as_bytes(),
         ),
-        std::iter::empty::<&[u8]>(),
+        &fsl_model_intake::ModelPackageInput::new(),
         &dependencies,
         &fsl_replay::RequestClocks::default(),
         &entry(),
@@ -311,8 +311,7 @@ fn a_replay_request_over_a_compiled_package_replays() {
     assert_eq!(results.len(), 1, "{document}");
     assert_eq!(results[0]["arm"], "input", "{document}");
     assert_eq!(
-        results[0]["settlement"],
-        "reproduced-without-witness",
+        results[0]["settlement"], "reproduced-without-witness",
         "{document}"
     );
 

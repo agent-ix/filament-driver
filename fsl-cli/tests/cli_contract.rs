@@ -10,7 +10,6 @@ use std::{
     process::Command,
 };
 
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_command::command::{self, CheckInputs};
 use fsl_cst::format::{format_with_limits, FormatLimits, FormatRefusal};
@@ -18,6 +17,7 @@ use fsl_foundation::{
     diagnostic::{Code, Staged},
     Setting, SettingLimits, Source, SourceIdentity,
 };
+use fsl_replay::Cancel;
 use fsl_replay::{
     spine::{
         check, package, parse, select, DependencyInput, PackageLimits, ParseRequest, SpineLimits,
@@ -344,7 +344,7 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
     let source = SourceIdentity::new("filament", path);
     let limits = SpineLimits::default();
     let dependencies = DependencyInput::default();
-    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let packages = fsl_model_intake::ModelPackageInput::new();
     let cancel = Cancel::new();
     let document = match parse(
         &ParseRequest {

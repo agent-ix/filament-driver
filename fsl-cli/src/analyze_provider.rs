@@ -9,13 +9,14 @@
 use std::sync::{Arc, Mutex};
 
 use filament_driver::{ProcessProviderRequest, ProcessProviderSession as _, ProviderManifest};
-use filament_exact::{Cancel, Integer, NodeKey, Value};
+use filament_exact::{Integer, NodeKey, Value};
 use fsl_analyze::provider::{
     ExternalProvider, ProviderAnswer, ProviderRequest, ProviderTarget, ProviderVerdict,
     UnusableCounterexample,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::value_check::{ParameterDomain, ValueTarget};
+use fsl_replay::Cancel;
 use fsl_replay::WitnessValue;
 use fsl_semantics::check::wire_id::WireGraph;
 
@@ -408,9 +409,10 @@ fn structural_entry(
         for assignment in values {
             // A parameter that is no node id is the reader's to refuse as malformed.
             if let Some(parameter) = assignment.get_mut("parameter").filter(|p| p.is_object()) {
-                *parameter = package.get()?.structural_value(parameter).map_err(|_| {
-                    Unreadable::Unusable(UnusableCounterexample::NodeIdUnresolved)
-                })?;
+                *parameter = package
+                    .get()?
+                    .structural_value(parameter)
+                    .map_err(|_| Unreadable::Unusable(UnusableCounterexample::NodeIdUnresolved))?;
             }
         }
     }
@@ -441,9 +443,10 @@ mod tests {
         assignment_values, ClaimParameter, PackageGraph, ParameterKind, Unreadable,
         UnusableCounterexample,
     };
-    use filament_exact::{Cancel, Integer, NodeKey, Value};
+    use filament_exact::{Integer, NodeKey, Value};
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+    use fsl_replay::Cancel;
     use ix_trace_rs::trace;
 
     /// The emitted package of one function over two `Integer` parameters, with
@@ -466,8 +469,7 @@ mod tests {
         )
         .expect("parse")
         .into_value();
-        let packages =
-            fsl_semantics::model::intake::package_input(Vec::<&[u8]>::new()).expect("no models");
+        let packages = fsl_model_intake::package_input(Vec::<&[u8]>::new()).expect("no models");
         let selected = select(&parsed, &packages, limits.model, &cancel)
             .expect("select")
             .into_value();
@@ -590,15 +592,13 @@ mod tests {
             key_of(&bytes, &parameters[0]),
             key_of(&bytes, &parameters[1]),
         ];
-        let boolean = |parameter: &serde_json::Value| {
-            serde_json::json!({"parameter": parameter, "value": {"type": "boolean", "value": true}})
-        };
+        let boolean = |parameter: &serde_json::Value| serde_json::json!({"parameter": parameter, "value": {"type": "boolean", "value": true}});
         let entry = serde_json::json!({"request_index": 0, "backend": "p", "counterexample": {
-            "type": "assignments", "values": [
-                boolean(&parameters[0]),
-                serde_json::json!({"parameter": parameters[1],
-                    "value": {"type": "integer", "value": "0"}}),
-            ]}});
+        "type": "assignments", "values": [
+            boolean(&parameters[0]),
+            serde_json::json!({"parameter": parameters[1],
+                "value": {"type": "integer", "value": "0"}}),
+        ]}});
         let reason = unusable(assignment_values(&entry, &graph, &claim(&keys)));
         assert_eq!(reason, UnusableCounterexample::ParameterValueKindMismatch);
         let mixed = [
@@ -618,7 +618,10 @@ mod tests {
             &graph,
             &mixed,
         ));
-        assert_eq!(both_missing, UnusableCounterexample::ClaimParameterUnassigned);
+        assert_eq!(
+            both_missing,
+            UnusableCounterexample::ClaimParameterUnassigned
+        );
     }
 
     /// Trace: FR-022-AC-13; a provider id carrying an ESC byte and ten

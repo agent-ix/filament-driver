@@ -28,6 +28,9 @@ pub enum FrameReplayFailure {
     /// FSL refused the supplied dependency selection before call-site selection.
     #[error(transparent)]
     Dependencies(DependencyInputRefusal),
+    /// FSL refused to parse the supplied domain-package documents before call-site selection.
+    #[error("domain package intake refused: {0:?}")]
+    ModelIntake(fsl_model_intake::ModelRefusal),
     /// FSL refused call-site selection; the complete typed payload is unchanged.
     #[error(transparent)]
     CallSite(Box<fsl_replay::CallSiteRefusal>),
@@ -54,6 +57,7 @@ impl Driven {
     /// # Errors
     /// Returns the unchanged FSL or CG failure, or a driver `runtime_invariant`
     /// fault for missing, prepopulated or mismatched selection associations.
+    #[implements("FR-009-AC-17")]
     pub fn prepare_frame_replay(
         &self,
         mut inputs: FrameReplayInputs<'_>,
@@ -76,6 +80,13 @@ impl Driven {
         )
         .map_err(FrameReplayFailure::Dependencies)?;
         let clocks = request_clocks(self.checked().temporal_bindings())?;
+        let packages = fsl_model_intake::package_input(
+            inputs
+                .packages
+                .iter()
+                .map(|document| document.bytes.as_slice()),
+        )
+        .map_err(FrameReplayFailure::ModelIntake)?;
         let located = call_site_context()
             .call_site(
                 SourceIdentity::new(&inputs.run.source.authority, &inputs.run.source.identity),
@@ -84,10 +95,7 @@ impl Driven {
                     &inputs.run.source.identity,
                     &inputs.run.source.bytes,
                 ),
-                inputs
-                    .packages
-                    .iter()
-                    .map(|document| document.bytes.as_slice()),
+                &packages,
                 &dependencies,
                 &clocks,
                 &inputs.operation,
@@ -129,6 +137,8 @@ impl Driven {
 pub enum FrameReplayFailureCode {
     /// FSL dependency admission refused.
     Dependencies,
+    /// FSL domain-package intake refused.
+    ModelIntake,
     /// FSL operation selection refused.
     CallSite,
     /// The driver detected a broken retained association.
@@ -142,6 +152,7 @@ impl FrameReplayFailureCode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Dependencies => "frame_dependencies",
+            Self::ModelIntake => "frame_model_intake",
             Self::CallSite => "frame_call_site",
             Self::RuntimeInvariant => "runtime_invariant",
             Self::Codegen => "frame_codegen",
@@ -152,6 +163,7 @@ impl FrameReplayFailureCode {
     pub const fn all() -> &'static [Self] {
         &[
             Self::Dependencies,
+            Self::ModelIntake,
             Self::CallSite,
             Self::RuntimeInvariant,
             Self::Codegen,
@@ -172,6 +184,7 @@ impl FrameReplayFailure {
     pub fn code(&self) -> FrameReplayFailureCode {
         match self {
             Self::Dependencies(_) => FrameReplayFailureCode::Dependencies,
+            Self::ModelIntake(_) => FrameReplayFailureCode::ModelIntake,
             Self::CallSite(_) => FrameReplayFailureCode::CallSite,
             Self::Driver(_) => FrameReplayFailureCode::RuntimeInvariant,
             Self::Codegen(_) => FrameReplayFailureCode::Codegen,
