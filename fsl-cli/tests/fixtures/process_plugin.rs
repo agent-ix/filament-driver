@@ -79,7 +79,10 @@ fn run_plugin_fixture(kind: &str) {
                 "capability_vocabulary": "filament.capability-kind/v1",
                 "manifest": [{
                     "backend": "qualification.hybrid-exit",
-                    "advertises": [{"kind": "temporal-satisfaction", "mode": "unbounded"}],
+                    "advertises": [
+                        {"kind": "temporal-satisfaction", "mode": "bounded"},
+                        {"kind": "temporal-satisfaction", "mode": "unbounded"}
+                    ],
                     "dynamics": ["hybrid"],
                     "fairness_kinds": [],
                     "bounds": {"max_solver_steps": 1000, "max_solver_time": 1},
