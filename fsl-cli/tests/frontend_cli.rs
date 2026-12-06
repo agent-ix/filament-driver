@@ -4073,7 +4073,7 @@ fn hybrid_process_preserves_malformed_results_for_fsl_refusal() {
     }
 }
 
-#[trace("TC-047", "FR-022-AC-11")]
+#[trace("TC-047", "FR-022-AC-11", "FR-022-AC-15")]
 #[test]
 fn hybrid_mode_and_dynamics_do_not_grant_missing_capabilities() {
     for mode in ["hybrid-bounded", "hybrid-no-dynamics"] {
