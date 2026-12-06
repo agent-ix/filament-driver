@@ -4037,6 +4037,12 @@ mod tests {
             serde_json::json!({"kind":"tool-failure","defect":"nonzero-exit"}),
             "{outcome}"
         );
+        assert_eq!(
+            outcome["items"][0]["axes"],
+            serde_json::json!({"activation":"unavailable","execution":null,
+                "truth":null,"settlement":"unavailable"}),
+            "{outcome}"
+        );
     }
 
     fn scanned(verb: &str, arguments: &[OsString]) -> Result<crate::options::Scanned, String> {
