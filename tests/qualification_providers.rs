@@ -147,12 +147,13 @@ fn default_host_keeps_the_configured_provider_list_empty() {
 }
 
 #[test]
-#[trace("FR-022-AC-14", "FSL-FR-567-AC-13")]
-fn configured_provider_reaches_the_specialized_run_counterpart() {
+#[trace("FR-022-AC-14")]
+fn configured_provider_reaches_the_provider_aware_run_port() {
     let (host, seen, options) = configured();
     let (_directory, path) = request();
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     request["format"] = json!("native-run/1");
+    request["request"]["models"] = json!([]);
     request["request"].as_object_mut().unwrap().remove("items");
     request["request"]["call"] = json!({"function":"sq",
         "arguments":[{"parameter":"x","value":{"type":"integer","value":"3"}}],
