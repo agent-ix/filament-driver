@@ -8,10 +8,11 @@ use filament_driver::qualification::DriverAnalysis;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{BackendTool, Engine};
 use fsl_analyze::provider::{
-    ExternalProvider, OutputAdmission, OutputAdmissionFailure, ProviderAnswer, ProviderLimits,
-    ProviderOptions, ProviderRequest, ProviderVerdict,
+    ExternalProvider, ProviderAnswer, ProviderLimits, ProviderOptions, ProviderRequest,
+    ProviderVerdict,
 };
 use fsl_command::command::{CommandLimits, RunLimits};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
