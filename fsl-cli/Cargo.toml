@@ -57,7 +57,7 @@ signal-hook = "=0.4.6"
 xtask = { git = "https://github.com/agent-ix/filament-spec-language", rev = "58ca4b8c10eb636947ebc27d7f38e088e138befe" }
 tempfile = "=3.27.0"
 libc = "=0.2.191"
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "0a3abfb11e7eda7ef5c37f5e1ad7e9017fc0f1cc" }
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "2da2a53fe819590b2d18f91b6ac5f083f9d9e13f" }
 filament-contract-model = { version = "0.1.2", git = "https://github.com/agent-ix/filament-contract-ir", rev = "a59fbeb59a2aa355bacee448639add76ac572c46" }
 fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", rev = "58ca4b8c10eb636947ebc27d7f38e088e138befe" }
 regex = "=1.13.1"
