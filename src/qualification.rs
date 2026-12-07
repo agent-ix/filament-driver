@@ -59,10 +59,10 @@ impl DriverAnalysis {
         Box<RunError>,
     > {
         let registration_fault = |_| {
-            Box::new(RunError {
-                cause: RunCause::AnalyzeFault,
-                sources: fsl_command::Sources::default(),
-            })
+            Box::new(RunError::new(
+                RunCause::AnalyzeFault,
+                fsl_command::Sources::default(),
+            ))
         };
         let negotiation = match &self.negotiation {
             Some(negotiation) => Cow::Borrowed(negotiation),

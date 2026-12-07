@@ -6,8 +6,9 @@ use fsl_foundation::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{Call, CallOutcome, DependencyInput, RunRefusal, SpineLimits};
 use fsl_replay::Cancel;
-use fsl_replay::{OutcomeDocument, OutcomeWriteError};
+use fsl_replay::{CauseCodecError, OutcomeDiagnostic, OutcomeDocument, OutcomeWriteError};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use ix_trace_rs::implements;
 
 /// The engine selected for one execution request.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -109,6 +110,9 @@ pub enum ExecutionFailure {
         /// FSL's canonical document for that run refusal.
         document: Box<OutcomeDocument>,
     },
+    /// FSL refused to project the run result within the caller's output budget.
+    #[error("FSL could not project the run outcome: {0}")]
+    OutcomeProjection(CauseCodecError),
 }
 
 impl ExecutionFailure {
@@ -117,6 +121,7 @@ impl ExecutionFailure {
         match self {
             Self::UnsupportedEngine(_) => Category::Unsupported,
             Self::Run { refusal, .. } => refusal.category(),
+            Self::OutcomeProjection(_) => Category::InternalFailure,
         }
     }
 
@@ -133,6 +138,17 @@ impl ExecutionFailure {
                     )])
             }
             Self::Run { document, .. } => *document,
+            Self::OutcomeProjection(error) => OutcomeDocument::new(
+                fsl_replay::Operation::Execute,
+                None,
+                Category::InternalFailure,
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                None,
+                Code::RuntimeInvariant.as_str(),
+                None,
+                error.to_string(),
+            )]),
         }
     }
 }
@@ -157,6 +173,7 @@ pub fn execute(request: ExecutionRequest<'_>) -> Result<ExecutionResult, Executi
     })
 }
 
+#[implements("FR-004-AC-1")]
 fn execute_using(
     request: ExecutionRequest<'_>,
     run: impl FnOnce(&ExecutionRequest<'_>, &ObjectEnvironment) -> Result<CallOutcome, Box<RunRefusal>>,
@@ -164,8 +181,15 @@ fn execute_using(
     if request.engine != ExecutionEngine::Interpreter {
         return Err(ExecutionFailure::UnsupportedEngine(request.engine));
     }
-    let outcome = run(&request, request.object_environment);
-    let document = OutcomeDocument::from_run(&outcome);
+    let mut outcome = run(&request, request.object_environment);
+    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: request.call.accounting.work_units,
+            output_bytes: request.limits.package.output_bytes,
+        },
+    );
+    let document = OutcomeDocument::from_run(&mut outcome, Some(&mut output_admission))
+        .map_err(ExecutionFailure::OutcomeProjection)?;
     match outcome {
         Ok(outcome) => Ok(ExecutionResult { outcome, document }),
         Err(refusal) => Err(ExecutionFailure::Run {
@@ -439,7 +463,7 @@ mod tests {
     }
 
     fn direct_document(request: &ExecutionRequest<'_>) -> OutcomeDocument {
-        let outcome = fsl_replay::spine::run(
+        let mut outcome = fsl_replay::spine::run(
             request.source.clone(),
             request.package_name.to_owned(),
             request.path,
@@ -451,7 +475,21 @@ mod tests {
             request.object_environment,
             &request.cancel,
         );
-        OutcomeDocument::from_run(&outcome)
+        document_for_run(request, &mut outcome)
+    }
+
+    fn document_for_run(
+        request: &ExecutionRequest<'_>,
+        outcome: &mut Result<CallOutcome, Box<RunRefusal>>,
+    ) -> OutcomeDocument {
+        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: request.call.accounting.work_units,
+                output_bytes: request.limits.package.output_bytes,
+            },
+        );
+        OutcomeDocument::from_run(outcome, Some(&mut output_admission))
+            .expect("FSL projects the direct test run within its caller-owned output budget")
     }
 
     /// Trace: FR-004-AC-1, default interpreter result is returned unchanged.
@@ -468,7 +506,7 @@ mod tests {
     #[test]
     fn execute_result_uses_fsl_outcome_document_serializer() {
         let request = request(ExecutionEngine::default(), SpineLimits::default());
-        let expected_run = fsl_replay::spine::run(
+        let mut expected_run = fsl_replay::spine::run(
             request.source.clone(),
             request.package_name.to_owned(),
             request.path,
@@ -480,7 +518,7 @@ mod tests {
             request.object_environment,
             &request.cancel,
         );
-        let expected_document = OutcomeDocument::from_run(&expected_run);
+        let expected_document = document_for_run(&request, &mut expected_run);
         let result = execute(request).expect("interpreter runs");
         assert_eq!(
             result.outcome_bytes().expect("FSL encodes outcome"),
@@ -500,7 +538,7 @@ mod tests {
         let mut request = request(ExecutionEngine::Interpreter, SpineLimits::default());
         request.object_environment = &objects;
 
-        let expected = fsl_replay::spine::run(
+        let mut expected = fsl_replay::spine::run(
             request.source.clone(),
             request.package_name.to_owned(),
             request.path,
@@ -512,7 +550,7 @@ mod tests {
             &objects,
             &request.cancel,
         );
-        let expected_document = OutcomeDocument::from_run(&expected);
+        let expected_document = document_for_run(&request, &mut expected);
         let actual = execute(request).expect("the public driver run completes");
         let expected_bytes = expected_document
             .to_bytes()
@@ -685,7 +723,7 @@ mod tests {
         source.source_bytes = 1;
         request.limits.source = source;
 
-        let expected = fsl_replay::spine::run(
+        let mut expected = fsl_replay::spine::run(
             request.source.clone(),
             request.package_name.to_owned(),
             request.path,
@@ -697,7 +735,7 @@ mod tests {
             request.object_environment,
             &request.cancel,
         );
-        let expected_document = OutcomeDocument::from_run(&expected);
+        let expected_document = document_for_run(&request, &mut expected);
         let failure = execute(request).expect_err("selected interpreter returns its refusal");
         let ExecutionFailure::Run {
             refusal: actual,
@@ -722,7 +760,7 @@ mod tests {
         let request = request(ExecutionEngine::Interpreter, SpineLimits::default());
         request.cancel.cancel(CancelCause::Requested);
 
-        let expected_run = fsl_replay::spine::run(
+        let mut expected_run = fsl_replay::spine::run(
             request.source.clone(),
             request.package_name.to_owned(),
             request.path,
@@ -734,7 +772,7 @@ mod tests {
             request.object_environment,
             &request.cancel,
         );
-        let expected_document = OutcomeDocument::from_run(&expected_run);
+        let expected_document = document_for_run(&request, &mut expected_run);
         let expected_refusal = expected_run.expect_err("FSL observes the caller's cancellation");
         assert!(matches!(
             expected_refusal.as_ref(),

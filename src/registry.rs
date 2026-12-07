@@ -119,14 +119,23 @@ impl LinkedProviders<'_> {
     }
 
     /// Register caller-admitted descriptors and their lossless FR-331 DTOs in
-    /// the same registry that owns linked providers. Every registered
-    /// descriptor has one retained manifest snapshot source. FSL retains
-    /// authority over duplicate refusal; this method does not re-admit.
+    /// the same registry that owns linked providers. Exact repeated
+    /// descriptor/manifest pairs are coalesced here; conflicting duplicate
+    /// identities still go to FSL for refusal. This method does not re-admit.
+    #[implements("FR-005-AC-4")]
     pub fn register_admitted(
         &mut self,
         admissions: impl IntoIterator<Item = (BackendDescriptor, ProviderManifest)>,
     ) -> Result<(), DriverRefusal> {
-        let admissions = admissions.into_iter().collect::<Vec<_>>();
+        let mut distinct = Vec::new();
+        for (descriptor, manifest) in admissions {
+            if !distinct.iter().any(|(held_descriptor, held_manifest)| {
+                held_descriptor == &descriptor && held_manifest == &manifest
+            }) {
+                distinct.push((descriptor, manifest));
+            }
+        }
+        let admissions = distinct;
         let registration_result = register_into_registry(
             &mut self.admitted.registry,
             admissions.iter().map(|(descriptor, _)| descriptor.clone()),
@@ -209,12 +218,19 @@ impl Deref for AdmittedRegistry {
 /// the loop, then reads every duplicate-backend conflict once, after the
 /// loop, from `Registry::refusals` -- the registry's own stable, deduped
 /// account of every identity conflict it currently holds.
-#[implements("FR-005-AC-23")]
+#[implements("FR-005-AC-4", "FR-005-AC-23")]
 pub fn build_registry(manifests: &[ProviderManifest]) -> Result<AdmittedRegistry, DriverRefusal> {
     let mut registry = Registry::new();
     let mut refusals = Vec::new();
     let mut admitted_manifests = Vec::new();
+    let mut seen_manifests = Vec::new();
     for manifest in manifests {
+        if seen_manifests.iter().any(|held| held == manifest) {
+            continue;
+        }
+        // Keep equality against caller-owned wire before admission attaches a
+        // derived canonical encoding to the retained snapshot.
+        seen_manifests.push(manifest.clone());
         let backend_id = BackendId::from_wire(&manifest.identity)
             .map_err(DriverRefusal::EmptyBackendIdentity)?;
         if manifest.advertises.is_empty() {
