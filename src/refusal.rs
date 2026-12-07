@@ -69,6 +69,18 @@ pub enum DriverRefusal {
         /// CG's typed refusal.
         refusal: Box<filament_contract_codegen::UnsupportedObligation>,
     },
+    /// CG found matching historical `not_tractable` evidence after the decider chose Run.
+    #[error("{harness_path} is blocked by stale tractability evidence: {evidence:?} (current generator {current_generator_version}, kernel {current_kernel_version})")]
+    ScalarStaleTractabilityEvidence {
+        /// The generated artifact path of the blocked harness.
+        harness_path: String,
+        /// CG's historical row and matched operation/width.
+        evidence: filament_contract_codegen::StaleNotTractable,
+        /// CG's current generator version.
+        current_generator_version: String,
+        /// CG's current kernel version.
+        current_kernel_version: u32,
+    },
     /// FSL stopped a lifecycle stage because the caller cancelled its handle.
     #[error("FSL {stage:?} lifecycle cancelled: {cause:?}")]
     Cancelled {
@@ -580,7 +592,7 @@ impl DriverRefusal {
     /// For [`DriverRefusal::Registration`] this is the first refusal's code
     /// in identity order; each refusal in the vector
     /// carries its own `catalog_code()`.
-    #[implements("FR-001-AC-22")]
+    #[implements("FR-001-AC-22", "FR-009-AC-26")]
     pub fn code(&self) -> String {
         match self {
             Self::BindingsExport(refusal) => refusal.code().as_str().to_owned(),
@@ -604,6 +616,9 @@ impl DriverRefusal {
             Self::ScalarNative(error) => error.code().to_owned(),
             Self::ScalarNotTractable { .. } => {
                 "unsupported_obligation/v2-clause-not-tractable".to_owned()
+            }
+            Self::ScalarStaleTractabilityEvidence { .. } => {
+                Code::StaleDependency.as_str().to_owned()
             }
             Self::UnknownBackend { .. } => "invalid_capability/unknown-backend".to_owned(),
             Self::PackageRead(failure) => failure.diagnostic().code().to_owned(),
@@ -647,7 +662,7 @@ impl DriverRefusal {
     }
 
     /// The step that refused.
-    #[implements("FR-001-AC-22")]
+    #[implements("FR-001-AC-22", "FR-009-AC-26")]
     pub fn stage(&self) -> DriverStage {
         match self {
             Self::BindingsExport(_) | Self::Fault(DriverFault::ExportCount { .. }) => {
@@ -666,7 +681,8 @@ impl DriverRefusal {
             Self::ScalarCall(_)
             | Self::ScalarBinding(_)
             | Self::ScalarNative(_)
-            | Self::ScalarNotTractable { .. } => DriverStage::Replay,
+            | Self::ScalarNotTractable { .. }
+            | Self::ScalarStaleTractabilityEvidence { .. } => DriverStage::Replay,
             Self::Cancelled { stage, .. } => DriverStage::Compile(*stage),
             Self::UnknownBackend { .. } | Self::Fault(DriverFault::VocabularyMismatch { .. }) => {
                 DriverStage::Conversion
@@ -716,7 +732,7 @@ impl DriverRefusal {
     }
 
     /// The outcome kind this refusal settles.
-    #[implements("FR-001-AC-22")]
+    #[implements("FR-001-AC-22", "FR-009-AC-26")]
     pub fn kind(&self) -> OutcomeKind {
         match self {
             Self::BindingsExport(ExportRefusal::Fault(_)) => OutcomeKind::Fault,
@@ -744,7 +760,9 @@ impl DriverRefusal {
             Self::Fault(DriverFault::PackageReadDiagnostics(_)) | Self::PackageNegotiation(_) => {
                 OutcomeKind::Fault
             }
-            Self::ScalarNotTractable { .. } => OutcomeKind::Refused,
+            Self::ScalarNotTractable { .. } | Self::ScalarStaleTractabilityEvidence { .. } => {
+                OutcomeKind::Refused
+            }
             Self::ScalarNative(error) => match error.class() {
                 KaniScalarNativeErrorClass::CompletionRefusal => OutcomeKind::Refused,
                 KaniScalarNativeErrorClass::EnvironmentFault => OutcomeKind::Fault,

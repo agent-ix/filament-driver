@@ -7,8 +7,8 @@ use std::sync::OnceLock;
 use filament_contract_codegen::{
     execute_kani_obligation_decided, run_terminal_value, Candidate, DecidedRunRefusal,
     KaniExecutableHarness, KaniExecutionEvidence, KaniExecutionRefusal, KaniExecutionRequest,
-    KaniInstallation, KindOutput, ReplaySettlement, RoutedItemOutput, TerminalPairError,
-    TractabilityLoadError, TractabilityTable, UnsupportedObligation,
+    KaniInstallation, KindOutput, ReplaySettlement, RoutedItemOutput, StaleNotTractable,
+    TerminalPairError, TractabilityLoadError, TractabilityTable, UnsupportedObligation,
 };
 use fsl_foundation::BackendId;
 use fsl_package::EmittedPackage;
@@ -212,6 +212,17 @@ pub enum KaniProviderFailure {
         /// CG's typed refusal, naming the node, operation, width, route and measured row.
         refusal: Box<UnsupportedObligation>,
     },
+    /// CG found matching stale `not_tractable` evidence after its decider chose Run.
+    StaleTractabilityEvidence {
+        /// The generated artifact path of the blocked harness.
+        harness_path: String,
+        /// CG's historical row and matched operation/width.
+        evidence: StaleNotTractable,
+        /// CG's current generator version.
+        current_generator_version: String,
+        /// CG's current kernel version.
+        current_kernel_version: u32,
+    },
     /// CG's embedded tractability table failed to load, so no harness was launched.
     TractabilityUnavailable(TractabilityLoadError),
 }
@@ -299,6 +310,7 @@ impl KaniProvider {
         Self { manifest }
     }
 
+    #[implements("FR-005-AC-22")]
     fn run_items(
         &self,
         request: &ProviderRequest<'_>,
@@ -404,6 +416,7 @@ fn shipped_table() -> Result<&'static TractabilityTable, KaniProviderFailure> {
         .map_err(|error| KaniProviderFailure::TractabilityUnavailable(error.clone()))
 }
 
+#[implements("FR-005-AC-22")]
 fn provider_failure(refusal: DecidedRunRefusal) -> KaniProviderFailure {
     match refusal {
         DecidedRunRefusal::Execution(refusal) => KaniProviderFailure::Execution(refusal),
@@ -413,6 +426,17 @@ fn provider_failure(refusal: DecidedRunRefusal) -> KaniProviderFailure {
         } => KaniProviderFailure::NotTractable {
             harness_path,
             refusal,
+        },
+        DecidedRunRefusal::StaleEvidence {
+            harness_path,
+            evidence,
+            current_generator_version,
+            current_kernel_version,
+        } => KaniProviderFailure::StaleTractabilityEvidence {
+            harness_path,
+            evidence,
+            current_generator_version,
+            current_kernel_version,
         },
     }
 }
@@ -932,7 +956,7 @@ mod tests {
     /// different refusal (`Execution`).
     #[trace("TC-012", "FR-005-AC-22")]
     #[test]
-    fn general_route_scalar_harness_is_refused_before_any_kani_launch() {
+    fn general_route_scalar_harness_with_stale_evidence_is_refused_before_any_kani_launch() {
         let item = generated_routed_item();
         let KindOutput::Kani {
             harness: Some(harness),
@@ -952,33 +976,38 @@ mod tests {
 
         let results = provider().run_items(&request, &limits, &Cancel::new());
 
-        let Err(KaniProviderFailure::NotTractable {
+        let Err(KaniProviderFailure::StaleTractabilityEvidence {
             harness_path,
-            refusal,
+            evidence,
+            current_generator_version,
+            current_kernel_version,
         }) = &results.items[0].result
         else {
-            panic!("expected NotTractable, got {:?}", results.items[0].result);
+            panic!(
+                "expected stale evidence refusal, got {:?}",
+                results.items[0].result
+            );
         };
         assert_eq!(harness_path, &harness.rust.path);
-        let filament_contract_codegen::UnsupportedObligation::V2ClauseNotTractable {
-            node_id,
-            operation_identity,
-            width_bits,
-            route,
-            row,
-        } = refusal.as_ref()
-        else {
-            panic!("the one refusal arm is V2ClauseNotTractable");
-        };
-        assert_eq!(node_id, &harness.identity.node_id);
-        assert_eq!(operation_identity, &harness.identity.operation_identity);
-        assert_eq!(*width_bits, 4, "Int[0, 9] is 4 bits");
-        assert_eq!(*route, filament_contract_codegen::IntegerRoute::General);
         assert_eq!(
-            **row,
-            TractabilityTable::shipped_general_route_scalar()
-                .expect("the shipped row loads")
-                .rows()[0]
+            evidence.reason.operation_id,
+            harness.identity.operation_identity
+        );
+        assert_eq!(evidence.reason.width_bits, 4, "Int[0, 9] is 4 bits");
+        assert_eq!(
+            evidence.evidence_row.route,
+            filament_contract_codegen::IntegerRoute::General
+        );
+        let table =
+            TractabilityTable::shipped_general_route_scalar().expect("the shipped row loads");
+        assert_eq!(*evidence.evidence_row, table.rows()[0]);
+        assert_eq!(
+            current_generator_version,
+            filament_contract_codegen::GENERATOR_VERSION
+        );
+        assert_eq!(
+            *current_kernel_version,
+            filament_contract_codegen::KERNEL_VERSION
         );
         assert!(
             results.items[0].terminal_record().is_err(),

@@ -1559,6 +1559,7 @@ pub fn drive(
     })
 }
 
+#[implements("FR-009-AC-26")]
 fn execute_scalar_items(
     generation: &RoutedGeneration,
     checked_unit: &CheckedUnit,
@@ -1624,6 +1625,17 @@ fn execute_scalar_items(
                     } => DriverRefusal::ScalarNotTractable {
                         harness_path,
                         refusal,
+                    },
+                    cg::DecidedRunRefusal::StaleEvidence {
+                        harness_path,
+                        evidence,
+                        current_generator_version,
+                        current_kernel_version,
+                    } => DriverRefusal::ScalarStaleTractabilityEvidence {
+                        harness_path,
+                        evidence,
+                        current_generator_version,
+                        current_kernel_version,
                     },
                     cg::DecidedRunRefusal::Execution(_) => {
                         DriverRefusal::Fault(DriverFault::NativeReceiptMismatch)
@@ -2598,26 +2610,24 @@ mod scalar_native_tractability_tests {
     /// launches. The launcher does not exist: a launch attempt would be a `ScalarNative` error.
     #[trace("TC-016", "FR-009-AC-26")]
     #[test]
-    fn general_route_scalar_is_refused_before_the_paired_native_run() {
+    fn general_route_scalar_with_stale_evidence_is_refused_before_the_paired_native_run() {
         let refusal = run(&crate::FslCg).expect_err("the general route is not tractable");
-        let DriverRefusal::ScalarNotTractable {
+        let DriverRefusal::ScalarStaleTractabilityEvidence {
             harness_path,
-            refusal: row,
+            evidence,
+            current_generator_version,
+            current_kernel_version,
         } = &refusal
         else {
-            panic!("expected ScalarNotTractable, got {refusal:?}");
+            panic!("expected stale evidence refusal, got {refusal:?}");
         };
         assert!(!harness_path.is_empty());
-        assert!(matches!(
-            row.as_ref(),
-            cg::UnsupportedObligation::V2ClauseNotTractable {
-                route: cg::IntegerRoute::General,
-                ..
-            }
-        ));
+        assert_eq!(evidence.evidence_row.route, cg::IntegerRoute::General);
+        assert_eq!(current_generator_version, cg::GENERATOR_VERSION);
+        assert_eq!(*current_kernel_version, cg::KERNEL_VERSION);
         assert_eq!(
             refusal.code(),
-            "unsupported_obligation/v2-clause-not-tractable"
+            fsl_foundation::Code::StaleDependency.as_str()
         );
         assert_eq!(refusal.stage(), crate::DriverStage::Replay);
         assert_eq!(refusal.kind(), crate::OutcomeKind::Refused);
