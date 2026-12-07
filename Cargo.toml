@@ -66,7 +66,7 @@ fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", rev =
 fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", rev = "366284a23de42997920d702aff1c7dd5bedef204" }
 fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", rev = "366284a23de42997920d702aff1c7dd5bedef204" }
 fsl-model-intake = { version = "0.1.0", git = "https://github.com/agent-ix/filament-spec-language", rev = "366284a23de42997920d702aff1c7dd5bedef204" }
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "43056268033c58e61b066c18e3856442b2d5be26" }
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "7b507a3b778707944cef9a87fd7867b84a74688c" }
 filament-contract-model = { version = "0.1.2", git = "https://github.com/agent-ix/filament-contract-ir", rev = "a59fbeb59a2aa355bacee448639add76ac572c46" }
 filament-contract-runtime = { version = "0.1.1", git = "https://github.com/agent-ix/filament-contract-runtime", rev = "bb83fe6e82f952bc5008b82e6ed7b852d1d5bc5d", default-features = false, features = ["exact"] }
 # The observation owner issues the progress view in the preparation request.
