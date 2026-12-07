@@ -1101,6 +1101,7 @@ fn compile_cause(refusal: &CompileRefusal) -> Option<&'static str> {
     match refusal {
         CompileRefusal::Source(_)
         | CompileRefusal::SourceDiagnostics { .. }
+        | CompileRefusal::CheckerRefusalCustody { .. }
         | CompileRefusal::Forms { .. }
         | CompileRefusal::Intake { .. }
         | CompileRefusal::OperationClause { .. }

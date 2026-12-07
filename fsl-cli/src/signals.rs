@@ -142,17 +142,14 @@ impl Drop for ActiveSession {
 /// active session, the listener emulates the default action. The listener
 /// remains until process exit so a signal after session drop is not swallowed.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn run<T: Send + 'static>(
-    operation: impl FnOnce(SignalContext) -> T + Send + 'static,
-) -> Result<T, std::io::Error> {
+fn listener_context() -> Result<SignalContext, std::io::Error> {
     use signal_hook::consts::signal::{SIGINT, SIGTERM};
     use signal_hook::iterator::Signals;
-    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
     use std::sync::mpsc;
     use std::sync::OnceLock;
 
     static LISTENER: OnceLock<Result<SignalContext, String>> = OnceLock::new();
-    let context = LISTENER
+    LISTENER
         .get_or_init(|| {
             let context = SignalContext::default();
             let listener_context = context.clone();
@@ -179,7 +176,29 @@ pub(crate) fn run<T: Send + 'static>(
             Ok(context)
         })
         .clone()
-        .map_err(|error| std::io::Error::other(error.clone()))?;
+        .map_err(|error| std::io::Error::other(error.clone()))
+}
+
+/// Run an operation on the signal listener's caller thread. FSL outcome and
+/// retained error values are intentionally `!Send`, so provider-backed
+/// commands must keep those values on the thread that receives them.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn run_local<T>(
+    operation: impl FnOnce(SignalContext) -> T,
+) -> Result<T, std::io::Error> {
+    Ok(operation(listener_context()?))
+}
+
+/// Run an operation that routes a plugin session on the dedicated operation
+/// thread, preserving its bounded stack for command execution.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn run<T: Send + 'static>(
+    operation: impl FnOnce(SignalContext) -> T + Send + 'static,
+) -> Result<T, std::io::Error> {
+    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+    use std::sync::mpsc;
+
+    let context = listener_context()?;
     let worker_context = context.clone();
     let (sender, receiver) = mpsc::sync_channel(1);
     std::thread::Builder::new()
@@ -201,6 +220,13 @@ pub(crate) fn run<T: Send + 'static>(
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn run<T>(operation: impl FnOnce(SignalContext) -> T) -> Result<T, std::io::Error> {
+    Ok(operation(SignalContext::default()))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn run_local<T>(
+    operation: impl FnOnce(SignalContext) -> T,
+) -> Result<T, std::io::Error> {
     Ok(operation(SignalContext::default()))
 }
 

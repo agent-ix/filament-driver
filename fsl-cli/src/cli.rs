@@ -992,6 +992,8 @@ enum CommandOutput {
 struct CommandResult {
     category: Category,
     document: Option<OutcomeDocument>,
+    /// Canonical FSL bytes from a borrowed non-Clone outcome document.
+    document_bytes: Option<String>,
     diagnostic: Option<String>,
     diagnostic_on_stderr: bool,
     output: CommandOutput,
@@ -1011,6 +1013,7 @@ impl CommandResult {
         Self {
             category: document.category(),
             document: Some(document),
+            document_bytes: None,
             diagnostic: None,
             diagnostic_on_stderr: false,
             output: CommandOutput::Primary,
@@ -1025,6 +1028,7 @@ impl CommandResult {
         Self {
             category,
             document: None,
+            document_bytes: None,
             diagnostic: Some(message.into()),
             diagnostic_on_stderr: true,
             output: CommandOutput::Primary,
@@ -1041,6 +1045,7 @@ impl CommandResult {
         Self {
             category: Category::Success,
             document: None,
+            document_bytes: None,
             diagnostic: None,
             diagnostic_on_stderr: false,
             output: CommandOutput::Primary,
@@ -1055,6 +1060,7 @@ impl CommandResult {
         Self {
             category: document.category(),
             document: Some(document),
+            document_bytes: None,
             diagnostic: None,
             diagnostic_on_stderr: false,
             output: CommandOutput::Primary,
@@ -1085,6 +1091,75 @@ impl CommandResult {
     fn with_sources(mut self, sources: fsl_inspect::RenderSources) -> Self {
         self.render_sources = Some(sources);
         self
+    }
+
+    /// Retain the canonical wire output of an FSL outcome that the caller can
+    /// only borrow, rendering text before the owner drops it.
+    fn from_borrowed_document(
+        document: &OutcomeDocument,
+        sources: fsl_inspect::RenderSources,
+        format: OutputFormat,
+    ) -> Self {
+        let bytes = match document.to_bytes() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return Self::failure(
+                    Category::InternalFailure,
+                    format!("could not encode outcome document: {error}"),
+                );
+            }
+        };
+        let bytes = match String::from_utf8(bytes) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return Self::failure(
+                    Category::InternalFailure,
+                    format!("could not encode outcome document as UTF-8: {error}"),
+                );
+            }
+        };
+        let mut result = Self {
+            category: document.category(),
+            document: None,
+            document_bytes: Some(bytes),
+            diagnostic: None,
+            diagnostic_on_stderr: false,
+            output: CommandOutput::Primary,
+            text_output: None,
+            analyze_document: None,
+            render_sources: None,
+            streamed: false,
+        };
+        if format == OutputFormat::Text {
+            let rendered = fsl_inspect::render_outcome(
+                document,
+                fsl_inspect::RenderForm::Text,
+                &sources,
+                fsl_replay::RenderLimits::default(),
+                &Cancel::new(),
+            );
+            let Ok(rendered) = rendered else {
+                return Self::failure(
+                    Category::InternalFailure,
+                    "could not render the outcome document as text",
+                );
+            };
+            let mut rendered = rendered.into_value().as_str().to_owned();
+            if let Some(hint) = observation_input_limit_hint(document) {
+                if !rendered.is_empty() {
+                    rendered.push('\n');
+                }
+                rendered.push_str(&hint);
+            }
+            if rendered.len() > fsl_replay::RenderLimits::default().output_bytes {
+                return Self::failure(
+                    Category::InternalFailure,
+                    "could not render the outcome document as text",
+                );
+            }
+            result.text_output = Some(rendered);
+        }
+        result
     }
 
     fn with_diagnostic(mut self, message: impl Into<String>) -> Self {
@@ -1320,7 +1395,7 @@ fn with_hint_line(mut result: CommandResult, hint: &str) -> CommandResult {
 }
 
 /// Compile a request through its owner and retain the actual package outcome.
-fn compile(options: CompileOptions) -> CommandResult {
+fn compile(options: CompileOptions, format: OutputFormat) -> CommandResult {
     let clocks = match options
         .clocks
         .as_deref()
@@ -1342,8 +1417,11 @@ fn compile(options: CompileOptions) -> CommandResult {
         ..command::RequestOverrides::default()
     };
     match command::compile_outcome_with_overrides(&options.path, &overrides) {
-        Ok(outcome) => CommandResult::document(outcome.document().clone())
-            .with_sources(fsl_command::render_sources(outcome.sources())),
+        Ok(outcome) => CommandResult::from_borrowed_document(
+            outcome.document(),
+            fsl_command::render_sources(outcome.sources()),
+            format,
+        ),
         Err(error) if matches!(error.cause, command::RunCause::EmptyCompileProgram) => {
             let code = Code::InvalidPackage;
             CommandResult::document(
@@ -1362,7 +1440,7 @@ fn compile(options: CompileOptions) -> CommandResult {
 }
 
 /// Check one source through FSL's typed front-end and serialize its S4 outcome.
-fn check_source(options: CheckOptions) -> CommandResult {
+fn check_source(options: CheckOptions, format: OutputFormat) -> CommandResult {
     // FSL FR-767: an unknown law refuses before any source, model or
     // library file is read.
     let integer_division = match options
@@ -1416,7 +1494,10 @@ fn check_source(options: CheckOptions) -> CommandResult {
         integer_division,
         extensions,
     };
-    check_result(&command::check_outcome(Path::new(&options.path), &inputs))
+    check_result(
+        &command::check_outcome(Path::new(&options.path), &inputs),
+        format,
+    )
 }
 
 /// Check each native fence in an explicitly named Markdown document (FR-662).
@@ -1524,9 +1605,12 @@ fn check_markdown_source(
 }
 
 /// The check result with the sources the check admitted.
-fn check_result(outcome: &command::CheckOutcome) -> CommandResult {
-    CommandResult::document(outcome.document().clone())
-        .with_sources(fsl_command::render_sources(outcome.sources()))
+fn check_result(outcome: &command::CheckOutcome, format: OutputFormat) -> CommandResult {
+    CommandResult::from_borrowed_document(
+        outcome.document(),
+        fsl_command::render_sources(outcome.sources()),
+        format,
+    )
 }
 
 /// Observe the TC-018 refused-range selection at the typed check boundary.
@@ -2207,22 +2291,20 @@ fn prove(options: &RequestOptions, format: OutputFormat) -> CommandResult {
 /// session consumes a received signal so the command writes FSL's
 /// cancellation outcome (FR-022); otherwise the signal is re-raised after
 /// cleanup (FR-006-AC-4).
-fn with_started_providers<T: Send + 'static>(
+fn with_started_providers<T>(
     config: crate::provider_config::ProviderConfig,
     arguments: &ProviderArguments,
     reporting: bool,
     entry: impl FnOnce(
-            &filament_driver::AnalyzeNegotiation,
-            Vec<fsl_analyze::analyze::Engine>,
-            &fsl_analyze::provider::ProviderOptions,
-            &Cancel,
-        ) -> T
-        + Send
-        + 'static,
+        &filament_driver::AnalyzeNegotiation,
+        Vec<fsl_analyze::analyze::Engine>,
+        &fsl_analyze::provider::ProviderOptions,
+        &Cancel,
+    ) -> T,
 ) -> io::Result<Result<T, ProviderStartFailure>> {
     let limits = arguments.limits;
     let memory_limit_requested = arguments.memory_limit_requested();
-    crate::signals::run(move |signals| {
+    crate::signals::run_local(move |signals| {
         let cancel = Cancel::new();
         let _session = if reporting {
             signals.activate_reporting(cancel.clone())
@@ -2531,10 +2613,7 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
         // The typed read cause renders through FSL's native outcome path,
         // never through a message string.
         command::GenerateRunFailure::InputAdmission(cause) => {
-            let error = command::RunError {
-                cause: *cause,
-                sources: Default::default(),
-            };
+            let error = command::RunError::new(*cause, Default::default());
             CommandResult::document(error.outcome_document(Operation::Generate))
         }
         command::GenerateRunFailure::OutputExists { path } => CommandResult::input_refusal(
@@ -2600,6 +2679,7 @@ fn native_result(document: serde_json::Value, exit_code: u8) -> CommandResult {
     CommandResult {
         category,
         document: None,
+        document_bytes: None,
         diagnostic: None,
         diagnostic_on_stderr: false,
         output: CommandOutput::Primary,
@@ -2656,6 +2736,7 @@ fn lifecycle_result_with(
     CommandResult {
         category,
         document: None,
+        document_bytes: None,
         diagnostic: None,
         diagnostic_on_stderr: false,
         output: CommandOutput::Primary,
@@ -3019,10 +3100,10 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
             // A stream the cancellation ended is not the complete stream, so its
             // summary does not stand: the run is FSL's cancelled monitor run.
             let summary = match summary {
-                Ok(_) if cancel.cause().is_some() => Err(Box::new(command::RunError {
-                    cause: command::RunCause::MonitorCancelled,
-                    sources: Default::default(),
-                })),
+                Ok(_) if cancel.cause().is_some() => Err(Box::new(command::RunError::new(
+                    command::RunCause::MonitorCancelled,
+                    Default::default(),
+                ))),
                 summary => summary,
             };
             (summary, output)
@@ -3068,6 +3149,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
     CommandResult {
         category,
         document: None,
+        document_bytes: None,
         diagnostic: None,
         diagnostic_on_stderr: false,
         output: CommandOutput::Primary,
@@ -3131,11 +3213,11 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
             Err(error) => CommandResult::input_refusal(operation, error),
         },
         Verb::Compile => match CompileOptions::from_scanned(&scanned) {
-            Ok(options) => with_format(compile(options), format),
+            Ok(options) => with_format(compile(options, format), format),
             Err(error) => CommandResult::input_refusal(operation, error),
         },
         Verb::Check => match CheckOptions::from_scanned(&scanned) {
-            Ok(options) => with_format(check_source(options), format),
+            Ok(options) => with_format(check_source(options, format), format),
             Err(error) => option_refusal(operation, &error),
         },
         Verb::Parse => match SourceOptions::from_scanned(verb, &scanned) {
@@ -3371,10 +3453,11 @@ fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
     };
     let name = verb.name();
     let document = filament_driver::outcome::unrouted_outcome(operation, name);
-    let mut result = CommandResult::document(document.clone());
-    if format == OutputFormat::Json {
-        result.analyze_document = unrouted_wire(&document, name);
-    }
+    let wire = (format == OutputFormat::Json)
+        .then(|| unrouted_wire(&document, name))
+        .flatten();
+    let mut result = CommandResult::document(document);
+    result.analyze_document = wire;
     result
 }
 
@@ -3482,6 +3565,7 @@ fn finalize(mut result: CommandResult, verb: Verb, format: OutputFormat) -> Comm
     }
     result.diagnostic_on_stderr = false;
     let messageless = result.document.is_none()
+        && result.document_bytes.is_none()
         && result.analyze_document.is_none()
         && result.text_output.is_none();
     if messageless && !result.streamed && result.category != Category::Success {
@@ -3498,7 +3582,7 @@ fn finalize(mut result: CommandResult, verb: Verb, format: OutputFormat) -> Comm
     if format == OutputFormat::Text
         && result.text_output.is_none()
         && result.analyze_document.is_none()
-        && result.document.is_some()
+        && (result.document.is_some() || result.document_bytes.is_some())
     {
         let name = (verb == Verb::Run).then_some("run");
         return with_format_as(result, format, name);
@@ -3558,17 +3642,23 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
         let _ = write_result_diagnostics(result, format, &mut stderr);
         return result.category;
     }
-    let plain = result.document.is_none() && result.analyze_document.is_none();
+    let plain = result.document.is_none()
+        && result.document_bytes.is_none()
+        && result.analyze_document.is_none();
     let primary = if plain {
         result.text_output.clone()
     } else if format == OutputFormat::Json {
-        let encoded = match &result.analyze_document {
-            Some(document) => ix_cli_kit::json::encode_canonical(document, false).map(Some),
-            None => result
-                .document
-                .as_ref()
-                .map(|document| ix_cli_kit::json::encode_canonical(document, false))
-                .transpose(),
+        let encoded = if let Some(bytes) = &result.document_bytes {
+            Ok(Some(bytes.clone()))
+        } else {
+            match &result.analyze_document {
+                Some(document) => ix_cli_kit::json::encode_canonical(document, false).map(Some),
+                None => result
+                    .document
+                    .as_ref()
+                    .map(|document| ix_cli_kit::json::encode_canonical(document, false))
+                    .transpose(),
+            }
         };
         match encoded {
             Ok(encoded) => encoded.map(|mut encoded| {

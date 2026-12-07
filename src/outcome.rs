@@ -108,16 +108,16 @@ mod tests {
     }
 
     fn native_value(mixed: bool) -> Value {
-        let mut items = vec![OutcomeItem::from_terminal(&TerminalRecord::unsupported(
+        let mut unsupported = TerminalRecord::unsupported(
             RequestIndex::new(0),
             BackendId::new("fsl-en-5"),
             UnavailabilityCause::SolverAbsent,
-        ))];
+        );
+        let mut items = vec![OutcomeItem::from_terminal(&mut unsupported)];
         if mixed {
-            items.push(OutcomeItem::from_terminal(&TerminalRecord::tested(
-                RequestIndex::new(1),
-                BackendId::new("fsl-en-5"),
-            )));
+            let mut tested =
+                TerminalRecord::tested(RequestIndex::new(1), BackendId::new("fsl-en-5"));
+            items.push(OutcomeItem::from_terminal(&mut tested));
         }
         let bytes = OutcomeDocument::new(Operation::Analyze, None, Category::Unsupported)
             .with_empty_analyze_members()

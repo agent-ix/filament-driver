@@ -3,8 +3,9 @@
 
 use super::*;
 use filament_contract_model::CheckedPackageReadLimits;
+use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
-use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+use fsl_replay::spine::{parse, select, ParseRequest, SpineLimits};
 use ix_trace_rs::trace;
 
 /// Unsupported-refusal component: a clock-shaped member refuses as Unsupported with
@@ -36,17 +37,30 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
     let models = select(&parsed, &packages, limits.model, &cancel)
         .unwrap()
         .into_value();
-    let checked = check(
-        &parsed,
+    let declarations = fsl_semantics::check::PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
         "clock-row-refusal".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        parsed.unit().clone(),
+        models.selected_models().clone(),
+        Vec::new(),
     )
-    .unwrap()
-    .into_value();
-    let emission = fsl_package::emit_checked(checked.package(), limits.package.emit()).unwrap();
+    .unwrap();
+    let mut source_use = fsl_package::UseEmissionBudget::new(limits.package.emit(), &cancel);
+    let graph = source_use
+        .check_source(
+            declarations,
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            false,
+        )
+        .unwrap();
+    let prepared = fsl_package::CheckedPackage::link_prepared(graph, source_use).unwrap();
+    let emission = prepared
+        .original_source_operation()
+        .unwrap()
+        .emit_checked(limits.package.emit())
+        .unwrap();
     let admitted = crate::monitor::source_record::admit_source_records(
         &emission,
         emission.evidence(),
