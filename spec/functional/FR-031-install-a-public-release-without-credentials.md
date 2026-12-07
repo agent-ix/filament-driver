@@ -50,8 +50,10 @@ pins, publish a release, or establish acceptance for an unavailable candidate.
   disposable container without a host mount, then run the manifest's
   `refinement-charge-twice` command using the installed `fsl`. It shall require
   the manifest's expected exit status and actual output for
-  `DuplicateChargesAgain` with `replay.reproduced == true`; checked-in expected
-  output alone shall not satisfy the check.
+  `DuplicateChargesAgain` with replay status
+  `reproduced-with-evaluated-witness` and `replay.target.refinement` equal to
+  `DuplicateChargesAgain`; checked-in expected output alone shall not satisfy
+  the check.
 
 ## Acceptance Criteria
 
@@ -60,7 +62,7 @@ pins, publish a release, or establish acceptance for an unavailable candidate.
 | FR-031-AC-1 | The release install blocks execute inside a container with no mounts and a clean environment, downloading the selected release and checking its checksum. | Test |
 | FR-031-AC-2 | Both installed programs are executable, version and revision match exactly, and a model-free check succeeds. | Test |
 | FR-031-AC-3 | Invalid inputs and failing download, checksum, installation, version or verb checks refuse success, including an archive lacking the launcher. | Test |
-| FR-031-AC-4 | The installed release runs the `refinement-charge-twice` example from the supplied public examples checkout and its actual `DuplicateChargesAgain` result reports `replay.reproduced == true`. | Test |
+| FR-031-AC-4 | The installed release runs the `refinement-charge-twice` example from the supplied public examples checkout and its actual `DuplicateChargesAgain` result reports `status == reproduced-with-evaluated-witness` and `target.refinement == DuplicateChargesAgain`. | Test |
 
 ## Dependencies
 

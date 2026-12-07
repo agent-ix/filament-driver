@@ -425,16 +425,20 @@ fn require_reproduced_replay(output: &str, rule: &str) -> Result<Value, String> 
     let replay = item
         .get("replay")
         .ok_or_else(|| format!("actual {rule} item has no replay result"))?;
+    if replay.get("status").and_then(Value::as_str) != Some("reproduced-with-evaluated-witness") {
+        return Err(format!(
+            "actual {rule} replay status is not reproduced-with-evaluated-witness"
+        ));
+    }
     if replay
         .get("target")
-        .and_then(|target| target.get("state_clause"))
+        .and_then(|target| target.get("refinement"))
         .and_then(Value::as_str)
         != Some(rule)
     {
-        return Err(format!("actual replay result does not target {rule}"));
-    }
-    if replay.get("reproduced") != Some(&Value::Bool(true)) {
-        return Err(format!("actual {rule} replay.reproduced is not true"));
+        return Err(format!(
+            "actual replay result does not target refinement {rule}"
+        ));
     }
     Ok(replay.clone())
 }
@@ -2817,8 +2821,8 @@ expect_exit = 10
             "items": [{
                 "claim_name": STRANGER_REPLAY_RULE,
                 "replay": {
-                    "reproduced": true,
-                    "target": {"state_clause": STRANGER_REPLAY_RULE}
+                    "status": "reproduced-with-evaluated-witness",
+                    "target": {"refinement": STRANGER_REPLAY_RULE}
                 }
             }]
         });
@@ -2832,15 +2836,16 @@ expect_exit = 10
             "items": [{
                 "claim_name": STRANGER_REPLAY_RULE,
                 "replay": {
-                    "reproduced": false,
-                    "target": {"state_clause": STRANGER_REPLAY_RULE}
+                    "status": "inconclusive",
+                    "target": {"refinement": STRANGER_REPLAY_RULE},
+                    "cause": {}
                 }
             }]
         });
         assert!(
             require_reproduced_replay(&not_reproduced.to_string(), STRANGER_REPLAY_RULE)
                 .expect_err("false replay must fail")
-                .contains("replay.reproduced is not true")
+                .contains("replay status is not reproduced-with-evaluated-witness")
         );
     }
 
@@ -2863,15 +2868,15 @@ expect_exit = 10
             "items": [{
                 "claim_name": STRANGER_REPLAY_RULE,
                 "replay": {
-                    "reproduced": true,
-                    "target": {"state_clause": "OtherRule"}
+                    "status": "reproduced-with-evaluated-witness",
+                    "target": {"refinement": "OtherRule"}
                 }
             }]
         });
         assert!(
             require_reproduced_replay(&wrong_target.to_string(), STRANGER_REPLAY_RULE)
                 .expect_err("different replay target must fail")
-                .contains("does not target DuplicateChargesAgain")
+                .contains("does not target refinement DuplicateChargesAgain")
         );
     }
 
