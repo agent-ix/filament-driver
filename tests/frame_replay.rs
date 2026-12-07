@@ -210,6 +210,7 @@ impl Fixture {
                     revision_namespace: "fixture".into(),
                     revision: "frame-1".into(),
                 },
+                function_observation: None,
                 dependencies: vec![],
                 accounting_limits: default_accounting(1_000_000),
                 stage_limits: BTreeMap::new(),
