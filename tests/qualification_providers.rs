@@ -8,8 +8,8 @@ use filament_driver::qualification::DriverAnalysis;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{BackendTool, Engine};
 use fsl_analyze::provider::{
-    ExternalProvider, ProviderAnswer, ProviderLimits, ProviderOptions, ProviderRequest,
-    ProviderVerdict,
+    ExternalProvider, OutputAdmission, OutputAdmissionFailure, ProviderAnswer, ProviderLimits,
+    ProviderOptions, ProviderRequest, ProviderVerdict,
 };
 use fsl_command::command::{CommandLimits, RunLimits};
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
@@ -25,13 +25,18 @@ struct UndecidedProvider {
 }
 
 impl ExternalProvider for UndecidedProvider {
-    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output_admission: &mut OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
         self.seen.lock().unwrap().push(request.limits());
-        request
+        Ok(request
             .items()
             .iter()
             .map(|item| ProviderAnswer::new(item.index(), ProviderVerdict::Unknown).unwrap())
-            .collect()
+            .collect())
     }
 }
 
