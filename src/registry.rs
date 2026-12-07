@@ -119,9 +119,10 @@ impl LinkedProviders<'_> {
     }
 
     /// Register caller-admitted descriptors and their lossless FR-331 DTOs in
-    /// the same registry that owns linked providers. Every registered
-    /// descriptor has one retained manifest snapshot source. FSL retains
-    /// authority over duplicate refusal; this method does not re-admit.
+    /// the same registry that owns linked providers. Exact repeated
+    /// descriptor/manifest pairs are coalesced here; conflicting duplicate
+    /// identities still go to FSL for refusal. This method does not re-admit.
+    #[implements("FR-005-AC-4")]
     pub fn register_admitted(
         &mut self,
         admissions: impl IntoIterator<Item = (BackendDescriptor, ProviderManifest)>,
@@ -217,7 +218,7 @@ impl Deref for AdmittedRegistry {
 /// the loop, then reads every duplicate-backend conflict once, after the
 /// loop, from `Registry::refusals` -- the registry's own stable, deduped
 /// account of every identity conflict it currently holds.
-#[implements("FR-005-AC-23")]
+#[implements("FR-005-AC-4", "FR-005-AC-23")]
 pub fn build_registry(manifests: &[ProviderManifest]) -> Result<AdmittedRegistry, DriverRefusal> {
     let mut registry = Registry::new();
     let mut refusals = Vec::new();
