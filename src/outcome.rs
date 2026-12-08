@@ -18,10 +18,10 @@ pub const UNROUTED_OPERATION_CATEGORY: Category = Category::Unsupported;
 /// An affirmative classification is not an oracle match or positive coverage.
 #[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
 pub fn expected_is_wholly_unsupported(
-    subject: &xtask::qualify::Subject,
-    expected: &xtask::qualify::Expected,
+    subject: &fsl_qualification::qualify::Subject,
+    expected: &fsl_qualification::qualify::Expected,
 ) -> Option<bool> {
-    use xtask::qualify::{ConsumerType, Expected, Operation as CorpusOperation};
+    use fsl_qualification::qualify::{ConsumerType, Expected, Operation as CorpusOperation};
 
     match expected {
         Expected::Value { value } => {
@@ -30,7 +30,7 @@ pub fn expected_is_wholly_unsupported(
             {
                 return None;
             }
-            let (document, root, items) = xtask::qualify::assess_native_outcome(value);
+            let (document, root, items) = fsl_qualification::qualify::assess_native_outcome(value);
             let document = document.ok()?.ok()?;
             if document.operation() != Operation::Analyze {
                 return None;
@@ -91,13 +91,13 @@ pub fn unrouted_outcome(operation: Operation, verb: &str) -> OutcomeDocument {
 mod tests {
     use super::expected_is_wholly_unsupported;
     use filament_semantic_value::catalog::Category;
+    use fsl_qualification::qualify::{Expected, Subject};
     use fsl_replay::{
         BackendId, Operation, OutcomeDocument, OutcomeItem, RequestIndex, TerminalRecord,
         UnavailabilityCause,
     };
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
-    use xtask::qualify::{Expected, Subject};
 
     fn subject(consumer: &str, operation: &str) -> Subject {
         serde_json::from_value(json!({"consumer_type": consumer, "operation": operation})).unwrap()

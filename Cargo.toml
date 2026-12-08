@@ -16,6 +16,7 @@ members = [
     "fsl-test-provider",
     "fsl-cli",
     "filament-plugin-host",
+    "tools/alpha-journey-gate",
 ]
 default-members = [
     ".",
@@ -36,13 +37,10 @@ missing_docs = "warn"
 all = "deny"
 undocumented_unsafe_blocks = "deny"
 
+
 [lib]
 name = "filament_driver"
 path = "src/lib.rs"
-
-[[bin]]
-name = "alpha-journey-gate"
-path = "src/bin/alpha_journey_gate.rs"
 
 # ADR-011 §6.1 driver row: the driver depends on the FSL layer crates, on CG
 # and on IR's model crate (the E5 v2 reader and `CheckedNodeId`), and no FSL,
@@ -57,16 +55,16 @@ path = "src/bin/alpha_journey_gate.rs"
 # Shared diagnostic types are owned by FSV, not re-exported by FSL.
 filament-semantic-value = { version = "0.1.5", git = "https://github.com/agent-ix/filament-semantic-value", rev = "0004f6e311f308066d0fe15ac20993b49df89418" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
-fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e" }
-fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e" }
-xtask = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e" }
-fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e" }
-fsl-package = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e" }
-fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e" }
-fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e" }
-fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e" }
-fsl-model-intake = { version = "0.1.0", git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e" }
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "3619ba82d13e6875e92e0d338faeb3c8ae0762dc" }
+fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e" }
+fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e" }
+fsl-qualification = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e" }
+fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e" }
+fsl-package = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e" }
+fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e" }
+fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e" }
+fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e" }
+fsl-model-intake = { version = "0.1.0", git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e" }
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "03e8a4126b5d92360bd3b1c1124f19b211877f4d" }
 filament-contract-model = { version = "0.1.2", git = "https://github.com/agent-ix/filament-contract-ir", rev = "a59fbeb59a2aa355bacee448639add76ac572c46" }
 filament-contract-runtime = { version = "0.1.1", git = "https://github.com/agent-ix/filament-contract-runtime", rev = "bb83fe6e82f952bc5008b82e6ed7b852d1d5bc5d", default-features = false, features = ["exact"] }
 # The observation owner issues the progress view in the preparation request.
@@ -80,14 +78,14 @@ serde_json = "1.0.151"
 thiserror = "=2.0.20"
 
 [dev-dependencies]
-xtask = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e", features = ["test-support"] }
-fsl-conformance = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e", features = ["test-support"] }
-fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e" }
-filament-spec-language = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e" }
+xtask = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e", features = ["test-support"] }
+fsl-qualification = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e", features = ["test-support"] }
+fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e" }
+filament-spec-language = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e" }
 filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "be061573c726ef3da385549ebf7501fc2f4adc38" }
 tempfile = "=3.27.0"
 # FR-020-AC-14: `PathGuard::new` and `RequirementRecord::with_path_condition`.
-fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b60f2eba5c26abf07fbd0dbd2e6f9e2004ceab7e", features = ["test-support"] }
+fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", rev = "fa57e284fe9caf9b7a7406a6e0276d654938678e", features = ["test-support"] }
 # Existing DeclarationKey fixture follows its extracted plain-value owner.
 filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "be061573c726ef3da385549ebf7501fc2f4adc38" }
 

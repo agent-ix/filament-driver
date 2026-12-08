@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 use serde_json::Value;
 
 /// The source of every package built from the FSL repository.
@@ -175,6 +175,15 @@ impl Graph {
         }
         seen
     }
+
+    #[implements("FR-001-AC-26")]
+    fn forbidden_fsl_cli_packages(&self, start: &str) -> BTreeSet<&str> {
+        self.reachable_from(start)
+            .into_iter()
+            .map(|id| self.package(id).name.as_str())
+            .filter(|name| matches!(*name, "xtask" | "fsl-conformance" | "fsl-jit"))
+            .collect()
+    }
 }
 
 #[trace("FR-001-AC-1")]
@@ -195,9 +204,60 @@ fn consumer_manifest_guard_rejects_normal_test_support_and_allows_dev_only() {
     assert!(!has_normal_fsl_test_support_dependency(&[dev_dependency]));
 }
 
+#[trace("FR-001-AC-26")]
+#[test]
+fn cli_tooling_edge_guard_detects_each_forbidden_package() {
+    for forbidden in ["xtask", "fsl-conformance", "fsl-jit"] {
+        let packages = [
+            (
+                "cli",
+                Package {
+                    name: "fsl-cli".to_owned(),
+                    source: None,
+                },
+            ),
+            (
+                "driver",
+                Package {
+                    name: "filament-driver".to_owned(),
+                    source: None,
+                },
+            ),
+            (
+                "forbidden",
+                Package {
+                    name: forbidden.to_owned(),
+                    source: Some(FSL_SOURCE.to_owned()),
+                },
+            ),
+        ]
+        .into_iter()
+        .map(|(id, package)| (id.to_owned(), package))
+        .collect();
+        let graph = Graph {
+            packages,
+            deps: BTreeMap::from([
+                ("cli".to_owned(), vec!["driver".to_owned()]),
+                ("driver".to_owned(), vec!["forbidden".to_owned()]),
+                ("forbidden".to_owned(), Vec::new()),
+            ]),
+            root: "cli".to_owned(),
+            driver_dev_dependencies: BTreeSet::new(),
+            workspace_default_members: BTreeSet::new(),
+        };
+
+        assert_eq!(
+            graph.forbidden_fsl_cli_packages("cli"),
+            [forbidden].into_iter().collect(),
+            "the CLI closure guard must detect {forbidden}"
+        );
+    }
+}
+
 #[trace(
     "FR-001-AC-1",
     "FR-001-AC-11",
+    "FR-001-AC-26",
     "FR-012-AC-13",
     "FR-014-AC-2",
     "FR-014-AC-3"
@@ -220,11 +280,12 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         "fsl-analyze",
         "fsl-command",
         "fsl-foundation",
+        "fsl-model-intake",
         "fsl-package",
+        "fsl-qualification",
         "fsl-replay",
         "fsl-route",
         "fsl-semantics",
-        "xtask",
         "filament-exact",
         "filament-contract-codegen",
         "filament-contract-model",
@@ -246,7 +307,7 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
             "fsl-semantics",
             "filament-checked",
             "xtask",
-            "fsl-conformance",
+            "fsl-qualification",
             "fsl-eval",
             "filament-spec-language",
             "filament-eval",
@@ -266,7 +327,7 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
     let driver_fsl: Vec<&Package> = graph.deps_of(&graph.root).filter(|p| p.is_fsl()).collect();
     assert_eq!(
         driver_fsl.len(),
-        8,
+        9,
         "FSL layer and qualification host edges, by source"
     );
     assert!(driver_fsl.iter().all(|p| p.name != FSL_ROOT));
@@ -285,6 +346,11 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
     assert_eq!(graph.ids_named("filament-driver").len(), 1);
     let cli = graph.ids_named("fsl-cli");
     assert_eq!(cli.len(), 1, "one CLI package");
+    assert!(
+        graph.forbidden_fsl_cli_packages(cli[0]).is_empty(),
+        "fsl-cli's normal/build dependency closure reaches forbidden developer tooling: {:?}",
+        graph.forbidden_fsl_cli_packages(cli[0])
+    );
     let cli_direct: BTreeSet<&str> = graph.deps_of(cli[0]).map(|p| p.name.as_str()).collect();
     for required in [
         "filament-driver",
@@ -311,12 +377,23 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         );
     }
 
-    // CG borrows the public evaluation and admitted-package/replay owners.
+    // CG borrows its direct public FSL owners at the aligned FSL revision.
     let cg = graph.ids_named("filament-contract-codegen");
     assert_eq!(cg.len(), 1, "one CG revision");
     let cg_fsl: Vec<&Package> = graph.deps_of(cg[0]).filter(|p| p.is_fsl()).collect();
     let cg_fsl_names: Vec<&str> = cg_fsl.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(cg_fsl_names, ["fsl-eval", "fsl-package", "fsl-replay"]);
+    assert_eq!(
+        cg_fsl_names,
+        [
+            "fsl-analyze",
+            "fsl-eval",
+            "fsl-foundation",
+            "fsl-model-intake",
+            "fsl-package",
+            "fsl-replay",
+            "fsl-semantics",
+        ]
+    );
 
     // The driver's model crate is the one CG's IR crate re-exports, so a
     // `CheckedPackageV2` the driver reads is the type CG generates from.

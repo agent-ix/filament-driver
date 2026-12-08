@@ -4054,7 +4054,7 @@ mod tests {
     #[test]
     #[trace("FR-022-AC-14", "FR-022-AC-15", "FR-006-AC-19")]
     fn configured_unbounded_temporal_process_exit_reaches_the_qualification_host() {
-        use xtask::qualify::NativeAnalysis;
+        use fsl_qualification::qualify::NativeAnalysis;
 
         let directory = tempfile::tempdir().expect("qualification input directory");
         let request_log = directory.path().join("provider-request.json");

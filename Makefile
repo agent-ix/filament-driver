@@ -183,7 +183,7 @@ endif
 
 .PHONY: alpha-journey-gate
 alpha-journey-gate:
-	$(CARGO) run --locked -p filament-driver --bin alpha-journey-gate -- --docs "$(FILAMENT_DOCS_DIR)" --examples "$(FILAMENT_EXAMPLES_DIR)" $(if $(FSL_RELEASE_ARCHIVE),--released-archive "$(FSL_RELEASE_ARCHIVE)" --expected-fsl-revision "$(FSL_EXPECTED_REVISION)",--base-image "$(ALPHA_JOURNEY_BASE_IMAGE)" $(if $(FSL_BINARY),--fsl-binary "$(FSL_BINARY)") $(if $(FSL_RELEASE_BINARY),--released-binary "$(FSL_RELEASE_BINARY)"))
+	$(CARGO) run --locked -p alpha-journey-gate -- --docs "$(FILAMENT_DOCS_DIR)" --examples "$(FILAMENT_EXAMPLES_DIR)" $(if $(FSL_RELEASE_ARCHIVE),--released-archive "$(FSL_RELEASE_ARCHIVE)" --expected-fsl-revision "$(FSL_EXPECTED_REVISION)",--base-image "$(ALPHA_JOURNEY_BASE_IMAGE)" $(if $(FSL_BINARY),--fsl-binary "$(FSL_BINARY)") $(if $(FSL_RELEASE_BINARY),--released-binary "$(FSL_RELEASE_BINARY)"))
 
 # Focused anonymous release install; no local candidate or credential mounts.
 FSL_RELEASE_TAG ?=
@@ -191,7 +191,7 @@ FSL_EXPECTED_VERSION ?=
 
 .PHONY: stranger-install-gate
 stranger-install-gate:
-	$(CARGO) run --locked -p filament-driver --bin alpha-journey-gate -- --stranger-release "$(FSL_RELEASE_TAG)" --examples "$(FILAMENT_EXAMPLES_DIR)" --expected-version "$(FSL_EXPECTED_VERSION)" --expected-fsl-revision "$(FSL_EXPECTED_REVISION)"
+	$(CARGO) run --locked -p alpha-journey-gate -- --stranger-release "$(FSL_RELEASE_TAG)" --examples "$(FILAMENT_EXAMPLES_DIR)" --expected-version "$(FSL_EXPECTED_VERSION)" --expected-fsl-revision "$(FSL_EXPECTED_REVISION)"
 
 # =============================================================================
 # Composite

@@ -3120,6 +3120,14 @@ expect_exit = 10
         corrupt_checksum: bool,
     ) -> Output {
         let root = TemporaryDirectory::create("stranger-harness").expect("fixture directory");
+        let utilities = root.path().join("utilities");
+        fs::create_dir(&utilities).expect("utility directory");
+        let shasum = std::env::split_paths(&env::var_os("PATH").expect("test PATH"))
+            .map(|directory| directory.join("shasum"))
+            .find(|path| path.is_file())
+            .expect("shasum is installed for the checksum fixture");
+        std::os::unix::fs::symlink(shasum, utilities.join("sha256sum"))
+            .expect("sha256sum-compatible utility");
         let payload = root.path().join("payload");
         fs::create_dir(&payload).expect("payload");
         fs::create_dir(root.path().join("download")).expect("download");
@@ -3193,7 +3201,7 @@ fsl --version
             .args(["-c", &script])
             .env_clear()
             .env("HOME", root.path().join("home"))
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", format!("{}:/usr/bin:/bin", utilities.display()))
             .output()
             .expect("run install script")
     }
