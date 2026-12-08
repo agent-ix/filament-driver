@@ -12,6 +12,7 @@ use fsl_analyze::provider::{
     ProviderVerdict,
 };
 use fsl_command::command::{CommandLimits, RunLimits};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -25,13 +26,18 @@ struct UndecidedProvider {
 }
 
 impl ExternalProvider for UndecidedProvider {
-    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output_admission: &mut OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
         self.seen.lock().unwrap().push(request.limits());
-        request
+        Ok(request
             .items()
             .iter()
             .map(|item| ProviderAnswer::new(item.index(), ProviderVerdict::Unknown).unwrap())
-            .collect()
+            .collect())
     }
 }
 

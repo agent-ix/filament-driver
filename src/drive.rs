@@ -1559,6 +1559,7 @@ pub fn drive(
     })
 }
 
+#[implements("FR-009-AC-26")]
 fn execute_scalar_items(
     generation: &RoutedGeneration,
     checked_unit: &CheckedUnit,
@@ -1616,19 +1617,7 @@ fn execute_scalar_items(
                     cg::KaniObligationError::TractabilityTable(error),
                 ))
             })?;
-            cg::refuse_if_not_tractable(&cg::KaniExecutableHarness::Scalar(harness), &table)
-                .map_err(|refusal| match refusal {
-                    cg::DecidedRunRefusal::NotTractable {
-                        harness_path,
-                        refusal,
-                    } => DriverRefusal::ScalarNotTractable {
-                        harness_path,
-                        refusal,
-                    },
-                    cg::DecidedRunRefusal::Execution(_) => {
-                        DriverRefusal::Fault(DriverFault::NativeReceiptMismatch)
-                    }
-                })?;
+            refuse_scalar_if_not_tractable(&cg::KaniExecutableHarness::Scalar(harness), &table)?;
             let receipt = cg::execute_kani_scalar_native(&KaniScalarNativeRequest {
                 cancel,
                 installation: native.installation,
@@ -1726,6 +1715,36 @@ fn native_scalar_limits(
         result_units: limits.result_units,
         projection_bytes: limits.projection_bytes,
     }
+}
+
+#[implements("FR-009-AC-26")]
+fn refuse_scalar_if_not_tractable(
+    harness: &cg::KaniExecutableHarness<'_>,
+    table: &cg::TractabilityTable,
+) -> Result<(), DriverRefusal> {
+    cg::refuse_if_not_tractable(harness, table).map_err(|refusal| match refusal {
+        cg::DecidedRunRefusal::NotTractable {
+            harness_path,
+            refusal,
+        } => DriverRefusal::ScalarNotTractable {
+            harness_path,
+            refusal,
+        },
+        cg::DecidedRunRefusal::StaleEvidence {
+            harness_path,
+            evidence,
+            current_generator_version,
+            current_kernel_version,
+        } => DriverRefusal::ScalarStaleTractabilityEvidence {
+            harness_path,
+            evidence,
+            current_generator_version,
+            current_kernel_version,
+        },
+        cg::DecidedRunRefusal::Execution(_) => {
+            DriverRefusal::Fault(DriverFault::NativeReceiptMismatch)
+        }
+    })
 }
 
 #[cfg(test)]
@@ -2522,7 +2541,10 @@ mod scalar_native_tractability_tests {
     use ix_trace_rs::trace;
     use std::num::NonZeroU64;
 
-    fn run(upstream: &impl crate::Upstream) -> Result<Driven, DriverRefusal> {
+    fn drive_scalar(
+        upstream: &impl crate::Upstream,
+        execute_native: bool,
+    ) -> Result<Driven, DriverRefusal> {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"{}\";\n\
              function inc using v(x: Int[0, 9]): Int[0, 10] pure {{ x + 1 }}\n",
@@ -2559,6 +2581,15 @@ mod scalar_native_tractability_tests {
             wire: None,
         }])
         .expect("the Kani provider registers");
+        let scalar_execution = ScalarExecutionInput {
+            call: &call,
+            replay_limits: fsl_replay::ReplayLimits::default(),
+            environment: &environment,
+            native: Some(ScalarNativeInput {
+                installation: &installation,
+                target_directory: target,
+            }),
+        };
         drive(
             upstream,
             CompileInput {
@@ -2581,46 +2612,84 @@ mod scalar_native_tractability_tests {
                     subject_path: "crate::subject",
                     unwind: 3,
                 }),
-                scalar_execution: Some(ScalarExecutionInput {
-                    call: &call,
-                    replay_limits: fsl_replay::ReplayLimits::default(),
-                    environment: &environment,
-                    native: Some(ScalarNativeInput {
-                        installation: &installation,
-                        target_directory: target,
-                    }),
-                }),
+                scalar_execution: execute_native.then_some(scalar_execution),
             },
         )
+    }
+
+    fn run(upstream: &impl crate::Upstream) -> Result<Driven, DriverRefusal> {
+        drive_scalar(upstream, true)
     }
 
     /// A general-route scalar harness is refused with CG's typed row before the paired runner
     /// launches. The launcher does not exist: a launch attempt would be a `ScalarNative` error.
     #[trace("TC-016", "FR-009-AC-26")]
     #[test]
-    fn general_route_scalar_is_refused_before_the_paired_native_run() {
+    fn general_route_scalar_with_stale_evidence_is_refused_before_the_paired_native_run() {
         let refusal = run(&crate::FslCg).expect_err("the general route is not tractable");
-        let DriverRefusal::ScalarNotTractable {
+        let DriverRefusal::ScalarStaleTractabilityEvidence {
             harness_path,
-            refusal: row,
+            evidence,
+            current_generator_version,
+            current_kernel_version,
         } = &refusal
         else {
-            panic!("expected ScalarNotTractable, got {refusal:?}");
+            panic!("expected stale evidence refusal, got {refusal:?}");
         };
         assert!(!harness_path.is_empty());
-        assert!(matches!(
-            row.as_ref(),
-            cg::UnsupportedObligation::V2ClauseNotTractable {
-                route: cg::IntegerRoute::General,
-                ..
-            }
-        ));
+        assert_eq!(evidence.evidence_row.route, cg::IntegerRoute::General);
+        assert_eq!(current_generator_version, cg::GENERATOR_VERSION);
+        assert_eq!(*current_kernel_version, cg::KERNEL_VERSION);
         assert_eq!(
             refusal.code(),
-            "unsupported_obligation/v2-clause-not-tractable"
+            fsl_foundation::Code::StaleDependency.as_str()
         );
         assert_eq!(refusal.stage(), crate::DriverStage::Replay);
         assert_eq!(refusal.kind(), crate::OutcomeKind::Refused);
+    }
+
+    /// A current matching `not_tractable` row still refuses at the paired-run boundary. The
+    /// same decision helper is called immediately before the native runner in production.
+    #[trace("TC-016", "FR-009-AC-26")]
+    #[test]
+    fn general_route_scalar_with_current_evidence_is_refused_before_the_paired_native_run() {
+        let driven = drive_scalar(&crate::FslCg, false).expect("generation succeeds");
+        let generated = driven
+            .generation
+            .items
+            .first()
+            .expect("generation returns one routed item");
+        let cg::KindOutput::Kani {
+            harness: Some(harness),
+            ..
+        } = &generated.output
+        else {
+            panic!("generated fixture carries a Kani harness");
+        };
+        let mut row = cg::TractabilityTable::shipped_general_route_scalar()
+            .expect("the shipped row loads")
+            .rows()[0]
+            .clone();
+        row.generator_version = cg::GENERATOR_VERSION.to_owned();
+        row.kernel_version = cg::KERNEL_VERSION;
+        let expected_row = row.clone();
+        let table = cg::TractabilityTable::from_rows(vec![row]);
+        let refusal =
+            refuse_scalar_if_not_tractable(&cg::KaniExecutableHarness::Scalar(harness), &table)
+                .expect_err("a current matching row refuses before the paired runner");
+        let DriverRefusal::ScalarNotTractable { refusal, .. } = refusal else {
+            panic!("expected current not-tractable refusal, got {refusal:?}");
+        };
+        assert!(matches!(
+            refusal.as_ref(),
+            cg::UnsupportedObligation::V2ClauseNotTractable {
+                operation_identity,
+                width_bits: 4,
+                route: cg::IntegerRoute::General,
+                row,
+                ..
+            } if operation_identity == &harness.identity.operation_identity && row.as_ref() == &expected_row
+        ));
     }
 
     /// A native-route harness is not refused by the general-route row: the paired runner is

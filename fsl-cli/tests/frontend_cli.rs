@@ -627,10 +627,20 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
         ("run", RUN_REQUEST),
         ("run", RUN_REFUSED),
     ] {
-        let document = if verb == "compile" {
+        let (document, expected_exit) = if verb == "compile" {
             match compile_outcome(std::path::Path::new(request)) {
-                Ok(outcome) => outcome.document().clone(),
-                Err(error) => error.outcome_document(Operation::Package),
+                Ok(outcome) => (
+                    serde_json::to_value(outcome.document()).expect("producer document"),
+                    outcome.document().category().exit_code(),
+                ),
+                Err(error) => {
+                    let document = error.outcome_document(Operation::Package);
+                    let exit_code = document.category().exit_code();
+                    (
+                        serde_json::to_value(document).expect("producer document"),
+                        exit_code,
+                    )
+                }
             }
         } else {
             let PreparedRun::Function(prepared) =
@@ -655,8 +665,21 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                 engine: ExecutionEngine::Interpreter,
             });
             match result {
-                Ok(result) => result.document,
-                Err(error) => error.into_document(),
+                Ok(result) => {
+                    let exit_code = result.document.category().exit_code();
+                    (
+                        serde_json::to_value(result.document).expect("producer document"),
+                        exit_code,
+                    )
+                }
+                Err(error) => {
+                    let document = error.into_document();
+                    let exit_code = document.category().exit_code();
+                    (
+                        serde_json::to_value(document).expect("producer document"),
+                        exit_code,
+                    )
+                }
             }
         };
         let expected = format!(
@@ -678,7 +701,7 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
             .expect("absolute request");
         assert_eq!(
             relative.status.code(),
-            Some(i32::from(document.category().exit_code())),
+            Some(i32::from(expected_exit),),
             "{request}"
         );
         assert_eq!(relative.stdout, expected.as_bytes(), "{request}");
