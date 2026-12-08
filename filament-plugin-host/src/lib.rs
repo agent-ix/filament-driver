@@ -5,7 +5,6 @@
 //! FR-331 bodies remain caller-typed; this crate does not define a second
 //! provider schema or settlement vocabulary.
 
-use process_wrap::std::{ChildWrapper, CommandWrap};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -14,6 +13,11 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
+
+use filament_process_runner::managed::{
+    spawn_process_group, ChildWrapper, ProcessTree, CLEANUP_LIMIT as WORKER_CLEANUP_LIMIT,
+};
+use ix_trace_rs::implements;
 
 use filament_canonical::{to_vec, Limits};
 use filament_exact::{Cancel, CancelCause};
@@ -24,17 +28,6 @@ use thiserror::Error;
 
 /// The sole protocol identity accepted by ADR-029 PL-4.
 pub const PROTOCOL: &str = "filament.plugin-wire/v1";
-const WORKER_CLEANUP_LIMIT: Duration = Duration::from_secs(1);
-
-fn wrap_plugin_command(command: Command) -> CommandWrap {
-    let mut command = CommandWrap::from(command);
-    #[cfg(unix)]
-    command.wrap(process_wrap::std::ProcessGroup::leader());
-    #[cfg(windows)]
-    command.wrap(process_wrap::std::JobObject);
-    command
-}
-
 fn provider_command(executable: &Path, limits: RunLimits) -> io::Result<Command> {
     #[cfg(unix)]
     {
@@ -453,6 +446,7 @@ where
 {
     /// Start an explicit-path plugin, validate and admit its first hello, and
     /// return a session ready for zero or more requests.
+    #[implements("FR-013-AC-1", "FR-013-AC-2")]
     pub fn start(
         start: SessionStart<'_>,
         admit_manifest: impl FnOnce(&M) -> Result<(), A>,
@@ -485,9 +479,7 @@ where
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut command = wrap_plugin_command(command);
-        let mut child = command
-            .spawn()
+        let mut child = spawn_process_group(command)
             .map_err(|error| PluginError::from_spawn(start.executable, error))?;
         let mut process_tree = ProcessTree::new(child.as_ref());
         let Some(stdin) = child.stdin().take() else {
@@ -1232,146 +1224,6 @@ fn frame_or_exit_error<A, V, F>(
     Ok(PluginError::Frame(error))
 }
 
-struct ProcessTree {
-    #[cfg(unix)]
-    group_id: Option<u32>,
-}
-
-impl ProcessTree {
-    fn new(child: &dyn ChildWrapper) -> Self {
-        Self {
-            #[cfg(unix)]
-            group_id: Some(child.id()),
-        }
-    }
-
-    fn terminate_tree(&mut self, child: &mut dyn ChildWrapper) -> bool {
-        // Unix descendants that deliberately leave this process group (for
-        // example with setsid) are outside this host's cleanup boundary.
-        let Some(until) = Instant::now().checked_add(WORKER_CLEANUP_LIMIT) else {
-            return false;
-        };
-        #[cfg(unix)]
-        {
-            if self.group_id.is_none() {
-                let _ = child.try_wait();
-                return false;
-            }
-            loop {
-                let _ = child.try_wait();
-                match child.start_kill() {
-                    Ok(()) => {}
-                    Err(error) if error.raw_os_error() == Some(nix::errno::Errno::ESRCH as i32) => {
-                        return true;
-                    }
-                    Err(_) => return false,
-                }
-                #[cfg(target_os = "linux")]
-                if self
-                    .group_id
-                    .and_then(linux_process_group_samples)
-                    .is_some_and(|members| {
-                        members
-                            .iter()
-                            .all(|member| matches!(member.state, 'Z' | 'X'))
-                    })
-                {
-                    return true;
-                }
-                if Instant::now() >= until {
-                    return false;
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-        }
-        #[cfg(windows)]
-        {
-            if child.start_kill().is_err() {
-                return false;
-            }
-            loop {
-                if child.try_wait().is_ok_and(|status| status.is_some()) {
-                    return true;
-                }
-                if Instant::now() >= until {
-                    return false;
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = child;
-            false
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Clone, Copy, Debug)]
-struct LinuxProcessSample {
-    state: char,
-}
-
-#[cfg(target_os = "linux")]
-fn linux_process_group_samples(group_id: u32) -> Option<Vec<LinuxProcessSample>> {
-    let mut members = Vec::new();
-    for entry in std::fs::read_dir("/proc").ok()? {
-        let entry = entry.ok()?;
-        let Some(file_name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        if file_name.parse::<u32>().is_err() {
-            continue;
-        }
-        let stat = match std::fs::read_to_string(entry.path().join("stat")) {
-            Ok(stat) => stat,
-            Err(error) if proc_entry_vanished(&error) => continue,
-            Err(_) => return None,
-        };
-        let Some(close) = stat.rfind(')') else {
-            continue;
-        };
-        let Some(fields) = stat.get(close + 1..) else {
-            continue;
-        };
-        let fields: Vec<&str> = fields.split_ascii_whitespace().collect();
-        // After the parenthesized command name, stat fields start at state:
-        // state, ppid, pgrp, ..., utime, stime, ..., starttime, ...
-        let Some(state) = fields.first().and_then(|value| value.chars().next()) else {
-            continue;
-        };
-        let Some(process_group) = fields.get(2).and_then(|value| value.parse::<u32>().ok()) else {
-            continue;
-        };
-        if process_group == group_id {
-            members.push(LinuxProcessSample { state });
-        }
-    }
-    Some(members)
-}
-
-#[cfg(target_os = "linux")]
-fn proc_entry_vanished(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::NotFound
-        || error.raw_os_error() == Some(nix::errno::Errno::ESRCH as i32)
-}
-
-#[cfg(all(test, target_os = "linux"))]
-/// Trace: FR-013-AC-9, TC-026; cleanup skips only disappeared /proc members.
-#[test]
-fn proc_scan_skips_only_disappeared_entries() {
-    assert!(proc_entry_vanished(&io::Error::from(
-        io::ErrorKind::NotFound
-    )));
-    assert!(proc_entry_vanished(&io::Error::from_raw_os_error(
-        nix::errno::Errno::ESRCH as i32
-    )));
-    assert!(!proc_entry_vanished(&io::Error::from(
-        io::ErrorKind::PermissionDenied
-    )));
-}
-
 struct CapturedStderr {
     bytes: Vec<u8>,
     truncated: bool,
@@ -2106,8 +1958,6 @@ mod tests {
         );
         let cancellation = cancel_after_fixture_ready(ready.clone(), notifier);
         let grace = session.limits.cancellation_grace;
-        #[cfg(target_os = "linux")]
-        let group_id = session.child.as_ref().expect("admitted plugin child").id();
         let request = test_request();
         let error = session
             .request(&request, &cancel, |_manifest, _result: &TestResult| {
@@ -2132,14 +1982,6 @@ mod tests {
                 ..
             }
         ));
-        #[cfg(target_os = "linux")]
-        assert!(
-            super::linux_process_group_samples(group_id)
-                .expect("read plugin process group")
-                .iter()
-                .all(|member| matches!(member.state, 'Z' | 'X')),
-            "the plugin and descendants have stopped running"
-        );
         let _ = std::fs::remove_file(ready);
     }
 
