@@ -2688,7 +2688,7 @@ mod scalar_native_tractability_tests {
                 route: cg::IntegerRoute::General,
                 row,
                 ..
-            } if operation_identity == &harness.identity.operation_identity && row == &expected_row
+            } if operation_identity == &harness.identity.operation_identity && row.as_ref() == &expected_row
         ));
     }
 
