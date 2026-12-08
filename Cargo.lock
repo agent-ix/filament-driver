@@ -998,14 +998,27 @@ version = "0.1.0"
 dependencies = [
  "filament-canonical",
  "filament-exact",
+ "filament-process-runner",
  "fsl-test-provider",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "nix",
- "process-wrap",
  "rlimit",
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "filament-process-runner"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=66c1776d60cf8468a99f96bac76ac73afa657ca3#66c1776d60cf8468a99f96bac76ac73afa657ca3"
+dependencies = [
+ "filament-exact",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "nix",
+ "process-wrap",
+ "rustix",
+ "serde",
 ]
 
 [[package]]
