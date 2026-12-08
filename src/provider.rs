@@ -1070,7 +1070,7 @@ mod tests {
                 route: filament_contract_codegen::IntegerRoute::General,
                 row: evidence_row,
                 ..
-            } if operation_identity == &harness.identity.operation_identity && evidence_row == &row
+            } if operation_identity == &harness.identity.operation_identity && evidence_row.as_ref() == &row
         ));
         assert!(results.items[0].terminal_record().is_err());
     }
