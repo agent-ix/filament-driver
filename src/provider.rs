@@ -1015,6 +1015,65 @@ mod tests {
         );
     }
 
+    /// A current matching `not_tractable` row still refuses before Kani starts. This control
+    /// distinguishes the current-row rule from the stale-evidence refusal above.
+    #[trace("TC-012", "FR-005-AC-22")]
+    #[test]
+    fn general_route_scalar_harness_with_current_evidence_is_refused_before_any_kani_launch() {
+        let item = generated_routed_item();
+        let KindOutput::Kani {
+            harness: Some(harness),
+            ..
+        } = &item.output
+        else {
+            panic!("generated fixture carries a Kani harness");
+        };
+        let mut row = TractabilityTable::shipped_general_route_scalar()
+            .expect("the shipped row loads")
+            .rows()[0]
+            .clone();
+        row.generator_version = filament_contract_codegen::GENERATOR_VERSION.to_owned();
+        row.kernel_version = filament_contract_codegen::KERNEL_VERSION;
+        let table = TractabilityTable::from_rows(vec![row.clone()]);
+        let request = ProviderRequest::new(std::slice::from_ref(&item));
+        let installation = KaniInstallation::new("/nonexistent/cargo-kani");
+        let limits = nonexistent_launch_limits(&installation);
+        let mut executor_called = false;
+
+        let results =
+            provider().run_items_with_executor(&request, &limits, &Cancel::new(), |execution| {
+                executor_called = true;
+                execute_kani_obligation_decided(execution, &table).map_err(provider_failure)
+            });
+
+        assert!(
+            !executor_called,
+            "current evidence refuses before the Kani executor"
+        );
+        let Err(KaniProviderFailure::NotTractable {
+            harness_path,
+            refusal,
+        }) = &results.items[0].result
+        else {
+            panic!(
+                "expected current not-tractable refusal, got {:?}",
+                results.items[0].result
+            );
+        };
+        assert_eq!(harness_path, &harness.rust.path);
+        assert!(matches!(
+            refusal.as_ref(),
+            UnsupportedObligation::V2ClauseNotTractable {
+                operation_identity,
+                width_bits: 4,
+                route: filament_contract_codegen::IntegerRoute::General,
+                row: evidence_row,
+                ..
+            } if operation_identity == &harness.identity.operation_identity && evidence_row == &row
+        ));
+        assert!(results.items[0].terminal_record().is_err());
+    }
+
     /// A harness CG generated on the native-integer route (`generate_routed_native`) is not
     /// refused by the general-route row: it proceeds to CG's own execution, whose first refusal
     /// for a crate directory that does not contain the generated source is `HarnessNotInCrate`.
