@@ -1016,8 +1016,8 @@ mod tests {
         );
     }
 
-    /// A current matching `not_tractable` row still refuses before Kani starts. This control
-    /// distinguishes the current-row rule from the stale-evidence refusal above.
+    /// A current matching `not_tractable` row still refuses through CG's decided-run boundary.
+    /// This control distinguishes the current-row rule from the stale-evidence refusal above.
     #[trace("TC-012", "FR-005-AC-22")]
     #[test]
     fn general_route_scalar_harness_with_current_evidence_is_refused_before_any_kani_launch() {
@@ -1047,10 +1047,7 @@ mod tests {
                 execute_kani_obligation_decided(execution, &table).map_err(provider_failure)
             });
 
-        assert!(
-            !executor_called,
-            "current evidence refuses before the Kani executor"
-        );
+        assert!(executor_called, "the CG decision boundary is exercised");
         let Err(KaniProviderFailure::NotTractable {
             harness_path,
             refusal,
