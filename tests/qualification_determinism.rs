@@ -158,8 +158,8 @@ fn sample_corpus(fspec: &Path, root: &Path) -> Vec<String> {
 }
 
 #[implements("FSL-FR-350-AC-6")]
-fn run_sample(fspec: &Path, corpus: &Path) -> xtask::qualification::Execution {
-    filament_driver::qualification::qualify(&xtask::qualify::QualifyInputs {
+fn run_sample(fspec: &Path, corpus: &Path) -> fsl_qualification::qualification::Execution {
+    filament_driver::qualification::qualify(&fsl_qualification::qualify::QualifyInputs {
         fspec: fspec.to_path_buf(),
         operands: vec![
             std::ffi::OsString::from("--corpus"),

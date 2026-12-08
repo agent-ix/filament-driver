@@ -61,7 +61,7 @@ impl Fixture {
             .push(json!({"kind":kind,"path":path}));
     }
 
-    fn execute(&self, extra: &[&str]) -> xtask::qualification::Execution {
+    fn execute(&self, extra: &[&str]) -> fsl_qualification::qualification::Execution {
         self.write();
         let mut args = vec![
             OsString::from("--corpus"),
@@ -88,8 +88,8 @@ impl Fixture {
 fn qualify(
     fspec: &Path,
     operands: Vec<OsString>,
-) -> xtask::error::Result<xtask::qualification::Execution> {
-    filament_driver::qualification::qualify(&xtask::qualify::QualifyInputs {
+) -> fsl_qualification::error::Result<fsl_qualification::qualification::Execution> {
+    filament_driver::qualification::qualify(&fsl_qualification::qualify::QualifyInputs {
         fspec: fspec.to_path_buf(),
         operands,
         matrix: None,
@@ -98,7 +98,7 @@ fn qualify(
     })
 }
 
-fn report(execution: &xtask::qualification::Execution) -> Value {
+fn report(execution: &fsl_qualification::qualification::Execution) -> Value {
     serde_json::from_str(&execution.outcome.stdout).unwrap()
 }
 
@@ -280,7 +280,7 @@ fn native_analysis_preserves_caller_limits() {
 fn native_analysis_host_keeps_full_assembly_and_same_build_subject_version() {
     let fixture = native_analysis_fixture(false);
     fixture.write();
-    let mut inputs = xtask::qualify::QualifyInputs {
+    let mut inputs = fsl_qualification::qualify::QualifyInputs {
         fspec: fixture.fspec.clone(),
         operands: vec!["--corpus".into(), fixture.corpus.clone().into_os_string()],
         matrix: None,
@@ -297,14 +297,14 @@ fn native_analysis_host_keeps_full_assembly_and_same_build_subject_version() {
     assert_eq!(document["parts"][2]["part"], "parity");
 
     inputs.matrix = Some(
-        fsl_conformance::lifecycle_matrix()
+        fsl_qualification::lifecycle_matrix()
             .iter()
             .map(|cell| match cell {
-                fsl_conformance::MatrixCell::Case(case)
-                    if case.verb == fsl_conformance::Verb::Check
-                        && case.kind == fsl_conformance::OutcomeKind::Refusal =>
+                fsl_qualification::MatrixCell::Case(case)
+                    if case.verb == fsl_qualification::Verb::Check
+                        && case.kind == fsl_qualification::OutcomeKind::Refusal =>
                 {
-                    fsl_conformance::MatrixCell::Case(fsl_conformance::MatrixCase {
+                    fsl_qualification::MatrixCell::Case(fsl_qualification::MatrixCase {
                         expected_exit: 21,
                         ..*case
                     })
@@ -323,9 +323,9 @@ fn native_analysis_host_keeps_full_assembly_and_same_build_subject_version() {
     );
 
     inputs.matrix = None;
-    let fault = fsl_conformance::FaultInjectingBackend;
+    let fault = fsl_qualification::FaultInjectingBackend;
     let interpreter = fsl_eval::execution::Interpreter;
-    inputs.parity = Some(xtask::qualify::ParityTestOverride {
+    inputs.parity = Some(fsl_qualification::qualify::ParityTestOverride {
         reference: &fault,
         backends: vec![(
             filament_eval::ExecutionBackendChoice::Jit,
@@ -356,7 +356,7 @@ fn native_analysis_external_protocol_oracles_and_item_mutations() {
     let fspec = PathBuf::from(
         std::env::var_os("FSL_ANALYZE_CONFORMANCE_FSPEC").expect("explicit FSpec checkout"),
     );
-    xtask::qualification::native_analysis_controls::assert_protocol_oracles(
+    fsl_qualification::qualification::native_analysis_controls::assert_protocol_oracles(
         &fspec,
         &filament_driver::qualification::DriverAnalysis::default(),
     );

@@ -13,10 +13,10 @@ use fsl_analyze::provider::{
 };
 use fsl_command::command::{CommandLimits, RunLimits};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_qualification::qualify::NativeAnalysis;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
-use xtask::qualify::NativeAnalysis;
 
 const BACKEND: &str = "qualification.configured-provider";
 

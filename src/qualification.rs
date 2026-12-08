@@ -43,9 +43,9 @@ impl DriverAnalysis {
     #[implements("FR-022-AC-14", "FSL-FR-567-AC-9", "FSL-FR-567-AC-12")]
     pub fn qualify(
         &self,
-        inputs: &xtask::qualify::QualifyInputs<'_>,
-    ) -> xtask::error::Result<xtask::qualification::Execution> {
-        xtask::qualify::execute_with_analysis(inputs, Some(self))
+        inputs: &fsl_qualification::qualify::QualifyInputs<'_>,
+    ) -> fsl_qualification::error::Result<fsl_qualification::qualification::Execution> {
+        fsl_qualification::qualify::execute_with_analysis(inputs, Some(self))
     }
 
     #[implements("FR-022-AC-14")]
@@ -73,12 +73,12 @@ impl DriverAnalysis {
     }
 }
 
-impl xtask::qualify::NativeAnalysis for DriverAnalysis {
+impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
     #[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
     fn classify_expected(
         &self,
-        subject: &xtask::qualify::Subject,
-        expected: &xtask::qualify::Expected,
+        subject: &fsl_qualification::qualify::Subject,
+        expected: &fsl_qualification::qualify::Expected,
     ) -> Option<bool> {
         crate::outcome::expected_is_wholly_unsupported(subject, expected)
     }
@@ -162,7 +162,7 @@ impl xtask::qualify::NativeAnalysis for DriverAnalysis {
 /// Returns the qualification library's typed preflight refusal or report error.
 #[implements("FSL-FR-567-AC-9", "FSL-FR-567-AC-11", "FSL-FR-567-AC-12")]
 pub fn qualify(
-    inputs: &xtask::qualify::QualifyInputs<'_>,
-) -> xtask::error::Result<xtask::qualification::Execution> {
+    inputs: &fsl_qualification::qualify::QualifyInputs<'_>,
+) -> fsl_qualification::error::Result<fsl_qualification::qualification::Execution> {
     DriverAnalysis::default().qualify(inputs)
 }
