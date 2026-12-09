@@ -2569,7 +2569,7 @@ mod outcome_tests {
         )
         .expect_err("analyze does not prepare a monitor plan");
         assert!(
-            refusal.starts_with(
+            refusal.to_string().starts_with(
                 "limit setting `monitor.preparation_storage` is unavailable for the `analyze` operation; settings this command accepts, by stage: "
             ),
             "{refusal}"

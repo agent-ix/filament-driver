@@ -18,21 +18,21 @@ fn configured_unbounded_temporal_process_exit_reaches_the_qualification_host() {
     for (file, bytes) in [
         (
             "analyze-counter.fsl",
-            include_bytes!("../tests/fixtures/analyze-counter.fsl").as_slice(),
+            include_bytes!("../../tests/fixtures/analyze-counter.fsl").as_slice(),
         ),
         (
             "analyze-counter.semantic-ir.json",
-            include_bytes!("../tests/fixtures/analyze-counter.semantic-ir.json").as_slice(),
+            include_bytes!("../../tests/fixtures/analyze-counter.semantic-ir.json").as_slice(),
         ),
         (
             "analyze-counter-start.json",
-            include_bytes!("../tests/fixtures/analyze-counter-start.json").as_slice(),
+            include_bytes!("../../tests/fixtures/analyze-counter-start.json").as_slice(),
         ),
     ] {
         std::fs::write(directory.path().join(file), bytes).expect("literal model-subject input");
     }
     let mut request: serde_json::Value =
-        serde_json::from_str(include_str!("../tests/fixtures/analyze-counter.json"))
+        serde_json::from_str(include_str!("../../tests/fixtures/analyze-counter.json"))
             .expect("the existing public model-subject request");
     request["request"]["items"] = serde_json::json!([
         {"claim":"Bounded","backend":"qualification.temporal-exit"}
@@ -171,7 +171,7 @@ fn scanned(verb: &str, arguments: &[OsString]) -> Result<crate::options::Scanned
     }
 }
 
-fn parse_export(arguments: &[OsString]) -> Result<ExportOptions, String> {
+fn parse_export(arguments: &[OsString]) -> Result<ExportOptions, super::UsageError> {
     ExportOptions::from_scanned(&scanned("export", arguments)?)
 }
 

@@ -704,7 +704,10 @@ mod tests {
         assert!(conversion_called.load(Ordering::Acquire));
         assert_eq!(results.items.len(), 1);
         assert_eq!(results.items[0].request_index, 23);
-        assert_eq!(results.items[0].backend.identity, "agent-ix/provider/test");
+        assert_eq!(
+            results.items[0].backend.id().as_str(),
+            "agent-ix/provider/test"
+        );
         assert_eq!(
             results.items[0].result.as_deref(),
             Ok("agent-ix/provider/test")
