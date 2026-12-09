@@ -163,7 +163,8 @@ fn package_route_result_to(
         .to_string(),
     )
     .expect("write the compile request");
-    command::compile(&compile).expect("the strict package fixture emits");
+    command::compile(&command::CompileRequest::new(&compile))
+        .expect("the strict package fixture emits");
     let items: Vec<_> = claims
         .iter()
         .map(|claim| {
@@ -378,7 +379,8 @@ fn compile_handoff(directory: &std::path::Path) {
     let compile_path = directory.join("compile.json");
     std::fs::write(&compile_path, serde_json::to_vec(&compile_request).unwrap())
         .expect("write compile request");
-    command::compile(&compile_path).expect("source compiles to strict handoff");
+    command::compile(&command::CompileRequest::new(&compile_path))
+        .expect("source compiles to strict handoff");
     std::fs::remove_file(directory.join("unit.native")).expect("remove source file");
 }
 

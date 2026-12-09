@@ -360,11 +360,13 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
             Err(failure) => OutcomeDocument::from_package(&Err(failure)),
             Ok(models) => match check(
                 parsed.value(),
-                path.to_owned(),
-                models.value(),
-                &dependencies,
-                limits,
-                &cancel,
+                fsl_replay::spine::UnitCheckOptions::new(
+                    path.to_owned(),
+                    models.value(),
+                    &dependencies,
+                    limits,
+                    &cancel,
+                ),
             ) {
                 Err(failure) => OutcomeDocument::from_package(&Err(failure)),
                 Ok(checked) => {
@@ -2190,7 +2192,10 @@ fn compile_accepts_limit_settings() {
     for (setting, _) in SpineLimits::default()
         .bounds()
         .into_iter()
-        .filter(|(setting, _)| !setting.name().starts_with("progress."))
+        .filter(|(setting, _)| {
+            !setting.name().starts_with("progress.")
+                && !setting.name().starts_with("export_evidence.")
+        })
     {
         command
             .arg("--limit")
@@ -3421,19 +3426,17 @@ fn run_routes_requirement_items_with_caller_spine_limits() {
 fn assert_requirement_reference_oracle(path: &Path, actual: &std::process::Output) {
     let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("default negotiation");
     let limits = std::collections::BTreeMap::new();
-    let result = command::run_with_providers_and_limits_and_overrides(
-        path,
-        command::RunLimits::default(),
-        &command::RequestOverrides {
-            limits: Some(&limits),
-            ..Default::default()
-        },
-        &negotiation,
-        vec![fsl_analyze::analyze::Engine::hybrid_reference().expect("reference engine")],
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &Cancel::new(),
-    )
-    .expect("FSL requirement oracle");
+    let mut request = command::RunRequest::new(path, &negotiation);
+    request.overrides = command::RequestOverrides {
+        limits: Some(&limits),
+        ..Default::default()
+    };
+    request.providers =
+        vec![fsl_analyze::analyze::Engine::hybrid_reference().expect("reference engine")];
+    request.options = fsl_analyze::provider::ProviderOptions::default();
+    let cancel = Cancel::new();
+    request.cancel = Some(&cancel);
+    let result = command::run(&request).expect("FSL requirement oracle");
     assert_eq!(result.exit_code, 0);
     let requirements = result.requirements.as_ref().expect("settled requirements");
     assert_eq!(requirements.records.len(), 3);

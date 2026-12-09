@@ -504,7 +504,8 @@ predicate Square using v(x: Integer): Boolean { x * x >= 0 }
     });
     std::fs::write(&path, request.to_string()).expect("model-based request");
     let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("owner negotiation");
-    let library = fsl_command::command::run(&path, &negotiation).expect("owner model-based run");
+    let request = fsl_command::command::RunRequest::new(&path, &negotiation);
+    let library = fsl_command::command::run(&request).expect("owner model-based run");
     let expected: serde_json::Value =
         serde_json::from_str(&library.value.to_string()).expect("owner result document");
     let output = Command::new(FSL)
@@ -560,22 +561,21 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
     std::fs::write(&path, request.to_string()).expect("transfer request");
     let limits = RunLimits::default();
     let overrides = RequestOverrides::default();
+    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("engine negotiation");
+    let mut request = command::RunRequest::new(&path, &negotiation);
+    request.limits = limits;
+    request.overrides = overrides;
     assert!(matches!(
-        command::prepare_run_with_overrides(&path, limits, &overrides)
-            .expect("the real source prepares a transfer"),
+        command::prepare_run(&request).expect("the real source prepares a transfer"),
         PreparedRun::RefinementTransfer(_)
     ));
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("engine negotiation");
-    let error = command::run_with_providers_and_limits_and_overrides(
-        &path,
-        limits,
-        &overrides,
-        &negotiation,
-        filament_driver::run_engines(Vec::new()).expect("reference engine registration"),
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &fsl_replay::Cancel::new(),
-    )
-    .expect_err("the checked source declares no selected abstract model");
+    request.providers =
+        filament_driver::run_engines(Vec::new()).expect("reference engine registration");
+    request.options = fsl_analyze::provider::ProviderOptions::default();
+    let cancel = fsl_replay::Cancel::new();
+    request.cancel = Some(&cancel);
+    let error =
+        command::run(&request).expect_err("the checked source declares no selected abstract model");
     match &error.cause {
         RunCause::TransferSelection {
             stage,
@@ -584,9 +584,9 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
             code,
             ..
         } => {
-            assert_eq!(*stage, "select");
+            assert_eq!(stage.to_owned(), "select");
             assert_eq!(member, "/refinement_transfer/abstract/model");
-            assert_eq!(*cause, "missing-name");
+            assert_eq!(cause.to_owned(), "missing-name");
             assert_eq!(*code, fsl_foundation::Code::MissingDeclaration);
         }
         other => panic!("the native transfer selection must run: {other:?}"),
@@ -615,7 +615,7 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
 #[test]
 fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
     use filament_driver::{execute, ExecutionEngine, ExecutionRequest, ObjectEnvironment};
-    use fsl_command::command::{compile_outcome, prepare_run, PreparedRun, RunLimits};
+    use fsl_command::command::{prepare_run, PreparedRun};
     use fsl_replay::Operation;
     let fixtures = std::path::Path::new(RUN_REQUEST)
         .parent()
@@ -628,7 +628,9 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
         ("run", RUN_REFUSED),
     ] {
         let (document, expected_exit) = if verb == "compile" {
-            match compile_outcome(std::path::Path::new(request)) {
+            match fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+                std::path::Path::new(request),
+            )) {
                 Ok(outcome) => (
                     serde_json::to_value(outcome.document()).expect("producer document"),
                     outcome.document().category().exit_code(),
@@ -643,9 +645,11 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                 }
             }
         } else {
+            let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+            let prepared_request =
+                fsl_command::command::RunRequest::new(std::path::Path::new(request), &negotiation);
             let PreparedRun::Function(prepared) =
-                prepare_run(std::path::Path::new(request), RunLimits::default())
-                    .expect("prepare request")
+                prepare_run(&prepared_request).expect("prepare request")
             else {
                 panic!("fixture selects a function");
             };
@@ -764,7 +768,7 @@ fn request_byte_options_reach_owner_limits_and_compile_accepts_none() {
 #[trace("TC-1262", "FR-287-AC-9")]
 #[test]
 fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_providers() {
-    use fsl_command::command::{prepare_run, PreparedRun, RunLimits};
+    use fsl_command::command::{prepare_run, PreparedRun};
     use fsl_replay::spine::ClauseRunSelection;
     use fsl_replay::{OutcomeDocument, OutcomeStage};
     let directory =
@@ -780,8 +784,9 @@ fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_pro
             "observations":{"current":"current.json"}}}});
     let request_path = directory.0.join("request.json");
     std::fs::write(&request_path, request.to_string()).expect("clause request");
-    let PreparedRun::Clause(request) =
-        prepare_run(&request_path, RunLimits::default()).expect("prepare actual clause")
+    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+    let run_request = fsl_command::command::RunRequest::new(&request_path, &negotiation);
+    let PreparedRun::Clause(request) = prepare_run(&run_request).expect("prepare actual clause")
     else {
         panic!("clause request must not become a function call");
     };
@@ -2542,13 +2547,11 @@ fn run_refuses_a_bare_integer_argument_with_the_owner_refusal() {
         .to_string(),
     )
     .expect("the untagged request");
-    let error = fsl_command::command::prepare_run_with_overrides(
-        &path,
-        fsl_command::command::RunLimits::default(),
-        &fsl_command::command::RequestOverrides::default(),
-    )
-    .err()
-    .expect("the owner refuses a bare argument before preparing a call");
+    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+    let request = fsl_command::command::RunRequest::new(&path, &negotiation);
+    let error = fsl_command::command::prepare_run(&request)
+        .err()
+        .expect("the owner refuses a bare argument before preparing a call");
     let expected = error.outcome_document(fsl_replay::Operation::Execute);
     let output = fsl(&[
         "run",
@@ -2756,8 +2759,11 @@ function hasFleet using v(fleet: Population<M::Thing>[1]): Boolean pure { true }
             "identity": "document", "document": "Fleet", "formal_revision": 1}}
     }});
     std::fs::write(&request, compile.to_string()).expect("the compile request");
-    let bytes = fsl_command::command::compile(&request).expect("the supported source compiles");
-    let mut package: Value = serde_json::from_slice(&bytes).expect("a checked package");
+    let compiled =
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&request))
+            .expect("the supported source compiles");
+    let mut package: Value =
+        serde_json::from_slice(compiled.package_bytes()).expect("a checked package");
     resolve_operand_slots(&mut package).expect("graph references resolve");
     let nodes = package["semantic_graph"]["nodes"]
         .as_array_mut()
@@ -2822,11 +2828,13 @@ fn unsupported_package_result_refuses_at_call() {
 /// rendered by the core library from the same document the CLI writes, with
 /// the header operation replaced by the invoked command `run`.
 fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
-    use fsl_command::command::{prepare_run, PreparedRun, RunLimits};
+    use fsl_command::command::{prepare_run, PreparedRun};
     use fsl_replay::spine::ClauseRunSelection;
     use fsl_replay::{OutcomeDocument, OutcomeStage};
+    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+    let run_request = fsl_command::command::RunRequest::new(request_path, &negotiation);
     let PreparedRun::Clause(request) =
-        prepare_run(request_path, RunLimits::default()).expect("prepare the clause request")
+        prepare_run(&run_request).expect("prepare the clause request")
     else {
         panic!("a clause request is not a function call");
     };
@@ -2882,11 +2890,13 @@ fn core_check_text(source_path: &str) -> String {
         .into_value();
     let checked = check(
         &parsed,
-        "filament".to_owned(),
-        &selected,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "filament".to_owned(),
+            &selected,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     );
     let document = OutcomeDocument::from_check(&checked);
     fsl_inspect::render_outcome(

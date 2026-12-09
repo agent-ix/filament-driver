@@ -666,26 +666,25 @@ impl GenerateDriver<'_> {
             .clocks()
             .map(|clocks| clocks.check_selections(&parsed))
             .unwrap_or_default();
-        let checked = fsl_replay::spine::check_with_profile_catalog_and_inputs(
-            &parsed,
-            fsl_replay::spine::ProfileCheckInputs {
-                package_name: source.package_name().to_owned(),
-                source: fsl_replay::spine::SourceInputs {
-                    refinement_internals: source.refinement_internals().cloned(),
-                    temporal_selections: &temporal_selections,
-                    clocks: source.clocks(),
-                    check_mode: Some(source.check_mode()),
-                    integer_division: source.integer_division(),
-                },
-                models: &models,
-                dependencies: source.dependency_input(),
-                profile_catalog: fsl_replay::spine::ProfileCatalogInput {
-                    catalog: source.extension_catalog(),
-                    limits: *source.profile_limits(),
-                },
-                limits: *source.spine_limits(),
-            },
+        let mut check_options = fsl_replay::spine::UnitCheckOptions::new(
+            source.package_name().to_owned(),
+            &models,
+            source.dependency_input(),
+            *source.spine_limits(),
             cancel,
+        );
+        check_options.refinement_internals = source.refinement_internals();
+        check_options.temporal_selections = &temporal_selections;
+        check_options.clocks = source.clocks();
+        check_options.check_mode = Some(source.check_mode());
+        check_options.integer_division = source.integer_division().copied();
+        let checked = fsl_replay::spine::check_with_profile_catalog(
+            &parsed,
+            fsl_replay::spine::ProfileCatalogInput {
+                catalog: source.extension_catalog(),
+                limits: *source.profile_limits(),
+            },
+            check_options,
         )
         .map_err(|failure| {
             GenerateSettlement::from_profile_check_failure(failure).unwrap_or_else(|_| {
