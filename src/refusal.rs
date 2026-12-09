@@ -1185,7 +1185,7 @@ fn generation_message(error: &RoutedGenerationError) -> String {
             converted,
         } => format!(
             "request item {request_index} was routed to `{}` as {}, which converts to {}",
-            backend.identity,
+            backend.id().as_str(),
             routed.identity(),
             converted.as_ref().map_or("no kind", |kind| kind.identity())
         ),
