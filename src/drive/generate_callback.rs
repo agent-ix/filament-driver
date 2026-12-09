@@ -163,7 +163,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         for (packed_index, request_index) in request_indexes.iter().enumerate() {
             let Some(selected) = selected_items[*request_index].as_ref() else {
                 return Err(internal_generate_settlement(
-                    "a selected request index lost its item before lowering",
+                    GenerateInvariant::SelectedRequestIndexLost,
                 ));
             };
             let mut parts = selected.parts();
@@ -182,7 +182,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         } else {
             let Some(package) = package_projection else {
                 return Err(internal_generate_settlement(
-                    "the checked-package route lost its admitted inputs",
+                    GenerateInvariant::CheckedPackageLostAdmittedInputs,
                 ));
             };
             lower_driver_request_with(&checked, &packed_items, &partition, || {
@@ -231,7 +231,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             .map_err(|error| driver_refusal_settlement(DriverRefusal::from(*error)))?;
         if settlements.len() != partition.bound_indices.len() {
             return Err(internal_generate_settlement(
-                "CG negotiation returned a settlement count different from the admitted items",
+                GenerateInvariant::NegotiationSettlementCountMismatch,
             ));
         }
         let routed = route_supported(
@@ -254,7 +254,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 .items
                 .get(packed_index)
                 .ok_or_else(|| {
-                    internal_generate_settlement("CG envelope omitted a request item")
+                    internal_generate_settlement(GenerateInvariant::EnvelopeOmittedRequestItem)
                 })?;
             let cg_disposition = settlement
                 .backend
@@ -272,7 +272,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             };
             let Some(cg_disposition) = cg_disposition else {
                 return Err(internal_generate_settlement(
-                    "CG refused the strict checked package item before FR-290 negotiation",
+                    GenerateInvariant::StrictPackageRefusalBeforeNegotiation,
                 ));
             };
             let diagnostic = crate::analyze::diagnostic_for_codegen_settlement(
@@ -307,7 +307,9 @@ impl GenerateExecutor for GenerateDriver<'_> {
             });
             selections[index] = GenerateSelection::from_disposition(disposition, diagnostic)
                 .map_err(|_| {
-                    internal_generate_settlement("CG disposition lacked its typed diagnostic")
+                    internal_generate_settlement(
+                        GenerateInvariant::DispositionMissingTypedDiagnostic,
+                    )
                 })?;
         }
         // An FR-290 `supported` disposition is selected only after the route
@@ -353,18 +355,22 @@ impl GenerateExecutor for GenerateDriver<'_> {
             };
         }
         let Some(lowered) = prepared.lowered.as_ref() else {
-            return internal_generate_execution("checked-package route has no source lowering");
+            return internal_generate_execution(
+                GenerateInvariant::CheckedPackageRouteMissingSourceLowering,
+            );
         };
         let Some(packed_index) = prepared
             .request_indexes
             .iter()
             .position(|original| *original == request_index)
         else {
-            return internal_generate_execution("selected item has no packed request position");
+            return internal_generate_execution(
+                GenerateInvariant::SelectedItemMissingPackedRequestPosition,
+            );
         };
         let Some(request_item) = prepared.items.get(packed_index) else {
             return internal_generate_execution(
-                "selected generate item has no lowered requirement",
+                GenerateInvariant::SelectedGenerateItemMissingLoweredRequirement,
             );
         };
         let Some(descriptor) = prepared
@@ -372,14 +378,10 @@ impl GenerateExecutor for GenerateDriver<'_> {
             .iter()
             .find(|entry| entry.identity() == backend)
         else {
-            return internal_generate_execution(
-                "selected backend is absent from the admitted manifest",
-            );
+            return internal_generate_execution(GenerateInvariant::SelectedBackendAbsentManifest);
         };
         let Some(kani) = item.kani.as_ref() else {
-            return internal_generate_execution(
-                "FSL admitted a proof target without its Kani context",
-            );
+            return internal_generate_execution(GenerateInvariant::ProofTargetMissingKaniContext);
         };
         let Some(node_id) = resolve_checked_node(
             checked_node_keys(&prepared.checked),
@@ -389,7 +391,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         .ok()
         .cloned() else {
             return internal_generate_execution(
-                "selected requirement node is absent from strict package",
+                GenerateInvariant::SelectedRequirementNodeAbsentStrictPackage,
             );
         };
         let routed = match cg::RoutedGenerationItem::from_descriptor(
@@ -399,7 +401,11 @@ impl GenerateExecutor for GenerateDriver<'_> {
             descriptor,
         ) {
             Ok(routed) => routed,
-            Err(_) => return internal_generate_execution("CG refused the admitted routed backend"),
+            Err(_) => {
+                return internal_generate_execution(
+                    GenerateInvariant::AdmittedBackendRouteRejectedByCodegen,
+                );
+            }
         }
         .with_scalar_selection(
             &lowered.contract_package,
@@ -409,12 +415,12 @@ impl GenerateExecutor for GenerateDriver<'_> {
             Some(requirement) => routed.with_requirement(requirement),
             None => {
                 return internal_generate_execution(
-                    "selected value-validity item lacks its strict FR-020 projection",
+                    GenerateInvariant::SelectedValueValidityMissingProjection,
                 );
             }
         };
         let Some(memory_bytes) = std::num::NonZeroU64::new(kani.memory_bytes) else {
-            return internal_generate_execution("the admitted Kani memory ceiling is zero");
+            return internal_generate_execution(GenerateInvariant::AdmittedKaniMemoryCeilingZero);
         };
         let ceilings = cg::ProofCeilings {
             memory_bytes,
@@ -438,12 +444,12 @@ impl GenerateExecutor for GenerateDriver<'_> {
             Ok(generation) => generation,
             Err(_) => {
                 return internal_generate_execution(
-                    "CG rejected singleton generation after preflight",
+                    GenerateInvariant::SingletonGenerationRejectedAfterPreflight,
                 );
             }
         };
         let Some(output) = generation.items.first() else {
-            return internal_generate_execution("CG omitted the selected singleton output");
+            return internal_generate_execution(GenerateInvariant::SingletonOutputOmitted);
         };
         match &output.output {
             cg::KindOutput::Kani {
@@ -484,7 +490,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     Ok(bytes) => add_artifact("obligation-record", "obligation-record.json", bytes),
                     Err(_) => {
                         return internal_generate_execution(
-                            "CG obligation record could not be encoded",
+                            GenerateInvariant::ObligationRecordEncodingFailed,
                         );
                     }
                 }
@@ -517,9 +523,9 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 )),
                 artifacts: Vec::new(),
             },
-            cg::KindOutput::PackageRefused => internal_generate_execution(
-                "CG returned a package refusal after selecting an admitted generation backend",
-            ),
+            cg::KindOutput::PackageRefused => {
+                internal_generate_execution(GenerateInvariant::PackageRefusalAfterSelectedBackend)
+            }
         }
     }
 }
@@ -637,7 +643,7 @@ impl GenerateDriver<'_> {
             Some(Err(failure)) => return Err(front_end_failure_settlement(failure)),
             None => {
                 return Err(internal_generate_settlement(
-                    "FSL source admission did not retain the parsed program",
+                    GenerateInvariant::ParsedProgramNotRetained,
                 ));
             }
         };
@@ -681,7 +687,9 @@ impl GenerateDriver<'_> {
         )
         .map_err(|failure| {
             GenerateSettlement::from_profile_check_failure(failure).unwrap_or_else(|_| {
-                internal_generate_settlement("FSL profile check failure could not be written")
+                internal_generate_settlement(
+                    GenerateInvariant::ProfileCheckFailureCouldNotBeWritten,
+                )
             })
         })?
         .into_value();
@@ -793,22 +801,20 @@ fn registry_entries(
             .find(|manifest| manifest.identity == identity)
         else {
             return Err(internal_generate_settlement(
-                "registered generation backend has no retained manifest",
+                GenerateInvariant::RegisteredBackendMissingManifest,
             ));
         };
         let Some(wire) = manifest.wire.as_deref() else {
             return Err(internal_generate_settlement(
-                "registered generation backend has no retained FR-331 tool record",
+                GenerateInvariant::RegisteredBackendMissingToolRecord,
             ));
         };
         let value: Value = serde_json::from_slice(wire).map_err(|_| {
-            internal_generate_settlement(
-                "registered generation backend tool record is not valid retained JSON",
-            )
+            internal_generate_settlement(GenerateInvariant::RegisteredToolRecordInvalidJson)
         })?;
         let Some(tool) = value.get("tool") else {
             return Err(internal_generate_settlement(
-                "registered generation backend has no retained FR-331 tool record",
+                GenerateInvariant::RegisteredBackendMissingToolRecord,
             ));
         };
         let entry = GenerateRegistryEntry::read(&serde_json::json!({
@@ -816,9 +822,7 @@ fn registry_entries(
             "tool": tool,
         }))
         .map_err(|_| {
-            internal_generate_settlement(
-                "registered generation backend has an invalid FR-331 tool record",
-            )
+            internal_generate_settlement(GenerateInvariant::RegisteredToolRecordInvalid)
         })?;
         entries.push(entry);
     }

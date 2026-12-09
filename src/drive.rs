@@ -2,7 +2,12 @@
 //! [`drive`]: the driver's steps, in ADR-011 T-13 order.
 
 mod generate_callback;
+mod generate_error;
 pub use generate_callback::{GenerateDriver, GeneratePreparedState};
+
+use generate_error::{
+    internal_generate_execution, internal_generate_settlement, GenerateInvariant,
+};
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -125,22 +130,6 @@ fn occurrence_detail(occurrence: &OccurrenceKey) -> Value {
     })
 }
 
-fn internal_generate_settlement(message: &str) -> GenerateSettlement {
-    GenerateSettlement::internal_failure(fsl_replay::outcome::OutcomeDiagnostic::new(
-        Some("established-invariant-broken"),
-        "runtime_invariant",
-        None,
-        message,
-    ))
-}
-
-fn internal_generate_execution(message: &str) -> GenerateExecution {
-    GenerateExecution {
-        settlement: internal_generate_settlement(message),
-        artifacts: Vec::new(),
-    }
-}
-
 fn incomplete_settlement(cause: fsl_replay::CancelCause) -> GenerateSettlement {
     GenerateSettlement::from_diagnostic(
         GenerateTerminal::Incomplete,
@@ -185,14 +174,17 @@ fn compile_refusal_settlement(refusal: &fsl_replay::spine::CompileRefusal) -> Ge
             diagnostic
         })
         .collect();
-    GenerateSettlement::from_diagnostics(terminal, diagnostics)
-        .unwrap_or_else(|_| internal_generate_settlement("FSL refusal had no diagnostics"))
+    GenerateSettlement::from_diagnostics(terminal, diagnostics).unwrap_or_else(|_| {
+        internal_generate_settlement(GenerateInvariant::FslRefusalMissingDiagnostics)
+    })
 }
 
 fn front_end_failure_settlement(failure: fsl_replay::spine::FrontEndFailure) -> GenerateSettlement {
     match fsl_replay::spine::refusal_or_fault(failure) {
         Ok(refusal) => compile_refusal_settlement(&refusal),
-        Err(fault) => internal_generate_settlement(&format!("FSL stage fault: {fault:?}")),
+        Err(fault) => internal_generate_settlement(GenerateInvariant::FslStageFault(format!(
+            "FSL stage fault: {fault:?}"
+        ))),
     }
 }
 
