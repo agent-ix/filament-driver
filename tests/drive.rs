@@ -628,11 +628,13 @@ fn cancellation_boundaries(
     let after_select = observations.load(Ordering::SeqCst);
     let checked = check(
         &parsed,
-        "cancellation".to_owned(),
-        &models,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "cancellation".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("cancellation fixture checks")
     .into_value();

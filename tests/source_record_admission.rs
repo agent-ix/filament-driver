@@ -15,7 +15,7 @@ use filament_driver::monitor::{
 use filament_exact::{Presence, ValueType};
 use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
 use fsl_model_intake::package_input;
-use fsl_package::{emit_checked, Emission};
+use fsl_package::Emission;
 use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::Cancel;
 use ix_trace_rs::trace;
@@ -56,11 +56,13 @@ function tree using v(t: Tree): Boolean pure { true }
         .into_value();
     let checked = check(
         &parsed,
-        format!("agent-ix/{identity}"),
-        &selected,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            format!("agent-ix/{identity}"),
+            &selected,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .unwrap()
     .into_value();
@@ -71,7 +73,11 @@ function tree using v(t: Tree): Boolean pure { true }
     let tagged = id("tagged");
     let tree = id("tree");
     (
-        emit_checked(checked.package(), limits.package.emit()).unwrap(),
+        fsl_replay::spine::package(&checked, limits.package, &cancel)
+            .unwrap()
+            .into_value()
+            .emission()
+            .clone(),
         tagged,
         tree,
     )
@@ -539,10 +545,7 @@ temporal SelectedMonitor using timed over (candidate: Selected::ConfigVersion) c
         panic!("native reader refusal remains distinct")
     };
     assert_eq!(*actual, expected);
-    let mut evidence = root.emission().evidence().clone();
-    evidence
-        .insert_domain_package_document(identity, document)
-        .unwrap();
+    let evidence = root.emission().evidence().clone();
     let admitted = admit_source_records(
         root.emission(),
         &evidence,
@@ -695,15 +698,21 @@ fn clock_entry_member_type_and_collections_pass_through_admission() {
         .into_value();
     let checked = check(
         &parsed,
-        "agent-ix/clock-entry".to_owned(),
-        &selected,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            "agent-ix/clock-entry".to_owned(),
+            &selected,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .unwrap()
     .into_value();
-    let emission = emit_checked(checked.package(), limits.package.emit()).unwrap();
+    let emission = fsl_replay::spine::package(&checked, limits.package, &cancel)
+        .unwrap()
+        .into_value()
+        .emission()
+        .clone();
     let originals: Vec<_> = emission
         .selected_source_record_rows()
         .iter()

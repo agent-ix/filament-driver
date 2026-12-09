@@ -549,7 +549,7 @@ mod tests {
             let source = "language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             function f using v(x: Int[0, 9]): Boolean pure { x + 1 < 10 }\n";
-            let compiled = compile_package(
+            let compiled = compile_package(fsl_replay::CompileRequest::new(
                 fsl_replay::CompileUnit {
                     source: SourceIdentity::new("driver-test", "provider.native"),
                     package_name: "provider".to_owned(),
@@ -560,7 +560,7 @@ mod tests {
                 &DependencyInput::default(),
                 StageLimits::default(),
                 ReplayLimits::default(),
-            )
+            ))
             .expect("FSL compiles provider fixture");
             let mut evidence = CheckedPackageEvidence::new();
             evidence.support_feature("filament.value.complete/v1");

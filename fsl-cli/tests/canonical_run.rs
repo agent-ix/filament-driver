@@ -32,15 +32,14 @@ fn document(output: &Output) -> Value {
 
 fn assert_owner_parity(path: &Path, overrides: &RequestOverrides<'_>, actual: &Output) {
     let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("FSL negotiation");
-    let (expected, exit) = match command::run_with_providers_and_limits_and_overrides(
-        path,
-        RunLimits::default(),
-        overrides,
-        &negotiation,
-        filament_driver::run_engines(Vec::new()).expect("driver engines"),
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &fsl_replay::Cancel::new(),
-    ) {
+    let mut request = command::RunRequest::new(path, &negotiation);
+    request.limits = RunLimits::default();
+    request.overrides = *overrides;
+    request.providers = filament_driver::run_engines(Vec::new()).expect("driver engines");
+    request.options = fsl_analyze::provider::ProviderOptions::default();
+    let cancel = fsl_replay::Cancel::new();
+    request.cancel = Some(&cancel);
+    let (expected, exit) = match command::run(&request) {
         Ok(result) => {
             let value = match result.outcome {
                 Some(outcome) => serde_json::to_value(outcome).expect("outcome JSON"),

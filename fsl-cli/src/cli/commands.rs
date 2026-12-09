@@ -84,15 +84,14 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
             );
         }
     };
-    run_result(command::run_with_providers_and_limits_and_overrides(
-        &options.path,
-        options.intake_limits,
-        &overrides,
-        &negotiation,
-        engines,
-        &fsl_analyze::provider::ProviderOptions::default(),
-        &Cancel::new(),
-    ))
+    let mut request = command::RunRequest::new(&options.path, &negotiation);
+    request.limits = options.intake_limits;
+    request.overrides = overrides;
+    request.providers = engines;
+    request.options = fsl_analyze::provider::ProviderOptions::default();
+    let cancel = Cancel::new();
+    request.cancel = Some(&cancel);
+    run_result(command::run(&request))
 }
 
 /// Retain the coordinator's outcome, native value, exit category and sources.
@@ -127,12 +126,20 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
         limits: (!request_limits.is_empty()).then_some(&request_limits),
         ..command::RequestOverrides::default()
     };
-    let runner = match command::export_with_limits_and_overrides(
-        &options.request,
-        options.selection,
-        RunLimits::default(),
-        &overrides,
-    ) {
+    let negotiation = match filament_driver::AnalyzeNegotiation::fsl() {
+        Ok(negotiation) => negotiation,
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize FSL engine negotiation: {error:?}"),
+            );
+        }
+    };
+    let mut request = command::RunRequest::new(&options.request, &negotiation);
+    request.limits = RunLimits::default();
+    request.overrides = overrides;
+    request.export = Some(options.selection);
+    let runner = match command::run(&request) {
         Ok(result) => result,
         Err(error) => {
             let hint = export_example_hint(&error.cause);
@@ -207,7 +214,9 @@ pub(super) fn compile(options: CompileOptions, format: OutputFormat) -> CommandR
         limits: (!request_limits.is_empty()).then_some(&request_limits),
         ..command::RequestOverrides::default()
     };
-    match command::compile_outcome_with_overrides(&options.path, &overrides) {
+    let mut request = command::CompileRequest::new(&options.path);
+    request.overrides = overrides;
+    match command::compile(&request) {
         Ok(outcome) => CommandResult::from_borrowed_document(
             outcome.document(),
             fsl_command::render_sources(outcome.sources()),
@@ -1176,15 +1185,13 @@ fn run_with_providers(
                 accounting: (!request_accounting.is_empty()).then_some(&request_accounting),
                 ..Default::default()
             };
-            command::run_with_providers_and_limits_and_overrides(
-                &options.path,
-                options.intake_limits,
-                &overrides,
-                negotiation,
-                engines,
-                provider_options,
-                cancel,
-            )
+            let mut request = command::RunRequest::new(&options.path, negotiation);
+            request.limits = options.intake_limits;
+            request.overrides = overrides;
+            request.providers = engines;
+            request.options = *provider_options;
+            request.cancel = Some(cancel);
+            command::run(&request)
         },
     );
     match ran {

@@ -59,7 +59,7 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
     let emission = prepared
         .original_source_operation()
         .unwrap()
-        .emit_checked(limits.package.emit())
+        .emit(&fsl_package::EmitRequest::new(limits.package.emit()))
         .unwrap();
     let admitted = crate::monitor::source_record::admit_source_records(
         &emission,

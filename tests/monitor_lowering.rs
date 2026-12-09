@@ -12,7 +12,6 @@ use filament_driver::monitor::{
 use filament_exact::{OrderingOperator, ValueType};
 use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
 use fsl_model_intake::package_input;
-use fsl_package::emit_checked;
 use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::{Cancel, CancelCause};
 use ix_trace_rs::trace;
@@ -114,11 +113,13 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
         .into_value();
     let checked = check(
         &parsed,
-        package_name.to_owned(),
-        &selected,
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            package_name.to_owned(),
+            &selected,
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     )
     .expect("the real checker admits both functions")
     .into_value();
@@ -134,8 +135,9 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
             serde_json::from_value::<CheckedNodeId>(wire).expect("IR reads that original key shape")
         })
         .collect::<Vec<_>>();
-    let emission = emit_checked(checked.package(), limits.package.emit())
-        .expect("the real FSL producer emits");
+    let emission = fsl_replay::spine::package(&checked, limits.package, &cancel)
+        .expect("the real FSL producer emits")
+        .into_value();
     let package = match read_checked_package(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
@@ -148,8 +150,16 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
     let mut budget = NativeJoinBudget::new(limits.work, limits.storage);
     let identities = SelectedExactIdentities::from_stage_rows(
         &package,
-        emission.selected_exact_declaration_rows().iter().cloned(),
-        emission.selected_exact_field_rows().iter().cloned(),
+        emission
+            .emission()
+            .selected_exact_declaration_rows()
+            .iter()
+            .cloned(),
+        emission
+            .emission()
+            .selected_exact_field_rows()
+            .iter()
+            .cloned(),
         &mut budget,
     )
     .expect("the native owner joins the actual producer's primitive setup rows");

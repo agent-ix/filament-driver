@@ -243,7 +243,7 @@ fn composition_fixture(
         serde_json::to_vec(&json!({"format":"native-compile/1","request":compile})).unwrap(),
     )
     .unwrap();
-    fsl_command::command::compile_outcome(&compile_path)
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
         .expect("genuine public package compilation");
     let selected = request["request"].as_object_mut().unwrap();
     for name in ["program", "libraries", "refinement_internals"] {
