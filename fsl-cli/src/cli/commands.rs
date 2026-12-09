@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// Build the renderer's source provision from sources retained by FSL.
+fn render_sources(sources: &fsl_command::Sources) -> fsl_inspect::RenderSources {
+    let render_sources =
+        fsl_inspect::RenderSources::from_sources(sources.as_slice().iter().cloned());
+    match sources.source_map_shared() {
+        Some(source_map) => render_sources.with_source_map(source_map),
+        None => render_sources,
+    }
+}
+
 pub(super) fn run(options: RunOptions) -> CommandResult {
     let config = match load_provider_config(&options.providers) {
         Ok(config) => config,
@@ -99,7 +109,7 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
 fn run_result(result: Result<command::RunResult, Box<command::RunError>>) -> CommandResult {
     match result {
         Ok(result) => {
-            let sources = fsl_command::render_sources(result.sources());
+            let sources = render_sources(result.sources());
             match result.outcome {
                 Some(document) => CommandResult::document(document).with_sources(sources),
                 None => native_result(result.value.as_value().clone(), result.exit_code)
@@ -107,7 +117,7 @@ fn run_result(result: Result<command::RunResult, Box<command::RunError>>) -> Com
             }
         }
         Err(error) => {
-            let sources = fsl_command::render_sources(error.sources());
+            let sources = render_sources(error.sources());
             CommandResult::document(error.outcome_document(Operation::Execute))
                 .with_sources(sources)
         }
@@ -136,7 +146,7 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
         Ok(result) => result,
         Err(error) => {
             let hint = export_example_hint(&error.cause);
-            let sources = fsl_command::render_sources(error.sources());
+            let sources = render_sources(error.sources());
             let refusal = CommandResult::document(error.outcome_document(Operation::Export))
                 .with_sources(sources);
             let refusal = with_format(refusal, format);
@@ -210,7 +220,7 @@ pub(super) fn compile(options: CompileOptions, format: OutputFormat) -> CommandR
     match command::compile_outcome_with_overrides(&options.path, &overrides) {
         Ok(outcome) => CommandResult::from_borrowed_document(
             outcome.document(),
-            fsl_command::render_sources(outcome.sources()),
+            render_sources(outcome.sources()),
             format,
         ),
         Err(error) if matches!(error.cause, command::RunCause::EmptyCompileProgram) => {
@@ -399,7 +409,7 @@ fn check_markdown_source(
 fn check_result(outcome: &command::CheckOutcome, format: OutputFormat) -> CommandResult {
     CommandResult::from_borrowed_document(
         outcome.document(),
-        fsl_command::render_sources(outcome.sources()),
+        render_sources(outcome.sources()),
         format,
     )
 }
