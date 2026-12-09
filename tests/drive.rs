@@ -42,7 +42,7 @@ use fsl_foundation::BackendId;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     check, default_accounting, package, parse, select, Call as FslCall, CallArgument, CheckedUnit,
-    CompileRefusal, DependencyInput, EmittedUnit, PackageLimits, ParseRequest, SpineLimits,
+    CompileRefusal, DependencyInput, EmittedUnit, PackageEmissionLimits, ParseRequest, SpineLimits,
     SpineStage,
 };
 use fsl_replay::{Cancel, CancelCause};
@@ -639,7 +639,7 @@ fn cancellation_boundaries(
     .expect("cancellation fixture checks")
     .into_value();
     let after_check = observations.load(Ordering::SeqCst);
-    package(&checked, PackageLimits::default(), &cancel).expect("cancellation fixture packages");
+    package(&checked, PackageEmissionLimits::default(), &cancel).expect("cancellation fixture packages");
     let after_package = observations.load(Ordering::SeqCst);
     assert!(0 < after_parse && after_parse < after_select);
     assert!(after_select < after_check && after_check < after_package);
