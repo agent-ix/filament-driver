@@ -215,7 +215,6 @@ pub(super) fn compile(options: CompileOptions, format: OutputFormat) -> CommandR
         ..command::RequestOverrides::default()
     };
     let mut request = command::CompileRequest::new(&options.path);
-    request.limits = Some(RunLimits::default());
     request.overrides = overrides;
     match command::compile(&request) {
         Ok(outcome) => CommandResult::from_borrowed_document(
