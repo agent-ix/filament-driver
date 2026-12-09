@@ -8,7 +8,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use fsl_command::command::{monitor, CommandLimits, MonitorPreparationLimits, RunLimits};
+use fsl_command::command::{monitor, CommandLimits, MonitorPreparationLimits, CommandRunLimits};
 use fsl_replay::Cancel;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -116,7 +116,7 @@ fn library_lines(request: &Path, lines: &[String]) -> (Vec<String>, u8) {
                 .expect("the hybrid engine registers"),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &CommandLimits::monitor(MonitorPreparationLimits {
             work: u64::MAX,
             storage: 268_435_456,
