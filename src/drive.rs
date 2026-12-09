@@ -26,8 +26,8 @@ use fsl_replay::spine::{
 };
 use fsl_replay::Cancel;
 use fsl_route::request::{items_from_requirements, ExtentClassification, RequirementItem};
-use fsl_route::routing::Disposition as RouteDisposition;
-use fsl_route::{Candidate, CandidateOutcome, CandidateSet, EvidenceKind, Mode, Registry};
+use fsl_route::routing::RouteDisposition;
+use fsl_route::{Candidate, CandidateOutcome, CandidateSet, EvidenceKind, Registry};
 use fsl_semantics::check::{Capability, RequirementMap};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
@@ -58,7 +58,7 @@ impl<'a> GenerateDriver<'a> {
 pub struct GeneratePreparedState {
     checked: Arc<CheckedPackageV2>,
     lowered: Option<LoweredDriverRequest>,
-    descriptors: Vec<cg::BackendDescriptor>,
+    descriptors: Vec<cg::NegotiationDescriptor>,
     items: Vec<RequirementItem>,
     request_indexes: Vec<usize>,
 }
@@ -399,7 +399,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             // refusal can only come from the selected Kani backend; otherwise the
             // diagnostic names the backend the request named, if any.
             let selected_backend = match &cg_disposition {
-                Some(cg::Disposition::Unsupported {
+                Some(cg::SettlementDisposition::Unsupported {
                     cause:
                         cg::Cause::KaniFormRefused { .. } | cg::Cause::KaniStateFrameRefused { .. },
                 }) => Some("kani".to_owned()),
@@ -504,7 +504,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let Some(descriptor) = prepared
             .descriptors
             .iter()
-            .find(|entry| entry.identity == backend)
+            .find(|entry| entry.identity() == backend)
         else {
             return internal_generate_execution(
                 "selected backend is absent from the admitted manifest",
@@ -529,9 +529,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let routed = match cg::RoutedGenerationItem::from_descriptor(
             packed_index,
             node_id,
-            cg::Candidate {
-                identity: backend.to_owned(),
-            },
+            Candidate::new(BackendId::new(backend)),
             descriptor,
         ) {
             Ok(routed) => routed,
@@ -974,7 +972,7 @@ fn generic_unsupported_diagnostic(
 }
 
 fn outcome_diagnostic(
-    diagnostic: fsl_analyze::analyze::Diagnostic,
+    diagnostic: fsl_analyze::analyze::DispositionDiagnostic,
     claim: Option<&OccurrenceKey>,
     target: &str,
     backend: Option<String>,
@@ -1803,7 +1801,7 @@ fn driver_entries_match(
 fn generate(
     upstream: &impl Upstream,
     checked: &CheckedPackageV2,
-    descriptors: &[cg::BackendDescriptor],
+    descriptors: &[cg::NegotiationDescriptor],
     items: &[RequirementItem],
     routed: &[Routed],
     generation: GenerationInput<'_>,
@@ -1822,12 +1820,12 @@ fn generate(
         let node_id = resolve_checked_node(checked_node_keys(checked), node, request_index)?;
         let descriptor = descriptors
             .iter()
-            .find(|descriptor| descriptor.identity == item.candidate.id().as_str())
+            .find(|descriptor| descriptor.identity() == item.candidate.id().as_str())
             .ok_or(DriverRefusal::Fault(DriverFault::AdmittedManifestMissing))?;
         let generation_item = cg::RoutedGenerationItem::from_descriptor(
             request_index,
             node_id.clone(),
-            cg_candidate(&item.candidate),
+            item.candidate.clone(),
             descriptor,
         )
         .map_err(|_| DriverRefusal::Fault(DriverFault::RoutingTarget))?
@@ -2909,7 +2907,7 @@ mod native_receipt_integration_tests {
 fn convert_backends(
     upstream: &impl Upstream,
     registry: &Registry,
-    descriptors: &[cg::BackendDescriptor],
+    descriptors: &[cg::NegotiationDescriptor],
 ) -> Result<BTreeMap<BackendId, BackendKind>, DriverRefusal> {
     let mut kinds = BTreeMap::new();
     let mut unconverted = Vec::new();
@@ -2917,7 +2915,7 @@ fn convert_backends(
         let id = fsl_descriptor.id();
         let descriptor = descriptors
             .iter()
-            .find(|descriptor| descriptor.identity == id.as_str())
+            .find(|descriptor| descriptor.identity() == id.as_str())
             .ok_or(DriverRefusal::Fault(DriverFault::AdmittedManifestMissing))?;
         match upstream.backend_kind(descriptor) {
             Some(kind) => {
@@ -2942,7 +2940,7 @@ fn convert_backends(
 struct PreparedEnvelope {
     envelope: cg::BackendProviderEnvelope,
     candidate_sets: Vec<Vec<Candidate>>,
-    generation_descriptors: Vec<cg::BackendDescriptor>,
+    generation_descriptors: Vec<cg::NegotiationDescriptor>,
 }
 
 fn envelope(
@@ -2980,7 +2978,7 @@ fn envelope(
         );
         let (candidates, set, evidence) = match item.candidates() {
             CandidateOutcome::Candidates(set) => (
-                cg::Candidates::Set(set.candidates().iter().map(cg_candidate).collect()),
+                cg::Candidates::Set(set.candidates().to_vec()),
                 set.candidates().to_vec(),
                 set.evidence().and_then(cg_evidence),
             ),
@@ -3176,32 +3174,10 @@ fn structural_key_matches(id: &CheckedNodeId, key: &filament_exact::NodeKey) -> 
 fn project_descriptor(
     descriptor: &fsl_route::BackendDescriptor,
     bounds: Option<&BTreeMap<String, u64>>,
-) -> Result<cg::BackendDescriptor, DriverRefusal> {
-    let mut advertised = Vec::new();
-    for (kind, mode) in descriptor.advertises() {
-        let label = kind.to_wire();
-        let kind = cg::CapabilityKind::from_label(label).ok_or_else(|| {
-            DriverRefusal::Fault(DriverFault::VocabularyMismatch {
-                label: label.to_owned(),
-            })
-        })?;
-        advertised.push((kind, cg_mode(mode)));
-    }
-    advertised.sort();
-
-    let origin = match descriptor.origin() {
-        fsl_route::ProviderOrigin::Linked => cg::ProviderOrigin::Linked,
-        fsl_route::ProviderOrigin::Process => cg::ProviderOrigin::Process,
-    };
-
-    Ok(cg::BackendDescriptor {
-        identity: descriptor.id().as_str().to_owned(),
-        advertised,
-        origin,
-        domains: descriptor.domains().cloned(),
-        bounds: bounds.cloned(),
-        profile: crate::analyze::profile_of(descriptor),
-    })
+) -> Result<cg::NegotiationDescriptor, DriverRefusal> {
+    let mut projected: cg::NegotiationDescriptor = descriptor.clone().into();
+    projected.bounds = bounds.cloned();
+    Ok(projected)
 }
 
 /// The item's FR-290 evidence value as CG reads it; `None` when the item
@@ -3212,16 +3188,7 @@ fn cg_evidence(evidence: &fsl_route::ItemEvidence) -> Option<cg::RequestedEviden
         fsl_route::ItemEvidence::Unknown(label) => {
             Some(cg::RequestedEvidence::Unknown(label.clone()))
         }
-        fsl_route::ItemEvidence::Kind(kind) => {
-            Some(cg::RequestedEvidence::Known(cg_evidence_kind(*kind)))
-        }
-    }
-}
-
-fn cg_evidence_kind(kind: fsl_route::EvidenceKind) -> cg::EvidenceKind {
-    match kind {
-        fsl_route::EvidenceKind::Statistical => cg::EvidenceKind::Statistical,
-        fsl_route::EvidenceKind::Exact => cg::EvidenceKind::Exact,
+        fsl_route::ItemEvidence::Kind(kind) => Some(cg::RequestedEvidence::Known(*kind)),
     }
 }
 
@@ -3348,7 +3315,7 @@ fn route_supported(
     let mut dispositions = Vec::new();
     for settlement in settlements {
         let Some(cg::ItemSettlement {
-            disposition: cg::Disposition::Supported { backend },
+            disposition: cg::SettlementDisposition::Supported { backend },
             ..
         }) = &settlement.backend
         else {
@@ -3392,19 +3359,6 @@ fn route_supported(
         .collect()
 }
 
-fn cg_candidate(candidate: &Candidate) -> cg::Candidate {
-    cg::Candidate {
-        identity: candidate.id().as_str().to_owned(),
-    }
-}
-
-fn cg_mode(mode: Mode) -> cg::Mode {
-    match mode {
-        Mode::Bounded => cg::Mode::Bounded,
-        Mode::Unbounded => cg::Mode::Unbounded,
-    }
-}
-
 fn cg_extent(item: &RequirementItem) -> cg::ExtentClassification {
     let extent = item.extent();
     let domains = item
@@ -3436,7 +3390,8 @@ fn cg_extent(item: &RequirementItem) -> cg::ExtentClassification {
 #[cfg(test)]
 mod origin_projection_tests {
     use fsl_foundation::BackendId;
-    use fsl_route::{BackendDescriptor, Candidate, ProviderOrigin, Registry};
+    use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registry};
+    use fsl_semantics::check::Capability;
     use std::collections::{BTreeMap, BTreeSet};
 
     use filament_contract_codegen as cg;
@@ -3542,15 +3497,18 @@ mod origin_projection_tests {
         )
         .expect("process projection succeeds");
 
-        assert_eq!(linked.identity, "example-provider");
-        assert_eq!(linked.identity, process.identity);
-        assert_eq!(linked.advertised, process.advertised);
+        assert_eq!(linked.identity(), "example-provider");
+        assert_eq!(linked.identity(), process.identity());
         assert_eq!(
-            linked.advertised,
-            vec![(cg::CapabilityKind::ValueValidity, cg::Mode::Bounded)]
+            linked.backend.advertises().collect::<Vec<_>>(),
+            process.backend.advertises().collect::<Vec<_>>()
         );
-        assert_eq!(linked.origin, cg::ProviderOrigin::Linked);
-        assert_eq!(process.origin, cg::ProviderOrigin::Process);
+        assert_eq!(
+            linked.backend.advertises().collect::<Vec<_>>(),
+            vec![(Capability::ValueValidity, Mode::Bounded)]
+        );
+        assert_eq!(linked.origin(), ProviderOrigin::Linked);
+        assert_eq!(process.origin(), ProviderOrigin::Process);
         assert_eq!(
             linked.bounds,
             Some(BTreeMap::from([("max_states".to_owned(), 8)]))

@@ -87,7 +87,7 @@ impl ProviderItemResult<KaniExecutionEvidence, KaniProviderFailure> {
     pub fn terminal_record(&self) -> Result<TerminalRecord, ProviderTerminalError> {
         let value = self.terminal_value_with_settlement(None)?;
         let request_index = RequestIndex::new(self.request_index);
-        let backend = BackendId::new(self.backend.identity.clone());
+        let backend = self.backend.id().clone();
         Self::terminal_record_for_value(value, request_index, backend)
     }
 
@@ -387,7 +387,7 @@ fn run_kani_item_with_executor(
     );
     let limits = validate_kani_item(
         expected_identity,
-        &item.backend.identity,
+        item.backend.id().as_str(),
         has_harness,
         limits,
         cancel,
@@ -509,6 +509,7 @@ mod tests {
         KaniStreamExcerpt, ReplaySettlement,
     };
     use filament_exact::{Integer, Rational};
+    use fsl_foundation::BackendId;
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::SpineLimits;
     use fsl_replay::statistical::{
@@ -619,9 +620,7 @@ mod tests {
     fn result_at(request_index: usize, outcome: KaniRunOutcome) -> ProviderItemResult {
         ProviderItemResult {
             request_index,
-            backend: Candidate {
-                identity: "agent-ix/provider/kani".to_owned(),
-            },
+            backend: Candidate::new(BackendId::new("agent-ix/provider/kani")),
             result: Ok(KaniExecutionEvidence {
                 ceilings: ceilings(),
                 memory: MemoryObservation {
@@ -717,9 +716,7 @@ mod tests {
             items: vec![
                 ProviderItemResult {
                     request_index: 12,
-                    backend: Candidate {
-                        identity: "agent-ix/provider/model-checker".to_owned(),
-                    },
+                    backend: Candidate::new(BackendId::new("agent-ix/provider/model-checker")),
                     result: Ok(NonKaniResult {
                         outcome: "measured",
                         detail: 17,
@@ -727,9 +724,7 @@ mod tests {
                 },
                 ProviderItemResult {
                     request_index: 19,
-                    backend: Candidate {
-                        identity: "agent-ix/provider/model-checker".to_owned(),
-                    },
+                    backend: Candidate::new(BackendId::new("agent-ix/provider/model-checker")),
                     result: Err(NonKaniFailure {
                         code: "resource-unavailable",
                     }),
@@ -739,7 +734,7 @@ mod tests {
 
         assert_eq!(results.items[0].request_index, 12);
         assert_eq!(
-            results.items[0].backend.identity,
+            results.items[0].backend.id().as_str(),
             "agent-ix/provider/model-checker"
         );
         assert_eq!(
@@ -751,7 +746,7 @@ mod tests {
         );
         assert_eq!(results.items[1].request_index, 19);
         assert_eq!(
-            results.items[1].backend.identity,
+            results.items[1].backend.id().as_str(),
             "agent-ix/provider/model-checker"
         );
         assert_eq!(
@@ -771,9 +766,7 @@ mod tests {
             .expect("valid harness symbol");
         RoutedItemOutput {
             request_index: 0,
-            backend: Candidate {
-                identity: identity.to_owned(),
-            },
+            backend: Candidate::new(BackendId::new(identity)),
             admitted: admitted.clone(),
             output: KindOutput::Kani {
                 record: Box::new(ObligationRecord {
@@ -1399,9 +1392,7 @@ mod tests {
     fn execution_refusal_is_not_rewritten_as_a_terminal_outcome() {
         let item = ProviderItemResult {
             request_index: 0,
-            backend: Candidate {
-                identity: "agent-ix/provider/kani".to_owned(),
-            },
+            backend: Candidate::new(BackendId::new("agent-ix/provider/kani")),
             result: Err(KaniProviderFailure::NoExecutableHarness),
         };
         assert_eq!(

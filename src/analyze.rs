@@ -10,14 +10,12 @@
 //! diagnostic FSL takes. It applies no candidate rule of its own and never
 //! chooses among several candidates.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use filament_contract_codegen as cg;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::document::Negotiate;
-use fsl_analyze::analyze::{ClaimItem, Diagnostic, Engines, ItemForm, Payload};
+use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, Engines, ItemForm, Payload};
 use fsl_foundation::BackendId;
-use fsl_route::routing::Disposition;
+use fsl_route::routing::RouteDisposition as Disposition;
 use fsl_route::{Candidate, CandidateOutcome, RegistrationRefusal};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
@@ -53,7 +51,7 @@ pub fn analyze(
 /// over the manifest of FSL's linked engines.
 #[derive(Clone, Debug)]
 pub struct AnalyzeNegotiation {
-    manifest: Vec<cg::BackendDescriptor>,
+    manifest: Vec<cg::NegotiationDescriptor>,
 }
 
 impl AnalyzeNegotiation {
@@ -88,7 +86,7 @@ impl AnalyzeNegotiation {
     }
 
     /// The FR-331 manifest the negotiation settles over.
-    pub fn manifest(&self) -> &[cg::BackendDescriptor] {
+    pub fn manifest(&self) -> &[cg::NegotiationDescriptor] {
         &self.manifest
     }
 }
@@ -114,94 +112,14 @@ impl Negotiate for AnalyzeNegotiation {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (Disposition, Option<Diagnostic>) {
+    ) -> (Disposition, Option<DispositionDiagnostic>) {
         settle(&self.manifest, item, candidates)
     }
 }
 
 /// CG's manifest entry for one linked engine's registration.
-fn manifest_entry(descriptor: &fsl_route::BackendDescriptor) -> cg::BackendDescriptor {
-    let mut advertised: Vec<_> = descriptor
-        .advertises()
-        .filter_map(|(kind, mode)| {
-            cg::CapabilityKind::from_label(kind.to_wire()).map(|kind| (kind, cg_mode(mode)))
-        })
-        .collect();
-    advertised.sort();
-    let profile = profile_of(descriptor);
-    cg::BackendDescriptor {
-        identity: descriptor.id().as_str().to_owned(),
-        advertised,
-        origin: match descriptor.origin() {
-            fsl_route::ProviderOrigin::Linked => cg::ProviderOrigin::Linked,
-            fsl_route::ProviderOrigin::Process => cg::ProviderOrigin::Process,
-        },
-        domains: descriptor.domains().cloned(),
-        bounds: descriptor
-            .max_cases()
-            .map(|cases| BTreeMap::from([("max_cases".to_owned(), cases.get())])),
-        profile,
-    }
-}
-
-/// What the registration declares beyond its modes and domains, as CG reads it.
-pub(crate) fn profile_of(descriptor: &fsl_route::BackendDescriptor) -> cg::BackendProfile {
-    cg::BackendProfile {
-        dynamics: descriptor
-            .dynamics()
-            .map(|kinds| {
-                kinds
-                    .iter()
-                    .map(|kind| match kind {
-                        fsl_route::DynamicsKind::Discrete => cg::Dynamics::Discrete,
-                        fsl_route::DynamicsKind::Hybrid => cg::Dynamics::Hybrid,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
-        fairness_kinds: descriptor
-            .fairness_kinds()
-            .iter()
-            .copied()
-            .map(cg_fairness)
-            .collect(),
-        state_graph_forms: descriptor
-            .state_graph_forms()
-            .iter()
-            .map(|form| match form {
-                fsl_route::StateGraphFormKind::Possible => cg::StateGraphForm::Possible,
-                fsl_route::StateGraphFormKind::AlwaysPossible => cg::StateGraphForm::AlwaysPossible,
-                fsl_route::StateGraphFormKind::UniquePath => cg::StateGraphForm::UniquePath,
-            })
-            .collect(),
-        reductions: descriptor
-            .reductions()
-            .iter()
-            .copied()
-            .map(cg_reduction)
-            .collect(),
-        obligation_forms: BTreeSet::new(),
-        evidence_kinds: descriptor
-            .evidence_kinds()
-            .iter()
-            .copied()
-            .map(cg_evidence)
-            .collect(),
-    }
-}
-
-fn cg_mode(mode: fsl_route::Mode) -> cg::Mode {
-    match mode {
-        fsl_route::Mode::Bounded => cg::Mode::Bounded,
-        fsl_route::Mode::Unbounded => cg::Mode::Unbounded,
-    }
-}
-
-fn route_mode(mode: cg::Mode) -> fsl_route::Mode {
-    match mode {
-        cg::Mode::Bounded => fsl_route::Mode::Bounded,
-        cg::Mode::Unbounded => fsl_route::Mode::Unbounded,
-    }
+fn manifest_entry(descriptor: &fsl_route::BackendDescriptor) -> cg::NegotiationDescriptor {
+    descriptor.clone().into()
 }
 
 fn cg_fairness(kind: filament_semantic_value::fairness::FairnessKind) -> cg::FairnessKind {
@@ -216,13 +134,6 @@ fn cg_reduction(kind: fsl_foundation::ReductionKind) -> cg::Reduction {
         fsl_foundation::ReductionKind::Symmetry => cg::Reduction::Symmetry,
         fsl_foundation::ReductionKind::PartialOrder => cg::Reduction::PartialOrder,
         fsl_foundation::ReductionKind::StateConstraint => cg::Reduction::Constraint,
-    }
-}
-
-fn cg_evidence(kind: fsl_route::EvidenceKind) -> cg::EvidenceKind {
-    match kind {
-        fsl_route::EvidenceKind::Statistical => cg::EvidenceKind::Statistical,
-        fsl_route::EvidenceKind::Exact => cg::EvidenceKind::Exact,
     }
 }
 
@@ -266,23 +177,14 @@ fn request_item(item: &ClaimItem, candidates: &CandidateOutcome) -> cg::RequestI
             // Kind, extent and candidates still use the common projection.
         }
         Some(ItemForm::Probabilistic(probabilistic)) => {
-            requirements.evidence = Some(cg::RequestedEvidence::Known(cg_evidence(
-                probabilistic.evidence,
-            )));
+            requirements.evidence = Some(cg::RequestedEvidence::Known(probabilistic.evidence));
         }
         None => {}
     }
     let (named_backend, candidates) = match candidates {
         CandidateOutcome::Candidates(set) => (
             set.requested_backend().map(|id| id.as_str().to_owned()),
-            cg::Candidates::Set(
-                set.candidates()
-                    .iter()
-                    .map(|candidate| cg::Candidate {
-                        identity: candidate.id().as_str().to_owned(),
-                    })
-                    .collect(),
-            ),
+            cg::Candidates::Set(set.candidates().to_vec()),
         ),
         CandidateOutcome::UnknownBackend(id) => (
             Some(id.as_str().to_owned()),
@@ -309,10 +211,10 @@ fn request_item(item: &ClaimItem, candidates: &CandidateOutcome) -> cg::RequestI
 
 /// The settlement of `item` over `candidates` through CG's item entry.
 fn settle(
-    manifest: &[cg::BackendDescriptor],
+    manifest: &[cg::NegotiationDescriptor],
     item: &ClaimItem,
     candidates: &CandidateOutcome,
-) -> (Disposition, Option<Diagnostic>) {
+) -> (Disposition, Option<DispositionDiagnostic>) {
     let request = request_item(item, candidates);
     match cg::negotiate_item(manifest, &request) {
         Ok(disposition) => read_back(manifest, item, &request, disposition),
@@ -320,8 +222,8 @@ fn settle(
     }
 }
 
-fn inconsistent(request: &cg::RequestItem) -> Diagnostic {
-    Diagnostic {
+fn inconsistent(request: &cg::RequestItem) -> DispositionDiagnostic {
+    DispositionDiagnostic {
         code: CatalogCode::new("invalid_capability", "inconsistent-candidates"),
         payload: request
             .named_backend
@@ -332,11 +234,11 @@ fn inconsistent(request: &cg::RequestItem) -> Diagnostic {
 
 /// CG's disposition as the disposition and diagnostic FSL takes.
 fn read_back(
-    manifest: &[cg::BackendDescriptor],
+    manifest: &[cg::NegotiationDescriptor],
     item: &ClaimItem,
     request: &cg::RequestItem,
-    disposition: cg::Disposition,
-) -> (Disposition, Option<Diagnostic>) {
+    disposition: cg::SettlementDisposition,
+) -> (Disposition, Option<DispositionDiagnostic>) {
     read_codegen_disposition(manifest, item.kind, request, disposition)
 }
 
@@ -344,31 +246,31 @@ fn read_back(
 /// and FR-272 diagnostic. Native-generate uses the same mapping as analyze.
 #[implements("FSpec-FR-290-AC-14")]
 pub(crate) fn read_codegen_disposition(
-    manifest: &[cg::BackendDescriptor],
+    manifest: &[cg::NegotiationDescriptor],
     kind: Capability,
     request: &cg::RequestItem,
-    disposition: cg::Disposition,
-) -> (Disposition, Option<Diagnostic>) {
+    disposition: cg::SettlementDisposition,
+) -> (Disposition, Option<DispositionDiagnostic>) {
     match disposition {
-        cg::Disposition::Supported { backend } => (
+        cg::SettlementDisposition::Supported { backend } => (
             Disposition::Supported(Candidate::new(BackendId::new(backend))),
             None,
         ),
         // FSpec FR-290-AC-14: a `requires-bound` disposition is written with
         // `requires_bound`/`requires-bound`; `unbounded-extent` is only the
         // extent with no finite bound (FSpec FR-290 advertised-mode table).
-        cg::Disposition::RequiresBound { .. } => (
+        cg::SettlementDisposition::RequiresBound { .. } => (
             Disposition::RequiresBound,
-            Some(Diagnostic::new(CatalogCode::new(
+            Some(DispositionDiagnostic::new(CatalogCode::new(
                 "requires_bound",
                 "requires-bound",
             ))),
         ),
-        cg::Disposition::Unsupported { cause } => (
+        cg::SettlementDisposition::Unsupported { cause } => (
             Disposition::Unsupported,
             Some(cause_diagnostic_for_kind(manifest, kind, request, cause)),
         ),
-        cg::Disposition::InvalidRequest { cause } => (
+        cg::SettlementDisposition::InvalidRequest { cause } => (
             Disposition::InvalidRequest,
             Some(cause_diagnostic_for_kind(manifest, kind, request, cause)),
         ),
@@ -377,23 +279,27 @@ pub(crate) fn read_codegen_disposition(
 
 /// The `unbounded-extent` diagnostic: the kind, the candidate and the modes
 /// its manifest advertises for the kind.
-fn unbounded(manifest: &[cg::BackendDescriptor], kind: Capability, backend: String) -> Diagnostic {
+fn unbounded(
+    manifest: &[cg::NegotiationDescriptor],
+    kind: Capability,
+    backend: String,
+) -> DispositionDiagnostic {
     let modes = cg::CapabilityKind::from_label(kind.to_wire())
         .and_then(|kind| {
             manifest
                 .iter()
-                .find(|entry| entry.identity == backend)
+                .find(|entry| entry.identity() == backend)
                 .map(|entry| {
                     entry
-                        .advertised
-                        .iter()
-                        .filter(|(advertised, _)| *advertised == kind)
-                        .map(|(_, mode)| route_mode(*mode))
+                        .backend
+                        .advertises()
+                        .filter(|(advertised, _)| advertised.to_wire() == kind.label())
+                        .map(|(_, mode)| mode)
                         .collect()
                 })
         })
         .unwrap_or_default();
-    Diagnostic {
+    DispositionDiagnostic {
         code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
         payload: Payload::Unbounded {
             kind,
@@ -404,18 +310,18 @@ fn unbounded(manifest: &[cg::BackendDescriptor], kind: Capability, backend: Stri
 }
 
 fn cause_diagnostic_for_kind(
-    manifest: &[cg::BackendDescriptor],
+    manifest: &[cg::NegotiationDescriptor],
     kind: Capability,
     request: &cg::RequestItem,
     cause: cg::Cause,
-) -> Diagnostic {
-    let unsupported = |cause| Diagnostic {
+) -> DispositionDiagnostic {
+    let unsupported = |cause| DispositionDiagnostic {
         code: CatalogCode::new("unsupported_projection", cause),
         payload: Payload::Kind(kind),
     };
-    let invalid = |cause| Diagnostic::new(CatalogCode::new("invalid_capability", cause));
+    let invalid = |cause| DispositionDiagnostic::new(CatalogCode::new("invalid_capability", cause));
     match cause {
-        cg::Cause::UnknownBackend { backend } => Diagnostic {
+        cg::Cause::UnknownBackend { backend } => DispositionDiagnostic {
             code: CatalogCode::new("invalid_capability", "unknown-backend"),
             payload: Payload::Backend(BackendId::new(backend)),
         },
@@ -505,12 +411,12 @@ mod tests {
         registry: &Registry,
         negotiation: &AnalyzeNegotiation,
         item: &ClaimItem,
-    ) -> (Disposition, Option<Diagnostic>) {
+    ) -> (Disposition, Option<DispositionDiagnostic>) {
         let outcome = registry.candidates(KIND, item.backend.as_ref());
         negotiation.negotiate(item, &outcome)
     }
 
-    fn code(diagnostic: Option<&Diagnostic>) -> (&str, &str) {
+    fn code(diagnostic: Option<&DispositionDiagnostic>) -> (&str, &str) {
         let diagnostic = diagnostic.expect("a diagnostic");
         (diagnostic.code.code(), diagnostic.code.cause())
     }
@@ -680,7 +586,7 @@ mod tests {
         let manifest_ids: Vec<&str> = negotiation
             .manifest()
             .iter()
-            .map(|entry| entry.identity.as_str())
+            .map(cg::NegotiationDescriptor::identity)
             .collect();
         assert_eq!(
             run_ids, manifest_ids,
@@ -715,19 +621,23 @@ mod tests {
                         cg::negotiate_item(negotiation.manifest(), &request_item(&claim, &outcome))
                             .expect("no Kani form is read");
                     let expected = match entry {
-                        cg::Disposition::Supported { backend } => {
+                        cg::SettlementDisposition::Supported { backend } => {
                             Disposition::Supported(Candidate::new(BackendId::new(backend)))
                         }
-                        cg::Disposition::RequiresBound { .. } => Disposition::RequiresBound,
-                        cg::Disposition::Unsupported { .. } => Disposition::Unsupported,
-                        cg::Disposition::InvalidRequest { .. } => Disposition::InvalidRequest,
+                        cg::SettlementDisposition::RequiresBound { .. } => {
+                            Disposition::RequiresBound
+                        }
+                        cg::SettlementDisposition::Unsupported { .. } => Disposition::Unsupported,
+                        cg::SettlementDisposition::InvalidRequest { .. } => {
+                            Disposition::InvalidRequest
+                        }
                     };
                     assert_eq!(disposition, expected, "{kind:?} {extent:?} {named:?}");
                 }
             }
         }
     }
-    fn bounded_singleton(finite_bound_available: bool) -> (Disposition, Diagnostic) {
+    fn bounded_singleton(finite_bound_available: bool) -> (Disposition, DispositionDiagnostic) {
         let kind = Capability::TemporalSatisfaction;
         let mut registry = Registry::new();
         registry

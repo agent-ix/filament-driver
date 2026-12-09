@@ -19,12 +19,12 @@ use std::thread;
 use std::time::Duration;
 
 use filament_contract_codegen::{
-    generate_routed, BackendDescriptor, BackendKind, BackendProviderEnvelope, Candidates, Cause,
-    ClaimDisposition, ContractItemSettlement, ContractNegotiationError, ContractRequestPosition,
-    DerivedDomain, Disposition, EnvelopeRefusal, GenerationContexts, KaniExecutionEvidence,
-    KaniForm, KaniGenerationContext, KaniRunOutcome, KaniSolver, KindOutput, MemoryObservation,
+    generate_routed, BackendKind, BackendProviderEnvelope, Candidates, Cause, ClaimDisposition,
+    ContractItemSettlement, ContractNegotiationError, ContractRequestPosition, DerivedDomain,
+    EnvelopeRefusal, GenerationContexts, KaniExecutionEvidence, KaniForm, KaniGenerationContext,
+    KaniRunOutcome, KaniSolver, KindOutput, MemoryObservation, NegotiationDescriptor,
     ObligationDisposition, ProofCeilings, RequirementRecords, RoutedGeneration,
-    RoutedGenerationError, RoutedGenerationItem, UnsupportedObligation,
+    RoutedGenerationError, RoutedGenerationItem, SettlementDisposition, UnsupportedObligation,
 };
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
@@ -45,10 +45,11 @@ use fsl_replay::spine::{
     CompileRefusal, DependencyInput, EmittedUnit, PackageLimits, ParseRequest, SpineLimits,
     SpineStage,
 };
-use fsl_replay::DomainKind;
 use fsl_replay::{Cancel, CancelCause};
-use fsl_route::routing::Disposition as RouteDisposition;
-use fsl_route::{Candidate, RegistrationCause};
+use fsl_route::routing::RouteDisposition;
+use fsl_route::{
+    descriptor_from_manifest, Candidate, ManifestMembers, ProviderOrigin, RegistrationCause,
+};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
@@ -420,10 +421,10 @@ impl Upstream for Recorder {
         }
     }
 
-    fn backend_kind(&self, descriptor: &BackendDescriptor) -> Option<BackendKind> {
-        self.calls
-            .borrow_mut()
-            .push(Call::BackendKind(descriptor.identity.clone()));
+    fn backend_kind(&self, descriptor: &NegotiationDescriptor) -> Option<BackendKind> {
+        self.calls.borrow_mut().push(Call::BackendKind(
+            descriptor.backend.id().as_str().to_owned(),
+        ));
         FslCg.backend_kind(descriptor)
     }
 
@@ -460,7 +461,7 @@ impl Upstream for Recorder {
                 let kind = backend
                     .kind
                     .expect("a value-validity item settles with a kind");
-                backend.disposition = Disposition::Unsupported {
+                backend.disposition = SettlementDisposition::Unsupported {
                     cause: Cause::UnsupportedRequestedCapability {
                         kind,
                         backend: None,
@@ -1021,11 +1022,8 @@ fn proof_ceilings() -> ProofCeilings {
 }
 
 /// The kani backend as `route` returned it, in CG's wire spelling.
-fn kani_candidate(driven: &Driven) -> filament_contract_codegen::Candidate {
-    let candidate = &driven.routed[0].candidate;
-    filament_contract_codegen::Candidate {
-        identity: candidate.id().as_str().to_owned(),
-    }
+fn kani_candidate(driven: &Driven) -> Candidate {
+    driven.routed[0].candidate.clone()
 }
 
 #[test]
@@ -1329,19 +1327,19 @@ fn malformed_export_results_stop_at_the_typed_boundary() {
 fn routed_generation_item(
     request_index: usize,
     node_id: CheckedNodeId,
-    backend: filament_contract_codegen::Candidate,
+    backend: Candidate,
 ) -> RoutedGenerationItem {
-    let descriptor = filament_contract_codegen::BackendDescriptor {
-        identity: backend.identity.clone(),
-        advertised: vec![(
-            filament_contract_codegen::CapabilityKind::ValueValidity,
-            filament_contract_codegen::Mode::Bounded,
-        )],
-        origin: filament_contract_codegen::ProviderOrigin::Linked,
-        domains: Some(std::collections::BTreeSet::from([DomainKind::Integer])),
-        bounds: None,
-        profile: filament_contract_codegen::BackendProfile::default(),
-    };
+    let descriptor = descriptor_from_manifest(
+        backend.clone(),
+        ProviderOrigin::Linked,
+        [(Some("value-validity"), Some("bounded"))],
+        ManifestMembers {
+            domains: Some(&["integer"]),
+            ..ManifestMembers::default()
+        },
+    )
+    .expect("the test backend descriptor is valid");
+    let descriptor: NegotiationDescriptor = descriptor.into();
     RoutedGenerationItem::from_descriptor(request_index, node_id, backend, &descriptor)
         .expect("the Kani candidate matches its linked descriptor")
 }
@@ -2611,7 +2609,7 @@ fn tc_006_x_plus_100_in_a_dead_branch_settles_result_bound_unreachable() {
                     .backend
                     .as_ref()
                     .map(|backend| &backend.disposition),
-                Some(Disposition::Unsupported {
+                Some(SettlementDisposition::Unsupported {
                     cause: Cause::KaniFormRefused {
                         refusal: UnsupportedObligation::ResultBoundUnreachable { .. },
                         ..
@@ -2622,7 +2620,7 @@ fn tc_006_x_plus_100_in_a_dead_branch_settles_result_bound_unreachable() {
         .expect("the dead branch's `+` settles ResultBoundUnreachable");
     assert!(matches!(
         &add_settlement.backend.as_ref().expect("a lowered item settles").disposition,
-        Disposition::Unsupported {
+        SettlementDisposition::Unsupported {
             cause: Cause::KaniFormRefused {
                 refusal: UnsupportedObligation::ResultBoundUnreachable {
                     operation_identity,
@@ -2639,7 +2637,7 @@ fn tc_006_x_plus_100_in_a_dead_branch_settles_result_bound_unreachable() {
     ));
     assert!(matches!(
         &driven.settlements[1].backend.as_ref().expect("a lowered item settles").disposition,
-        Disposition::Unsupported {
+        SettlementDisposition::Unsupported {
             cause: Cause::KaniFormRefused {
                 refusal: UnsupportedObligation::OperationNotRendered {
                     operation_identity,
@@ -3276,7 +3274,7 @@ fn tc_006_typed_form_refusal_preserves_supported_sibling() {
     );
     assert!(matches!(
         &driven.settlements[0].backend.as_ref().expect("a lowered item settles").disposition,
-        Disposition::Unsupported {
+        SettlementDisposition::Unsupported {
             cause: Cause::KaniFormRefused { form, .. }
         } if form.operation_identity.as_deref() == Some("filament.op.integer.eq")
     ));
@@ -3286,7 +3284,7 @@ fn tc_006_typed_form_refusal_preserves_supported_sibling() {
             .as_ref()
             .expect("a lowered item settles")
             .disposition,
-        Disposition::Supported { .. }
+        SettlementDisposition::Supported { .. }
     ));
 
     assert_eq!(driven.routed.len(), 1);

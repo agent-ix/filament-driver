@@ -7,10 +7,9 @@
 //! still run the real functions.
 
 use filament_contract_codegen::{
-    generate_routed, negotiate_contract_package, BackendDescriptor, BackendKind,
-    BackendProviderEnvelope, ContractItemSettlement, ContractNegotiationError,
-    ContractRequestPosition, GenerationContexts, RoutedGeneration, RoutedGenerationError,
-    RoutedGenerationItem,
+    generate_routed, negotiate_contract_package, BackendKind, BackendProviderEnvelope,
+    ContractItemSettlement, ContractNegotiationError, ContractRequestPosition, GenerationContexts,
+    NegotiationDescriptor, RoutedGeneration, RoutedGenerationError, RoutedGenerationItem,
 };
 use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
@@ -26,7 +25,7 @@ use fsl_replay::spine::{
     EmittedUnit, FrontEndFailure, ParseRequest, SpineLimits, SpineStage,
 };
 use fsl_replay::Cancel;
-use fsl_route::routing::{route, Disposition};
+use fsl_route::routing::{route, RouteDisposition};
 use fsl_route::Candidate;
 use fsl_semantics::check::RequirementMap;
 
@@ -105,7 +104,7 @@ pub trait Upstream {
 
     /// CG's origin-aware conversion of the exact projected descriptor to its
     /// closed backend kind: `BackendKind::from_descriptor`.
-    fn backend_kind(&self, descriptor: &BackendDescriptor) -> Option<BackendKind>;
+    fn backend_kind(&self, descriptor: &NegotiationDescriptor) -> Option<BackendKind>;
 
     /// E7: `filament_contract_codegen::negotiate_contract_package`, borrowing the
     /// original E5-admitted source alongside its lowered contract package.
@@ -124,7 +123,7 @@ pub trait Upstream {
     }
 
     /// The routing step: `fsl_route::routing::route`.
-    fn route<'d>(&self, dispositions: &'d [Disposition]) -> Vec<Option<&'d Candidate>>;
+    fn route<'d>(&self, dispositions: &'d [RouteDisposition]) -> Vec<Option<&'d Candidate>>;
 
     /// CG generation over the routed items:
     /// `filament_contract_codegen::generate_routed`, borrowing that same original source.
@@ -199,7 +198,7 @@ impl Upstream for FslCg {
         read_checked_package(emitted.package().bytes(), limits, evidence)
     }
 
-    fn backend_kind(&self, descriptor: &BackendDescriptor) -> Option<BackendKind> {
+    fn backend_kind(&self, descriptor: &NegotiationDescriptor) -> Option<BackendKind> {
         BackendKind::from_descriptor(descriptor)
     }
 
@@ -213,7 +212,7 @@ impl Upstream for FslCg {
         negotiate_contract_package(source, package, positions, envelope).map_err(Box::new)
     }
 
-    fn route<'d>(&self, dispositions: &'d [Disposition]) -> Vec<Option<&'d Candidate>> {
+    fn route<'d>(&self, dispositions: &'d [RouteDisposition]) -> Vec<Option<&'d Candidate>> {
         route(dispositions)
     }
 
@@ -267,7 +266,7 @@ impl Upstream for NativeRouteFslCg {
     ) -> CheckedPackageDispatchResult {
         FslCg.read_package(emitted, limits, evidence)
     }
-    fn backend_kind(&self, descriptor: &BackendDescriptor) -> Option<BackendKind> {
+    fn backend_kind(&self, descriptor: &NegotiationDescriptor) -> Option<BackendKind> {
         FslCg.backend_kind(descriptor)
     }
     fn negotiate(
@@ -279,7 +278,7 @@ impl Upstream for NativeRouteFslCg {
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>> {
         FslCg.negotiate(source, package, positions, envelope)
     }
-    fn route<'d>(&self, dispositions: &'d [Disposition]) -> Vec<Option<&'d Candidate>> {
+    fn route<'d>(&self, dispositions: &'d [RouteDisposition]) -> Vec<Option<&'d Candidate>> {
         FslCg.route(dispositions)
     }
     fn generate(
