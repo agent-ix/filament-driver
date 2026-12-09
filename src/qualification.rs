@@ -139,7 +139,7 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
     fn run_specialized(
         &self,
         path: &Path,
-        limits: RunLimits,
+        limits: CommandRunLimits,
         overrides: &fsl_command::command::RequestOverrides<'_>,
         cancel: &filament_exact::Cancel,
     ) -> Result<RunResult, Box<RunError>> {
