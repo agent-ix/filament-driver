@@ -3,6 +3,7 @@
 use super::*;
 
 /// Build the renderer's source provision from sources retained by FSL.
+#[implements("FR-002-AC-13")]
 fn render_sources(sources: &fsl_command::Sources) -> fsl_inspect::RenderSources {
     let render_sources =
         fsl_inspect::RenderSources::from_sources(sources.as_slice().iter().cloned());
