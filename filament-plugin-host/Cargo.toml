@@ -17,15 +17,15 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
 thiserror = "=2.0.20"
 filament-exact = { version = "0.3.0", git = "https://github.com/agent-ix/filament-exact", rev = "d4d9096c732b1e6c374c502eb9f53f9a98b148f6" }
-process-wrap = { version = "=10.0.1", default-features = false, features = ["std", "process-group", "job-object"] }
+filament-process-runner = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "8a60d28798c838dc4c74f3e6cdc98e423690be08", default-features = false }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 fsl-test-provider = { path = "../fsl-test-provider", optional = true }
 
-[dev-dependencies]
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
-
 [target.'cfg(unix)'.dependencies]
-nix = { version = "=0.31.3", features = ["feature"] }
 rlimit = "=0.11.0"
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "=0.31.3", features = ["feature"] }
 
 [[bin]]
 name = "fsl-plugin-launch"

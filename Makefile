@@ -198,7 +198,11 @@ stranger-install-gate:
 # =============================================================================
 
 .PHONY: ci
-ci: fmt-check lint test examples-check deny docs spec
+ci: fmt-check lint test size-ratchet examples-check deny docs spec
+
+.PHONY: size-ratchet
+size-ratchet:
+	$(CARGO) test --locked -p filament-driver --test size_ratchet -- --ignored --test-threads=4
 
 # =============================================================================
 # Documentation figures

@@ -78,6 +78,7 @@ serde_json = "1.0.151"
 thiserror = "=2.0.20"
 
 [dev-dependencies]
+arch-lint = { git = "https://github.com/agent-ix/filament-spec-language", rev = "8f16da32037cac8d98643826b2148f6e2193ade5" }
 xtask = { git = "https://github.com/agent-ix/filament-spec-language", rev = "0cbe622d5dd0019c91891547d12a98eac1e7de48", features = ["test-support"] }
 fsl-qualification = { git = "https://github.com/agent-ix/filament-spec-language", rev = "0cbe622d5dd0019c91891547d12a98eac1e7de48", features = ["test-support"] }
 fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", rev = "0cbe622d5dd0019c91891547d12a98eac1e7de48" }
