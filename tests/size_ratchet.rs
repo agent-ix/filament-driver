@@ -13,7 +13,7 @@ fn workspace_size_ratchets_hold() {
         root,
         include_str!("../spec/architecture/size-ratchet.baseline"),
         889096742986064243,
-        16072922533181237488,
+        457731842104196495,
     );
     assert!(report.is_ok(), "{}", report.unwrap_err());
 }

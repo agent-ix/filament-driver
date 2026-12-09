@@ -1,0 +1,1442 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use super::*;
+
+pub(super) fn run(options: RunOptions) -> CommandResult {
+    let config = match load_provider_config(&options.providers) {
+        Ok(config) => config,
+        Err(refusal) => return *refusal,
+    };
+    if options.engine != ExecutionEngine::Interpreter {
+        let failure = ExecutionFailure::UnsupportedEngine(options.engine);
+        return CommandResult::document(failure.into_document());
+    }
+    let clocks = match options
+        .clocks
+        .as_deref()
+        .map(|path| {
+            crate::clocks::read(
+                path,
+                options.intake_limits.request_bytes,
+                Some(options::REQUEST_BYTES),
+            )
+        })
+        .transpose()
+    {
+        Ok(clocks) => clocks,
+        Err(refusal) => return clocks_refusal(Operation::Execute, refusal),
+    };
+    let mut limits = fsl_replay::CallerLimits::default();
+    let mut accounting = fsl_replay::AccountingLimits::default();
+    for (name, value) in options.limits.values() {
+        let accepted = match name {
+            SettingName::Stage(setting) => {
+                let exposed = limits
+                    .spine
+                    .bounds()
+                    .iter()
+                    .any(|(bound, _)| bound == setting)
+                    || limits
+                        .observation
+                        .bounds()
+                        .iter()
+                        .any(|(bound, _)| bound == setting);
+                exposed && limits.set_bound(*setting, *value)
+            }
+            SettingName::Accounting(setting) => {
+                accounting.set_bound(*setting, *value);
+                true
+            }
+        };
+        if !accepted {
+            let error = filament_driver::LimitError::OperationUnavailable {
+                setting: *name,
+                operation: "run",
+            };
+            return CommandResult::input_refusal(Operation::Execute, error.message_for("run"));
+        }
+    }
+    if options.providers.given() {
+        return run_with_providers(options, config, clocks);
+    }
+    let (request_limits, request_accounting) = request_override_maps(&options.limits);
+    let overrides = command::RequestOverrides {
+        clocks: clocks.as_deref(),
+        limits: (!request_limits.is_empty()).then_some(&request_limits),
+        accounting: (!request_accounting.is_empty()).then_some(&request_accounting),
+        ..Default::default()
+    };
+    let negotiation = match filament_driver::AnalyzeNegotiation::fsl() {
+        Ok(negotiation) => negotiation,
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize FSL engine negotiation: {error:?}"),
+            );
+        }
+    };
+    let engines = match filament_driver::run_engines(Vec::new()) {
+        Ok(engines) => engines,
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize FSL engines: {error:?}"),
+            );
+        }
+    };
+    run_result(command::run_with_providers_and_limits_and_overrides(
+        &options.path,
+        options.intake_limits,
+        &overrides,
+        &negotiation,
+        engines,
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &Cancel::new(),
+    ))
+}
+
+/// Retain the coordinator's outcome, native value, exit category and sources.
+fn run_result(result: Result<command::RunResult, Box<command::RunError>>) -> CommandResult {
+    match result {
+        Ok(result) => {
+            let sources = fsl_command::render_sources(result.sources());
+            match result.outcome {
+                Some(document) => CommandResult::document(document).with_sources(sources),
+                None => native_result(result.value.as_value().clone(), result.exit_code)
+                    .with_sources(sources),
+            }
+        }
+        Err(error) => {
+            let sources = fsl_command::render_sources(error.sources());
+            CommandResult::document(error.outcome_document(Operation::Execute))
+                .with_sources(sources)
+        }
+    }
+}
+
+/// Run FSL's checked-package exporter, emit its outcome, and write target
+/// text only after the request assembled successfully.
+pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandResult {
+    let mut limits = SpineLimits::default();
+    if let Err(error) = apply_export_limits(&options.limits, &mut limits) {
+        return CommandResult::input_refusal(Operation::Export, error);
+    }
+    let (request_limits, _) = request_override_maps(&options.limits);
+    let overrides = command::RequestOverrides {
+        output: options.output.as_deref(),
+        limits: (!request_limits.is_empty()).then_some(&request_limits),
+        ..command::RequestOverrides::default()
+    };
+    let runner = match command::export_with_limits_and_overrides(
+        &options.request,
+        options.selection,
+        RunLimits::default(),
+        &overrides,
+    ) {
+        Ok(result) => result,
+        Err(error) => {
+            let hint = export_example_hint(&error.cause);
+            let sources = fsl_command::render_sources(error.sources());
+            let refusal = CommandResult::document(error.outcome_document(Operation::Export))
+                .with_sources(sources);
+            let refusal = with_format(refusal, format);
+            return match hint {
+                Some(hint) if format == OutputFormat::Text => with_hint_line(refusal, hint),
+                _ => refusal,
+            };
+        }
+    };
+    let Some(document) = runner.outcome else {
+        return CommandResult::failure(
+            Category::InternalFailure,
+            "FSL returned an export result without its outcome document",
+        );
+    };
+    with_format(CommandResult::document(document), format)
+}
+
+/// The text-mode hint of an export refusal for a missing `export` or
+/// `export_evidence` member (FR-028-AC-7), derived from FSL's typed
+/// `missing` entries and never from message text.
+fn export_example_hint(cause: &command::RunCause) -> Option<&'static str> {
+    let command::RunCause::MissingMembers { missing, .. } = cause else {
+        return None;
+    };
+    let names = |pointer: &str| missing.iter().any(|entry| entry == pointer);
+    if names("/request/export") {
+        Some("run 'fsl export --example' to print a valid request")
+    } else if names("/request/export_evidence") {
+        Some("run 'fsl export --example-evidence' to print a valid request")
+    } else {
+        None
+    }
+}
+
+/// `result`'s text output followed by one `hint: ` line of its own.
+fn with_hint_line(mut result: CommandResult, hint: &str) -> CommandResult {
+    if let Some(text) = result.text_output.as_mut() {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str("hint: ");
+        text.push_str(hint);
+        text.push('\n');
+    }
+    result
+}
+
+/// Compile a request through its owner and retain the actual package outcome.
+pub(super) fn compile(options: CompileOptions, format: OutputFormat) -> CommandResult {
+    let clocks = match options
+        .clocks
+        .as_deref()
+        .map(|path| crate::clocks::read(path, RunLimits::default().request_bytes, None))
+        .transpose()
+    {
+        Ok(clocks) => clocks,
+        Err(refusal) => return clocks_refusal(Operation::Package, refusal),
+    };
+    let mut limits = SpineLimits::default();
+    if let Err(error) = apply_frontend_limits(&options.limits, &mut limits, "compile") {
+        return CommandResult::input_refusal(Operation::Package, error);
+    }
+    let (request_limits, _) = request_override_maps(&options.limits);
+    let overrides = command::RequestOverrides {
+        clocks: clocks.as_deref(),
+        output: options.output.as_deref(),
+        limits: (!request_limits.is_empty()).then_some(&request_limits),
+        ..command::RequestOverrides::default()
+    };
+    match command::compile_outcome_with_overrides(&options.path, &overrides) {
+        Ok(outcome) => CommandResult::from_borrowed_document(
+            outcome.document(),
+            fsl_command::render_sources(outcome.sources()),
+            format,
+        ),
+        Err(error) if matches!(error.cause, command::RunCause::EmptyCompileProgram) => {
+            let code = Code::InvalidPackage;
+            CommandResult::document(
+                OutcomeDocument::new(Operation::Package, None, code.category()).with_diagnostics(
+                    vec![OutcomeDiagnostic::new(
+                        Some("invalid-value"),
+                        code.as_str(),
+                        None,
+                        error.to_string(),
+                    )],
+                ),
+            )
+        }
+        Err(error) => CommandResult::document(error.outcome_document(Operation::Package)),
+    }
+}
+
+/// Check one source through FSL's typed front-end and serialize its S4 outcome.
+pub(super) fn check_source(options: CheckOptions, format: OutputFormat) -> CommandResult {
+    // FSL FR-767: an unknown law refuses before any source, model or
+    // library file is read.
+    let integer_division = match options
+        .integer_division
+        .as_deref()
+        .map(|law| admit_integer_division_law(law, options::INTEGER_DIVISION))
+        .transpose()
+    {
+        Ok(law) => law,
+        Err(refusal) => return *refusal,
+    };
+    let mut limits = SpineLimits::default();
+    if let Err(error) = apply_frontend_limits(&options.limits, &mut limits, "check") {
+        return CommandResult::input_refusal(Operation::Check, error);
+    }
+    let extensions = match options
+        .extensions
+        .as_deref()
+        .map(extension_set::read)
+        .transpose()
+    {
+        Ok(entries) => entries.unwrap_or_default(),
+        Err(refusal) => return set_refusal(Operation::Check, refusal),
+    };
+    if options.markdown {
+        return check_markdown_source(options, limits, integer_division, &extensions);
+    }
+    let bytes = match read_source(&options.path, limits.source.source_bytes) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let message = format!("could not read source {}: {error}", options.path);
+            return CommandResult::catalog_failure_for(Operation::Check, Code::IoError, message);
+        }
+    };
+    #[cfg(all(feature = "tc018-test-adapter", debug_assertions))]
+    {
+        let source = options
+            .source_identity
+            .clone()
+            .unwrap_or_else(|| SourceIdentity::new("filament", &options.path));
+        tc018_record_check_request(&options, &source, &bytes, limits);
+    }
+    drop(bytes);
+    // FSL reads the model, library and extension files itself and refuses an
+    // identity the unit does not select (FSL FR-866).
+    let inputs = command::CheckInputs {
+        models: options.model,
+        libraries: options.libraries,
+        limits,
+        dependent_bytes: options.dependent_bytes,
+        integer_division,
+        extensions,
+    };
+    check_result(
+        &command::check_outcome(Path::new(&options.path), &inputs),
+        format,
+    )
+}
+
+/// Check each native fence in an explicitly named Markdown document (FR-662).
+fn check_markdown_source(
+    options: CheckOptions,
+    limits: SpineLimits,
+    integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    extensions: &[command::CheckExtensionInput],
+) -> CommandResult {
+    if !options.model.is_empty() || !options.libraries.is_empty() {
+        return CommandResult::input_refusal(
+            Operation::Check,
+            format!(
+                "{} and {} are not supported with {}",
+                options::MODEL,
+                options::LIBRARY,
+                options::MARKDOWN
+            ),
+        );
+    }
+    let bytes = match read_source(&options.path, limits.source.source_bytes) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let message = format!("could not read source {}: {error}", options.path);
+            return CommandResult::catalog_failure_for(Operation::Check, Code::IoError, message);
+        }
+    };
+    let identity = options
+        .source_identity
+        .unwrap_or_else(|| SourceIdentity::new("filament", &options.path));
+    let original = match Source::read_typed(
+        identity,
+        options.path.clone(),
+        &bytes,
+        limits.source.source_bytes,
+    ) {
+        Ok(source) => source,
+        Err(refusal) => {
+            let diagnostic =
+                fsl_cst::diagnostic::source_refusal(*refusal, limits.source.source_bytes);
+            return CommandResult::document(
+                OutcomeDocument::new(Operation::Check, None, diagnostic.code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::from_source_diagnostic(&diagnostic)]),
+            );
+        }
+    };
+    let packages = fsl_model_intake::ModelPackageInput::new();
+    let dependencies = DependencyInput::default();
+    let cancel = Cancel::new();
+    let catalog = if extensions.is_empty() {
+        None
+    } else {
+        match extension_set::catalog(extensions) {
+            Ok(catalog) => Some(catalog),
+            Err(refusal) => return set_refusal(Operation::Check, refusal),
+        }
+    };
+    let request = NativeFenceRequest {
+        original: &original,
+        packages: &packages,
+        dependencies: &dependencies,
+        extensions: catalog.as_ref().map(|catalog| ProfileCatalogInput {
+            catalog,
+            limits: PackageLimits::default(),
+        }),
+        integer_division: integer_division.as_ref(),
+    };
+    match check_native_fences(
+        &request,
+        CheckLimits {
+            spine: limits,
+            ..CheckLimits::default()
+        },
+        &cancel,
+    ) {
+        Ok(report) => CommandResult::document(OutcomeDocument::from_native_fences(report.value())),
+        Err(failure) => {
+            let (category, code) = match &failure {
+                fsl_foundation::diagnostic::StageFailure::Refused(cause) => {
+                    let code = cause.code();
+                    (code.category(), code)
+                }
+                fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(cause, _) => {
+                    let code = cause.code();
+                    (code.category(), code)
+                }
+                fsl_foundation::diagnostic::StageFailure::Limit(_)
+                | fsl_foundation::diagnostic::StageFailure::LimitWithPayload(_, _) => {
+                    (Category::Incomplete, Code::ResourceExhausted)
+                }
+                fsl_foundation::diagnostic::StageFailure::Cancelled(_) => {
+                    (Category::Incomplete, Code::Cancelled)
+                }
+                fsl_foundation::diagnostic::StageFailure::Fault(_) => {
+                    (Category::InternalFailure, Code::RuntimeInvariant)
+                }
+            };
+            CommandResult::document(
+                OutcomeDocument::new(Operation::Check, None, category).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(None, code.as_str(), None, format!("{failure:?}")),
+                ]),
+            )
+        }
+    }
+}
+
+/// The check result with the sources the check admitted.
+fn check_result(outcome: &command::CheckOutcome, format: OutputFormat) -> CommandResult {
+    CommandResult::from_borrowed_document(
+        outcome.document(),
+        fsl_command::render_sources(outcome.sources()),
+        format,
+    )
+}
+
+/// Observe the TC-018 refused-range selection at the typed check boundary.
+/// The normal FSL parse/check outcome supplies the result; argv parsing,
+/// source reading, serialization and exit mapping remain the production paths.
+#[cfg(all(feature = "tc018-test-adapter", debug_assertions))]
+fn tc018_record_check_request(
+    options: &CheckOptions,
+    source: &SourceIdentity,
+    bytes: &[u8],
+    limits: SpineLimits,
+) {
+    if std::env::var_os("TC018_CASE").as_deref() != Some(std::ffi::OsStr::new("refused-range")) {
+        return;
+    }
+
+    if let Some(observation_path) = std::env::var_os("TC018_REQUEST_PATH") {
+        let profile = bytes
+            .split(|byte| *byte == b'\n')
+            .find(|line| line.starts_with(b"profile "))
+            .map(String::from_utf8_lossy);
+        let observation = serde_json::json!({
+            "case": "refused-range",
+            "source_identity": source,
+            "path": options.path,
+            "profile": profile.map(|line| line.into_owned()),
+            "limits": format!("{limits:?}"),
+            "source_bytes": bytes,
+        });
+        if let Ok(encoded) = serde_json::to_vec(&observation) {
+            let _ = std::fs::write(observation_path, encoded);
+        }
+    }
+}
+
+/// Refuse an invalid logical label before opening its physical source path.
+pub(super) fn source_preflight(
+    options: &SourceOptions,
+    operation: Operation,
+    byte_limit: usize,
+) -> Option<CommandResult> {
+    let label = options.source.first_blank_label()?;
+    let diagnostic = fsl_cst::diagnostic::source_refusal(
+        SourceReadRefusal {
+            cause: SourceReadCause::BlankLabel { label },
+            error: SourceReadError {
+                source: options.source.clone(),
+                path: options.path.to_string_lossy().into_owned(),
+                region: None,
+                message: format!("source {} label must not be blank", label.as_str()),
+            },
+        },
+        byte_limit,
+    );
+    let refusal = CompileRefusal::Source(diagnostic);
+    Some(CommandResult::document(
+        OutcomeDocument::new(
+            operation,
+            Some(refusal.stage().into()),
+            refusal.code().category(),
+        )
+        .with_diagnostics(vec![OutcomeDiagnostic::from_compile_refusal(&refusal)]),
+    ))
+}
+
+/// The refusal of an `--extensions` set document or a definition it names.
+fn set_refusal(operation: Operation, refusal: extension_set::SetRefusal) -> CommandResult {
+    CommandResult::catalog_failure_for(operation, refusal.code, refusal.message)
+}
+
+/// Parse one source through FSL and serialize its typed parse outcome.
+pub(super) fn parse_source(options: SourceOptions) -> CommandResult {
+    let mut limits = SpineLimits::default();
+    if let Err(error) = apply_frontend_limits(&options.limits, &mut limits.source, "parse") {
+        return CommandResult::input_refusal(Operation::Parse, error);
+    }
+    let catalog = match options
+        .extensions
+        .as_deref()
+        .map(|path| extension_set::read(path).and_then(|entries| extension_set::catalog(&entries)))
+        .transpose()
+    {
+        Ok(catalog) => catalog,
+        Err(refusal) => return set_refusal(Operation::Parse, refusal),
+    };
+    if let Some(refusal) = source_preflight(&options, Operation::Parse, limits.source.source_bytes)
+    {
+        return refusal;
+    }
+    let bytes = match read_source(&options.path, limits.source.source_bytes) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let message = format!("could not read source {}: {error}", options.path.display());
+            return CommandResult::catalog_failure_for(Operation::Parse, Code::IoError, message);
+        }
+    };
+    let source = options.source;
+    let display_path = options.path.to_string_lossy();
+    let request = ParseRequest {
+        source: &source,
+        path: &display_path,
+        bytes: &bytes,
+    };
+    let cancel = Cancel::new();
+    let result = match &catalog {
+        Some(catalog) => parse_selecting_extensions(
+            &request,
+            ProfileCatalogInput {
+                catalog,
+                limits: PackageLimits::default(),
+            },
+            limits.source,
+            &cancel,
+        ),
+        None => parse(&request, limits.source, &cancel),
+    };
+    CommandResult::document(OutcomeDocument::from_parse(&result))
+}
+
+/// Format one parsed source through FSL and retain its typed outcome.
+pub(super) fn format_source(options: SourceOptions) -> CommandResult {
+    let mut limits = fsl_cst::Limits::default();
+    let mut format_limits = FormatLimits::default();
+    if let Err(error) = options
+        .limits
+        .apply_to_setting_group(&mut [&mut limits, &mut format_limits], "format")
+    {
+        return CommandResult::input_refusal(Operation::Format, error.to_string());
+    }
+    let bytes = match read_source(&options.path, limits.source_bytes) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let message = format!("could not read source {}: {error}", options.path.display());
+            return CommandResult::catalog_failure_for(Operation::Format, Code::IoError, message);
+        }
+    };
+    let source = options.source;
+    let display_path = options.path.to_string_lossy();
+    let cancel = Cancel::new();
+    let result = fsl_cst::parse_with_cancel(
+        &fsl_cst::ParserContext::new(),
+        source,
+        display_path.as_ref(),
+        &bytes,
+        limits,
+        &cancel,
+    )
+    .map_err(FormatRefusal::DiagnosedSource)
+    .and_then(|parsed| format_with_limits(&parsed, format_limits).map(Staged::new));
+    let document = OutcomeDocument::from_format(&result);
+    let text_output = result.ok().map(Staged::into_value);
+    CommandResult::formatted(document, text_output)
+}
+
+/// Read at most one byte beyond the caller's source limit. Passing that
+/// sentinel byte to FSL preserves its typed source-limit refusal while
+/// keeping the CLI's input buffer bounded by the configured limit.
+pub(super) fn read_source(path: impl AsRef<Path>, source_limit: usize) -> std::io::Result<Vec<u8>> {
+    let read_limit = u64::try_from(source_limit)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let mut bytes = Vec::new();
+    File::open(path)?.take(read_limit).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// The operands of `fsl analyze`, `fsl prove` and `fsl replay`: one request file
+/// (`native-analyze/1`, `native-prove/1` or `native-replay/1`), an optional
+/// `--provider-config` file and the `--provider-limit` set. The request
+/// document carries every analysis or replay setting (FSL FR-620, FR-862);
+/// the provider configuration names the process providers registered beside
+/// FSL's engines (FSL FR-287, FR-635; FSpec FR-561).
+pub(super) struct RequestOptions {
+    path: PathBuf,
+    providers: ProviderArguments,
+    /// Each `--limit name=value` (FR-003).
+    limits: LimitOverrides,
+    /// Whether `prove` must settle only certified results (FR-002/FR-1052).
+    require_certified: bool,
+}
+
+impl RequestOptions {
+    #[implements("FSpec-FR-833-AC-14")]
+    pub(super) fn from_scanned(verb: Verb, scanned: &Scanned) -> Result<Self, OptionRefusal> {
+        let mut providers = ProviderArguments::default();
+        providers.take_all(scanned)?;
+        let limit_operands = limit_operands(scanned)?;
+        let limits = LimitOverrides::parse(&limit_operands).map_err(|error| {
+            limit_usage_message(
+                &error,
+                verb.name(),
+                &command_setting_names(&base_command_limits(verb)),
+            )
+        })?;
+        let [path] = scanned.positionals.as_slice() else {
+            return Err(entry_usage(verb).into());
+        };
+        Ok(Self {
+            path: PathBuf::from(path),
+            providers,
+            limits,
+            require_certified: verb == Verb::Prove && scanned.has(options::REQUIRE_CERTIFIED),
+        })
+    }
+}
+
+/// The operands of `fsl generate`: an admitted native-generate/1 request,
+/// the optional atomically published artifact directory, process-provider
+/// configuration and caller stage limits.
+pub(super) struct GenerateOptions {
+    path: PathBuf,
+    output: Option<PathBuf>,
+    providers: ProviderArguments,
+    limits: LimitOverrides,
+}
+
+impl GenerateOptions {
+    pub(super) fn from_scanned(scanned: &Scanned) -> Result<Self, OptionRefusal> {
+        let mut providers = ProviderArguments::default();
+        providers.take_all(scanned)?;
+        let limit_operands = limit_operands(scanned)?;
+        let limits = LimitOverrides::parse(&limit_operands).map_err(|error| {
+            limit_usage_message(
+                &error,
+                "generate",
+                &command_setting_names(&base_command_limits(Verb::Generate)),
+            )
+        })?;
+        let [path] = scanned.positionals.as_slice() else {
+            return Err(entry_usage(Verb::Generate).into());
+        };
+        Ok(Self {
+            path: PathBuf::from(path),
+            output: scanned.value(options::OUTPUT).map(PathBuf::from),
+            providers,
+            limits,
+        })
+    }
+}
+
+/// The CLI result of a refused provider option: a usage refusal is the
+/// verb's typed `invalid-request` document; a refused `--provider-limit`
+/// is that document too, naming the option and argument (FSL FR-287; FR-006).
+pub(super) fn option_refusal(operation: Operation, error: &OptionRefusal) -> CommandResult {
+    match error {
+        OptionRefusal::Usage(message) => CommandResult::input_refusal(operation, message),
+        OptionRefusal::Quiet(message) => {
+            CommandResult::failure(Code::InvalidRequest.category(), message)
+        }
+    }
+}
+
+/// Read the caller's FSpec FR-561 document, or the empty one when none is
+/// named. A refusal exits 20 and its outcome, naming the file and the member,
+/// goes to stdout in the selected mode (FSpec FR-561; FR-006).
+pub(super) fn load_provider_config(
+    arguments: &ProviderArguments,
+) -> Result<crate::provider_config::ProviderConfig, Box<CommandResult>> {
+    let Some(path) = arguments.config.as_deref() else {
+        return Ok(crate::provider_config::ProviderConfig {
+            format: crate::provider_config::FORMAT.to_owned(),
+            providers: Vec::new(),
+        });
+    };
+    crate::provider_config::load(path).map_err(|error| {
+        let message = match error {
+            crate::provider_config::ProviderConfigError::UnsupportedFormat { .. } => {
+                format!("unknown_wire/unsupported-wire: {error}")
+            }
+            _ => format!("invalid-request: invalid provider configuration: {error}"),
+        };
+        Box::new(CommandResult::failure(Category::Refusal, message))
+    })
+}
+
+/// FR-006's FR-561 preflight exception for routed `prove` and `generate`:
+/// keep the refusal exit code while writing no primary-output bytes before
+/// provider startup.
+#[implements("FR-006-AC-24", "FSpec-FR-833-AC-17", "FSpec-FR-561-AC-2")]
+fn load_routed_provider_config(
+    arguments: &ProviderArguments,
+) -> Result<crate::provider_config::ProviderConfig, Box<CommandResult>> {
+    load_provider_config(arguments).map_err(|mut refusal| {
+        refusal.output = CommandOutput::ConfigurationPreflight;
+        refusal
+    })
+}
+
+/// The started process providers of one run: FSL's engines over them, the
+/// sessions the driver shuts down after the run, and their admitted
+/// descriptors for the driver's negotiation.
+pub(super) struct StartedProviders {
+    pub(super) engines: Vec<fsl_analyze::analyze::Engine>,
+    sessions: Vec<crate::analyze_provider::SharedSession>,
+    pub(super) descriptors: Vec<fsl_route::BackendDescriptor>,
+    manifests: Vec<filament_driver::ProviderManifest>,
+}
+
+/// Startup retains platform refusals separately from invalid provider registration.
+pub(super) enum ProviderStartFailure {
+    UnsupportedPlatform {
+        limit: &'static str,
+        platform: &'static str,
+    },
+    Registration(String),
+}
+
+impl ProviderStartFailure {
+    pub(super) fn from_adapter(name: &str, error: CliProviderError) -> Self {
+        if let crate::process_provider::AdapterError::Start(host) = &error {
+            if let filament_plugin_host::PluginError::UnsupportedPlatform { limit, platform } =
+                host.primary_cause()
+            {
+                return Self::UnsupportedPlatform { limit, platform };
+            }
+        }
+        Self::Registration(format!(
+            "process provider `{name}` did not register: {error:?}"
+        ))
+    }
+
+    pub(super) fn into_result(self, operation: Operation) -> CommandResult {
+        match self {
+            Self::UnsupportedPlatform { limit, platform } => CommandResult::failure(
+                Category::Unsupported,
+                format!(
+                    "unsupported-on-platform: --provider-limit {limit} cannot be enforced on {platform}"
+                ),
+            ),
+            Self::Registration(message) => CommandResult::input_refusal(operation, message),
+        }
+    }
+}
+
+impl StartedProviders {
+    /// Shut every started session down, whether or not FSL called it.
+    pub(super) fn close(self) {
+        drop(self.engines);
+        for session in self.sessions {
+            let taken = session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(session) = taken {
+                let _ = filament_driver::ProcessProviderSession::shutdown(session);
+            }
+        }
+    }
+}
+
+/// Start each configured provider and admit its `hello` manifest with
+/// `Process` origin (FSL FR-635 "Where provider manifests come from"). A
+/// provider that does not start, or advertises neither unbounded value
+/// validity nor unbounded temporal satisfaction, fails registration;
+/// the providers already started are shut down. Every
+/// session works under the run's one limit set (FSpec FR-777).
+#[implements("FR-006-AC-25", "FR-022-AC-15")]
+pub(super) fn start_providers(
+    config: crate::provider_config::ProviderConfig,
+    limits: &fsl_analyze::provider::ProviderLimits,
+    memory_limit_requested: bool,
+    signals: &crate::signals::SignalContext,
+    cancel: &Cancel,
+) -> Result<StartedProviders, ProviderStartFailure> {
+    let mut started: Vec<CliProviderSession> = Vec::new();
+    let shut = |started: Vec<CliProviderSession>| {
+        for session in started {
+            let _ = filament_driver::ProcessProviderSession::shutdown(session);
+        }
+    };
+    for configured in config.providers {
+        let name = configured.path.display().to_string();
+        match start_configured_provider(
+            &configured,
+            limits,
+            memory_limit_requested,
+            signals,
+            cancel,
+        ) {
+            Ok(session) => {
+                match session.memory_enforcement() {
+                    filament_plugin_host::MemoryEnforcement::Enforced => {}
+                    filament_plugin_host::MemoryEnforcement::NotEnforcedOnPlatform => {
+                        emit_diagnostic(
+                            "ProviderMemoryLimit",
+                            &format!(
+                                "process provider `{name}`: max_memory_bytes is not enforced on this platform"
+                            ),
+                        )
+                    }
+                }
+                started.push(session);
+            }
+            Err(error) => {
+                shut(started);
+                return Err(ProviderStartFailure::from_adapter(&name, error));
+            }
+        }
+    }
+    // FR-006-AC-26: distinct sessions with one admitted identity stop before
+    // negotiation, close every session, and return the CLI's InvalidRequest
+    // input refusal naming the identity.
+    let mut identities = BTreeSet::new();
+    let repeated = started.iter().find_map(|session| {
+        let identity = filament_driver::ProcessProviderSession::descriptor(session)
+            .id()
+            .as_str()
+            .to_owned();
+        (!identities.insert(identity.clone())).then_some(identity)
+    });
+    if let Some(identity) = repeated {
+        shut(started);
+        return Err(ProviderStartFailure::Registration(format!(
+            "configured process providers repeat admitted identity `{identity}`"
+        )));
+    }
+    let admissions = started.iter().map(|session| {
+        (
+            filament_driver::ProcessProviderSession::descriptor(session).clone(),
+            filament_driver::ProcessProviderSession::manifest(session).clone(),
+        )
+    });
+    let registered = build_linked_providers(&[])
+        .map_err(|error| format!("{error:?}"))
+        .and_then(|mut linked| {
+            linked
+                .register_admitted(admissions)
+                .map_err(|error| format!("{error:?}"))?;
+            Ok(linked.manifest_snapshot())
+        });
+    let manifest = match registered {
+        Ok(manifest) => std::sync::Arc::<[filament_driver::ProviderManifest]>::from(manifest),
+        Err(error) => {
+            shut(started);
+            return Err(ProviderStartFailure::Registration(format!(
+                "configured process providers did not register: {error}"
+            )));
+        }
+    };
+    let mut providers = StartedProviders {
+        engines: Vec::new(),
+        sessions: Vec::new(),
+        descriptors: Vec::new(),
+        manifests: manifest.to_vec(),
+    };
+    let mut refusal = None;
+    for session in started {
+        let descriptor = filament_driver::ProcessProviderSession::descriptor(&session).clone();
+        let tool = manifest_tool(filament_driver::ProcessProviderSession::manifest(&session));
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(Some(session)));
+        providers.sessions.push(std::sync::Arc::clone(&shared));
+        if refusal.is_some() {
+            continue;
+        }
+        let Some(tool) = tool else {
+            refusal = Some(format!(
+                "process provider `{}` did not register: its hello manifest names no `tool` \
+                 (FSpec FR-331-AC-37)",
+                descriptor.id().as_str()
+            ));
+            continue;
+        };
+        let hybrid = descriptor
+            .dynamics()
+            .is_some_and(|kinds| kinds.contains(&fsl_route::DynamicsKind::Hybrid))
+            && descriptor.advertises().any(|(kind, mode)| {
+                kind == fsl_semantics::check::Capability::TemporalSatisfaction
+                    && mode == fsl_route::Mode::Unbounded
+            });
+        let value = descriptor.advertises().any(|(kind, mode)| {
+            kind == fsl_semantics::check::Capability::ValueValidity
+                && mode == fsl_route::Mode::Unbounded
+        });
+        let temporal = descriptor.advertises().any(|(kind, mode)| {
+            kind == fsl_semantics::check::Capability::TemporalSatisfaction
+                && mode == fsl_route::Mode::Unbounded
+        });
+        let engine = if hybrid && value {
+            Err(format!(
+                "`{}` advertises both unbounded value-validity and unbounded \
+                 temporal-satisfaction with hybrid dynamics; one process engine \
+                 cannot currently dispatch both capability groups",
+                descriptor.id().as_str()
+            ))
+        } else if hybrid {
+            fsl_analyze::analyze::Engine::hybrid_process(
+                descriptor.clone(),
+                tool,
+                Box::new(crate::analyze_provider::HybridSessionProvider { session: shared }),
+            )
+            .map_err(|error| error.to_string())
+        } else if value || temporal {
+            let provider = crate::analyze_provider::SessionProvider {
+                session: shared,
+                manifest: std::sync::Arc::clone(&manifest),
+            };
+            fsl_analyze::analyze::Engine::external(descriptor.clone(), tool, Box::new(provider))
+                .map_err(|error| error.to_string())
+        } else {
+            Err(format!(
+                "`{}` advertises neither unbounded value-validity nor unbounded \
+                temporal-satisfaction",
+                descriptor.id().as_str()
+            ))
+        };
+        match engine {
+            Ok(engine) => {
+                providers.engines.push(engine);
+                providers.descriptors.push(descriptor);
+            }
+            Err(error) => refusal = Some(format!("process provider did not register: {error}")),
+        }
+    }
+    match refusal {
+        Some(refusal) => {
+            providers.close();
+            Err(ProviderStartFailure::Registration(refusal))
+        }
+        None => Ok(providers),
+    }
+}
+
+/// The FSpec FR-331 `tool` of an admitted hello manifest: the retained
+/// descriptor's `{name, version}`, or `None` when it names none.
+fn manifest_tool(
+    manifest: &filament_driver::ProviderManifest,
+) -> Option<fsl_analyze::analyze::BackendTool> {
+    let descriptor: serde_json::Value = serde_json::from_slice(manifest.wire.as_deref()?).ok()?;
+    let tool = descriptor.get("tool")?;
+    fsl_analyze::analyze::BackendTool::new(
+        tool.get("name")?.as_str()?,
+        tool.get("version")?.as_str()?,
+    )
+    .ok()
+}
+
+/// Start one configured process provider under the run's transport limits
+/// and Unix process resource limits and admit its `hello`.
+fn start_configured_provider(
+    configured: &crate::provider_config::ProviderEntry,
+    limits: &fsl_analyze::provider::ProviderLimits,
+    memory_limit_requested: bool,
+    signals: &crate::signals::SignalContext,
+    cancel: &Cancel,
+) -> Result<CliProviderSession, CliProviderError> {
+    let max_frame_bytes = limits.max_frame_bytes;
+    let provider = crate::process_provider::HostProcessProvider::new(
+        signals.clone(),
+        move |manifest: &crate::backend_provider::ManifestStage| {
+            manifest
+                .admit_process(max_frame_bytes)
+                .map(|admitted| (admitted.descriptor().clone(), admitted.manifest().clone()))
+        },
+        crate::process_provider::encode_fr331_request as CliProviderEncode,
+        crate::process_provider::validate_fr331_response as CliProviderValidate,
+        crate::process_provider::convert_fr331_response as CliProviderConvert,
+    );
+    let arguments = configured
+        .arguments
+        .iter()
+        .map(OsString::from)
+        .collect::<Vec<_>>();
+    let limits = ProcessProviderLimits {
+        max_frame_bytes: limits.max_frame_bytes,
+        max_total_bytes: limits.max_total_bytes,
+        max_stderr_bytes: limits.max_stderr_bytes,
+        max_memory_bytes: limits.max_memory_bytes,
+        memory_limit_requested,
+        max_cpu_ms: limits.max_cpu_ms,
+        cancellation_grace: std::time::Duration::from_millis(limits.grace_ms),
+    };
+    provider.start(&configured.path, &arguments, limits, cancel)
+}
+
+/// Read the `native-analyze/1` request, have FSL analyze its items under the
+/// driver's negotiation, and keep FSL FR-621's document with its exit code,
+/// or FR-624's whole-request refusal.
+///
+/// The run is one signal-reporting session: SIGINT or SIGTERM cancels FSL's
+/// handle with cause `requested`, and the verb writes the outcome FSL settles
+/// for it (FSL FR-624 `cancelled`, exit 22) rather than dying by the signal.
+#[implements("FR-022-AC-6", "FSL-FR-567-AC-9")]
+pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> CommandResult {
+    let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Analyze)) {
+        Ok(limits) => limits,
+        Err(message) => return CommandResult::input_refusal(Operation::Analyze, message),
+    };
+    let config = match load_provider_config(&options.providers) {
+        Ok(config) => config,
+        Err(refusal) => return *refusal,
+    };
+    let path = options.path.clone();
+    let ran = with_started_providers(
+        config,
+        &options.providers,
+        true,
+        move |negotiation, engines, provider_options, cancel| {
+            filament_driver::analyze(
+                &path,
+                RunLimits::default(),
+                &caller,
+                negotiation,
+                engines,
+                provider_options,
+                cancel,
+            )
+        },
+    );
+    let written = match ran {
+        Ok(Ok(written)) => written,
+        Ok(Err(failure)) => return failure.into_result(Operation::Analyze),
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize process signal handling: {error}"),
+            );
+        }
+    };
+    match written {
+        Ok(result) => analyze_result(result.value.as_value().clone(), result.exit_code, format),
+        Err(error) => CommandResult::document(error.outcome_document(Operation::Analyze)),
+    }
+}
+
+/// Read and settle one `native-prove/1` request through FSL's shared
+/// prove/provider lifecycle, preserving its typed outcome and exit category.
+#[implements(
+    "FSpec-FR-833-AC-1",
+    "FSpec-FR-833-AC-2",
+    "FSpec-FR-833-AC-6",
+    "FSpec-FR-833-AC-7",
+    "FSpec-FR-833-AC-14",
+    "FSpec-FR-833-AC-16"
+)]
+pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandResult {
+    let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Prove)) {
+        Ok(limits) => limits,
+        Err(message) => return CommandResult::input_refusal(Operation::Prove, message),
+    };
+    let config = match load_routed_provider_config(&options.providers) {
+        Ok(config) => config,
+        Err(refusal) => return *refusal,
+    };
+    let path = options.path.clone();
+    let require_certified = options.require_certified.then_some(true);
+    let ran = with_started_providers(
+        config,
+        &options.providers,
+        true,
+        move |negotiation, engines, provider_options, cancel| {
+            command::prove_with_providers_and_limits_and_certification(
+                &path,
+                RunLimits::default(),
+                &caller,
+                negotiation,
+                engines,
+                provider_options,
+                command::ProveRunControls {
+                    require_certified,
+                    cancel,
+                },
+            )
+        },
+    );
+    let written = match ran {
+        Ok(Ok(written)) => written,
+        Ok(Err(failure)) => return failure.into_result(Operation::Prove),
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize process signal handling: {error}"),
+            );
+        }
+    };
+    match written {
+        Ok(result) => lifecycle_result(result.outcome.as_json(), result.exit_code, format, "prove"),
+        Err(error) => CommandResult::document(error.outcome_document(Operation::Prove)),
+    }
+}
+
+/// Inside one signal session, start the configured providers under `limits`,
+/// build the driver's negotiation over them and FSL's engines, run `entry`
+/// with them, and shut every session down once it returns. A `reporting`
+/// session consumes a received signal so the command writes FSL's
+/// cancellation outcome (FR-022); otherwise the signal is re-raised after
+/// cleanup (FR-006-AC-4).
+pub(super) fn with_started_providers<T>(
+    config: crate::provider_config::ProviderConfig,
+    arguments: &ProviderArguments,
+    reporting: bool,
+    entry: impl FnOnce(
+        &filament_driver::AnalyzeNegotiation,
+        Vec<fsl_analyze::analyze::Engine>,
+        &fsl_analyze::provider::ProviderOptions,
+        &Cancel,
+    ) -> T,
+) -> io::Result<Result<T, ProviderStartFailure>> {
+    let limits = arguments.limits;
+    let memory_limit_requested = arguments.memory_limit_requested();
+    crate::signals::run_local(move |signals| {
+        let cancel = Cancel::new();
+        let _session = if reporting {
+            signals.activate_reporting(cancel.clone())
+        } else {
+            signals.activate(cancel.clone())
+        };
+        let mut providers =
+            start_providers(config, &limits, memory_limit_requested, &signals, &cancel)?;
+        let negotiation =
+            match filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors) {
+                Ok(negotiation) => negotiation,
+                Err(error) => {
+                    providers.close();
+                    return Err(ProviderStartFailure::Registration(format!("{error:?}")));
+                }
+            };
+        let engines = match filament_driver::run_engines(std::mem::take(&mut providers.engines)) {
+            Ok(engines) => engines,
+            Err(error) => {
+                providers.close();
+                return Err(ProviderStartFailure::Registration(format!("{error:?}")));
+            }
+        };
+        let options = fsl_analyze::provider::ProviderOptions {
+            provider_limits: limits,
+            ..fsl_analyze::provider::ProviderOptions::default()
+        };
+        let written = entry(&negotiation, engines, &options, &cancel);
+        providers.close();
+        Ok(written)
+    })
+}
+
+/// Start process providers for generation, retain their admitted descriptor
+/// and FR-331 manifest pairs for the driver registry, and always shut down
+/// every started session after FSL settles the request.
+fn with_started_generation_providers<T: Send + 'static>(
+    config: crate::provider_config::ProviderConfig,
+    arguments: &ProviderArguments,
+    entry: impl FnOnce(&[fsl_route::BackendDescriptor], &[filament_driver::ProviderManifest], &Cancel) -> T
+        + Send
+        + 'static,
+) -> io::Result<Result<T, ProviderStartFailure>> {
+    let limits = arguments.limits;
+    let memory_limit_requested = arguments.memory_limit_requested();
+    crate::signals::run(move |signals| {
+        let cancel = Cancel::new();
+        let _session = signals.activate_reporting(cancel.clone());
+        let providers =
+            start_providers(config, &limits, memory_limit_requested, &signals, &cancel)?;
+        let result = entry(&providers.descriptors, &providers.manifests, &cancel);
+        providers.close();
+        Ok(result)
+    })
+}
+
+/// Start configured process providers around the public run coordinator.
+fn run_with_providers(
+    options: RunOptions,
+    config: crate::provider_config::ProviderConfig,
+    clocks: Option<Box<serde_json::value::RawValue>>,
+) -> CommandResult {
+    let (request_limits, request_accounting) = request_override_maps(&options.limits);
+    let ran = with_started_providers(
+        config,
+        &options.providers,
+        false,
+        move |negotiation, engines, provider_options, cancel| {
+            let overrides = command::RequestOverrides {
+                clocks: clocks.as_deref(),
+                limits: (!request_limits.is_empty()).then_some(&request_limits),
+                accounting: (!request_accounting.is_empty()).then_some(&request_accounting),
+                ..Default::default()
+            };
+            command::run_with_providers_and_limits_and_overrides(
+                &options.path,
+                options.intake_limits,
+                &overrides,
+                negotiation,
+                engines,
+                provider_options,
+                cancel,
+            )
+        },
+    );
+    match ran {
+        Ok(Ok(written)) => run_result(written),
+        Ok(Err(failure)) => failure.into_result(Operation::Execute),
+        Err(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("could not initialize process signal handling: {error}"),
+        ),
+    }
+}
+
+/// `fsl replay`: FSL replays the `native-replay/1` request's FSpec FR-336
+/// replay request (FSL FR-862, FSpec FR-715) and the verb writes the FR-323
+/// `results` document in machine mode and FSL's FR-865 text of the replay
+/// outcome otherwise, with FSL's exit code. The request is read only by FSL's
+/// one replay reader, which refuses a `clocks` member at stage `request`
+/// because a replay takes its clocks from the proving package (FSL FR-640).
+/// A request file of another format is refused before FSL runs, so `replay`
+/// never runs or analyzes it. `--provider-config` and `--provider-limit` are
+/// read and the providers started and shut down as for `run` (FR-006).
+#[implements("FR-026-AC-1")]
+#[implements("FR-026-AC-2")]
+pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandResult {
+    let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Replay)) {
+        Ok(limits) => limits,
+        Err(message) => {
+            return with_format(
+                CommandResult::input_refusal(Operation::Replay, message),
+                format,
+            );
+        }
+    };
+    let config = match load_provider_config(&options.providers) {
+        Ok(config) => config,
+        Err(refusal) => return *refusal,
+    };
+    if let Some(other) = other_request_format(&options.path) {
+        return with_format(
+            CommandResult::input_refusal(
+                Operation::Replay,
+                format!(
+                    "`replay` reads a `{}` request; `{}` has format `{other}`",
+                    WireFormat::ReplayRequest.as_str(),
+                    options.path.display()
+                ),
+            ),
+            format,
+        );
+    }
+    let path = options.path.clone();
+    let ran = with_started_providers(
+        config,
+        &options.providers,
+        false,
+        move |_negotiation, _engines, _provider_options, _cancel| {
+            command::replay_with_limits(&path, RunLimits::default(), &caller)
+        },
+    );
+    let written = match ran {
+        Ok(Ok(written)) => written,
+        Ok(Err(failure)) => return failure.into_result(Operation::Replay),
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize process signal handling: {error}"),
+            );
+        }
+    };
+    match written {
+        Ok(result) => match result.outcome {
+            Some(document) => with_format(CommandResult::document(document), format),
+            None => native_result(result.value.as_value().clone(), result.exit_code),
+        },
+        Err(error) => with_format(
+            CommandResult::document(error.outcome_document(Operation::Replay)),
+            format,
+        ),
+    }
+}
+
+/// Run FSL's ordered native-generate lifecycle with a driver-owned executor.
+/// FSL owns request/input admission, selected-path resolution, settlement and
+/// artifact publication; the CLI supplies only caller limits, the optional
+/// output path and process-provider admissions.
+#[implements("FR-002-AC-28")]
+pub(super) fn generate(options: &GenerateOptions, format: OutputFormat) -> CommandResult {
+    let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Generate)) {
+        Ok(limits) => limits,
+        Err(message) => {
+            return with_format(
+                CommandResult::input_refusal(Operation::Generate, message),
+                format,
+            );
+        }
+    };
+    let config = match load_routed_provider_config(&options.providers) {
+        Ok(config) => config,
+        Err(refusal) => return *refusal,
+    };
+    let path = options.path.clone();
+    let output = options.output.clone();
+    let ran = with_started_generation_providers(
+        config,
+        &options.providers,
+        move |descriptors, manifests, cancel| {
+            let mut linked = match build_linked_providers(&[]) {
+                Ok(linked) => linked,
+                Err(error) => {
+                    return Err(GenerateSetupError::Internal(format!(
+                        "could not initialize generation registry: {error:?}"
+                    )));
+                }
+            };
+            let kani_manifest = kani_generation_manifest();
+            let kani_domain_labels = kani_manifest
+                .domains
+                .as_deref()
+                .map(|domains| domains.iter().map(String::as_str).collect::<Vec<_>>());
+            let kani = fsl_route::descriptor_from_manifest(
+                fsl_route::Candidate::new(BackendId::new("kani")),
+                fsl_route::ProviderOrigin::Linked,
+                kani_manifest
+                    .advertises
+                    .iter()
+                    .map(|(kind, mode)| (kind.as_deref(), mode.as_deref())),
+                fsl_route::ManifestMembers {
+                    domains: kani_domain_labels.as_deref(),
+                    ..fsl_route::ManifestMembers::default()
+                },
+            )
+            .map_err(|error| {
+                GenerateSetupError::Internal(format!(
+                    "built-in Kani manifest was refused: {error:?}"
+                ))
+            })?;
+            linked
+                .register_admitted([(kani, kani_manifest)])
+                .map_err(|error| {
+                    GenerateSetupError::Internal(format!(
+                        "built-in Kani manifest was refused: {error:?}"
+                    ))
+                })?;
+            let admissions = descriptors.iter().filter_map(|descriptor| {
+                manifests
+                    .iter()
+                    .find(|manifest| manifest.identity == descriptor.id().as_str())
+                    .cloned()
+                    .map(|manifest| (descriptor.clone(), manifest))
+            });
+            // A configured provider that collides with a built-in registration
+            // keeps FSL's typed duplicate-backend refusal (FR-005-AC-4).
+            if let Err(refusal) = linked.register_admitted(admissions) {
+                return Err(GenerateSetupError::Registration(Box::new(refusal)));
+            }
+            let mut executor = filament_driver::GenerateDriver::new(linked.registry());
+            Ok(command::generate_from_path(
+                &path,
+                output.as_deref(),
+                &mut executor,
+                &caller,
+                RunLimits::default(),
+                cancel,
+            ))
+        },
+    );
+    let result = match ran {
+        Ok(Ok(Ok(Ok(result)))) => result,
+        Ok(Ok(Ok(Err(failure)))) => return generate_failure(failure, format),
+        Ok(Ok(Err(GenerateSetupError::Internal(message)))) => {
+            return CommandResult::failure(Category::InternalFailure, message);
+        }
+        Ok(Ok(Err(GenerateSetupError::Registration(refusal)))) => {
+            return with_format(generate_registration_refusal(&refusal), format);
+        }
+        Ok(Err(failure)) => return failure.into_result(Operation::Generate),
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize process signal handling: {error}"),
+            );
+        }
+    };
+    lifecycle_result_with(
+        result.outcome.as_json(),
+        result.exit_code,
+        format,
+        "generate",
+        generate_text,
+    )
+}
+
+/// Why the generation registry could not be assembled around the run.
+enum GenerateSetupError {
+    /// A fault in the driver's own registration.
+    Internal(String),
+    /// A configured provider's registration FSL refused, such as a backend
+    /// identity the registry already holds.
+    Registration(Box<filament_driver::DriverRefusal>),
+}
+
+/// The typed registration refusal as one generate outcome document: the
+/// catalog code and cause the driver preserved, exit 20, nothing started.
+fn generate_registration_refusal(refusal: &filament_driver::DriverRefusal) -> CommandResult {
+    let code = refusal.code();
+    let (head, cause) = match code.split_once('/') {
+        Some((head, cause)) => (head, Some(cause)),
+        None => (code.as_str(), None),
+    };
+    let message = format!("generation provider registration refused: {code}");
+    CommandResult::document(
+        OutcomeDocument::new(Operation::Generate, None, Category::Refusal)
+            .with_diagnostics(vec![OutcomeDiagnostic::new(cause, head, None, message)]),
+    )
+}
+
+#[implements("FR-002-AC-28")]
+fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) -> CommandResult {
+    let result = match failure {
+        command::GenerateRunFailure::Admission(error) => {
+            CommandResult::input_refusal(Operation::Generate, error.to_string())
+        }
+        // The typed read cause renders through FSL's native outcome path,
+        // never through a message string.
+        command::GenerateRunFailure::InputAdmission(cause) => {
+            let error = command::RunError::new(*cause, Default::default());
+            CommandResult::document(error.outcome_document(Operation::Generate))
+        }
+        command::GenerateRunFailure::OutputExists { path } => CommandResult::input_refusal(
+            Operation::Generate,
+            format!("the output directory already exists: {}", path.display()),
+        ),
+        command::GenerateRunFailure::SelectionPlan => CommandResult::failure(
+            Category::InternalFailure,
+            "the driver returned an invalid generation selection plan".to_owned(),
+        ),
+        command::GenerateRunFailure::Outcome(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("the generated outcome failed strict readback: {error}"),
+        ),
+        command::GenerateRunFailure::OutcomeWrite(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("the generated outcome could not be written: {error}"),
+        ),
+        command::GenerateRunFailure::Settlement(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("the native-generate outcome could not be assembled: {error}"),
+        ),
+        command::GenerateRunFailure::Encoding(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("the generated outcome could not be encoded: {error}"),
+        ),
+    };
+    with_format(result, format)
+}

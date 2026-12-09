@@ -9,6 +9,7 @@ use fsl_analyze::provider::ProviderLimits;
 use serde::Deserialize;
 
 use crate::options::{self, Scanned};
+use crate::usage_error::UsageError;
 
 pub(crate) const FORMAT: &str = "filament.provider-config/v1";
 
@@ -40,6 +41,12 @@ pub(crate) enum OptionRefusal {
 impl From<String> for OptionRefusal {
     fn from(message: String) -> Self {
         Self::Usage(message)
+    }
+}
+
+impl From<UsageError> for OptionRefusal {
+    fn from(error: UsageError) -> Self {
+        Self::Usage(error.to_string())
     }
 }
 

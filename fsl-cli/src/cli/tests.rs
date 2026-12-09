@@ -1,0 +1,738 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use super::{
+    options, parse_invocation, read_source, relabel_header, CheckOptions, ExecutionEngine,
+    ExportOptions, Invocation, LimitOverrides, OptionRefusal, OutputFormat, RunOptions, Scan,
+    SpineLimits, Verb,
+};
+use fsl_foundation::{Setting, SettingName};
+use ix_trace_rs::trace;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+#[test]
+#[trace("FR-022-AC-14", "FR-022-AC-15", "FR-006-AC-19")]
+fn configured_unbounded_temporal_process_exit_reaches_the_qualification_host() {
+    use fsl_qualification::qualify::NativeAnalysis;
+
+    let directory = tempfile::tempdir().expect("qualification input directory");
+    let request_log = directory.path().join("provider-request.json");
+    for (file, bytes) in [
+        (
+            "analyze-counter.fsl",
+            include_bytes!("../../tests/fixtures/analyze-counter.fsl").as_slice(),
+        ),
+        (
+            "analyze-counter.semantic-ir.json",
+            include_bytes!("../../tests/fixtures/analyze-counter.semantic-ir.json").as_slice(),
+        ),
+        (
+            "analyze-counter-start.json",
+            include_bytes!("../../tests/fixtures/analyze-counter-start.json").as_slice(),
+        ),
+    ] {
+        std::fs::write(directory.path().join(file), bytes).expect("literal model-subject input");
+    }
+    let mut request: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/analyze-counter.json"))
+            .expect("the existing public model-subject request");
+    request["request"]["items"] = serde_json::json!([
+        {"claim":"Bounded","backend":"qualification.temporal-exit"}
+    ]);
+    let request_path = directory.path().join("analyze.json");
+    std::fs::write(
+        &request_path,
+        serde_json::to_vec(&request).expect("analysis request bytes"),
+    )
+    .expect("analysis request");
+    let options = fsl_analyze::provider::ProviderOptions::default();
+    let cancel = super::Cancel::new();
+    let mut providers = temporal_exit_provider(&request_log, &options, &cancel);
+    let negotiation = filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors)
+        .expect("the actual admitted backend participates in negotiation");
+    let host = filament_driver::qualification::DriverAnalysis::with_providers(
+        negotiation,
+        std::mem::take(&mut providers.engines),
+        options,
+    );
+    let result = host.analyze(
+        &request_path,
+        fsl_command::command::RunLimits::default(),
+        &fsl_command::command::CommandLimits::analyze(),
+        &cancel,
+    );
+    drop(host);
+    providers.close();
+    let result = result.expect("the public request is admitted before the provider exits");
+    let outcome: serde_json::Value =
+        serde_json::from_slice(&result.value.to_bytes().expect("complete outcome bytes"))
+            .expect("complete outcome JSON");
+    let received: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(request_log).unwrap_or_else(|error| {
+            panic!("the selected process never received its temporal request: {error}; {outcome}")
+        }))
+        .expect("received request JSON");
+    assert_eq!(received["contract_version"], "filament.backend-provider/v1");
+    assert_eq!(
+        received["request"]["items"][0]["kind"],
+        "temporal-satisfaction"
+    );
+    assert_eq!(
+        received["request"]["items"][0]["extent"]["classification"],
+        "unbounded"
+    );
+    assert_eq!(outcome["category"], "internal-failure", "{outcome}");
+    assert_eq!(outcome["last_stage"], serde_json::Value::Null, "{outcome}");
+    assert_eq!(
+        outcome["items"][0]["record"],
+        serde_json::json!({
+            "result":"failed","backend":"qualification.temporal-exit",
+            "settled_by":"result","cause":{"kind":"tool-failure","defect":"nonzero-exit"}
+        }),
+        "{outcome}"
+    );
+    assert_eq!(
+        outcome["aggregate"],
+        serde_json::json!({"status":"incomplete","gaps":[
+            {"request_index":0,"reason":"not-proved","result":"failed"}
+        ]}),
+        "{outcome}"
+    );
+    assert_eq!(
+        outcome["items"][0]["accounting"],
+        serde_json::json!({"request_index":0,"settled_by":"result"}),
+        "the exited process supplied no producer method, limits or tool record: {outcome}"
+    );
+    assert_eq!(
+        outcome["items"][0]["axes"],
+        serde_json::json!({"activation":"unavailable","execution":null,
+                "truth":null,"settlement":"unavailable"}),
+        "{outcome}"
+    );
+}
+
+fn temporal_exit_provider(
+    request_log: &Path,
+    options: &fsl_analyze::provider::ProviderOptions,
+    cancel: &super::Cancel,
+) -> super::StartedProviders {
+    super::start_providers(
+        crate::provider_config::ProviderConfig {
+            format: crate::provider_config::FORMAT.to_owned(),
+            providers: vec![crate::provider_config::ProviderEntry {
+                path: crate::process_provider::fixture_executable(),
+                arguments: vec![
+                    "temporal-exit".to_owned(),
+                    request_log.display().to_string(),
+                ],
+            }],
+        },
+        &options.provider_limits,
+        false,
+        &crate::signals::SignalContext::default(),
+        cancel,
+    )
+    .unwrap_or_else(|error| match error {
+        super::ProviderStartFailure::Registration(message) => {
+            panic!("the production startup refused the temporal manifest: {message}")
+        }
+        super::ProviderStartFailure::UnsupportedPlatform { limit, platform } => {
+            panic!("provider limit {limit} is unsupported on {platform}")
+        }
+    })
+}
+
+#[test]
+#[trace("FR-006-AC-25", "FR-022-AC-15")]
+fn configured_unbounded_temporal_manifest_is_registered_without_dispatch() {
+    let directory = tempfile::tempdir().expect("provider input directory");
+    let request_log = directory.path().join("request.json");
+    let providers = temporal_exit_provider(
+        &request_log,
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &super::Cancel::new(),
+    );
+    assert_eq!(providers.descriptors.len(), 1);
+    assert_eq!(
+        providers.descriptors[0].id().as_str(),
+        "qualification.temporal-exit"
+    );
+    assert_eq!(
+        providers.descriptors[0].origin(),
+        fsl_route::ProviderOrigin::Process
+    );
+    assert!(!request_log.exists(), "registration never starts analysis");
+    providers.close();
+}
+
+fn scanned(verb: &str, arguments: &[OsString]) -> Result<crate::options::Scanned, String> {
+    let entry = crate::options::entry(verb).expect("verb has an option table entry");
+    match crate::options::scan(entry, arguments).map_err(|refusal| refusal.message().to_owned())? {
+        crate::options::Scan::Options(scanned) => Ok(scanned),
+        crate::options::Scan::Help => Err("help requested".to_owned()),
+    }
+}
+
+fn parse_export(arguments: &[OsString]) -> Result<ExportOptions, super::UsageError> {
+    ExportOptions::from_scanned(&scanned("export", arguments)?)
+}
+
+fn parse_check(arguments: &[OsString]) -> Result<CheckOptions, OptionRefusal> {
+    let scanned = scanned("check", arguments)?;
+    CheckOptions::from_scanned(&scanned)
+}
+
+fn parse_run(arguments: &[OsString]) -> Result<RunOptions, OptionRefusal> {
+    let scanned = scanned("run", arguments)?;
+    RunOptions::from_scanned(&scanned)
+}
+
+/// Trace: FR-002-AC-13; only the renderer's own header is relabelled.
+#[test]
+fn relabel_header_replaces_only_the_operation_header() {
+    assert_eq!(
+        relabel_header("execute: success (exit 0) at S6a\n", "execute", "run"),
+        "run: success (exit 0) at S6a\n"
+    );
+    // Text without the header keeps a diagnostic line's own `: `.
+    let bare = "<no-source>: io-error: cannot access x\n";
+    assert_eq!(relabel_header(bare, "execute", "run"), bare);
+    assert_eq!(
+        relabel_header("executed: x\n", "execute", "run"),
+        "executed: x\n"
+    );
+}
+
+#[test]
+fn unavailable_limit_error_is_generic_and_cli_message_names_operation() {
+    let error = filament_driver::LimitError::OperationUnavailable {
+        setting: SettingName::Stage(Setting::ExploreStates),
+        operation: "run",
+    };
+    assert_eq!(
+        error.to_string(),
+        "limit setting `explore.states` is unavailable for the `run` operation"
+    );
+    assert_eq!(
+        error.message_for("run"),
+        "limit setting `explore.states` is unavailable for the `run` operation"
+    );
+}
+
+/// Trace: FR-002-AC-1, root command surface.
+#[test]
+fn root_parser_recognizes_every_lifecycle_verb() {
+    for verb in [
+        "parse", "format", "check", "compile", "run", "analyze", "monitor", "prove", "replay",
+        "generate", "inspect",
+    ] {
+        let args = vec![OsString::from(verb)];
+        assert!(
+            matches!(parse_invocation(&args), Ok(Invocation::Operation { .. })),
+            "{verb}"
+        );
+    }
+}
+
+#[test]
+fn export_options_accept_output_and_one_request_file() {
+    let parsed = parse_export(&[
+        OsString::from("--output"),
+        OsString::from("model.tla"),
+        OsString::from("request.json"),
+    ])
+    .expect("valid export arguments");
+    assert_eq!(parsed.output.as_deref(), Some(Path::new("model.tla")));
+    assert_eq!(parsed.request, Path::new("request.json"));
+    assert!(parsed.limits.values().is_empty());
+    let request_only = parse_export(&[OsString::from("request.json")])
+        .expect("the request may name its own output");
+    assert_eq!(request_only.output, None);
+    assert!(parse_export(&[
+        OsString::from("--output"),
+        OsString::from("model.tla"),
+        OsString::from("--output"),
+        OsString::from("other.tla"),
+        OsString::from("request.json"),
+    ])
+    .is_err());
+}
+
+#[test]
+fn export_options_accept_repeated_export_and_compile_limits() {
+    let parsed = parse_export(&[
+        OsString::from("--output"),
+        OsString::from("model.tla"),
+        OsString::from("request.json"),
+        OsString::from("--limit"),
+        OsString::from("export.output_bytes=4096"),
+        OsString::from("--limit"),
+        OsString::from("export.nodes=20"),
+        OsString::from("--limit"),
+        OsString::from("s1.input_bytes=1024"),
+    ])
+    .expect("valid export limits");
+    let mut limits = SpineLimits::default();
+    parsed
+        .limits
+        .apply_to_export(&mut limits)
+        .expect("supported export and compile limits");
+    assert_eq!(limits.export.output_bytes, Some(4096));
+    assert_eq!(limits.export.nodes, Some(20));
+    assert_eq!(limits.source.source_bytes, 1024);
+    assert!(parse_export(&[
+        OsString::from("--output"),
+        OsString::from("model.tla"),
+        OsString::from("request.json"),
+        OsString::from("--limit"),
+        OsString::from("export.output_bytes=-1"),
+    ])
+    .is_err());
+    assert!(parse_export(&[
+        OsString::from("request.json"),
+        OsString::from("--limit"),
+        OsString::from("unknown.limit=5"),
+    ])
+    .is_err());
+}
+
+#[test]
+fn export_options_route_evidence_and_reject_conflicting_inputs() {
+    let evidence = parse_export(&[
+        OsString::from("--evidence"),
+        OsString::from("evidence.json"),
+    ])
+    .expect("evidence request");
+    assert_eq!(evidence.request, Path::new("evidence.json"));
+    assert_eq!(evidence.selection, super::ExportSelection::Evidence);
+    assert_eq!(
+        parse_export(&[OsString::from("request.json")])
+            .unwrap()
+            .selection,
+        super::ExportSelection::Ordinary
+    );
+    assert!(parse_export(&[
+        OsString::from("--evidence"),
+        OsString::from("evidence.json"),
+        OsString::from("--output"),
+        OsString::from("model.tla"),
+    ])
+    .is_err());
+    assert!(parse_export(&[
+        OsString::from("request.json"),
+        OsString::from("--evidence"),
+        OsString::from("evidence.json"),
+    ])
+    .is_err());
+}
+
+#[test]
+fn export_without_an_export_member_is_invalid_input() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let request = directory.path().join("request.json");
+    std::fs::write(
+            &request,
+            r#"{"format":"native-run/1","request":{"models":[],"program":{"source":{"file":"ir608-run.fsl","authority":"issuer","identity":"document","document":"CliFrontend","formal_revision":1}}}}"#,
+        )
+        .expect("write the request");
+    let output = directory.path().join("model.tla");
+    let result = super::export(
+        &ExportOptions {
+            output: Some(output.clone()),
+            request,
+            selection: super::ExportSelection::Ordinary,
+            limits: LimitOverrides::default(),
+        },
+        OutputFormat::Json,
+    );
+    assert_eq!(result.category, super::Category::Refusal);
+    let document = serde_json::to_value(result.document.expect("FSL refusal")).unwrap();
+    assert_eq!(document["diagnostics"][0]["code"], "invalid-request");
+    assert!(document["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("missing required member /request/export"));
+    assert!(document["last_stage"].is_null());
+    assert!(document["result"].is_null());
+    assert!(!output.exists());
+}
+
+/// `dot` is an unsupported `--format` value on every verb.
+#[trace("FR-002-AC-18")]
+#[test]
+fn dot_is_refused_on_every_verb() {
+    for verb in Verb::ALL {
+        let args = vec![
+            OsString::from(verb.name()),
+            OsString::from("--format"),
+            OsString::from("dot"),
+        ];
+        let message = parse_invocation(&args).expect_err(verb.name());
+        assert_eq!(
+            message.to_string(),
+            "unknown output format `dot` (--format accepts text or json)"
+        );
+    }
+}
+
+/// Trace: FR-002-AC-1
+#[test]
+fn accepts_shared_format_without_resolving_config_or_output() {
+    let args = vec![
+        OsString::from("check"),
+        OsString::from("--format"),
+        OsString::from("json"),
+    ];
+    assert!(matches!(
+        parse_invocation(&args),
+        Ok(Invocation::Operation {
+            format: OutputFormat::Json,
+            ..
+        })
+    ));
+}
+
+/// Trace: FR-002, preserve the raw operation arguments for handlers.
+#[test]
+fn retains_operation_arguments_at_the_dispatch_boundary() {
+    let args = vec![
+        OsString::from("run"),
+        OsString::from("--limit"),
+        OsString::from("steps=12"),
+        OsString::from("unit.fsl"),
+    ];
+    assert!(matches!(
+        parse_invocation(&args),
+        Ok(Invocation::Operation { raw_arguments, .. }) if raw_arguments == args[1..]
+    ));
+}
+
+/// Trace: QSL-1972 / FR-866-AC-5; check parses its named model and library inputs.
+#[test]
+fn check_options_accept_model_libraries_and_dependent_byte_limit() {
+    let args = vec![
+        OsString::from("unit.fsl"),
+        OsString::from("--model"),
+        OsString::from("example/one=model.json"),
+        OsString::from("--model"),
+        OsString::from("example/two=other=model.json"),
+        OsString::from("--library"),
+        OsString::from("test/geometry=geometry.native"),
+        OsString::from("--library"),
+        OsString::from("test/units=units.native"),
+        OsString::from("--dependent-bytes"),
+        OsString::from("1234"),
+    ];
+    let options = parse_check(&args).expect("valid check inputs");
+    assert_eq!(options.path, "unit.fsl");
+    assert_eq!(
+        options.model,
+        [
+            ("example/one".to_owned(), PathBuf::from("model.json")),
+            ("example/two".to_owned(), PathBuf::from("other=model.json")),
+        ]
+    );
+    assert_eq!(
+        options.libraries,
+        [
+            ("test/geometry".to_owned(), PathBuf::from("geometry.native")),
+            ("test/units".to_owned(), PathBuf::from("units.native")),
+        ]
+    );
+    assert_eq!(options.dependent_bytes, 1234);
+}
+
+/// Trace: QSL-1972 / FR-866-AC-5; malformed named check inputs refuse during argv parsing.
+#[test]
+fn check_options_reject_missing_or_duplicate_model_and_invalid_byte_limit() {
+    for args in [
+        vec![OsString::from("unit.fsl"), OsString::from("--model")],
+        vec![OsString::from("unit.fsl"), OsString::from("--library")],
+        vec![
+            OsString::from("unit.fsl"),
+            OsString::from("--dependent-bytes"),
+            OsString::from("many"),
+        ],
+        vec![
+            OsString::from("unit.fsl"),
+            OsString::from("--model"),
+            OsString::from("example/one=one.json"),
+            OsString::from("--model"),
+            OsString::from("example/one=two.json"),
+        ],
+        vec![
+            OsString::from("unit.fsl"),
+            OsString::from("--model"),
+            OsString::from("one.json"),
+        ],
+        vec![
+            OsString::from("unit.fsl"),
+            OsString::from("--model"),
+            OsString::from("=one.json"),
+        ],
+        vec![
+            OsString::from("unit.fsl"),
+            OsString::from("--model"),
+            OsString::from("example/one="),
+        ],
+    ] {
+        assert!(parse_check(&args).is_err(), "accepted {args:?}");
+    }
+}
+
+/// Trace: FR-002-AC-24; the table refuses a repeat of an option it does not
+/// mark repeatable, for flags and valued options, before the verb checks run.
+#[test]
+fn the_table_refuses_a_repeated_non_repeatable_option() {
+    for arguments in [
+        vec!["--markdown", "--markdown", "a", "b", "x.md"],
+        vec![
+            "--integer-division",
+            "floor",
+            "--integer-division",
+            "floor",
+            "u.fsl",
+        ],
+        vec!["--extensions", "s.json", "--extensions", "s.json", "u.fsl"],
+        vec!["--dependent-bytes", "1", "--dependent-bytes", "2", "u.fsl"],
+    ] {
+        let arguments: Vec<OsString> = arguments.into_iter().map(OsString::from).collect();
+        let entry = options::entry("check").expect("check entry");
+        let refusal = options::scan(entry, &arguments).expect_err("a repeated option");
+        assert_eq!(
+            matches!(refusal, options::Refusal::Repeated(_)),
+            arguments[0] == "--integer-division",
+            "{arguments:?}"
+        );
+        assert!(refusal.message().contains("may be supplied only once"));
+    }
+    let repeatable = [
+        "--model",
+        "a=1",
+        "--model",
+        "b=2",
+        "--library",
+        "c=3",
+        "--library",
+        "d=4",
+        "--limit",
+        "x=1",
+        "--limit",
+        "y=2",
+        "--format",
+        "json",
+        "--format",
+        "text",
+    ];
+    let arguments: Vec<OsString> = repeatable.into_iter().map(OsString::from).collect();
+    let entry = options::entry("check").expect("check entry");
+    assert!(matches!(
+        options::scan(entry, &arguments),
+        Ok(Scan::Options(_))
+    ));
+}
+
+/// Trace: FR-003-AC-1 / FR-004-AC-1, parse both options into the run call.
+#[test]
+fn run_options_keep_the_requested_engine_and_limits() {
+    let args = vec![
+        OsString::from("unit.fsl"),
+        OsString::from("--engine"),
+        OsString::from("interpreter"),
+        OsString::from("--limit"),
+        OsString::from("s1.input_bytes=1024"),
+    ];
+    let options = parse_run(&args).expect("valid run options");
+    assert_eq!(options.path, std::path::Path::new("unit.fsl"));
+    assert_eq!(options.engine, ExecutionEngine::Interpreter);
+    assert_eq!(
+        options.limits.values(),
+        &[(
+            fsl_foundation::SettingName::Stage(fsl_foundation::Setting::S1InputBytes),
+            1024,
+        )]
+    );
+    assert!(!options.providers.given());
+}
+
+/// Trace: FR-006-AC-24, FR-014-AC-6; accept only one explicitly named config path.
+#[test]
+fn run_options_accept_one_provider_config_path() {
+    let args = vec![
+        OsString::from("unit.fsl"),
+        OsString::from("--provider-config"),
+        OsString::from("providers.json"),
+    ];
+    let options = parse_run(&args).expect("valid provider config path");
+    assert_eq!(
+        options.providers.config.as_deref(),
+        Some(std::path::Path::new("providers.json"))
+    );
+}
+
+/// Trace: FR-006-AC-24, FR-014-AC-6; malformed caller argv is rejected before loading.
+#[test]
+fn run_options_reject_missing_or_duplicate_provider_config_path() {
+    let missing = vec![
+        OsString::from("unit.fsl"),
+        OsString::from("--provider-config"),
+    ];
+    assert_eq!(
+        parse_run(&missing).err(),
+        Some(OptionRefusal::Usage(
+            "--provider-config requires a path".to_owned()
+        ))
+    );
+
+    let duplicate = vec![
+        OsString::from("unit.fsl"),
+        OsString::from("--provider-config"),
+        OsString::from("one.json"),
+        OsString::from("--provider-config"),
+        OsString::from("two.json"),
+    ];
+    assert!(matches!(
+        parse_run(&duplicate).err(),
+        Some(OptionRefusal::Usage(message))
+            if message.starts_with("--provider-config may be supplied only once")
+    ));
+}
+
+/// Trace: FR-006-AC-29; a refused `--provider-limit` is its own refusal,
+/// with empty stdout, not a usage refusal.
+#[test]
+fn run_options_refuse_a_malformed_provider_limit() {
+    let args = vec![
+        OsString::from("unit.fsl"),
+        OsString::from("--provider-limit"),
+        OsString::from("deadline_ms=010"),
+    ];
+    assert!(matches!(
+        parse_run(&args).err(),
+        Some(OptionRefusal::Quiet(message))
+            if message.contains("--provider-limit `deadline_ms=010`")
+    ));
+}
+
+/// Trace: FR-004-AC-2, an unknown engine fails before any source stage.
+#[test]
+fn run_options_refuse_unknown_engine_values() {
+    let args = vec![
+        OsString::from("unit.fsl"),
+        OsString::from("--engine"),
+        OsString::from("gpu"),
+    ];
+    assert!(parse_run(&args).is_err());
+}
+
+/// Trace: FR-003-AC-3, the bounded read includes input exactly at its limit.
+#[test]
+fn bounded_source_read_accepts_bytes_at_the_limit() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ir608-run.fsl");
+    let expected = std::fs::read(path).expect("fixture source");
+    assert_eq!(
+        read_source(path, expected.len()).expect("source at limit"),
+        expected
+    );
+}
+
+/// Trace: FR-003-AC-3, over-limit read buffers only the one-byte sentinel.
+#[test]
+fn bounded_source_read_captures_one_sentinel_byte_over_limit() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ir608-run.fsl");
+    let expected = std::fs::read(path).expect("fixture source");
+    let limit = 8;
+    assert!(
+        expected.len() > limit * 10,
+        "fixture exceeds the buffer bound"
+    );
+    let actual = read_source(path, limit).expect("source over limit");
+    assert_eq!(
+        actual.len(),
+        limit + 1,
+        "read is bounded to the limit plus one sentinel byte"
+    );
+    assert_eq!(actual, expected[..=limit]);
+}
+
+fn commands() -> Vec<(&'static str, &'static str)> {
+    Verb::ALL
+        .into_iter()
+        .map(|verb| (verb.name(), verb.help_description()))
+        .collect()
+}
+
+/// Trace: FR-002-AC-24; a table copy without an option makes the parser
+/// refuse it and the generated help omit it.
+#[test]
+fn removing_a_table_option_removes_it_from_parser_and_help() {
+    for entry in options::table() {
+        for option in &entry.options {
+            let mut arguments = vec![OsString::from(option.name)];
+            if option.value.is_some() {
+                arguments.push(OsString::from("value"));
+            }
+            assert!(
+                matches!(options::scan(entry, &arguments), Ok(Scan::Options(_))),
+                "{} rejects its own {}",
+                entry.verb,
+                option.name
+            );
+            let copy = entry.without(option.name);
+            let refusal = options::scan(&copy, &arguments)
+                .expect_err("the parser refuses an option outside its entry");
+            assert!(refusal.message().contains(option.name), "{refusal:?}");
+            let tables: Vec<options::VerbEntry> = options::table()
+                .iter()
+                .map(|other| {
+                    if other.verb == entry.verb {
+                        copy.clone()
+                    } else {
+                        other.clone()
+                    }
+                })
+                .collect();
+            let help = options::root_help(&tables, &commands());
+            let heading = format!("{} options:", entry.verb);
+            let section = help
+                .split("\n\n")
+                .find(|section| section.starts_with(&heading))
+                .expect("the verb section");
+            assert!(
+                section.lines().all(|line| line != option.help_line()),
+                "{} help still lists {}",
+                entry.verb,
+                option.name
+            );
+        }
+    }
+}
+
+/// Trace: FR-002-AC-24; no option name is spelled outside the table.
+#[test]
+fn no_option_literal_appears_outside_the_table() {
+    let literal = regex::Regex::new(r#""--?[A-Za-z]"#).expect("pattern");
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for entry in std::fs::read_dir(&directory).expect("read src") {
+        let path = entry.expect("directory entry").path();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        if name == "options.rs" || path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("read source");
+        let production = source.split("\n#[cfg(test)]").next().unwrap_or(&source);
+        for (number, line) in production.lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            assert!(
+                !literal.is_match(line),
+                "{name}:{} spells an option outside the table: {line}",
+                number + 1
+            );
+        }
+    }
+}

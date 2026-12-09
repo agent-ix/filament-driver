@@ -21,6 +21,7 @@ mod provider_config;
 mod signals;
 #[cfg(test)]
 mod test_support;
+mod usage_error;
 
 fn main() -> std::process::ExitCode {
     cli::entrypoint()
