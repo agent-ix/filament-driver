@@ -12,8 +12,8 @@ fn workspace_size_ratchets_hold() {
     let report = arch_lint::size_ratchet::run_with_baseline(
         root,
         include_str!("../spec/architecture/size-ratchet.baseline"),
-        4452978486757991036,
-        10292359553060213171,
+        889096742986064243,
+        16072922533181237488,
     );
     assert!(report.is_ok(), "{}", report.unwrap_err());
 }
