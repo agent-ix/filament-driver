@@ -15,8 +15,8 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, Engines, ItemForm, Payload};
 use fsl_foundation::BackendId;
-use fsl_route::routing::RouteDisposition as Disposition;
-use fsl_route::{Candidate, CandidateOutcome, RegistrationRefusal};
+use fsl_route::routing::RouteDisposition;
+use fsl_route::{CandidateOutcome, RegistrationRefusal};
 use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
@@ -112,7 +112,7 @@ impl Negotiate for AnalyzeNegotiation {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (Disposition, Option<DispositionDiagnostic>) {
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         settle(&self.manifest, item, candidates)
     }
 }
@@ -214,11 +214,14 @@ fn settle(
     manifest: &[cg::NegotiationDescriptor],
     item: &ClaimItem,
     candidates: &CandidateOutcome,
-) -> (Disposition, Option<DispositionDiagnostic>) {
+) -> (RouteDisposition, Option<DispositionDiagnostic>) {
     let request = request_item(item, candidates);
     match cg::negotiate_item(manifest, &request) {
         Ok(disposition) => read_back(manifest, item, &request, disposition),
-        Err(_) => (Disposition::InvalidRequest, Some(inconsistent(&request))),
+        Err(_) => (
+            RouteDisposition::InvalidRequest,
+            Some(inconsistent(&request)),
+        ),
     }
 }
 
@@ -238,42 +241,35 @@ fn read_back(
     item: &ClaimItem,
     request: &cg::RequestItem,
     disposition: cg::SettlementDisposition,
-) -> (Disposition, Option<DispositionDiagnostic>) {
-    read_codegen_disposition(manifest, item.kind, request, disposition)
+) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+    let diagnostic = diagnostic_for_codegen_settlement(manifest, item.kind, request, &disposition);
+    (disposition.into(), diagnostic)
 }
 
-/// Read a Codegen FR-290 disposition into the driver's typed FSL disposition
-/// and FR-272 diagnostic. Native-generate uses the same mapping as analyze.
+/// Project Codegen-only settlement causes into the FSL diagnostic vocabulary.
+/// The disposition conversion lives beside Codegen's richer type.
 #[implements("FSpec-FR-290-AC-14")]
-pub(crate) fn read_codegen_disposition(
+pub(crate) fn diagnostic_for_codegen_settlement(
     manifest: &[cg::NegotiationDescriptor],
     kind: Capability,
     request: &cg::RequestItem,
-    disposition: cg::SettlementDisposition,
-) -> (Disposition, Option<DispositionDiagnostic>) {
+    disposition: &cg::SettlementDisposition,
+) -> Option<DispositionDiagnostic> {
     match disposition {
-        cg::SettlementDisposition::Supported { backend } => (
-            Disposition::Supported(Candidate::new(BackendId::new(backend))),
-            None,
-        ),
+        cg::SettlementDisposition::Supported { .. } => None,
         // FSpec FR-290-AC-14: a `requires-bound` disposition is written with
         // `requires_bound`/`requires-bound`; `unbounded-extent` is only the
         // extent with no finite bound (FSpec FR-290 advertised-mode table).
-        cg::SettlementDisposition::RequiresBound { .. } => (
-            Disposition::RequiresBound,
-            Some(DispositionDiagnostic::new(CatalogCode::new(
-                "requires_bound",
-                "requires-bound",
-            ))),
-        ),
-        cg::SettlementDisposition::Unsupported { cause } => (
-            Disposition::Unsupported,
-            Some(cause_diagnostic_for_kind(manifest, kind, request, cause)),
-        ),
-        cg::SettlementDisposition::InvalidRequest { cause } => (
-            Disposition::InvalidRequest,
-            Some(cause_diagnostic_for_kind(manifest, kind, request, cause)),
-        ),
+        cg::SettlementDisposition::RequiresBound { .. } => Some(DispositionDiagnostic::new(
+            CatalogCode::new("requires_bound", "requires-bound"),
+        )),
+        cg::SettlementDisposition::Unsupported { cause }
+        | cg::SettlementDisposition::InvalidRequest { cause } => Some(cause_diagnostic_for_kind(
+            manifest,
+            kind,
+            request,
+            cause.clone(),
+        )),
     }
 }
 
@@ -360,7 +356,7 @@ mod tests {
     use fsl_foundation::bound::DomainKind;
     use fsl_foundation::RequestIndex;
     use fsl_route::request::ExtentClassification;
-    use fsl_route::{BackendDescriptor, Mode, ProviderOrigin, Registry};
+    use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registry};
     use ix_trace_rs::trace;
 
     use super::*;
@@ -411,7 +407,7 @@ mod tests {
         registry: &Registry,
         negotiation: &AnalyzeNegotiation,
         item: &ClaimItem,
-    ) -> (Disposition, Option<DispositionDiagnostic>) {
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         let outcome = registry.candidates(KIND, item.backend.as_ref());
         negotiation.negotiate(item, &outcome)
     }
@@ -439,7 +435,7 @@ mod tests {
                 settle_over(&registry, &negotiation, &item(extent, None));
             assert_eq!(
                 disposition,
-                Disposition::Supported(Candidate::new(BackendId::new("en-1")))
+                RouteDisposition::Supported(Candidate::new(BackendId::new("en-1")))
             );
             assert!(diagnostic.is_none());
         }
@@ -453,7 +449,7 @@ mod tests {
         let (registry, negotiation) = world(&[("en-1", &[Mode::Bounded])]);
         let (disposition, diagnostic) =
             settle_over(&registry, &negotiation, &item(UNBOUNDED_BOUNDABLE, None));
-        assert_eq!(disposition, Disposition::RequiresBound);
+        assert_eq!(disposition, RouteDisposition::RequiresBound);
         assert_eq!(
             code(diagnostic.as_ref()),
             ("requires_bound", "requires-bound")
@@ -469,7 +465,7 @@ mod tests {
         let (registry, negotiation) = world(&[("en-1", &[Mode::Bounded])]);
         let (disposition, diagnostic) =
             settle_over(&registry, &negotiation, &item(UNBOUNDED_UNBOUNDABLE, None));
-        assert_eq!(disposition, Disposition::Unsupported);
+        assert_eq!(disposition, RouteDisposition::Unsupported);
         assert_eq!(
             code(diagnostic.as_ref()),
             ("unsupported_projection", "unbounded-extent")
@@ -489,7 +485,7 @@ mod tests {
         );
         assert_eq!(
             disposition,
-            Disposition::Supported(Candidate::new(BackendId::new("en-1")))
+            RouteDisposition::Supported(Candidate::new(BackendId::new("en-1")))
         );
         assert!(diagnostic.is_none());
     }
@@ -505,14 +501,14 @@ mod tests {
             settle_over(&registry, &negotiation, &item(UNBOUNDED_UNBOUNDABLE, None));
         assert_eq!(
             disposition,
-            Disposition::Supported(Candidate::new(BackendId::new("en-1")))
+            RouteDisposition::Supported(Candidate::new(BackendId::new("en-1")))
         );
         let (disposition, diagnostic) = settle_over(
             &registry,
             &negotiation,
             &item(ExtentClassification::Bounded, None),
         );
-        assert_eq!(disposition, Disposition::Unsupported);
+        assert_eq!(disposition, RouteDisposition::Unsupported);
         assert_eq!(
             code(diagnostic.as_ref()),
             ("unsupported_projection", "unsupported-requested-capability")
@@ -530,7 +526,7 @@ mod tests {
         let (empty, none) = world(&[]);
         let extent = ExtentClassification::Bounded;
         let (disposition, diagnostic) = settle_over(&empty, &none, &item(extent, None));
-        assert_eq!(disposition, Disposition::Unsupported);
+        assert_eq!(disposition, RouteDisposition::Unsupported);
         assert_eq!(
             code(diagnostic.as_ref()),
             ("unsupported_projection", "unsupported-requested-capability")
@@ -540,7 +536,7 @@ mod tests {
         let both = [Mode::Bounded, Mode::Unbounded];
         let (registry, negotiation) = world(&[("en-1", &both), ("en-9", &both)]);
         let (disposition, diagnostic) = settle_over(&registry, &negotiation, &item(extent, None));
-        assert_eq!(disposition, Disposition::InvalidRequest);
+        assert_eq!(disposition, RouteDisposition::InvalidRequest);
         assert_eq!(
             code(diagnostic.as_ref()),
             ("invalid_capability", "ambiguous-backend")
@@ -552,7 +548,7 @@ mod tests {
             &negotiation,
             &item(extent, Some("no-such-backend")),
         );
-        assert_eq!(disposition, Disposition::InvalidRequest);
+        assert_eq!(disposition, RouteDisposition::InvalidRequest);
         assert_eq!(
             code(diagnostic.as_ref()),
             ("invalid_capability", "unknown-backend")
@@ -566,7 +562,7 @@ mod tests {
             settle_over(&registry, &negotiation, &item(extent, Some("en-9")));
         assert_eq!(
             disposition,
-            Disposition::Supported(Candidate::new(BackendId::new("en-9")))
+            RouteDisposition::Supported(Candidate::new(BackendId::new("en-9")))
         );
         assert!(diagnostic.is_none());
     }
@@ -620,24 +616,15 @@ mod tests {
                     let entry =
                         cg::negotiate_item(negotiation.manifest(), &request_item(&claim, &outcome))
                             .expect("no Kani form is read");
-                    let expected = match entry {
-                        cg::SettlementDisposition::Supported { backend } => {
-                            Disposition::Supported(Candidate::new(BackendId::new(backend)))
-                        }
-                        cg::SettlementDisposition::RequiresBound { .. } => {
-                            Disposition::RequiresBound
-                        }
-                        cg::SettlementDisposition::Unsupported { .. } => Disposition::Unsupported,
-                        cg::SettlementDisposition::InvalidRequest { .. } => {
-                            Disposition::InvalidRequest
-                        }
-                    };
+                    let expected: RouteDisposition = entry.into();
                     assert_eq!(disposition, expected, "{kind:?} {extent:?} {named:?}");
                 }
             }
         }
     }
-    fn bounded_singleton(finite_bound_available: bool) -> (Disposition, DispositionDiagnostic) {
+    fn bounded_singleton(
+        finite_bound_available: bool,
+    ) -> (RouteDisposition, DispositionDiagnostic) {
         let kind = Capability::TemporalSatisfaction;
         let mut registry = Registry::new();
         registry
@@ -688,7 +675,7 @@ mod tests {
     #[trace("FSL-FR-350-AC-27", "FSpec-FR-290-AC-14")]
     fn bounded_singleton_with_available_finite_bound_requires_bound() {
         let (disposition, diagnostic) = bounded_singleton(true);
-        assert_eq!(disposition, Disposition::RequiresBound);
+        assert_eq!(disposition, RouteDisposition::RequiresBound);
         assert_eq!(
             diagnostic.code,
             CatalogCode::new("requires_bound", "requires-bound")
@@ -700,7 +687,7 @@ mod tests {
     #[trace("FSL-FR-350-AC-27")]
     fn bounded_singleton_without_finite_bound_is_unsupported() {
         let (disposition, diagnostic) = bounded_singleton(false);
-        assert_eq!(disposition, Disposition::Unsupported);
+        assert_eq!(disposition, RouteDisposition::Unsupported);
         assert_eq!(
             diagnostic.code,
             CatalogCode::new("unsupported_projection", "unbounded-extent")
