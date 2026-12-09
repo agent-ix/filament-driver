@@ -8,18 +8,18 @@
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use filament_process_runner::managed::{
-    CLEANUP_LIMIT as WORKER_CLEANUP_LIMIT, ChildWrapper, ProcessTree, spawn_process_group,
+    spawn_process_group, ChildWrapper, ProcessTree, CLEANUP_LIMIT as WORKER_CLEANUP_LIMIT,
 };
 use ix_trace_rs::implements;
 
-use filament_canonical::{Limits, to_vec};
+use filament_canonical::{to_vec, Limits};
 use filament_exact::{Cancel, CancelCause};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -760,23 +760,19 @@ where
             let timer_cancel = exchange_cancel.clone();
             let timer = thread::Builder::new()
                 .name("filament-plugin-deadline".to_owned())
-                .spawn_scoped(scope, move || {
-                    loop {
-                        if cancel.cause().is_some() {
-                            timer_cancel.cancel(CancelCause::Requested);
-                            break;
-                        }
-                        let elapsed = started.elapsed();
-                        if elapsed >= timeout {
-                            timer_cancel.cancel(CancelCause::Requested);
-                            break;
-                        }
-                        match finished
-                            .recv_timeout((timeout - elapsed).min(Duration::from_millis(5)))
-                        {
-                            Err(mpsc::RecvTimeoutError::Timeout) => {}
-                            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        }
+                .spawn_scoped(scope, move || loop {
+                    if cancel.cause().is_some() {
+                        timer_cancel.cancel(CancelCause::Requested);
+                        break;
+                    }
+                    let elapsed = started.elapsed();
+                    if elapsed >= timeout {
+                        timer_cancel.cancel(CancelCause::Requested);
+                        break;
+                    }
+                    match finished.recv_timeout((timeout - elapsed).min(Duration::from_millis(5))) {
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                 })
                 .map_err(|source| PluginError::WorkerSpawn {

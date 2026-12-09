@@ -24,11 +24,11 @@ use fsl_command::command::{
 };
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_package::{EmittedPackage, ExportRefusal};
-use fsl_replay::Cancel;
 use fsl_replay::spine::{
     AdmittedModels, BindOutcome, Call, CheckedUnit, ScalarOccurrence, SpineLimits,
 };
-use fsl_route::request::{ExtentClassification, RequirementItem, items_from_requirements};
+use fsl_replay::Cancel;
+use fsl_route::request::{items_from_requirements, ExtentClassification, RequirementItem};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, CandidateOutcome, CandidateSet, EvidenceKind, Registry};
 use fsl_semantics::check::{Capability, RequirementMap};
@@ -1653,7 +1653,7 @@ mod scalar_native_tractability_tests {
     use super::*;
     use filament_contract_codegen::ProofCeilings;
     use filament_exact::{Integer, Value};
-    use fsl_replay::spine::{CallArgument, default_accounting};
+    use fsl_replay::spine::{default_accounting, CallArgument};
     use ix_trace_rs::trace;
     use std::num::NonZeroU64;
 
@@ -1828,7 +1828,7 @@ mod native_receipt_integration_tests {
     use super::*;
     use filament_contract_codegen::{KaniInstallation, ProofCeilings};
     use filament_exact::{Integer, Value};
-    use fsl_replay::spine::{CallArgument, default_accounting};
+    use fsl_replay::spine::{default_accounting, CallArgument};
     use std::io::Write as _;
     use std::num::NonZeroU64;
     use std::path::PathBuf;

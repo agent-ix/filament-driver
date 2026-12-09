@@ -1,6 +1,6 @@
 use super::{
-    Envelope, FrameError, FrameLimits, FrameReader, FrameWriter, Kind, PROTOCOL, PluginError,
-    PluginSession, RunLimits, SessionStart, spawn_writer, write_frame_control,
+    spawn_writer, write_frame_control, Envelope, FrameError, FrameLimits, FrameReader, FrameWriter,
+    Kind, PluginError, PluginSession, RunLimits, SessionStart, PROTOCOL,
 };
 use filament_exact::Cancel;
 use filament_exact::CancelCause;
@@ -365,11 +365,9 @@ fn session_reports_admission_result_fault_and_exit_failures_with_diagnostics() {
             panic!("failures retain process diagnostics");
         };
         if expected == "exit" {
-            assert!(
-                stderr
-                    .windows(b"plugin exited with failure".len())
-                    .any(|window| window == b"plugin exited with failure")
-            );
+            assert!(stderr
+                .windows(b"plugin exited with failure".len())
+                .any(|window| window == b"plugin exited with failure"));
         }
     }
 }

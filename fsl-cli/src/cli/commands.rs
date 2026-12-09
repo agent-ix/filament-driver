@@ -557,7 +557,7 @@ pub(super) fn format_source(options: SourceOptions) -> CommandResult {
 /// Read at most one byte beyond the caller's source limit. Passing that
 /// sentinel byte to FSL preserves its typed source-limit refusal while
 /// keeping the CLI's input buffer bounded by the configured limit.
-fn read_source(path: impl AsRef<Path>, source_limit: usize) -> std::io::Result<Vec<u8>> {
+pub(super) fn read_source(path: impl AsRef<Path>, source_limit: usize) -> std::io::Result<Vec<u8>> {
     let read_limit = u64::try_from(source_limit)
         .unwrap_or(u64::MAX)
         .saturating_add(1);
@@ -691,10 +691,10 @@ fn load_routed_provider_config(
 /// The started process providers of one run: FSL's engines over them, the
 /// sessions the driver shuts down after the run, and their admitted
 /// descriptors for the driver's negotiation.
-struct StartedProviders {
-    engines: Vec<fsl_analyze::analyze::Engine>,
+pub(super) struct StartedProviders {
+    pub(super) engines: Vec<fsl_analyze::analyze::Engine>,
     sessions: Vec<crate::analyze_provider::SharedSession>,
-    descriptors: Vec<fsl_route::BackendDescriptor>,
+    pub(super) descriptors: Vec<fsl_route::BackendDescriptor>,
     manifests: Vec<filament_driver::ProviderManifest>,
 }
 
@@ -708,7 +708,7 @@ pub(super) enum ProviderStartFailure {
 }
 
 impl ProviderStartFailure {
-    fn from_adapter(name: &str, error: CliProviderError) -> Self {
+    pub(super) fn from_adapter(name: &str, error: CliProviderError) -> Self {
         if let crate::process_provider::AdapterError::Start(host) = &error {
             if let filament_plugin_host::PluginError::UnsupportedPlatform { limit, platform } =
                 host.primary_cause()
@@ -736,7 +736,7 @@ impl ProviderStartFailure {
 
 impl StartedProviders {
     /// Shut every started session down, whether or not FSL called it.
-    fn close(self) {
+    pub(super) fn close(self) {
         drop(self.engines);
         for session in self.sessions {
             let taken = session
@@ -757,7 +757,7 @@ impl StartedProviders {
 /// the providers already started are shut down. Every
 /// session works under the run's one limit set (FSpec FR-777).
 #[implements("FR-006-AC-25", "FR-022-AC-15")]
-fn start_providers(
+pub(super) fn start_providers(
     config: crate::provider_config::ProviderConfig,
     limits: &fsl_analyze::provider::ProviderLimits,
     memory_limit_requested: bool,
@@ -1139,13 +1139,9 @@ pub(super) fn with_started_providers<T>(
 fn with_started_generation_providers<T: Send + 'static>(
     config: crate::provider_config::ProviderConfig,
     arguments: &ProviderArguments,
-    entry: impl FnOnce(
-        &[fsl_route::BackendDescriptor],
-        &[filament_driver::ProviderManifest],
-        &Cancel,
-    ) -> T
-    + Send
-    + 'static,
+    entry: impl FnOnce(&[fsl_route::BackendDescriptor], &[filament_driver::ProviderManifest], &Cancel) -> T
+        + Send
+        + 'static,
 ) -> io::Result<Result<T, ProviderStartFailure>> {
     let limits = arguments.limits;
     let memory_limit_requested = arguments.memory_limit_requested();

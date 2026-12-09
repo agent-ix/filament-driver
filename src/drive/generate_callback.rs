@@ -835,8 +835,8 @@ fn registry_entries(
 mod generate_registry_tests {
     use std::sync::Arc;
 
-    use super::{GenerateRegistryEntry, registry_entries};
-    use crate::{ProviderManifest, build_registry};
+    use super::{registry_entries, GenerateRegistryEntry};
+    use crate::{build_registry, ProviderManifest};
 
     /// The registry retains the admitted Kani manifest's tool object on its
     /// wire entry. No acceptance criterion is asserted here.
