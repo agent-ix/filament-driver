@@ -410,15 +410,16 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     "CG refused the strict checked package item before FR-290 negotiation",
                 ));
             };
-            let (disposition, diagnostic) = crate::analyze::read_codegen_disposition(
+            let diagnostic = crate::analyze::diagnostic_for_codegen_settlement(
                 &prepared_envelope.generation_descriptors,
                 match Capability::from_wire(&item.kind) {
                     Ok(kind) => kind,
                     Err(_) => continue,
                 },
                 request,
-                cg_disposition,
+                &cg_disposition,
             );
+            let disposition: RouteDisposition = cg_disposition.into();
             // A table claim names its occurrence. A function name has no table
             // row: its locus is the occurrence `claim_route` resolved, which the
             // item packed for it carries (FSpec FR-834-AC-6).
@@ -3315,24 +3316,27 @@ fn route_supported(
     let mut dispositions = Vec::new();
     for settlement in settlements {
         let Some(cg::ItemSettlement {
-            disposition: cg::SettlementDisposition::Supported { backend },
+            disposition: cg_disposition @ cg::SettlementDisposition::Supported { backend },
             ..
         }) = &settlement.backend
         else {
             continue;
         };
         let index = settlement.request_index;
-        let candidate = candidate_sets
+        let candidate_is_admitted = candidate_sets
             .get(index)
-            .and_then(|set| set.iter().find(|c| c.id().as_str() == backend))
-            .ok_or_else(|| {
-                DriverRefusal::Fault(DriverFault::SupportedOutsideCandidates {
+            .is_some_and(|set| set.iter().any(|c| c.id().as_str() == backend));
+        if !candidate_is_admitted {
+            return Err(DriverRefusal::Fault(
+                DriverFault::SupportedOutsideCandidates {
                     request_index: index,
                     backend: backend.clone(),
-                })
-            })?;
+                },
+            ));
+        }
         indexes.push(index);
-        dispositions.push(RouteDisposition::Supported(candidate.clone()));
+        let disposition: RouteDisposition = cg_disposition.clone().into();
+        dispositions.push(disposition);
     }
     if dispositions.is_empty() {
         return Ok(Vec::new());
