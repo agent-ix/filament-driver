@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 use fsl_command::command::{GenerateExecution, GenerateSettlement};
 use fsl_replay::outcome::OutcomeDiagnostic;
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 use super::{
     options, parse_invocation, read_source, relabel_header, CheckOptions, ExecutionEngine,
     ExportOptions, Invocation, LimitOverrides, OptionRefusal, OutputFormat, RunOptions, Scan,

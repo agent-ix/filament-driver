@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 use super::*;
 
 /// Driver implementation of FSL's native-generate lifecycle callback.

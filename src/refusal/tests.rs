@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 use filament_contract_codegen::{CheckedFunctionErrorCode, KaniUnsupportedReason};
 use filament_contract_codegen::{
     ContractNegotiationError, ContractPackageIncompleteProjection,
