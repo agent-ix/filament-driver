@@ -12,7 +12,7 @@ use filament_driver::{
     ProviderItemResult, ProviderResults,
 };
 use filament_plugin_host::{
-    FrameLimits, PluginError, PluginSession, CommandRunLimits, SessionFinished, SessionStart,
+    FrameLimits, PluginError, PluginSession, RunLimits, SessionFinished, SessionStart,
 };
 use fsl_foundation::BackendId;
 use fsl_replay::Cancel;
@@ -322,7 +322,7 @@ where
             SessionStart {
                 executable,
                 arguments,
-                limits: CommandRunLimits {
+                limits: RunLimits {
                     frames: FrameLimits {
                         max_frame_bytes: limits.max_frame_bytes,
                         max_total_bytes: limits.max_total_bytes,

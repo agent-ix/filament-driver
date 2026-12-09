@@ -361,7 +361,7 @@ fn check_markdown_source(
         dependencies: &dependencies,
         extensions: catalog.as_ref().map(|catalog| ProfileCatalogInput {
             catalog,
-            limits: PackageLimits::default(),
+            limits: ResolvedPackageLimits::default(),
         }),
         integer_division: integer_division.as_ref(),
     };
@@ -520,7 +520,7 @@ pub(super) fn parse_source(options: SourceOptions) -> CommandResult {
             &request,
             ProfileCatalogInput {
                 catalog,
-                limits: PackageLimits::default(),
+                limits: ResolvedPackageLimits::default(),
             },
             limits.source,
             &cancel,
@@ -532,7 +532,7 @@ pub(super) fn parse_source(options: SourceOptions) -> CommandResult {
 
 /// Format one parsed source through FSL and retain its typed outcome.
 pub(super) fn format_source(options: SourceOptions) -> CommandResult {
-    let mut limits = fsl_cst::Limits::default();
+    let mut limits = fsl_cst::SyntaxLimits::default();
     let mut format_limits = FormatLimits::default();
     if let Err(error) = options
         .limits

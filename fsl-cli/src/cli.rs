@@ -32,7 +32,7 @@ use fsl_replay::spine::{
 };
 use fsl_replay::Cancel;
 use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
-use fsl_semantics::library::bundle::PackageLimits;
+use fsl_semantics::library::bundle::ResolvedPackageLimits;
 use ix_cli_kit::exit::{caller_exit_code, RESERVED_COMMAND_NOT_FOUND};
 use ix_cli_kit::streams::{self, Diagnostics};
 use ix_trace_rs::implements;
@@ -650,7 +650,7 @@ impl SourceOptions {
         let identity = identity
             .to_str()
             .ok_or_else(|| format!("{} identity label must be valid UTF-8", verb.name()))?;
-        let cst_limits = fsl_cst::Limits::default();
+        let cst_limits = fsl_cst::SyntaxLimits::default();
         let mut accepted_bounds = cst_limits.bounds();
         if verb == Verb::Format {
             accepted_bounds.extend(FormatLimits::default().bounds());
@@ -1822,7 +1822,7 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
         },
         Verb::Format => match SourceOptions::from_scanned(verb, &scanned) {
             Ok(options) => {
-                source_preflight(&options, operation, fsl_cst::Limits::default().source_bytes)
+                source_preflight(&options, operation, fsl_cst::SyntaxLimits::default().source_bytes)
                     .unwrap_or_else(|| format_source(options))
             }
             Err(error) => CommandResult::input_refusal(operation, error),
