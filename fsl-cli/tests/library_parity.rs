@@ -94,11 +94,13 @@ fn library_check(path: &str, bytes: &[u8]) -> OutcomeDocument {
     };
     OutcomeDocument::from_check(&check(
         parsed.value(),
-        path.to_owned(),
-        models.value(),
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            path.to_owned(),
+            models.value(),
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     ))
 }
 
@@ -125,11 +127,13 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
     };
     let checked = match check(
         parsed.value(),
-        path.to_owned(),
-        models.value(),
-        &DependencyInput::default(),
-        limits,
-        &cancel,
+        fsl_replay::spine::UnitCheckOptions::new(
+            path.to_owned(),
+            models.value(),
+            &DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
     ) {
         Ok(checked) => checked,
         Err(failure) => return OutcomeDocument::from_package(&Err(failure)),

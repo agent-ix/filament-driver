@@ -157,19 +157,23 @@ impl ExecutionFailure {
 /// AOT and JIT selections return Unsupported before compiling the source.
 pub fn execute(request: ExecutionRequest<'_>) -> Result<ExecutionResult, ExecutionFailure> {
     execute_using(request, |request, object_environment| {
-        fsl_replay::spine::run_with_integer_division(
-            request.source.clone(),
-            request.package_name.to_owned(),
-            request.path,
-            request.bytes,
-            request.packages,
-            request.dependencies,
-            request.limits,
-            &request.call,
-            object_environment,
-            request.integer_division,
-            &request.cancel,
-        )
+        fsl_replay::spine::run(fsl_replay::spine::RunRequest {
+            unit: fsl_replay::CompileUnit {
+                source: request.source.clone(),
+                package_name: request.package_name.to_owned(),
+                path: request.path,
+                bytes: request.bytes,
+            },
+            packages: request.packages,
+            dependencies: request.dependencies,
+            limits: request.limits,
+            call: &request.call,
+            objects: object_environment,
+            cancel: &request.cancel,
+            integer_division: request.integer_division,
+            profile_catalog: None,
+            execution: None,
+        })
     })
 }
 
@@ -322,11 +326,13 @@ mod tests {
                 .into_value();
         let checked = fsl_replay::spine::check(
             &parsed,
-            "object-context".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            SpineLimits::default(),
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "object-context".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                SpineLimits::default(),
+                &cancel,
+            ),
         )
         .expect("model-call source checks")
         .into_value();
@@ -463,11 +469,13 @@ mod tests {
     }
 
     fn direct_document(request: &ExecutionRequest<'_>) -> OutcomeDocument {
-        let mut outcome = fsl_replay::spine::run(
-            request.source.clone(),
-            request.package_name.to_owned(),
-            request.path,
-            request.bytes,
+        let mut run_request = fsl_replay::spine::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: request.source.clone(),
+                package_name: request.package_name.to_owned(),
+                path: request.path,
+                bytes: request.bytes,
+            },
             request.packages,
             request.dependencies,
             request.limits,
@@ -475,6 +483,8 @@ mod tests {
             request.object_environment,
             &request.cancel,
         );
+        run_request.integer_division = request.integer_division;
+        let mut outcome = fsl_replay::spine::run(run_request);
         document_for_run(request, &mut outcome)
     }
 
@@ -506,11 +516,13 @@ mod tests {
     #[test]
     fn execute_result_uses_fsl_outcome_document_serializer() {
         let request = request(ExecutionEngine::default(), SpineLimits::default());
-        let mut expected_run = fsl_replay::spine::run(
-            request.source.clone(),
-            request.package_name.to_owned(),
-            request.path,
-            request.bytes,
+        let mut run_request = fsl_replay::spine::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: request.source.clone(),
+                package_name: request.package_name.to_owned(),
+                path: request.path,
+                bytes: request.bytes,
+            },
             request.packages,
             request.dependencies,
             request.limits,
@@ -518,6 +530,8 @@ mod tests {
             request.object_environment,
             &request.cancel,
         );
+        run_request.integer_division = request.integer_division;
+        let mut expected_run = fsl_replay::spine::run(run_request);
         let expected_document = document_for_run(&request, &mut expected_run);
         let result = execute(request).expect("interpreter runs");
         assert_eq!(
@@ -538,11 +552,13 @@ mod tests {
         let mut request = request(ExecutionEngine::Interpreter, SpineLimits::default());
         request.object_environment = &objects;
 
-        let mut expected = fsl_replay::spine::run(
-            request.source.clone(),
-            request.package_name.to_owned(),
-            request.path,
-            request.bytes,
+        let mut run_request = fsl_replay::spine::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: request.source.clone(),
+                package_name: request.package_name.to_owned(),
+                path: request.path,
+                bytes: request.bytes,
+            },
             request.packages,
             request.dependencies,
             request.limits,
@@ -550,6 +566,8 @@ mod tests {
             &objects,
             &request.cancel,
         );
+        run_request.integer_division = request.integer_division;
+        let mut expected = fsl_replay::spine::run(run_request);
         let expected_document = document_for_run(&request, &mut expected);
         let actual = execute(request).expect("the public driver run completes");
         let expected_bytes = expected_document
@@ -723,11 +741,13 @@ mod tests {
         source.source_bytes = 1;
         request.limits.source = source;
 
-        let mut expected = fsl_replay::spine::run(
-            request.source.clone(),
-            request.package_name.to_owned(),
-            request.path,
-            request.bytes,
+        let mut run_request = fsl_replay::spine::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: request.source.clone(),
+                package_name: request.package_name.to_owned(),
+                path: request.path,
+                bytes: request.bytes,
+            },
             request.packages,
             request.dependencies,
             request.limits,
@@ -735,6 +755,8 @@ mod tests {
             request.object_environment,
             &request.cancel,
         );
+        run_request.integer_division = request.integer_division;
+        let mut expected = fsl_replay::spine::run(run_request);
         let expected_document = document_for_run(&request, &mut expected);
         let failure = execute(request).expect_err("selected interpreter returns its refusal");
         let ExecutionFailure::Run {
@@ -760,11 +782,13 @@ mod tests {
         let request = request(ExecutionEngine::Interpreter, SpineLimits::default());
         request.cancel.cancel(CancelCause::Requested);
 
-        let mut expected_run = fsl_replay::spine::run(
-            request.source.clone(),
-            request.package_name.to_owned(),
-            request.path,
-            request.bytes,
+        let mut run_request = fsl_replay::spine::RunRequest::new(
+            fsl_replay::CompileUnit {
+                source: request.source.clone(),
+                package_name: request.package_name.to_owned(),
+                path: request.path,
+                bytes: request.bytes,
+            },
             request.packages,
             request.dependencies,
             request.limits,
@@ -772,6 +796,8 @@ mod tests {
             request.object_environment,
             &request.cancel,
         );
+        run_request.integer_division = request.integer_division;
+        let mut expected_run = fsl_replay::spine::run(run_request);
         let expected_document = document_for_run(&request, &mut expected_run);
         let expected_refusal = expected_run.expect_err("FSL observes the caller's cancellation");
         assert!(matches!(

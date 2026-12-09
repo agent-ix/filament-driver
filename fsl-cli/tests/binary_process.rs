@@ -588,12 +588,14 @@ fn missing_source_emits_fsl_io_error_document_and_diagnostic() {
             .starts_with("cannot access missing-request.json:"),
         "{written}"
     );
-    let error = fsl_command::command::prepare_run(
+    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+    let request = fsl_command::command::RunRequest::new(
         std::path::Path::new("missing-request.json"),
-        fsl_command::command::RunLimits::default(),
-    )
-    .err()
-    .expect("owner refuses missing request");
+        &negotiation,
+    );
+    let error = fsl_command::command::prepare_run(&request)
+        .err()
+        .expect("owner refuses missing request");
     let expected =
         ix_cli_kit::json::encode_canonical(&error.outcome_document(Operation::Execute), false)
             .expect("encode owner refusal");

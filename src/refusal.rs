@@ -1128,7 +1128,8 @@ fn compile_cause(refusal: &CompileRefusal) -> Option<&'static str> {
         | CompileRefusal::TypeInvariant { .. }
         | CompileRefusal::Assembly { .. }
         | CompileRefusal::Emit(..)
-        | CompileRefusal::Omitted(_) => None,
+        | CompileRefusal::Omitted(_)
+        | CompileRefusal::CanonicalIdentity(_) => None,
         CompileRefusal::UnitList(refusal) => refusal.cause(),
         CompileRefusal::Limit(limit) => Some(limit.kind().catalog_cause()),
         CompileRefusal::Profile { refusals, .. } => refusals.first().map(|refusal| refusal.cause()),

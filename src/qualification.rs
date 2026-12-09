@@ -144,15 +144,13 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
         cancel: &filament_exact::Cancel,
     ) -> Result<RunResult, Box<RunError>> {
         let (negotiation, engines) = self.prepare()?;
-        fsl_command::command::run_with_providers_and_limits_and_overrides(
-            path,
-            limits,
-            overrides,
-            negotiation.as_ref(),
-            engines,
-            &self.options,
-            cancel,
-        )
+        let mut request = fsl_command::command::RunRequest::new(path, negotiation.as_ref());
+        request.limits = limits;
+        request.overrides = *overrides;
+        request.providers = engines;
+        request.options = self.options;
+        request.cancel = Some(cancel);
+        fsl_command::command::run(&request)
     }
 }
 

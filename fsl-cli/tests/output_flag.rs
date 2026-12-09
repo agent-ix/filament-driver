@@ -103,7 +103,10 @@ fn compile_output_writes_the_library_bytes() {
     let folder = Folder::new("bytes");
     folder.request("member.json", "unit.fsl", Some("member.package.json"));
     let bare = folder.request("bare.json", "unit.fsl", None);
-    let expected = fsl_command::command::compile(&bare).expect("compile");
+    let expected = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&bare))
+        .expect("compile")
+        .package_bytes()
+        .to_vec();
     assert!(!expected.is_empty());
 
     let by_member = fsl_in(&folder, &["compile", "member.json", "--format", "json"]);

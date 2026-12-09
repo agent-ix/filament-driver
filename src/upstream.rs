@@ -175,11 +175,13 @@ impl Upstream for FslCg {
             .into_value();
         let checked = check(
             &parsed,
-            package_name.to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                package_name.to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                cancel,
+            ),
         )
         .map_err(|failure| driver_refusal(failure, LifecycleOperation::Check))?
         .into_value();

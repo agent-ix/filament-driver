@@ -228,7 +228,7 @@ impl<'a> PackageGraph<'a> {
 
     fn get(&self) -> Result<&WireGraph, Unreadable> {
         self.graph
-            .get_or_init(|| WireGraph::of_package_bytes(self.bytes).map_err(|_| ()))
+            .get_or_init(|| WireGraph::read_package_bytes(self.bytes).map_err(|_| ()))
             .as_ref()
             .map_err(|()| Unreadable::Unusable(UnusableCounterexample::PackageGraphUnreadable))
     }
@@ -500,17 +500,18 @@ mod tests {
             .into_value();
         let checked = check(
             &parsed,
-            "held".to_owned(),
-            &selected,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "held".to_owned(),
+                &selected,
+                &DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
         )
         .expect("check")
         .into_value();
-        let emission =
-            fsl_package::emit_checked(checked.package(), limits.package.emit()).expect("emit");
-        let bytes = emission.package().bytes().to_vec();
+        let emission = fsl_replay::spine::package(&checked, limits.package, &cancel).expect("emit");
+        let bytes = emission.value().package().bytes().to_vec();
         let wire: serde_json::Value = serde_json::from_slice(&bytes).expect("package JSON");
         let parameters: Vec<serde_json::Value> = wire["semantic_graph"]["nodes"]
             .as_array()
@@ -536,7 +537,7 @@ mod tests {
     }
 
     fn key_of(bytes: &[u8], id: &serde_json::Value) -> NodeKey {
-        let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(bytes)
+        let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)
             .expect("package graph");
         let structural = graph.structural_value(id).expect("structural id");
         fsl_foundation::node_wire::node_key_from_json(&structural).expect("node key")
