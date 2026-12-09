@@ -136,7 +136,7 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
         }
     };
     let mut request = command::RunRequest::new(&options.request, &negotiation);
-    request.limits = RunLimits::default();
+    request.limits = CommandRunLimits::default();
     request.overrides = overrides;
     request.export = Some(options.selection);
     let runner = match command::run(&request) {
@@ -197,7 +197,7 @@ pub(super) fn compile(options: CompileOptions, format: OutputFormat) -> CommandR
     let clocks = match options
         .clocks
         .as_deref()
-        .map(|path| crate::clocks::read(path, RunLimits::default().request_bytes, None))
+        .map(|path| crate::clocks::read(path, CommandRunLimits::default().request_bytes, None))
         .transpose()
     {
         Ok(clocks) => clocks,
@@ -361,7 +361,7 @@ fn check_markdown_source(
         dependencies: &dependencies,
         extensions: catalog.as_ref().map(|catalog| ProfileCatalogInput {
             catalog,
-            limits: PackageLimits::default(),
+            limits: ResolvedPackageLimits::default(),
         }),
         integer_division: integer_division.as_ref(),
     };
@@ -520,7 +520,7 @@ pub(super) fn parse_source(options: SourceOptions) -> CommandResult {
             &request,
             ProfileCatalogInput {
                 catalog,
-                limits: PackageLimits::default(),
+                limits: ResolvedPackageLimits::default(),
             },
             limits.source,
             &cancel,
@@ -532,7 +532,7 @@ pub(super) fn parse_source(options: SourceOptions) -> CommandResult {
 
 /// Format one parsed source through FSL and retain its typed outcome.
 pub(super) fn format_source(options: SourceOptions) -> CommandResult {
-    let mut limits = fsl_cst::Limits::default();
+    let mut limits = fsl_cst::SyntaxLimits::default();
     let mut format_limits = FormatLimits::default();
     if let Err(error) = options
         .limits
@@ -1010,7 +1010,7 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
         move |negotiation, engines, provider_options, cancel| {
             filament_driver::analyze(
                 &path,
-                RunLimits::default(),
+                CommandRunLimits::default(),
                 &caller,
                 negotiation,
                 engines,
@@ -1063,7 +1063,7 @@ pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandRe
         move |negotiation, engines, provider_options, cancel| {
             command::prove_with_providers_and_limits_and_certification(
                 &path,
-                RunLimits::default(),
+                CommandRunLimits::default(),
                 &caller,
                 negotiation,
                 engines,
@@ -1248,7 +1248,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
         &options.providers,
         false,
         move |_negotiation, _engines, _provider_options, _cancel| {
-            command::replay_with_limits(&path, RunLimits::default(), &caller)
+            command::replay_with_limits(&path, CommandRunLimits::default(), &caller)
         },
     );
     let written = match ran {
@@ -1353,7 +1353,7 @@ pub(super) fn generate(options: &GenerateOptions, format: OutputFormat) -> Comma
                 output.as_deref(),
                 &mut executor,
                 &caller,
-                RunLimits::default(),
+                CommandRunLimits::default(),
                 cancel,
             ))
         },

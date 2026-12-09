@@ -1132,7 +1132,7 @@ fn compile_cause(refusal: &CompileRefusal) -> Option<&'static str> {
         | CompileRefusal::CanonicalIdentity(_) => None,
         CompileRefusal::UnitList(refusal) => refusal.cause(),
         CompileRefusal::Limit(limit) => Some(limit.kind().catalog_cause()),
-        CompileRefusal::Profile { refusals, .. } => refusals.first().map(|refusal| refusal.cause()),
+        CompileRefusal::Profile { refusals, .. } => Some(refusals.first().cause()),
         CompileRefusal::Check { refusals } => {
             refusals.first().and_then(|refusal| refusal.cause.cause())
         }

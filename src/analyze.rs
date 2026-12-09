@@ -29,7 +29,7 @@ use ix_trace_rs::implements;
 #[implements("FSL-FR-567-AC-9", "FSL-FR-567-AC-12")]
 pub fn analyze(
     path: &std::path::Path,
-    limits: fsl_command::command::RunLimits,
+    limits: fsl_command::command::CommandRunLimits,
     caller: &fsl_command::command::CommandLimits,
     negotiation: &AnalyzeNegotiation,
     engines: Vec<fsl_analyze::analyze::Engine>,

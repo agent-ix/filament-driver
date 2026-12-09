@@ -535,7 +535,7 @@ predicate Square using v(x: Integer): Boolean { x * x >= 0 }
 #[trace("FR-002-AC-1", "FR-002-AC-2")]
 #[test]
 fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
-    use fsl_command::command::{self, PreparedRun, RequestOverrides, RunCause, RunLimits};
+    use fsl_command::command::{self, PreparedRun, RequestOverrides, RunCause, CommandRunLimits};
     use fsl_replay::Operation;
 
     let directory = TestDirectory(
@@ -559,7 +559,7 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
     }});
     let path = directory.0.join("run.json");
     std::fs::write(&path, request.to_string()).expect("transfer request");
-    let limits = RunLimits::default();
+    let limits = CommandRunLimits::default();
     let overrides = RequestOverrides::default();
     let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("engine negotiation");
     let mut request = command::RunRequest::new(&path, &negotiation);

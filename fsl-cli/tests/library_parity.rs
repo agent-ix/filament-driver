@@ -13,7 +13,7 @@ use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     check, default_accounting, package, parse, select, Call, CallArgument, DependencyInput,
-    PackageLimits, ParseRequest, SpineLimits, DEFAULT_WORK_UNITS,
+    PackageEmissionLimits, ParseRequest, SpineLimits, DEFAULT_WORK_UNITS,
 };
 use fsl_replay::Cancel;
 use fsl_replay::OutcomeDocument;
@@ -138,7 +138,7 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
         Ok(checked) => checked,
         Err(failure) => return OutcomeDocument::from_package(&Err(failure)),
     };
-    let packaged = package(checked.value(), PackageLimits::default(), &cancel);
+    let packaged = package(checked.value(), PackageEmissionLimits::default(), &cancel);
     let document = OutcomeDocument::from_package(&packaged);
     // FSL FR-286 "Compile results": a compile success carries the `packaged`
     // result with the package length.

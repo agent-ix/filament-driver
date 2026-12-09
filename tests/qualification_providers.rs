@@ -11,7 +11,7 @@ use fsl_analyze::provider::{
     ExternalProvider, ProviderAnswer, ProviderLimits, ProviderOptions, ProviderRequest,
     ProviderVerdict,
 };
-use fsl_command::command::{CommandLimits, RunLimits};
+use fsl_command::command::{CommandLimits, CommandRunLimits};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_qualification::qualify::NativeAnalysis;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
@@ -72,7 +72,7 @@ fn analyze(host: &DriverAnalysis, path: &std::path::Path) -> Value {
     let result = host
         .analyze(
             path,
-            RunLimits::default(),
+            CommandRunLimits::default(),
             &CommandLimits::analyze(),
             &Cancel::new(),
         )
@@ -167,7 +167,7 @@ fn configured_provider_reaches_the_provider_aware_run_port() {
     let result = host
         .run_specialized(
             &path,
-            RunLimits::default(),
+            CommandRunLimits::default(),
             &fsl_command::command::RequestOverrides::default(),
             &Cancel::new(),
         )
@@ -276,7 +276,7 @@ fn settle(
 ) -> Result<fsl_replay::planner::PlannerResult, Box<fsl_command::command::RunError>> {
     host.settle_composition(
         path,
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &CommandLimits::analyze(),
         &Cancel::new(),
         0,
@@ -349,7 +349,7 @@ fn hosted_composition_preserves_public_vector_and_refusal_oracles_for_source_and
                     );
                     let original = fsl_command::command::with_analyze_execution(
                         &path,
-                        RunLimits::default(),
+                        CommandRunLimits::default(),
                         &CommandLimits::analyze(),
                         &filament_driver::AnalyzeNegotiation::fsl().unwrap(),
                         filament_driver::run_engines(Vec::new()).unwrap(),
@@ -416,7 +416,7 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
         let call = |index, read, budget, caller: &CommandLimits, cancel: &Cancel| {
             host.settle_composition(
                 &path,
-                RunLimits::default(),
+                CommandRunLimits::default(),
                 caller,
                 cancel,
                 index,
@@ -455,7 +455,7 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
         let result = host
             .settle_composition(
                 &path,
-                RunLimits::default(),
+                CommandRunLimits::default(),
                 &caller,
                 &Cancel::new(),
                 0,

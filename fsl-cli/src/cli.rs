@@ -15,7 +15,7 @@ use filament_driver::{
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::provider::UnusableCounterexample;
 use fsl_command::command::{
-    self, CommandLimits, ExportSelection, MonitorPreparationLimits, RunLimits,
+    self, CommandLimits, ExportSelection, MonitorPreparationLimits, CommandRunLimits,
 };
 use fsl_cst::format::{format_with_limits, FormatLimits, FormatRefusal};
 use fsl_foundation::diagnostic::Code;
@@ -32,7 +32,7 @@ use fsl_replay::spine::{
 };
 use fsl_replay::Cancel;
 use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
-use fsl_semantics::library::bundle::PackageLimits;
+use fsl_semantics::library::bundle::ResolvedPackageLimits;
 use ix_cli_kit::exit::{caller_exit_code, RESERVED_COMMAND_NOT_FOUND};
 use ix_cli_kit::streams::{self, Diagnostics};
 use ix_trace_rs::implements;
@@ -531,7 +531,7 @@ fn inspect(options: &InspectOptions, format: OutputFormat) -> CommandResult {
 
 struct RunOptions {
     path: PathBuf,
-    intake_limits: RunLimits,
+    intake_limits: CommandRunLimits,
     limits: LimitOverrides,
     engine: ExecutionEngine,
     clocks: Option<PathBuf>,
@@ -650,7 +650,7 @@ impl SourceOptions {
         let identity = identity
             .to_str()
             .ok_or_else(|| format!("{} identity label must be valid UTF-8", verb.name()))?;
-        let cst_limits = fsl_cst::Limits::default();
+        let cst_limits = fsl_cst::SyntaxLimits::default();
         let mut accepted_bounds = cst_limits.bounds();
         if verb == Verb::Format {
             accepted_bounds.extend(FormatLimits::default().bounds());
@@ -728,7 +728,7 @@ impl CheckOptions {
                         options::DEPENDENT_BYTES
                     )
                 })?,
-            None => RunLimits::default().dependent_bytes,
+            None => CommandRunLimits::default().dependent_bytes,
         };
         let limit_operands = limit_operands(scanned)?;
         let positionals = scanned
@@ -974,7 +974,7 @@ fn request_override_maps(
 
 impl RunOptions {
     fn from_scanned(scanned: &Scanned) -> Result<Self, OptionRefusal> {
-        let mut intake_limits = RunLimits::default();
+        let mut intake_limits = CommandRunLimits::default();
         for (name, slot) in [
             (options::REQUEST_BYTES, &mut intake_limits.request_bytes),
             (options::DEPENDENT_BYTES, &mut intake_limits.dependent_bytes),
@@ -1245,7 +1245,7 @@ fn clocks_refusal(operation: Operation, refusal: crate::clocks::ClocksRefusal) -
 
 /// Run the public coordinator with the caller's effective limits and providers.
 fn other_request_format(path: &Path) -> Option<String> {
-    let limit = RunLimits::default().request_bytes;
+    let limit = CommandRunLimits::default().request_bytes;
     let file = File::open(path).ok()?;
     let mut bytes = Vec::new();
     file.take(u64::try_from(limit).ok()?.saturating_add(1))
@@ -1689,7 +1689,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
                     providers: engines,
                     options: provider_options,
                 },
-                RunLimits::default(),
+                CommandRunLimits::default(),
                 &caller,
                 cancel,
             );
@@ -1822,7 +1822,7 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
         },
         Verb::Format => match SourceOptions::from_scanned(verb, &scanned) {
             Ok(options) => {
-                source_preflight(&options, operation, fsl_cst::Limits::default().source_bytes)
+                source_preflight(&options, operation, fsl_cst::SyntaxLimits::default().source_bytes)
                     .unwrap_or_else(|| format_source(options))
             }
             Err(error) => CommandResult::input_refusal(operation, error),

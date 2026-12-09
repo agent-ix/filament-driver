@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use fsl_command::command::{CommandLimits, RunCause, RunError, RunLimits, RunResult};
+use fsl_command::command::{CommandLimits, CommandRunLimits, RunCause, RunError, RunResult};
 use ix_trace_rs::implements;
 
 /// Driver's production native-analysis operation for the qualification runner.
@@ -92,7 +92,7 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
     fn analyze(
         &self,
         path: &Path,
-        limits: RunLimits,
+        limits: CommandRunLimits,
         caller: &CommandLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<RunResult, Box<RunError>> {
@@ -112,7 +112,7 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
     fn settle_composition(
         &self,
         path: &Path,
-        limits: RunLimits,
+        limits: CommandRunLimits,
         caller: &CommandLimits,
         cancel: &filament_exact::Cancel,
         request_index: u64,
@@ -139,7 +139,7 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
     fn run_specialized(
         &self,
         path: &Path,
-        limits: RunLimits,
+        limits: CommandRunLimits,
         overrides: &fsl_command::command::RequestOverrides<'_>,
         cancel: &filament_exact::Cancel,
     ) -> Result<RunResult, Box<RunError>> {

@@ -20,7 +20,8 @@ use fsl_foundation::{
 use fsl_replay::Cancel;
 use fsl_replay::{
     spine::{
-        check, package, parse, select, DependencyInput, PackageLimits, ParseRequest, SpineLimits,
+        check, package, parse, select, DependencyInput, PackageEmissionLimits, ParseRequest,
+        SpineLimits,
     },
     Operation, OutcomeDiagnostic, OutcomeDocument,
 };
@@ -370,7 +371,7 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
             ) {
                 Err(failure) => OutcomeDocument::from_package(&Err(failure)),
                 Ok(checked) => {
-                    let packaged = package(checked.value(), PackageLimits::default(), &cancel);
+                    let packaged = package(checked.value(), PackageEmissionLimits::default(), &cancel);
                     let document = OutcomeDocument::from_package(&packaged);
                     // FSL FR-286 "Compile results": a compile success carries
                     // the `packaged` result with the package length.
@@ -394,7 +395,7 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
 fn format_outcome_bytes(path: &'static str) -> Vec<u8> {
     let bytes = std::fs::read(path).expect("read format fixture");
     let source = SourceIdentity::new("issuer", "document");
-    let limits = fsl_cst::Limits::default();
+    let limits = fsl_cst::SyntaxLimits::default();
     let cancel = Cancel::new();
     let result = fsl_cst::parse_with_cancel(
         &fsl_cst::ParserContext::new(),
@@ -2313,7 +2314,7 @@ fn format_writes_fsl_formatted_text_without_editing_the_source() {
         SourceIdentity::new("issuer", "document"),
         SOURCE,
         &source,
-        fsl_cst::Limits::default(),
+        fsl_cst::SyntaxLimits::default(),
         &Cancel::new(),
     )
     .expect("fixture is an admissible parsed source");
