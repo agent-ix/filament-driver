@@ -14,6 +14,7 @@ use filament_driver::{
 use filament_plugin_host::{
     FrameLimits, PluginError, PluginSession, RunLimits, SessionFinished, SessionStart,
 };
+use fsl_foundation::BackendId;
 use fsl_replay::Cancel;
 use fsl_route::{BackendDescriptor, ProviderOrigin};
 use serde::de::DeserializeOwned;
@@ -119,7 +120,7 @@ pub(crate) fn validate_fr331_response(
     if results
         .items
         .iter()
-        .any(|item| item.backend.identity != admitted_identity)
+        .any(|item| item.backend.id().as_str() != admitted_identity)
     {
         return Err("FR-331 outcome backend differs from the admitted provider".to_owned());
     }
@@ -206,9 +207,7 @@ fn retain_fr331_response(
             };
             items.push(ProviderItemResult {
                 request_index,
-                backend: filament_driver::Candidate {
-                    identity: parsed.backend,
-                },
+                backend: filament_driver::Candidate::new(BackendId::new(parsed.backend)),
                 result: Ok(ProcessProviderOutcome {
                     item: outcome,
                     response: Arc::clone(&response),
@@ -663,9 +662,7 @@ mod tests {
                 Ok(ProviderResults::<String, String> {
                     items: vec![ProviderItemResult {
                         request_index: 23,
-                        backend: filament_driver::Candidate {
-                            identity: identity.clone(),
-                        },
+                        backend: filament_driver::Candidate::new(BackendId::new(identity.clone())),
                         result: Ok(identity),
                     }],
                 })

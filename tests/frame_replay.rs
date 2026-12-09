@@ -277,7 +277,10 @@ fn frame_projection_preserves_inherited_and_redefined_declaring_owner() {
             .driven
             .prepare_frame_replay(fixture.inputs())
             .unwrap();
-        assert_eq!(fixture.site.frame_operation.object.to_string(), owner);
+        assert_eq!(
+            fixture.site.frame_operation.object.render_dotted(),
+            owner
+        );
         assert_eq!(
             prepared.packet.replay_target.frame_operation,
             Some(fixture.site.frame_operation.clone())
