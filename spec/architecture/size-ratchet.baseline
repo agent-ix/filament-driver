@@ -1,0 +1,9 @@
+# Initial origin inventory and shrink-only active baseline.
+# kind: file or function; file identity is `-`, function identity is name#ordinal.
+# format: section<TAB>kind<TAB>workspace-path<TAB>identity<TAB>maximum-lines
+origin	file	fsl-cli/src/cli.rs	-	4786
+baseline	file	fsl-cli/src/cli.rs	-	4786
+origin	file	tools/alpha-journey-gate/src/bin/alpha_journey_gate.rs	-	3373
+baseline	file	tools/alpha-journey-gate/src/bin/alpha_journey_gate.rs	-	3373
+origin	function	tools/alpha-journey-gate/src/bin/alpha_journey_gate.rs	run_inner#1	580
+baseline	function	tools/alpha-journey-gate/src/bin/alpha_journey_gate.rs	run_inner#1	580
