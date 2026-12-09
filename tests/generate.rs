@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use filament_driver::{build_linked_providers, build_registry, GenerateDriver, ProviderManifest};
-use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
+use fsl_command::command::{self, CommandLimits, GenerateRunFailure, CommandRunLimits};
 use fsl_replay::Cancel;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -81,7 +81,7 @@ fn an_unreadable_request_fails_as_typed_input_admission() {
         None,
         &mut executor,
         &CommandLimits::generate(),
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &Cancel::new(),
     )
     .expect_err("a missing request file is not an outcome");
@@ -191,7 +191,7 @@ fn package_route_result_to(
         output,
         &mut executor,
         &CommandLimits::generate(),
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &Cancel::new(),
     )
     .expect("a typed outcome");
@@ -340,7 +340,7 @@ fn generate_to(
         output,
         &mut executor,
         &CommandLimits::generate(),
-        RunLimits::default(),
+        CommandRunLimits::default(),
         &Cancel::new(),
     )
     .expect("generate request completes as an outcome")
