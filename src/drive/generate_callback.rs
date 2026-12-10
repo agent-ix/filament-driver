@@ -90,7 +90,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                         continue;
                     }
                 };
-                let kind = match Capability::from_wire(&item.kind) {
+                let kind = match fsl_semantics::check::capability_from_wire(&item.kind) {
                     Ok(kind) => kind,
                     Err(_) => {
                         selected_items[request_index] = None;
@@ -279,7 +279,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             };
             let diagnostic = crate::analyze::diagnostic_for_codegen_settlement(
                 &prepared_envelope.generation_descriptors,
-                match Capability::from_wire(&item.kind) {
+                match fsl_semantics::check::capability_from_wire(&item.kind) {
                     Ok(kind) => kind,
                     Err(_) => continue,
                 },
@@ -561,7 +561,7 @@ impl GenerateDriver<'_> {
             }
             let rows = package.requirement_rows();
             let claim_result = rows.claim_context(&item.claim);
-            let kind = match Capability::from_wire(&item.kind) {
+            let kind = match fsl_semantics::check::capability_from_wire(&item.kind) {
                 Ok(kind) => kind,
                 Err(_) => {
                     items.push(None);

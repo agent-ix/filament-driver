@@ -513,7 +513,7 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::SpineLimits;
     use fsl_replay::statistical::{
-        BoundComparison, ClaimForm, Confidence, Coverage, Decision, StatisticalBasis,
+        BoundComparison, ClaimForm, Coverage, Decision, StatisticalBasis, StatisticalConfidence,
         StatisticalMethod, StatisticalProvenance, StatisticalVerdict, UndecidedCause, VerdictBound,
     };
     use fsl_replay::{
@@ -1406,7 +1406,7 @@ mod tests {
     fn measured_fsl_value_remains_unmapped_in_kani_terminal_projection() {
         let half = Rational::new(Integer::one(), Integer::from(2_i64))
             .expect("one-half is a valid rational");
-        let confidence = Confidence::new(half.clone(), half.clone(), half.clone())
+        let confidence = StatisticalConfidence::new(half.clone(), half.clone(), half.clone())
             .expect("one-half is a valid confidence value");
         let verdict = StatisticalVerdict {
             decision: Decision::Undecided(UndecidedCause::IndifferenceRegion),
