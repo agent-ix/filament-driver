@@ -2742,7 +2742,7 @@ fn unsupported_result_refuses_during_check() {
 /// Emit a supported sequence result and give its element the package’s population type.
 /// This models an IR producer that can express a signature the source checker refuses.
 fn population_sequence_package(directory: &std::path::Path, models: &serde_json::Value) {
-    use fsl_semantics::check::wire_id::{resolve_operand_slots, write_operand_rows};
+    use fsl_package::wire_id::{resolve_operand_slots, write_operand_rows};
     use serde_json::{json, Value};
 
     let source = r#"language "ix:native" edition "1-draft";
