@@ -128,7 +128,7 @@ impl Fixture {
             )
             .unwrap();
         let package = driven.checked();
-        let mut keys = fsl_semantics::check::wire_id::StructuralKeys::default();
+        let mut keys = fsl_package::wire_id::StructuralKeys::default();
         let clause_node = package
             .resolved_graph()
             .nodes
@@ -245,7 +245,9 @@ impl Fixture {
             },
             change: ClaimedChange::FieldWrite {
                 object: SelectedObject {
-                    population: "objects".into(),
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        "objects".to_owned(),
+                    ),
                     key: "one".into(),
                 },
                 field: "other".into(),
