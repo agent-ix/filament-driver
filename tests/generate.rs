@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use filament_driver::{build_linked_providers, build_registry, GenerateDriver, ProviderManifest};
-use fsl_command::command::{self, CommandLimits, GenerateRunFailure, CommandRunLimits};
+use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
 use fsl_replay::Cancel;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -81,7 +81,7 @@ fn an_unreadable_request_fails_as_typed_input_admission() {
         None,
         &mut executor,
         &CommandLimits::generate(),
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &Cancel::new(),
     )
     .expect_err("a missing request file is not an outcome");
@@ -191,7 +191,7 @@ fn package_route_result_to(
         output,
         &mut executor,
         &CommandLimits::generate(),
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &Cancel::new(),
     )
     .expect("a typed outcome");
@@ -248,7 +248,10 @@ fn a_boolean_function_claim_settles_unsupported_with_an_empty_output_directory()
         .expect("the emitted handoff strictly reads back");
     let rows = command::GeneratePackageRequirementRows::new(admitted.admitted());
     let command::ClaimRoute::FunctionClause(claim) = rows
-        .claim_route("Small", fsl_semantics::check::Capability::ValueValidity)
+        .claim_route(
+            "Small",
+            filament_checked::model::capability::Capability::ValueValidity,
+        )
         .expect("a Boolean function resolves through claim_route")
     else {
         panic!("a function name routes as a function clause");
@@ -340,7 +343,7 @@ fn generate_to(
         output,
         &mut executor,
         &CommandLimits::generate(),
-        CommandRunLimits::default(),
+        RunLimits::default(),
         &Cancel::new(),
     )
     .expect("generate request completes as an outcome")

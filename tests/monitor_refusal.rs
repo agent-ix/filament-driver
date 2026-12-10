@@ -155,12 +155,25 @@ fn fixture() -> Fixture {
     let clause = &checked.package().graph().temporal_clauses()[0];
     let operators = clause
         .clause()
-        .operators()
+        .formula()
+        .nodes()
         .iter()
-        .filter(|operator| operator.interval.is_some())
+        .enumerate()
+        .filter(|(_, node)| {
+            matches!(
+                node,
+                filament_checked::model::temporal::FormulaNode::Unary {
+                    interval: Some(_),
+                    ..
+                } | filament_checked::model::temporal::FormulaNode::Binary {
+                    interval: Some(_),
+                    ..
+                }
+            )
+        })
         .collect::<Vec<_>>();
     assert_eq!(operators.len(), 1);
-    let buffers = [(operators[0].node.index(), 7)];
+    let buffers = [(operators[0].0, 7)];
     let emission = emit_monitor_plan_over(
         base.emission(),
         LibraryName::new("agent-ix/monitor-diagnostic").unwrap(),

@@ -136,7 +136,7 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
         }
     };
     let mut request = command::RunRequest::new(&options.request, &negotiation);
-    request.limits = CommandRunLimits::default();
+    request.limits = RunLimits::default();
     request.overrides = overrides;
     request.export = Some(options.selection);
     let runner = match command::run(&request) {
@@ -197,7 +197,7 @@ pub(super) fn compile(options: CompileOptions, format: OutputFormat) -> CommandR
     let clocks = match options
         .clocks
         .as_deref()
-        .map(|path| crate::clocks::read(path, CommandRunLimits::default().request_bytes, None))
+        .map(|path| crate::clocks::read(path, RunLimits::default().request_bytes, None))
         .transpose()
     {
         Ok(clocks) => clocks,
@@ -877,15 +877,15 @@ pub(super) fn start_providers(
             .dynamics()
             .is_some_and(|kinds| kinds.contains(&fsl_route::DynamicsKind::Hybrid))
             && descriptor.advertises().any(|(kind, mode)| {
-                kind == fsl_semantics::check::Capability::TemporalSatisfaction
+                kind == filament_checked::model::capability::Capability::TemporalSatisfaction
                     && mode == fsl_route::Mode::Unbounded
             });
         let value = descriptor.advertises().any(|(kind, mode)| {
-            kind == fsl_semantics::check::Capability::ValueValidity
+            kind == filament_checked::model::capability::Capability::ValueValidity
                 && mode == fsl_route::Mode::Unbounded
         });
         let temporal = descriptor.advertises().any(|(kind, mode)| {
-            kind == fsl_semantics::check::Capability::TemporalSatisfaction
+            kind == filament_checked::model::capability::Capability::TemporalSatisfaction
                 && mode == fsl_route::Mode::Unbounded
         });
         let engine = if hybrid && value {
@@ -1010,7 +1010,7 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
         move |negotiation, engines, provider_options, cancel| {
             filament_driver::analyze(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &caller,
                 negotiation,
                 engines,
@@ -1063,7 +1063,7 @@ pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandRe
         move |negotiation, engines, provider_options, cancel| {
             command::prove_with_providers_and_limits_and_certification(
                 &path,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &caller,
                 negotiation,
                 engines,
@@ -1248,7 +1248,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
         &options.providers,
         false,
         move |_negotiation, _engines, _provider_options, _cancel| {
-            command::replay_with_limits(&path, CommandRunLimits::default(), &caller)
+            command::replay_with_limits(&path, RunLimits::default(), &caller)
         },
     );
     let written = match ran {
@@ -1353,7 +1353,7 @@ pub(super) fn generate(options: &GenerateOptions, format: OutputFormat) -> Comma
                 output.as_deref(),
                 &mut executor,
                 &caller,
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 cancel,
             ))
         },

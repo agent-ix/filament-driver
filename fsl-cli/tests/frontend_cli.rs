@@ -535,7 +535,7 @@ predicate Square using v(x: Integer): Boolean { x * x >= 0 }
 #[trace("FR-002-AC-1", "FR-002-AC-2")]
 #[test]
 fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
-    use fsl_command::command::{self, PreparedRun, RequestOverrides, RunCause, CommandRunLimits};
+    use fsl_command::command::{self, PreparedRun, RequestOverrides, RunCause, RunLimits};
     use fsl_replay::Operation;
 
     let directory = TestDirectory(
@@ -559,7 +559,7 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
     }});
     let path = directory.0.join("run.json");
     std::fs::write(&path, request.to_string()).expect("transfer request");
-    let limits = CommandRunLimits::default();
+    let limits = RunLimits::default();
     let overrides = RequestOverrides::default();
     let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("engine negotiation");
     let mut request = command::RunRequest::new(&path, &negotiation);
@@ -2742,7 +2742,7 @@ fn unsupported_result_refuses_during_check() {
 /// Emit a supported sequence result and give its element the package’s population type.
 /// This models an IR producer that can express a signature the source checker refuses.
 fn population_sequence_package(directory: &std::path::Path, models: &serde_json::Value) {
-    use fsl_semantics::check::wire_id::{resolve_operand_slots, write_operand_rows};
+    use fsl_package::wire_id::{resolve_operand_slots, write_operand_rows};
     use serde_json::{json, Value};
 
     let source = r#"language "ix:native" edition "1-draft";

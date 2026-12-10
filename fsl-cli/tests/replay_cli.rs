@@ -11,6 +11,7 @@ use std::process::{Command, Output};
 
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::SourceIdentity;
+use fsl_package::wire_id::WireGraph;
 use fsl_replay::{call_site, DependencyInput, QualifiedName, SuppliedLibrary};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -248,7 +249,7 @@ fn replay_request(package: &Value) -> Value {
         &entry(),
     )
     .expect("the call site resolves");
-    let graph = fsl_replay::WireGraph::of_package_value(package).expect("the package graph");
+    let graph = WireGraph::of_package_value(package).expect("the package graph");
     let occurrence = &site.site.declaration;
     let obligation = site.site.obligation_identity();
     // FSL FR-071-AC-33: a function request carries the product invocation. The

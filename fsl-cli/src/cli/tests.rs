@@ -57,7 +57,7 @@ fn configured_unbounded_temporal_process_exit_reaches_the_qualification_host() {
     );
     let result = host.analyze(
         &request_path,
-        fsl_command::command::CommandRunLimits::default(),
+        fsl_command::command::RunLimits::default(),
         &fsl_command::command::CommandLimits::analyze(),
         &cancel,
     );
