@@ -15,7 +15,7 @@ use filament_driver::{
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::provider::UnusableCounterexample;
 use fsl_command::command::{
-    self, CommandLimits, ExportSelection, MonitorPreparationLimits, CommandRunLimits,
+    self, CommandLimits, ExportSelection, MonitorPreparationLimits, RunLimits,
 };
 use fsl_cst::format::{format_with_limits, FormatLimits, FormatRefusal};
 use fsl_foundation::diagnostic::Code;
@@ -531,7 +531,7 @@ fn inspect(options: &InspectOptions, format: OutputFormat) -> CommandResult {
 
 struct RunOptions {
     path: PathBuf,
-    intake_limits: CommandRunLimits,
+    intake_limits: RunLimits,
     limits: LimitOverrides,
     engine: ExecutionEngine,
     clocks: Option<PathBuf>,
@@ -728,7 +728,7 @@ impl CheckOptions {
                         options::DEPENDENT_BYTES
                     )
                 })?,
-            None => CommandRunLimits::default().dependent_bytes,
+            None => RunLimits::default().dependent_bytes,
         };
         let limit_operands = limit_operands(scanned)?;
         let positionals = scanned
@@ -974,7 +974,7 @@ fn request_override_maps(
 
 impl RunOptions {
     fn from_scanned(scanned: &Scanned) -> Result<Self, OptionRefusal> {
-        let mut intake_limits = CommandRunLimits::default();
+        let mut intake_limits = RunLimits::default();
         for (name, slot) in [
             (options::REQUEST_BYTES, &mut intake_limits.request_bytes),
             (options::DEPENDENT_BYTES, &mut intake_limits.dependent_bytes),
@@ -1245,7 +1245,7 @@ fn clocks_refusal(operation: Operation, refusal: crate::clocks::ClocksRefusal) -
 
 /// Run the public coordinator with the caller's effective limits and providers.
 fn other_request_format(path: &Path) -> Option<String> {
-    let limit = CommandRunLimits::default().request_bytes;
+    let limit = RunLimits::default().request_bytes;
     let file = File::open(path).ok()?;
     let mut bytes = Vec::new();
     file.take(u64::try_from(limit).ok()?.saturating_add(1))
@@ -1689,7 +1689,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
                     providers: engines,
                     options: provider_options,
                 },
-                CommandRunLimits::default(),
+                RunLimits::default(),
                 &caller,
                 cancel,
             );

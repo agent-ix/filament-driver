@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use fsl_command::command::{self, RequestOverrides, CommandRunLimits};
+use fsl_command::command::{self, RequestOverrides, RunLimits};
 use fsl_foundation::{AccountingSetting, Setting};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -33,7 +33,7 @@ fn document(output: &Output) -> Value {
 fn assert_owner_parity(path: &Path, overrides: &RequestOverrides<'_>, actual: &Output) {
     let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("FSL negotiation");
     let mut request = command::RunRequest::new(path, &negotiation);
-    request.limits = CommandRunLimits::default();
+    request.limits = RunLimits::default();
     request.overrides = *overrides;
     request.providers = filament_driver::run_engines(Vec::new()).expect("driver engines");
     request.options = fsl_analyze::provider::ProviderOptions::default();

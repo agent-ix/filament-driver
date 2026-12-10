@@ -17,10 +17,10 @@ use fsl_analyze::provider::{
     UnusableCounterexample,
 };
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_package::wire_id::WireGraph;
 use fsl_replay::value_check::{ParameterDomain, ValueTarget};
 use fsl_replay::Cancel;
 use fsl_replay::WitnessValue;
-use fsl_semantics::check::wire_id::WireGraph;
 
 use crate::process_provider::{
     Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome,
@@ -537,8 +537,8 @@ mod tests {
     }
 
     fn key_of(bytes: &[u8], id: &serde_json::Value) -> NodeKey {
-        let graph = fsl_semantics::check::wire_id::WireGraph::read_package_bytes(bytes)
-            .expect("package graph");
+        let graph =
+            fsl_package::wire_id::WireGraph::read_package_bytes(bytes).expect("package graph");
         let structural = graph.structural_value(id).expect("structural id");
         fsl_foundation::node_wire::node_key_from_json(&structural).expect("node key")
     }
