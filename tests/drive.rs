@@ -18,6 +18,7 @@ use std::sync::{Arc, LazyLock};
 use std::thread;
 use std::time::Duration;
 
+use filament_checked::model::capability::Capability;
 use filament_contract_codegen::{
     generate_routed, BackendKind, BackendProviderEnvelope, Candidates, Cause, ClaimDisposition,
     ContractItemSettlement, ContractNegotiationError, ContractRequestPosition, DerivedDomain,
@@ -50,6 +51,7 @@ use fsl_route::routing::RouteDisposition;
 use fsl_route::{
     descriptor_from_manifest, Candidate, ManifestMembers, ProviderOrigin, RegistrationCause,
 };
+use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
@@ -1368,7 +1370,7 @@ fn direct_generation(
             let selection = selection_at(&positions, item.request_index);
             let item = item.with_scalar_selection(&package, selection);
             let key = driven.request_items[item.request_index].occurrence();
-            match map.get_kind(key, fsl_semantics::check::Capability::ValueValidity) {
+            match map.get_kind(key, Capability::ValueValidity) {
                 Some(record) => item.with_requirement(expected_requirement(driven, key, record)),
                 None => item,
             }
@@ -2208,8 +2210,10 @@ fn tc_006_rr16_binds_each_exact_occurrence_to_its_generated_item() {
         clocks: Default::default(),
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    let environment = ObjectEnvironment::default()
-        .with_population_sizes(BTreeMap::from([("rr16-marker".to_owned(), 2)]));
+    let environment = ObjectEnvironment::default().with_population_sizes(BTreeMap::from([(
+        PopulationKey::decode("rr16-marker".to_owned()),
+        2,
+    )]));
     let mut generation = kani_input();
     generation.scalar_execution = Some(ScalarExecutionInput {
         call: &call,
@@ -2241,8 +2245,9 @@ fn tc_006_rr16_binds_each_exact_occurrence_to_its_generated_item() {
         );
         assert_eq!(retained.supplied, call.supplied);
     }
-    assert_eq!(first.environment().population_size("rr16-marker"), Some(2));
-    assert_eq!(second.environment().population_size("rr16-marker"), Some(2));
+    let population = PopulationKey::decode("rr16-marker".to_owned());
+    assert_eq!(first.environment().population_size(&population), Some(2));
+    assert_eq!(second.environment().population_size(&population), Some(2));
     assert_eq!(first.cancel(), &cancel);
     assert_eq!(second.cancel(), &cancel);
     assert_eq!(first.call().function, "f");
@@ -3547,9 +3552,7 @@ fn value_validity_records(
         .requirements()
         .iter()
         .enumerate()
-        .filter(|(_, (_, record))| {
-            record.requirements().kind() == fsl_semantics::check::Capability::ValueValidity
-        })
+        .filter(|(_, (_, record))| record.requirements().kind() == Capability::ValueValidity)
         .map(|(index, (key, record))| (index, key.clone(), record.clone()))
         .collect()
 }
@@ -3782,9 +3785,7 @@ fn a_routed_item_without_a_record_refuses_before_generation() {
     let recorder = Recorder {
         requirement_rewrite: Some(|map| {
             map.iter()
-                .filter(|(_, record)| {
-                    record.requirements().kind() != fsl_semantics::check::Capability::ValueValidity
-                })
+                .filter(|(_, record)| record.requirements().kind() != Capability::ValueValidity)
                 .map(|(key, record)| (key.clone(), record.clone()))
                 .collect()
         }),
@@ -3824,8 +3825,7 @@ fn rekey(
     let mut done = false;
     map.iter()
         .map(|(key, record)| {
-            let vv =
-                record.requirements().kind() == fsl_semantics::check::Capability::ValueValidity;
+            let vv = record.requirements().kind() == Capability::ValueValidity;
             if vv && !done {
                 done = true;
                 (new_key(key), record.clone())
@@ -3921,8 +3921,7 @@ fn a_guard_whose_node_the_package_lacks_refuses_before_negotiation() {
         requirement_rewrite: Some(|map| {
             map.iter()
                 .map(|(key, record)| {
-                    let vv = record.requirements().kind()
-                        == fsl_semantics::check::Capability::ValueValidity;
+                    let vv = record.requirements().kind() == Capability::ValueValidity;
                     if !vv {
                         return (key.clone(), record.clone());
                     }
@@ -4017,7 +4016,7 @@ fn a_bound_operation_contract_item_projects_none_and_raises_no_fault() {
     let other = driven
         .request_items
         .iter()
-        .position(|item| item.kind() != fsl_semantics::check::Capability::ValueValidity)
+        .position(|item| item.kind() != Capability::ValueValidity)
         .expect("the post clause writes an operation-contract item");
     let records = value_validity_records(&driven);
     assert!(
@@ -4070,7 +4069,6 @@ fn a_bound_operation_contract_item_projects_none_and_raises_no_fault() {
 #[test]
 #[trace("TC-034", "FR-020-AC-5")]
 fn two_capabilities_at_one_occurrence_project_only_the_value_validity_record() {
-    use fsl_semantics::check::Capability;
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
     let packages = fsl_model_intake::package_input([SWITCH_MODEL_DOCUMENT.as_bytes()])
@@ -4209,12 +4207,10 @@ fn the_export_partition_vector_projects_a_and_c_and_not_b() {
                 let mut seen = 0;
                 map.iter()
                     .filter(|(_, record)| {
-                        record.requirements().kind()
-                            != fsl_semantics::check::Capability::ValueValidity
-                            || {
-                                seen += 1;
-                                seen != 2
-                            }
+                        record.requirements().kind() != Capability::ValueValidity || {
+                            seen += 1;
+                            seen != 2
+                        }
                     })
                     .map(|(key, record)| (key.clone(), record.clone()))
                     .collect()
@@ -4271,9 +4267,7 @@ fn a_disagreeing_result_bound_is_cg_s_refusal_returned_unchanged() {
             // holds the other occurrence's result bound.
             let vv = map
                 .iter()
-                .filter(|(_, record)| {
-                    record.requirements().kind() == fsl_semantics::check::Capability::ValueValidity
-                })
+                .filter(|(_, record)| record.requirements().kind() == Capability::ValueValidity)
                 .map(|(key, record)| (key.clone(), record.clone()))
                 .collect::<Vec<_>>();
             let (first, second) = (vv[0].0.clone(), vv[1].0.clone());

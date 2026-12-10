@@ -1361,6 +1361,7 @@ dependencies = [
  "base64 0.23.1",
  "filament-cache",
  "filament-canonical",
+ "filament-checked",
  "filament-contract-codegen",
  "filament-contract-model",
  "filament-driver",
