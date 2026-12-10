@@ -10,6 +10,7 @@
 //! diagnostic FSL takes. It applies no candidate rule of its own and never
 //! chooses among several candidates.
 
+use filament_checked::model::capability::Capability;
 use filament_contract_codegen as cg;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::document::Negotiate;
@@ -17,7 +18,6 @@ use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, Engines, ItemForm, 
 use fsl_foundation::BackendId;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, RegistrationRefusal};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::implements;
 
 /// Run native analysis through Driver's authoritative item negotiation.
@@ -29,7 +29,7 @@ use ix_trace_rs::implements;
 #[implements("FSL-FR-567-AC-9", "FSL-FR-567-AC-12")]
 pub fn analyze(
     path: &std::path::Path,
-    limits: fsl_command::command::CommandRunLimits,
+    limits: fsl_command::command::RunLimits,
     caller: &fsl_command::command::CommandLimits,
     negotiation: &AnalyzeNegotiation,
     engines: Vec<fsl_analyze::analyze::Engine>,
@@ -192,10 +192,15 @@ fn request_item(item: &ClaimItem, candidates: &CandidateOutcome) -> cg::RequestI
         ),
     };
     cg::RequestItem {
-        kind: cg::CapabilityKind::from_label(item.kind.to_wire()).map_or_else(
-            || cg::RequestedKind::Unknown(item.kind.to_wire().to_owned()),
-            cg::RequestedKind::Known,
-        ),
+        kind: cg::CapabilityKind::from_label(fsl_semantics::check::capability_wire(item.kind))
+            .map_or_else(
+                || {
+                    cg::RequestedKind::Unknown(
+                        fsl_semantics::check::capability_wire(item.kind).to_owned(),
+                    )
+                },
+                cg::RequestedKind::Known,
+            ),
         extent: Some(cg::ExtentClassification {
             extent,
             finite_bound_available,
@@ -280,7 +285,7 @@ fn unbounded(
     kind: Capability,
     backend: String,
 ) -> DispositionDiagnostic {
-    let modes = cg::CapabilityKind::from_label(kind.to_wire())
+    let modes = cg::CapabilityKind::from_label(fsl_semantics::check::capability_wire(kind))
         .and_then(|kind| {
             manifest
                 .iter()
@@ -289,7 +294,9 @@ fn unbounded(
                     entry
                         .backend
                         .advertises()
-                        .filter(|(advertised, _)| advertised.to_wire() == kind.label())
+                        .filter(|(advertised, _)| {
+                            fsl_semantics::check::capability_wire(*advertised) == kind.label()
+                        })
                         .map(|(_, mode)| mode)
                         .collect()
                 })

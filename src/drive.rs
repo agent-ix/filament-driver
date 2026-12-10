@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use filament_checked::model::capability::Capability;
 use filament_contract_codegen as cg;
 use filament_contract_codegen::{
     BackendKind, ContractItemSettlement, KaniInstallation, KaniScalarNativeRequest,
@@ -36,7 +37,7 @@ use fsl_replay::Cancel;
 use fsl_route::request::{items_from_requirements, ExtentClassification, RequirementItem};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, CandidateOutcome, CandidateSet, EvidenceKind, Registry};
-use fsl_semantics::check::{Capability, RequirementMap};
+use fsl_semantics::check::RequirementMap;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -2081,7 +2082,7 @@ fn envelope(
             continue;
         }
         let extent = Some(cg_extent(item));
-        let label = item.kind().to_wire();
+        let label = fsl_semantics::check::capability_wire(item.kind());
         let kind = cg::CapabilityKind::from_label(label).map_or_else(
             || cg::RequestedKind::Unknown(label.to_owned()),
             cg::RequestedKind::Known,
@@ -2502,9 +2503,9 @@ fn cg_extent(item: &RequirementItem) -> cg::ExtentClassification {
 
 #[cfg(test)]
 mod origin_projection_tests {
+    use filament_checked::model::capability::Capability;
     use fsl_foundation::BackendId;
     use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registry};
-    use fsl_semantics::check::Capability;
     use std::collections::{BTreeMap, BTreeSet};
 
     use filament_contract_codegen as cg;
