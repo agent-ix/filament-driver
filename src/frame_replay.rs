@@ -30,7 +30,7 @@ pub enum FrameReplayFailure {
     Dependencies(DependencyInputRefusal),
     /// FSL refused to parse the supplied domain-package documents before call-site selection.
     #[error("domain package intake refused: {0:?}")]
-    ModelIntake(fsl_model_intake::ModelRefusal),
+    ModelIntake(fsl_semantics::model::normalize::ModelRefusal),
     /// FSL refused call-site selection; the complete typed payload is unchanged.
     #[error(transparent)]
     CallSite(Box<fsl_replay::CallSiteRefusal>),

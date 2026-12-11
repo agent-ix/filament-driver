@@ -128,7 +128,7 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
         .map(|name| {
             let identity = checked
                 .package()
-                .graph()
+                .checker_record()
                 .function_identity(name)
                 .expect("a named original function identity");
             let wire = node_key_to_json(&identity).expect("the owner encodes its genuine key");

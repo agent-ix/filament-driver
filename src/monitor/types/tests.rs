@@ -55,9 +55,8 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
             false,
         )
         .unwrap();
-    let prepared = fsl_package::CheckedPackage::link_prepared(graph, source_use).unwrap();
-    let emission = prepared
-        .original_source_operation()
+    let prepared = fsl_package::link_prepared(graph, source_use).unwrap();
+    let emission = fsl_package::original_source_operation(&prepared)
         .unwrap()
         .emit(&fsl_package::EmitRequest::new(limits.package.emit()))
         .unwrap();

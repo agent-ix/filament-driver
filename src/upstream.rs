@@ -28,6 +28,7 @@ use fsl_replay::Cancel;
 use fsl_route::routing::{route, RouteDisposition};
 use fsl_route::Candidate;
 use fsl_semantics::check::RequirementMap;
+use ix_trace_rs::implements;
 
 use crate::{DriverFault, DriverRefusal};
 
@@ -116,10 +117,11 @@ pub trait Upstream {
         envelope: &BackendProviderEnvelope,
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>>;
 
-    /// The compiled package's requirement records (`CheckedGraph::requirements()`),
+    /// The compiled package's requirement records (`SourceCheckedGraph::requirements()`),
     /// the one source FR-020 projects into CG's typed input.
+    #[implements("FR-020-AC-2")]
     fn requirement_records(&self, package: &CheckedPackage) -> RequirementMap {
-        package.graph().requirements().clone()
+        package.checker_record().requirements().clone()
     }
 
     /// The routing step: `fsl_route::routing::route`.

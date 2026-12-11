@@ -390,7 +390,7 @@ mod tests {
             filament_exact::ObjectId::new("g1").expect("fixture object id is valid"),
         );
         let world = ObjectClosure::new(
-            checked.package().graph().scope().types(),
+            checked.package().checked().scope().types(),
             [(reference.clone(), Vec::new())],
             &[],
         )
@@ -405,7 +405,7 @@ mod tests {
         let empty_population_id = empty_population_binding.population_id();
         let empty_population_environment = ObjectEnvironment::new(
             ObjectClosure::new(
-                checked.package().graph().scope().types(),
+                checked.package().checked().scope().types(),
                 [(reference.clone(), Vec::new())],
                 &[],
             )

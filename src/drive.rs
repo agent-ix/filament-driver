@@ -479,11 +479,12 @@ impl ExportPartition {
 /// `registry` is the value [`crate::build_registry`] built. The items to
 /// negotiate are not supplied by the caller: they are written from the
 /// compiled unit's own checked requirement records
-/// (`CheckedPackage::graph().requirements()`, FR-062, FR-075), one item per
+/// (`CheckedPackage::checker_record().requirements()`, FR-062, FR-075), one item per
 /// record in occurrence-key order (`items_from_requirements`). `named` is
 /// the backend every item's candidate set is built against, when the
 /// request names one; `generation` holds the context of each CG backend
 /// kind an item may be routed to.
+#[implements("FR-020-AC-2")]
 pub fn drive(
     upstream: &impl Upstream,
     input: CompileInput<'_>,
@@ -517,7 +518,7 @@ pub fn drive(
 
     // FR-075: one item per requirement record, in occurrence-key order.
     let items = items_from_requirements(
-        checked_unit.package().graph().requirements(),
+        checked_unit.package().checker_record().requirements(),
         registry,
         named,
     );

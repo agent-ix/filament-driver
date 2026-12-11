@@ -67,7 +67,11 @@ function tree using v(t: Tree): Boolean pure { true }
     .unwrap()
     .into_value();
     let id = |name| {
-        let original = checked.package().graph().function_identity(name).unwrap();
+        let original = checked
+            .package()
+            .checker_record()
+            .function_identity(name)
+            .unwrap();
         serde_json::from_value(node_key_to_json(&original).unwrap()).unwrap()
     };
     let tagged = id("tagged");
