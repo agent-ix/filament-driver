@@ -8,10 +8,9 @@
 
 use filament_contract_model::{
     CheckedOccurrence, CheckedOccurrenceRole, NativeJoinBudget, NativeJoinLocus,
-    NativeJoinLocusSource, SelectedModelEnumShapeRow, SelectedMonitorAuthorityRow,
-    SelectedMonitorClosureRows, SelectedMonitorTimeSource, SelectedMonitorTypeClosure,
-    SelectedSourceCollectionRow, SelectedSourceEnumRow, SelectedSourceRecordRow,
-    SelectedSourceTupleRow, SelectedSourceUnionRow,
+    NativeJoinLocusSource, SelectedMonitorAuthorityRow, SelectedMonitorClosureRows,
+    SelectedMonitorTimeSource, SelectedMonitorTypeClosure, SelectedSourceCollectionRow,
+    SelectedSourceRecordRow, SelectedSourceTupleRow, SelectedSourceUnionRow,
 };
 use filament_observation::authority::progress;
 use fsl_analyze::monitor_root::{
@@ -19,6 +18,7 @@ use fsl_analyze::monitor_root::{
 };
 use fsl_package::{ReadEqualityRows, ReadIdentityRows};
 use fsl_replay::Cancel;
+use ix_trace_rs::implements;
 
 use super::{MonitorPreparationError as Error, MonitorPreparationLimits};
 
@@ -31,8 +31,6 @@ pub struct MonitorClosureRows {
     budget: NativeJoinBudget,
     identities: ReadIdentityRows,
     equality: ReadEqualityRows,
-    source_enums: Vec<SelectedSourceEnumRow>,
-    model_enum_shapes: Vec<SelectedModelEnumShapeRow>,
     source_collections: Vec<SelectedSourceCollectionRow>,
 }
 
@@ -58,6 +56,7 @@ fn poll(cancel: &Cancel) -> Result<(), Error> {
 ///
 /// The strict read of the root's own final emission happens once, inside FSL's
 /// `admit_authority`; the driver makes none of its own.
+#[implements("FR-019-AC-3", "FR-019-AC-5", "FR-019-AC-6")]
 pub fn collect_monitor_closure_rows(
     plan_root: PlanRoot,
     selection: PlanAuthoritySelection<'_>,
@@ -84,15 +83,11 @@ pub fn collect_monitor_closure_rows(
     poll(cancel)?;
     let package = authority.admitted_package();
     let emission = authority.root().emission();
-    let identities = emission
-        .identity_rows(package, &mut budget)
+    let identities = fsl_package::identity_rows(&emission, package, &mut budget)
         .map_err(|error| Error::IdentityRows(Box::new(error)))?;
     poll(cancel)?;
-    let equality = emission.equality_witness(package, &mut budget)?;
+    let equality = fsl_package::equality_witness(&emission, package, &mut budget)?;
     poll(cancel)?;
-    let source_enums = emission.selected_source_enum_rows(&mut budget)?;
-    poll(cancel)?;
-    let model_enum_shapes = emission.selected_ir_model_enum_shape_rows(&mut budget)?;
     let mut source_collections = Vec::new();
     for (index, row) in emission
         .selected_source_collection_rows()
@@ -100,7 +95,8 @@ pub fn collect_monitor_closure_rows(
         .enumerate()
     {
         poll(cancel)?;
-        source_collections.push(row.to_ir(
+        source_collections.push(fsl_package_base::selected_source_collection_row_to_ir(
+            row,
             &mut budget,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::AdapterRow(index),
@@ -113,8 +109,6 @@ pub fn collect_monitor_closure_rows(
         budget,
         identities,
         equality,
-        source_enums,
-        model_enum_shapes,
         source_collections,
     })
 }
@@ -184,11 +178,11 @@ impl MonitorClosureRows {
                     source_units: emission.selected_source_unit_rows(),
                     model_enum_declarations: emission.selected_model_enum_declaration_rows(),
                     model_enum_members: emission.selected_model_enum_member_rows(),
-                    model_enum_shapes: &self.model_enum_shapes,
+                    model_enum_shapes: self.identities.model_enum_shapes(),
                     source_records: self.identities.source_records(),
                     source_tuples: emission.selected_source_tuple_rows(),
                     source_unions: self.identities.source_unions(),
-                    source_enums: &self.source_enums,
+                    source_enums: self.identities.source_enums(),
                     source_collections: &self.source_collections,
                     equality_applications: self.equality.applications(),
                     equality_facts: self.equality.facts(),

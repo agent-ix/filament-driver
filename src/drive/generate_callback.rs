@@ -717,7 +717,7 @@ impl GenerateDriver<'_> {
             source.spine_limits().package.emit(),
         )
         .map_err(driver_refusal_settlement)?;
-        let requirements = checked.package().graph().requirements().clone();
+        let requirements = checked.package().checker_record().requirements().clone();
         Ok((Arc::new(strict), requirements))
     }
 }

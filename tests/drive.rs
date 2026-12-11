@@ -1361,7 +1361,11 @@ fn direct_generation(
     contexts: &GenerationContexts<'_>,
 ) -> Result<RoutedGeneration, RoutedGenerationError> {
     let (package, positions) = recorder.generation_input();
-    let map = driven.package().package().graph().requirements();
+    let map = driven
+        .package()
+        .package()
+        .checker_record()
+        .requirements();
     let records = expected_record_set(driven, &value_validity_records(driven));
     let routed = routed
         .iter()
@@ -2057,7 +2061,11 @@ fn tc_006_rr16_preserves_each_occurrence_conversion_context() {
         "CG emits two request items"
     );
 
-    let fsl_requirements = driven.package().package().graph().requirements();
+    let fsl_requirements = driven
+        .package()
+        .package()
+        .checker_record()
+        .requirements();
     let expected_contexts = fsl_requirements
         .iter()
         .filter_map(|(application, requirement)| {
@@ -3548,7 +3556,7 @@ fn value_validity_records(
     driven
         .package()
         .package()
-        .graph()
+        .checker_record()
         .requirements()
         .iter()
         .enumerate()
@@ -4111,7 +4119,12 @@ fn two_capabilities_at_one_occurrence_project_only_the_value_validity_record() {
     let (index, key, record) = &records[0];
     // The re-keyed map really holds both capabilities at the one occurrence.
     let rewritten = (shared.requirement_rewrite.expect("set"))(
-        driven.package().package().graph().requirements().clone(),
+        driven
+            .package()
+            .package()
+            .checker_record()
+            .requirements()
+            .clone(),
     );
     assert!(rewritten
         .get_kind(key, Capability::OperationContract)

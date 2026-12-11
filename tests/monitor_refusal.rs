@@ -152,7 +152,7 @@ fn fixture() -> Fixture {
     evidence
         .insert_domain_package_document(identity, document)
         .unwrap();
-    let clause = &checked.package().graph().temporal_clauses()[0];
+    let clause = &checked.package().checked().temporal_clauses()[0];
     let operators = clause
         .clause()
         .formula()
