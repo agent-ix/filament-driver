@@ -14,7 +14,7 @@ use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
 use fsl_model_intake::package_input;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
-use fsl_replay::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 
 /// These native views are acquired in explicit setup, outside any assembly

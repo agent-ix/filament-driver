@@ -29,16 +29,17 @@ use fsl_command::command::{
     GenerateTarget, GenerateTerminal,
 };
 use fsl_foundation::{BackendId, SourceIdentity};
-use fsl_package::{EmittedPackage, ExportRefusal};
-use fsl_replay::Cancel;
+use fsl_package_base::EmittedPackage;
+use fsl_package_read::export::ExportRefusal;
+use filament_exact::Cancel;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_replay_spine::spine::{AdmittedModels, BindOutcome, Call, CheckedUnit, ScalarOccurrence};
 use fsl_route::request::{ExtentClassification, RequirementItem, items_from_requirements};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, CandidateOutcome, CandidateSet, EvidenceKind, Registry};
-use fsl_semantics::check::RequirementMap;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics_check::check::RequirementMap;
+use fsl_semantics_model::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -131,7 +132,7 @@ fn occurrence_detail(occurrence: &OccurrenceKey) -> Value {
     })
 }
 
-fn incomplete_settlement(cause: fsl_replay::CancelCause) -> GenerateSettlement {
+fn incomplete_settlement(cause: filament_exact::CancelCause) -> GenerateSettlement {
     GenerateSettlement::from_diagnostic(
         GenerateTerminal::Incomplete,
         OutcomeDiagnostic::new(
@@ -278,7 +279,7 @@ pub struct ScalarExecutionInput<'a> {
     /// The exact FSL call selected by the caller.
     pub call: &'a Call,
     /// Caller-selected FSL replay limits retained for the later replay step.
-    pub replay_limits: fsl_replay::ReplayLimits,
+    pub replay_limits: fsl_replay_base::bounds::ReplayLimits,
     /// The same object environment supplied to the FSL call.
     pub environment: &'a ObjectEnvironment,
     /// Native runner settings, when this call also requests same-artifact
@@ -384,7 +385,7 @@ pub struct ScalarExecution {
     /// The caller's original cancellation handle, shared with FSL and CG.
     cancel: Cancel,
     /// Exact FSL replay limits retained alongside the native observation.
-    replay_limits: fsl_replay::ReplayLimits,
+    replay_limits: fsl_replay_base::bounds::ReplayLimits,
     /// The FSL requirement occurrence selected for this routed item.
     occurrence: ScalarOccurrence,
     /// Concrete FSL-bound operands in the generated harness argument order.
@@ -415,7 +416,7 @@ impl ScalarExecution {
     }
 
     /// Caller replay limits retained with this execution.
-    pub fn replay_limits(&self) -> fsl_replay::ReplayLimits {
+    pub fn replay_limits(&self) -> fsl_replay_base::bounds::ReplayLimits {
         self.replay_limits
     }
 
@@ -781,7 +782,7 @@ fn verify_native_receipt(
     artifacts: &[cg::Artifact],
     harness: &cg::KaniScalarObligationHarness,
     operands: &[i64],
-    retained_limits: fsl_replay::ScalarLimits,
+    retained_limits: filament_exact::ScalarLimits,
 ) -> Result<(), DriverRefusal> {
     if !native_limits_match(receipt, &retained_limits) {
         return Err(DriverRefusal::Fault(
@@ -799,7 +800,7 @@ fn verify_native_receipt(
 
 fn native_limits_match(
     receipt: &cg::KaniScalarNativeReceipt,
-    retained: &fsl_replay::ScalarLimits,
+    retained: &filament_exact::ScalarLimits,
 ) -> bool {
     let returned = receipt.scalar_limits();
     let meter = receipt.meter_observation().limits();
@@ -809,7 +810,7 @@ fn native_limits_match(
 /// Project the caller's FSL limits into CG's public request type while retaining
 /// every named counter. CG is adding this type's root re-export on main.
 fn native_scalar_limits(
-    limits: fsl_replay::ScalarLimits,
+    limits: filament_exact::ScalarLimits,
 ) -> filament_contract_codegen::ScalarLimits {
     filament_contract_codegen::ScalarLimits {
         integer_bits: limits.integer_bits,
@@ -858,8 +859,8 @@ fn refuse_scalar_if_not_tractable(
 
 #[cfg(test)]
 fn fsl_limit_fields_match(
-    left: &fsl_replay::ScalarLimits,
-    right: &fsl_replay::ScalarLimits,
+    left: &filament_exact::ScalarLimits,
+    right: &filament_exact::ScalarLimits,
 ) -> bool {
     native_limit_fields_match!(left, right)
 }
@@ -1692,7 +1693,7 @@ mod scalar_native_tractability_tests {
         .expect("the Kani provider registers");
         let scalar_execution = ScalarExecutionInput {
             call: &call,
-            replay_limits: fsl_replay::ReplayLimits::default(),
+            replay_limits: fsl_replay_base::bounds::ReplayLimits::default(),
             environment: &environment,
             native: Some(ScalarNativeInput {
                 installation: &installation,
@@ -1919,7 +1920,7 @@ mod native_receipt_integration_tests {
             }),
             scalar_execution: Some(ScalarExecutionInput {
                 call: &call,
-                replay_limits: fsl_replay::ReplayLimits::default(),
+                replay_limits: fsl_replay_base::bounds::ReplayLimits::default(),
                 environment: &environment,
                 native: Some(ScalarNativeInput {
                     installation: &installation,
@@ -2082,7 +2083,7 @@ fn envelope(
             continue;
         }
         let extent = Some(cg_extent(item));
-        let label = fsl_semantics::check::capability_wire(item.kind());
+        let label = fsl_semantics_check::check::capability_wire(item.kind());
         let kind = cg::CapabilityKind::from_label(label).map_or_else(
             || cg::RequestedKind::Unknown(label.to_owned()),
             cg::RequestedKind::Known,

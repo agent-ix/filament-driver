@@ -26,8 +26,8 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
         Ok(clocks) => clocks,
         Err(refusal) => return clocks_refusal(Operation::Execute, refusal),
     };
-    let mut limits = fsl_replay::CallerLimits::default();
-    let mut accounting = fsl_replay::AccountingLimits::default();
+    let mut limits = fsl_replay_base::limits::CallerLimits::default();
+    let mut accounting = fsl_replay_base::limits::AccountingLimits::default();
     for (name, value) in options.limits.values() {
         let accepted = match name {
             SettingName::Stage(setting) => {
@@ -304,7 +304,7 @@ pub(super) fn check_source(options: CheckOptions, format: OutputFormat) -> Comma
 fn check_markdown_source(
     options: CheckOptions,
     limits: SpineLimits,
-    integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
     extensions: &[command::CheckExtensionInput],
 ) -> CommandResult {
     if !options.model.is_empty() || !options.libraries.is_empty() {

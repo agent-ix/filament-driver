@@ -27,8 +27,9 @@ use fsl_replay_spine::spine::{check, parse, select, ParseRequest};
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_replay_spine::spine::{default_accounting, Call, DependencyInput, DEFAULT_WORK_UNITS};
-use fsl_replay::Cancel;
-use fsl_replay::{Operation, OutcomeDocument};
+use filament_exact::Cancel;
+use fsl_replay::OutcomeDocument;
+use fsl_replay_base::outcome::label::Operation;
 
 #[path = "common/test_provider_path.rs"]
 mod test_provider_path;

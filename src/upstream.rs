@@ -19,8 +19,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::SourceIdentity;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_model_intake::ModelPackageInput;
-use fsl_package::{BoundItem, CheckedPackage, ExportRefusal};
-use fsl_replay::Cancel;
+use fsl_package_base::CheckedPackage;
+use fsl_package_read::export::{BoundItem, ExportRefusal};
+use filament_exact::Cancel;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_spine::spine::{
     AdmittedModels, CheckedUnit, DependencyInput, EmittedUnit, FrontEndFailure, ParseRequest,
@@ -28,7 +29,7 @@ use fsl_replay_spine::spine::{
 };
 use fsl_route::Candidate;
 use fsl_route::routing::{RouteDisposition, route};
-use fsl_semantics::check::RequirementMap;
+use fsl_semantics_check::check::RequirementMap;
 use ix_trace_rs::implements;
 
 use crate::{DriverFault, DriverRefusal};
@@ -153,7 +154,7 @@ impl Upstream for FslCg {
         package: &CheckedPackage,
         items: &[OccurrenceKey],
     ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, ExportRefusal> {
-        Ok(fsl_package::export_bindings(package, items))
+        Ok(fsl_package_read::export::export_bindings(package, items))
     }
     fn compile(
         &self,
@@ -305,7 +306,7 @@ mod tests {
     use filament_semantic_value::catalog::InternalFault;
     use fsl_foundation::Setting;
     use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
-    use fsl_replay::CancelCause;
+    use filament_exact::CancelCause;
     use fsl_replay_spine::spine::CompileRefusal;
 
     use super::{DriverFault, DriverRefusal, LifecycleOperation, SpineStage, driver_refusal};

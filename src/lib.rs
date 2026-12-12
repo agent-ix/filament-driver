@@ -14,7 +14,7 @@
 //! 3. The `route` candidate step: each item's candidate set. The items are
 //!    not supplied by the caller: they are written from the compiled unit's
 //!    own checked requirement records
-//!    (`fsl_package::CheckedPackage::graph().requirements()`, FR-062,
+//!    (`fsl_package_base::CheckedPackage::graph().requirements()`, FR-062,
 //!    FR-075), one item per record in occurrence-key order
 //!    (`fsl_route::request::items_from_requirements`).
 //! 4. The pre-negotiation conversion (ADR-012 §7.2, MD-2): every registered
@@ -80,7 +80,7 @@ pub use execute::{execute, ExecutionEngine, ExecutionFailure, ExecutionRequest, 
 pub use filament_contract_codegen::RoutedItemOutput;
 pub use filament_contract_codegen::{Candidate, ProofCeilings};
 pub use frame_replay::{FrameReplayFailure, FrameReplayFailureCode};
-pub use fsl_semantics::model::object_environment::ObjectEnvironment;
+pub use fsl_semantics_model::model::object_environment::ObjectEnvironment;
 pub use limits::{LimitError, LimitOverrides};
 pub use process_provider::{
     ProcessProvider, ProcessProviderLimits, ProcessProviderRequest, ProcessProviderSession,

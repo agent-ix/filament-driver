@@ -78,7 +78,7 @@ fn cg_host_allocation_failure_retains_the_complete_operational_payload() {
 #[test]
 fn current_owner_boundary_extension_keeps_native_code_and_cause() {
     use fsl_replay_spine::spine::CompileRefusal;
-    let native = fsl_semantics::library::extension::ExtensionRefusal::DefinitionCycle(Vec::new());
+    let native = fsl_semantics_library::library::extension::ExtensionRefusal::DefinitionCycle(Vec::new());
     let refusal = DriverRefusal::Compile(Box::new(CompileRefusal::Extension(native.clone())));
     assert_eq!(refusal.code(), "invalid_package/definition-cycle");
     assert_eq!(

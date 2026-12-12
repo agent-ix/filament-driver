@@ -33,7 +33,7 @@ pub enum FrameReplayFailure {
     Dependencies(DependencyInputRefusal),
     /// FSL refused to parse the supplied domain-package documents before call-site selection.
     #[error("domain package intake refused: {0:?}")]
-    ModelIntake(fsl_semantics::model::normalize::ModelRefusal),
+    ModelIntake(fsl_semantics_model::model::normalize::ModelRefusal),
     /// FSL refused call-site selection; the complete typed payload is unchanged.
     #[error(transparent)]
     CallSite(Box<CallSiteRefusal>),
@@ -212,7 +212,7 @@ impl FrameReplayFailure {
 fn request_clocks(rows: Option<&[TemporalBinding]>) -> Result<RequestClocks, FrameReplayFailure> {
     let mut members = BTreeMap::new();
     for row in rows.unwrap_or_default() {
-        if fsl_package::is_model_binding_name(&row.clock_name) {
+        if fsl_package_write::is_model_binding_name(&row.clock_name) {
             continue;
         }
         members

@@ -40,7 +40,7 @@ struct Graph {
 /// Whether a Cargo metadata dependency edge enables the checker fixture feature
 /// as a normal (non-development) dependency.
 fn is_normal_fsl_test_support_dependency(dependency: &Value) -> bool {
-    dependency["name"] == "fsl-semantics"
+    dependency["name"] == "fsl-semantics-check"
         && dependency["kind"].is_null()
         && dependency["features"]
             .as_array()
@@ -75,7 +75,7 @@ impl Graph {
                 .expect("package dependencies");
             assert!(
                 !has_normal_fsl_test_support_dependency(dependencies),
-                "package {package_name} enables fsl-semantics/test-support as a normal dependency"
+                "package {package_name} enables fsl-semantics-check/test-support as a normal dependency"
             );
         }
         let packages = metadata_packages
@@ -190,12 +190,12 @@ impl Graph {
 #[test]
 fn consumer_manifest_guard_rejects_normal_test_support_and_allows_dev_only() {
     let normal_dependency = serde_json::json!({
-        "name": "fsl-semantics",
+        "name": "fsl-semantics-check",
         "kind": null,
         "features": ["test-support"],
     });
     let dev_dependency = serde_json::json!({
-        "name": "fsl-semantics",
+        "name": "fsl-semantics-check",
         "kind": "dev",
         "features": ["test-support"],
     });
@@ -281,11 +281,18 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         "fsl-command",
         "fsl-foundation",
         "fsl-model-intake",
-        "fsl-package",
+        "fsl-package-base",
+        "fsl-package-read",
+        "fsl-package-write",
         "fsl-qualification",
         "fsl-replay",
+        "fsl-replay-base",
+        "fsl-replay-spine",
         "fsl-route",
-        "fsl-semantics",
+        "fsl-semantics-check",
+        "fsl-semantics-library",
+        "fsl-semantics-model",
+        "fsl-semantics-value",
         "filament-exact",
         "filament-contract-codegen",
         "filament-contract-model",
@@ -304,7 +311,7 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
     assert_eq!(
         graph.driver_dev_dependencies,
         [
-            "fsl-semantics",
+            "fsl-semantics-check",
             "filament-checked",
             "xtask",
             "fsl-qualification",
@@ -358,6 +365,15 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         "filament-plugin-host",
         "ix-cli-kit",
         "filament-semantic-value",
+        "fsl-package-base",
+        "fsl-package-read",
+        "fsl-package-write",
+        "fsl-replay-base",
+        "fsl-replay-spine",
+        "fsl-replay-certificate-check",
+        "fsl-semantics-check",
+        "fsl-semantics-library",
+        "fsl-semantics-value",
     ] {
         assert!(
             cli_direct.contains(required),

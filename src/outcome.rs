@@ -2,7 +2,8 @@
 //! Driver-owned outcomes for accepted commands this build does not route.
 
 use filament_semantic_value::catalog::Category;
-use fsl_replay::{Operation, OutcomeDocument};
+use fsl_replay::OutcomeDocument;
+use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use ix_trace_rs::implements;
 
@@ -93,10 +94,9 @@ mod tests {
     use super::expected_is_wholly_unsupported;
     use filament_semantic_value::catalog::Category;
     use fsl_qualification::qualify::{Expected, Subject};
-    use fsl_replay::{
-        BackendId, Operation, OutcomeDocument, OutcomeItem, RequestIndex, TerminalRecord,
-        UnavailabilityCause,
-    };
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay::{OutcomeDocument, OutcomeItem, TerminalRecord, UnavailabilityCause};
+    use fsl_replay_base::outcome::label::Operation;
     use ix_trace_rs::trace;
     use serde_json::{Value, json};
 

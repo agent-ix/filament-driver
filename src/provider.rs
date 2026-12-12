@@ -11,12 +11,14 @@ use filament_contract_codegen::{
     TerminalPairError, TractabilityLoadError, TractabilityTable, UnsupportedObligation,
 };
 use fsl_foundation::BackendId;
-use fsl_package::EmittedPackage;
-use fsl_replay::{Cancel, CancelCause};
+use fsl_package_base::EmittedPackage;
+use filament_exact::{Cancel, CancelCause};
 use fsl_replay::{
-    Certification, Operation, OutcomeDocument, OutcomeItem, OutcomeStage, OutcomeWriteError,
-    ProofBasis, RequestIndex, TerminalRecord, TerminalValue, UnavailabilityCause,
+    Certification, OutcomeDocument, OutcomeItem, OutcomeStage, OutcomeWriteError, ProofBasis,
+    TerminalRecord, TerminalValue, UnavailabilityCause,
 };
+use fsl_replay_base::outcome::label::Operation;
+use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
 
 use crate::ProviderManifest;
@@ -517,12 +519,13 @@ mod tests {
         StatisticalMethod, StatisticalProvenance, StatisticalVerdict, UndecidedCause, VerdictBound,
     };
     use fsl_replay::{
-        compile_package, Certification, IncompleteCause, Operation,
-        OutcomeDocument, OutcomeItem, OutcomeStage, ProofBasis, ReplayLimits, StageLimits,
-        TerminalValue,
+        Certification, IncompleteCause, OutcomeDocument, OutcomeItem, OutcomeStage, ProofBasis,
+        StageLimits, TerminalValue,
     };
+    use fsl_replay_base::bounds::ReplayLimits;
+    use fsl_replay_base::outcome::label::Operation;
     use fsl_replay_spine::spine::DependencyInput;
-    use fsl_replay::{Cancel, CancelCause};
+    use filament_exact::{Cancel, CancelCause};
     use ix_trace_rs::trace;
     use serde_json::Value;
 
@@ -550,7 +553,8 @@ mod tests {
             let source = "language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             function f using v(x: Int[0, 9]): Boolean pure { x + 1 < 10 }\n";
-            let compiled = compile_package(fsl_replay::CompileRequest::new(
+            let compiled = fsl_replay_spine::spine::compile_package(
+                fsl_replay_spine::spine::CompileRequest::new(
                 fsl_replay_spine::spine::CompileUnit {
                     source: SourceIdentity::new("driver-test", "provider.native"),
                     package_name: "provider".to_owned(),
@@ -561,7 +565,8 @@ mod tests {
                 &DependencyInput::default(),
                 StageLimits::default(),
                 ReplayLimits::default(),
-            ))
+                ),
+            )
             .expect("FSL compiles provider fixture");
             let mut evidence = CheckedPackageEvidence::new();
             evidence.support_feature("filament.value.complete/v1");
@@ -1279,17 +1284,17 @@ mod tests {
     #[test]
     fn provider_tool_failure_retains_cause_and_item_identity() {
         for failure in [
-            fsl_replay::ToolFailure::Crash,
-            fsl_replay::ToolFailure::FrameLength {
+            fsl_replay_base::proof_result::ToolFailure::Crash,
+            fsl_replay_base::proof_result::ToolFailure::FrameLength {
                 limit: 1024,
                 value: 1025,
             },
-            fsl_replay::ToolFailure::TotalBytes {
+            fsl_replay_base::proof_result::ToolFailure::TotalBytes {
                 limit: 4096,
                 value: 5000,
             },
         ] {
-            let request_index = fsl_replay::RequestIndex::new(7);
+            let request_index = fsl_foundation::RequestIndex::new(7);
             let backend = fsl_foundation::BackendId::new("kani".to_owned());
             let record = ProviderItemResult::<KaniExecutionEvidence, KaniProviderFailure>::terminal_record_for_value(
                 TerminalValue::ToolFailed(failure),
@@ -1451,7 +1456,7 @@ mod tests {
         assert!(matches!(
             ProviderItemResult::<KaniExecutionEvidence, KaniProviderFailure>::terminal_record_for_value(
                 TerminalValue::Measured(Box::new(verdict)),
-                fsl_replay::RequestIndex::new(0),
+                fsl_foundation::RequestIndex::new(0),
                 fsl_foundation::BackendId::new("agent-ix/provider/kani"),
             ),
             Err(ProviderTerminalError::UnsupportedTerminalValue)

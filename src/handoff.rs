@@ -17,8 +17,8 @@ pub(crate) fn handoff(
     models: &AdmittedModels,
     checked: &CheckedUnit,
     emitted: &EmittedUnit,
-    imports: fsl_package::V2ReadLimits,
-    emit: fsl_package::EmitLimits,
+    imports: fsl_package_base::V2ReadLimits,
+    emit: fsl_package_base::EmitLimits,
 ) -> Result<CheckedPackageV2, DriverRefusal> {
     let evidence = admission_evidence(models, checked, emitted, imports, emit)
         .map_err(DriverRefusal::FslAdmissionEvidence)?;

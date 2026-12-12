@@ -16,7 +16,7 @@ use filament_semantic_value::{
     quantity::UnitTable,
     unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
-use fsl_replay::Cancel;
+use filament_exact::Cancel;
 
 use super::{
     closure::ClosureFacts, lowering::node_key, MonitorPreparationError as Error,

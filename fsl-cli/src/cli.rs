@@ -30,11 +30,12 @@ use fsl_replay_spine::spine::{
     check_native_fences, parse, parse_selecting_extensions, CheckLimits, CompileRefusal,
     DependencyInput, NativeFenceRequest, ParseRequest, ProfileCatalogInput,
 };
-use fsl_replay::Cancel;
-use fsl_replay::{Operation, OutcomeDocument};
+use filament_exact::Cancel;
+use fsl_replay::OutcomeDocument;
+use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
-use fsl_semantics::library::bundle::ResolvedPackageLimits;
+use fsl_semantics_library::library::bundle::ResolvedPackageLimits;
 use ix_cli_kit::exit::{caller_exit_code, RESERVED_COMMAND_NOT_FOUND};
 use ix_cli_kit::streams::{self, Diagnostics};
 use ix_trace_rs::implements;
@@ -598,8 +599,8 @@ struct CheckOptions {
 fn admit_integer_division_law(
     value: &str,
     source: &str,
-) -> Result<fsl_replay::AdmittedIntegerDivision, Box<CommandResult>> {
-    use fsl_replay::DefinitionRole;
+) -> Result<filament_checked::integer_division::AdmittedIntegerDivision, Box<CommandResult>> {
+    use fsl_semantics_value::value::DefinitionRole;
     let role = match value {
         "euclidean" => DefinitionRole::IntegerDivisionEuclidean,
         "floor" => DefinitionRole::IntegerDivisionFloor,
@@ -623,7 +624,7 @@ fn admit_integer_division_law(
             ));
         }
     };
-    fsl_replay::admit_integer_division(&[role.reference()], None).map_err(|refusal| {
+    fsl_semantics_check::check::admit_integer_division(&[role.reference()], None).map_err(|refusal| {
         Box::new(CommandResult::failure(
             Category::InternalFailure,
             format!("FSL did not admit its own `{value}` integer-division law: {refusal:?}"),
@@ -861,7 +862,7 @@ fn export_setting_names() -> Vec<&'static str> {
 /// The settings `fsl run` takes: the spine and observation bounds and the
 /// accounting settings.
 fn run_setting_names() -> Vec<&'static str> {
-    let limits = fsl_replay::CallerLimits::default();
+    let limits = fsl_replay_base::limits::CallerLimits::default();
     let mut names = setting_names(&limits.spine);
     names.extend(setting_names(&limits.observation));
     names.extend(AccountingSetting::ALL.iter().map(|setting| setting.name()));
@@ -1170,7 +1171,7 @@ impl CommandResult {
                 document,
                 fsl_inspect::RenderForm::Text,
                 &sources,
-                fsl_replay::RenderLimits::default(),
+                fsl_replay_base::limits::RenderLimits::default(),
                 &Cancel::new(),
             );
             let Ok(rendered) = rendered else {
@@ -1186,7 +1187,7 @@ impl CommandResult {
                 }
                 rendered.push_str(&hint);
             }
-            if rendered.len() > fsl_replay::RenderLimits::default().output_bytes {
+            if rendered.len() > fsl_replay_base::limits::RenderLimits::default().output_bytes {
                 return Self::failure(
                     Category::InternalFailure,
                     "could not render the outcome document as text",
@@ -1982,7 +1983,7 @@ fn with_format_as(
         document,
         fsl_inspect::RenderForm::Text,
         &sources,
-        fsl_replay::RenderLimits::default(),
+        fsl_replay_base::limits::RenderLimits::default(),
         &Cancel::new(),
     ) {
         Ok(staged) => {
@@ -2003,7 +2004,7 @@ fn with_format_as(
                 }
                 rendered.push_str(&hint);
             }
-            if rendered.len() > fsl_replay::RenderLimits::default().output_bytes {
+            if rendered.len() > fsl_replay_base::limits::RenderLimits::default().output_bytes {
                 return CommandResult::failure(
                     Category::InternalFailure,
                     "could not render the outcome document as text",
@@ -2356,7 +2357,8 @@ mod outcome_tests {
     use std::process::ExitCode;
 
     use filament_semantic_value::catalog::Category;
-    use fsl_replay::{Operation, OutcomeDocument};
+    use fsl_replay::OutcomeDocument;
+    use fsl_replay_base::outcome::label::Operation;
     use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 
     use super::{

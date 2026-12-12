@@ -536,7 +536,7 @@ predicate Square using v(x: Integer): Boolean { x * x >= 0 }
 #[test]
 fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
     use fsl_command::command::{self, PreparedRun, RequestOverrides, RunCause, RunLimits};
-    use fsl_replay::Operation;
+    use fsl_replay_base::outcome::label::Operation;
 
     let directory = TestDirectory(
         std::env::temp_dir().join(format!("fsl-transfer-selection-{}", std::process::id())),
@@ -572,7 +572,7 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
     request.providers =
         filament_driver::run_engines(Vec::new()).expect("reference engine registration");
     request.options = fsl_analyze::provider::ProviderOptions::default();
-    let cancel = fsl_replay::Cancel::new();
+    let cancel = filament_exact::Cancel::new();
     request.cancel = Some(&cancel);
     let error =
         command::run(&request).expect_err("the checked source declares no selected abstract model");
@@ -616,7 +616,7 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
 fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
     use filament_driver::{execute, ExecutionEngine, ExecutionRequest, ObjectEnvironment};
     use fsl_command::command::{prepare_run, PreparedRun};
-    use fsl_replay::Operation;
+    use fsl_replay_base::outcome::label::Operation;
     let fixtures = std::path::Path::new(RUN_REQUEST)
         .parent()
         .expect("fixture directory");
@@ -665,7 +665,7 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                 call: input.call,
                 integer_division: input.integer_division,
                 object_environment: &ObjectEnvironment::default(),
-                cancel: fsl_replay::Cancel::new(),
+                cancel: filament_exact::Cancel::new(),
                 engine: ExecutionEngine::Interpreter,
             });
             match result {
@@ -1128,7 +1128,7 @@ fn prove_document_equals_the_library_document() {
         &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
         filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
-        &fsl_replay::Cancel::new(),
+        &filament_exact::Cancel::new(),
     )
     .unwrap_or_else(|_| panic!("the prove request is admitted"));
     let expected = format!(
@@ -1553,7 +1553,7 @@ fn analyze_refuted_prints_counterexample() {
         .expect("native counterexample trajectory")
         .last()
         .expect("a deciding final state");
-    let locus = fsl_replay::shared_wire::StateLocus::read(&final_step["post_state"])
+    let locus = fsl_replay_base::shared_wire::StateLocus::read(&final_step["post_state"])
         .expect("the public state-key reader accepts the CLI output");
     let final_state: serde_json::Value =
         serde_json::from_slice(locus.key().as_bytes()).expect("canonical simulation state");
@@ -1679,11 +1679,11 @@ fn timed_event_profile_cause_removed() {
         &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
         filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
-        &fsl_replay::Cancel::new(),
+        &filament_exact::Cancel::new(),
     )
     .expect_err("the frontend refuses model time over an untimed model");
     let frontend_document =
-        serde_json::to_value(frontend_error.outcome_document(fsl_replay::Operation::Analyze))
+        serde_json::to_value(frontend_error.outcome_document(fsl_replay_base::outcome::label::Operation::Analyze))
             .expect("serialize the frontend refusal document");
     let (document, exit) = request.json();
     assert_eq!(exit, Some(20), "{document}");
@@ -2352,7 +2352,7 @@ fn analyze_document_equals_the_library_document() {
         &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
         filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
-        &fsl_replay::Cancel::new(),
+        &filament_exact::Cancel::new(),
     )
     .unwrap_or_else(|_| panic!("the request is accepted"));
     let expected = format!(
@@ -2552,7 +2552,7 @@ fn run_refuses_a_bare_integer_argument_with_the_owner_refusal() {
     let error = fsl_command::command::prepare_run(&request)
         .err()
         .expect("the owner refuses a bare argument before preparing a call");
-    let expected = error.outcome_document(fsl_replay::Operation::Execute);
+    let expected = error.outcome_document(fsl_replay_base::outcome::label::Operation::Execute);
     let output = fsl(&[
         "run",
         path.to_str().expect("UTF-8 path"),
@@ -2742,7 +2742,7 @@ fn unsupported_result_refuses_during_check() {
 /// Emit a supported sequence result and give its element the package’s population type.
 /// This models an IR producer that can express a signature the source checker refuses.
 fn population_sequence_package(directory: &std::path::Path, models: &serde_json::Value) {
-    use fsl_package::wire_id::{resolve_operand_slots, write_operand_rows};
+    use fsl_package_base::wire_id::{resolve_operand_slots, write_operand_rows};
     use serde_json::{json, Value};
 
     let source = r#"language "ix:native" edition "1-draft";
@@ -2850,8 +2850,8 @@ fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
         &document,
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
-        fsl_replay::RenderLimits::default(),
-        &fsl_replay::Cancel::new(),
+        fsl_replay_base::limits::RenderLimits::default(),
+        &filament_exact::Cancel::new(),
     )
     .expect("the FR-865 rendering")
     .into_value()
@@ -2873,7 +2873,7 @@ fn core_check_text(source_path: &str) -> String {
     let bytes = std::fs::read(source_path).expect("the check source");
     let source = fsl_foundation::SourceIdentity::new("filament", source_path);
     let limits = SpineLimits::default();
-    let cancel = fsl_replay::Cancel::new();
+    let cancel = filament_exact::Cancel::new();
     let parsed = parse(
         &ParseRequest {
             source: &source,
@@ -2904,7 +2904,7 @@ fn core_check_text(source_path: &str) -> String {
         &document,
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
-        fsl_replay::RenderLimits::default(),
+        fsl_replay_base::limits::RenderLimits::default(),
         &cancel,
     )
     .expect("the FR-865 rendering")
@@ -4589,7 +4589,7 @@ compose CounterBoundaryAudit rule interface {
         .expect("native counterexample trajectory")
         .iter()
         .map(|step| {
-            let locus = fsl_replay::shared_wire::StateLocus::read(&step["post_state"])
+            let locus = fsl_replay_base::shared_wire::StateLocus::read(&step["post_state"])
                 .expect("the public state-key reader accepts the CLI output");
             serde_json::from_slice(locus.key().as_bytes()).expect("canonical simulation state")
         })

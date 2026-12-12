@@ -4,12 +4,14 @@
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::Code;
 use fsl_foundation::SourceIdentity;
-use fsl_replay::Cancel;
-use fsl_replay::{CauseCodecError, OutcomeDocument, OutcomeWriteError};
+use filament_exact::Cancel;
+use fsl_replay::OutcomeDocument;
+use fsl_replay::OutcomeWriteError;
+use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_replay_spine::spine::{Call, CallOutcome, DependencyInput, RunRefusal};
-use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics_model::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
 /// The engine selected for one execution request.
@@ -72,7 +74,7 @@ pub struct ExecutionRequest<'a> {
     /// The named function and its admitted values.
     pub call: Call,
     /// Request-selected integer-division law, when the native-run request supplies one.
-    pub integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    pub integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
     /// The caller-owned object context used unchanged by FSL evaluation.
     pub object_environment: &'a ObjectEnvironment,
     /// The caller-owned cancellation handle for this run.
@@ -131,7 +133,7 @@ impl ExecutionFailure {
     pub fn into_document(self) -> OutcomeDocument {
         match self {
             Self::UnsupportedEngine(engine) => {
-                OutcomeDocument::new(fsl_replay::Operation::Execute, None, Category::Unsupported)
+                OutcomeDocument::new(fsl_replay_base::outcome::label::Operation::Execute, None, Category::Unsupported)
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
                         None,
                         Code::UnimplementedCapability.as_str(),
@@ -141,7 +143,7 @@ impl ExecutionFailure {
             }
             Self::Run { document, .. } => *document,
             Self::OutcomeProjection(error) => OutcomeDocument::new(
-                fsl_replay::Operation::Execute,
+                fsl_replay_base::outcome::label::Operation::Execute,
                 None,
                 Category::InternalFailure,
             )
@@ -221,16 +223,16 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use fsl_model_intake::package_input;
     use fsl_replay::OutcomeDocument;
-    use fsl_replay::{Cancel, CancelCause};
+    use filament_exact::{Cancel, CancelCause};
     use fsl_replay_base::limits::spine_limits::SpineLimits;
     use fsl_replay_spine::spine::{
         Call, CallArgument, CallOutcome, CallValue, DependencyInput, default_accounting,
     };
     use fsl_replay_spine::spine::{CompileRefusal, RunRefusal};
-    use fsl_semantics::model::dispatch::GeneralizationClosure;
-    use fsl_semantics::model::domain_package::DomainPackageRecord;
-    use fsl_semantics::model::object_environment::ObjectEnvironment;
-    use fsl_semantics::model::population::{
+    use fsl_semantics_model::model::dispatch::GeneralizationClosure;
+    use fsl_semantics_model::model::domain_package::DomainPackageRecord;
+    use fsl_semantics_model::model::object_environment::ObjectEnvironment;
+    use fsl_semantics_model::model::population::{
         AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
         PopulationMember, admit_binding,
     };

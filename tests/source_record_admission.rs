@@ -15,10 +15,10 @@ use filament_driver::monitor::{
 use filament_exact::{Presence, ValueType};
 use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
 use fsl_model_intake::package_input;
-use fsl_package::Emission;
+use fsl_package_base::Emission;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
-use fsl_replay::Cancel;
+use filament_exact::Cancel;
 use ix_trace_rs::trace;
 
 #[path = "common/dependency_fixtures.rs"]
@@ -472,7 +472,7 @@ fn final_real_plan_root_emission_retains_its_source_record_rows() {
     use filament_exact::{Integer, Rational};
     use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
     use fsl_replay::{MonitorTarget, TimingObligationSettings};
-    use fsl_semantics::library::LibraryName;
+    use fsl_semantics_library::library::LibraryName;
 
     let document = std::fs::read(dependency_fixtures::fsl_example(
         "config-version/model.semantic-ir.json",

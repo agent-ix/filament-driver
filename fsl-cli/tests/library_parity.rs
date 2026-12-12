@@ -16,7 +16,7 @@ use fsl_replay_spine::spine::{
     check, default_accounting, package, parse, select, Call, CallArgument, DependencyInput,
     PackageEmissionLimits, ParseRequest, DEFAULT_WORK_UNITS,
 };
-use fsl_replay::Cancel;
+use filament_exact::Cancel;
 use fsl_replay::OutcomeDocument;
 use ix_trace_rs::trace;
 
@@ -163,7 +163,7 @@ fn library_execute_with_law(
     bytes: &[u8],
     function: &str,
     arguments: Vec<CallArgument>,
-    integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
 ) -> OutcomeDocument {
     let packages = fsl_model_intake::ModelPackageInput::new();
     let dependencies = DependencyInput::default();
@@ -344,7 +344,7 @@ fn a_malformed_check_source_is_named_by_the_supplied_path() {
 /// byte, and the two laws give different values for `q(-7, 3)`.
 #[test]
 fn binary_run_equals_the_library_run_under_each_integer_division_law() {
-    use fsl_replay::DefinitionRole;
+    use fsl_semantics_value::value::DefinitionRole;
     let (_directory, path) = source_file("division", DIVISION_SOURCE);
     let source_path = std::fs::canonicalize(&path).expect("existing source");
     let arguments = vec![
@@ -375,7 +375,7 @@ fn binary_run_equals_the_library_run_under_each_integer_division_law() {
                     {"parameter": "a", "value": {"type":"integer","value":"-7"}}, {"parameter": "b", "value": {"type":"integer","value":"3"}}]}}})
             .to_string(),
         );
-        let admitted = fsl_replay::admit_integer_division(&[role.reference()], None)
+        let admitted = fsl_semantics_check::check::admit_integer_division(&[role.reference()], None)
             .expect("the law is admitted");
         let library = library_execute_with_law(
             &path,

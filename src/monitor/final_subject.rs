@@ -5,8 +5,8 @@ use filament_contract_model::{
     read_checked_package, CheckedNodeId, CheckedOccurrenceRole, CheckedPackageDispatchResult,
     CheckedPackageEvidence, CheckedPackageReadLimits,
 };
-use fsl_package::Emission;
-use fsl_replay::Cancel;
+use fsl_package_base::Emission;
+use filament_exact::Cancel;
 use fsl_replay::MonitorSubject;
 
 use super::{
@@ -111,7 +111,7 @@ pub fn admit_monitor_final_subject<'a>(
     budget.charge(1)?; // native origin record
     budget.inspect(subject.occurrence().origin().role().as_str())?;
     budget.charge(8)?; // native origin ordinal, before conversion
-    let Some(occurrence) = fsl_package::checked_occurrence(subject.occurrence().origin()) else {
+    let Some(occurrence) = fsl_package_write::checked_occurrence(subject.occurrence().origin()) else {
         return Err(mismatch(Field::ProducerSubject, request.clause));
     };
     if occurrence.role != CheckedOccurrenceRole::Claim {

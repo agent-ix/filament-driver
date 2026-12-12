@@ -75,7 +75,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             for (request_index, item) in requested.iter().enumerate() {
                 if cancel.poll() {
                     return Err(incomplete_settlement(
-                        cancel.cause().unwrap_or(fsl_replay::CancelCause::Requested),
+                        cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
                     ));
                 }
                 let claim = match rows.claim_context(&item.claim) {
@@ -90,7 +90,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                         continue;
                     }
                 };
-                let kind = match fsl_semantics::check::capability_from_wire(&item.kind) {
+                let kind = match fsl_semantics_check::check::capability_from_wire(&item.kind) {
                     Ok(kind) => kind,
                     Err(_) => {
                         selected_items[request_index] = None;
@@ -279,7 +279,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             };
             let diagnostic = crate::analyze::diagnostic_for_codegen_settlement(
                 &prepared_envelope.generation_descriptors,
-                match fsl_semantics::check::capability_from_wire(&item.kind) {
+                match fsl_semantics_check::check::capability_from_wire(&item.kind) {
                     Ok(kind) => kind,
                     Err(_) => continue,
                 },
@@ -556,12 +556,12 @@ impl GenerateDriver<'_> {
         for (index, item) in requested.iter().enumerate() {
             if cancel.poll() {
                 return Err(incomplete_settlement(
-                    cancel.cause().unwrap_or(fsl_replay::CancelCause::Requested),
+                    cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
                 ));
             }
             let rows = package.requirement_rows();
             let claim_result = rows.claim_context(&item.claim);
-            let kind = match fsl_semantics::check::capability_from_wire(&item.kind) {
+            let kind = match fsl_semantics_check::check::capability_from_wire(&item.kind) {
                 Ok(kind) => kind,
                 Err(_) => {
                     items.push(None);
@@ -651,7 +651,7 @@ impl GenerateDriver<'_> {
         };
         if cancel.poll() {
             return Err(incomplete_settlement(
-                cancel.cause().unwrap_or(fsl_replay::CancelCause::Requested),
+                cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
             ));
         }
         let models = fsl_replay_spine::spine::select(
@@ -739,7 +739,7 @@ fn invalid_kind_settlement(index: usize, item: &GenerateRequestItem) -> Generate
 }
 
 fn route_candidates(
-    requirements: &fsl_semantics::family::Requirements,
+    requirements: &fsl_semantics_check::family::Requirements,
     evidence: Option<EvidenceKind>,
     registry: &Registry,
     named: Option<&BackendId>,

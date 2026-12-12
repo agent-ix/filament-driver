@@ -20,7 +20,7 @@ impl fsl_analyze::provider::ExternalProvider for Capture {
     fn settle(
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
-        _cancel: &fsl_replay::Cancel,
+        _cancel: &filament_exact::Cancel,
         _output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<
         Vec<fsl_analyze::provider::ProviderAnswer>,
@@ -109,7 +109,7 @@ pub fn with_provider_request<T: Send + 'static>(
         &negotiation,
         filament_driver::run_engines(vec![engine]).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
-        &fsl_replay::Cancel::new(),
+        &filament_exact::Cancel::new(),
     )
     .expect("FSL analyzes the request");
     let value = output

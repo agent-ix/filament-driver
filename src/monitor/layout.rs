@@ -6,7 +6,7 @@ use filament_contract_model::{CheckedNodeId, CheckedPackageV2, SelectedMonitorTy
 use filament_contract_runtime::monitor::{Buffer, Entries, Layout, TypeBinding};
 use filament_exact::Integer;
 use fsl_analyze::monitor_root::AdmittedPlanAuthority;
-use fsl_replay::Cancel;
+use filament_exact::Cancel;
 
 use super::{
     lowering::node_key, types::rational, MonitorPreparationError as Error, MonitorPreparationLimits,

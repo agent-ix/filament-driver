@@ -47,13 +47,13 @@ use fsl_replay_spine::spine::{
     check, default_accounting, package, parse, select, Call as FslCall, CallArgument, CheckedUnit,
     CompileRefusal, DependencyInput, EmittedUnit, PackageEmissionLimits, ParseRequest,
 };
-use fsl_replay::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{
     descriptor_from_manifest, Candidate, ManifestMembers, ProviderOrigin, RegistrationCause,
 };
-use fsl_semantics::model::key::PopulationKey;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics_model::model::key::PopulationKey;
+use fsl_semantics_model::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 #[path = "common/units.rs"]
@@ -303,7 +303,7 @@ struct Recorder {
     /// When set, rewrites the package's requirement records before the driver
     /// projects them, so a test can remove or re-key a record (FR-020).
     requirement_rewrite:
-        Option<fn(fsl_semantics::check::RequirementMap) -> fsl_semantics::check::RequirementMap>,
+        Option<fn(fsl_semantics_check::check::RequirementMap) -> fsl_semantics_check::check::RequirementMap>,
     generation_records: RefCell<Option<RequirementRecords>>,
 }
 
@@ -335,7 +335,7 @@ impl Recorder {
 }
 
 impl Upstream for Recorder {
-    fn has_abstraction_relation(&self, package: &fsl_package::CheckedPackage) -> bool {
+    fn has_abstraction_relation(&self, package: &fsl_package_base::CheckedPackage) -> bool {
         !self.export_refused_at.is_empty()
             || self.export_whole_refusal
             || self.export_unknown_at.is_some()
@@ -347,11 +347,11 @@ impl Upstream for Recorder {
     }
     fn export_bindings(
         &self,
-        _package: &fsl_package::CheckedPackage,
+        _package: &fsl_package_base::CheckedPackage,
         items: &[filament_semantic_value::provenance::OccurrenceKey],
     ) -> Result<
-        Vec<Result<fsl_package::BoundItem, fsl_package::ExportRefusal>>,
-        fsl_package::ExportRefusal,
+        Vec<Result<fsl_package_read::export::BoundItem, fsl_package_read::export::ExportRefusal>>,
+        fsl_package_read::export::ExportRefusal,
     > {
         self.calls.borrow_mut().push(Call::ExportBindings);
         *self.export_keys.borrow_mut() = items.to_vec();
@@ -363,9 +363,9 @@ impl Upstream for Recorder {
             .enumerate()
             .map(|(index, item)| {
                 if self.export_unknown_at == Some(index) {
-                    Err(fsl_package::ExportRefusal::UnknownItem { item: item.clone() })
+                    Err(fsl_package_read::export::ExportRefusal::UnknownItem { item: item.clone() })
                 } else if self.export_fault_at == Some(index) {
-                    Err(fsl_package::ExportRefusal::Fault(
+                    Err(fsl_package_read::export::ExportRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new("export", "fixture"),
                     ))
                 } else if self.export_wrong_unbound_at == Some(index) {
@@ -373,7 +373,7 @@ impl Upstream for Recorder {
                 } else if self.export_refused_at.contains(&index) {
                     Err(fixture_unbound(item))
                 } else {
-                    Ok(fsl_package::BoundItem {
+                    Ok(fsl_package_read::export::BoundItem {
                         item: if self.export_wrong_bound_at == Some(index) {
                             items[1].clone()
                         } else {
@@ -489,8 +489,8 @@ impl Upstream for Recorder {
 
     fn requirement_records(
         &self,
-        package: &fsl_package::CheckedPackage,
-    ) -> fsl_semantics::check::RequirementMap {
+        package: &fsl_package_base::CheckedPackage,
+    ) -> fsl_semantics_check::check::RequirementMap {
         let records = FslCg.requirement_records(package);
         match self.requirement_rewrite {
             Some(rewrite) => rewrite(records),
@@ -552,11 +552,11 @@ impl Upstream for Recorder {
 
 fn fixture_unbound(
     item: &filament_semantic_value::provenance::OccurrenceKey,
-) -> fsl_package::ExportRefusal {
-    fsl_package::ExportRefusal::Unbound {
+) -> fsl_package_read::export::ExportRefusal {
+    fsl_package_read::export::ExportRefusal::Unbound {
         item: item.clone(),
-        elements: vec![fsl_package::UnboundElement {
-            key: fsl_semantics::check::AbstractionKey::Population(
+        elements: vec![fsl_package_read::export::UnboundElement {
+            key: fsl_semantics_check::check::AbstractionKey::Population(
                 filament_checked::key::DeclarationKey {
                     package: "test/ir914".to_owned(),
                     node: "ConfigVersion".to_owned(),
@@ -1323,7 +1323,7 @@ fn malformed_export_results_stop_at_the_typed_boundary() {
     .expect_err("an export fault refuses the whole run");
     assert!(matches!(
         &refusal,
-        DriverRefusal::BindingsExport(fsl_package::ExportRefusal::Fault(_))
+        DriverRefusal::BindingsExport(fsl_package_read::export::ExportRefusal::Fault(_))
     ));
     assert_eq!(refusal.stage(), DriverStage::BindingsExport);
     assert_eq!(refusal.kind(), OutcomeKind::Fault);
@@ -2226,7 +2226,7 @@ fn tc_006_rr16_binds_each_exact_occurrence_to_its_generated_item() {
     let mut generation = kani_input();
     generation.scalar_execution = Some(ScalarExecutionInput {
         call: &call,
-        replay_limits: fsl_replay::ReplayLimits::default(),
+        replay_limits: fsl_replay_base::bounds::ReplayLimits::default(),
         environment: &environment,
         native: None,
     });
@@ -2261,8 +2261,8 @@ fn tc_006_rr16_binds_each_exact_occurrence_to_its_generated_item() {
     assert_eq!(second.cancel(), &cancel);
     assert_eq!(first.call().function, "f");
     assert_eq!(second.call().function, "f");
-    assert_eq!(first.replay_limits(), fsl_replay::ReplayLimits::default());
-    assert_eq!(second.replay_limits(), fsl_replay::ReplayLimits::default());
+    assert_eq!(first.replay_limits(), fsl_replay_base::bounds::ReplayLimits::default());
+    assert_eq!(second.replay_limits(), fsl_replay_base::bounds::ReplayLimits::default());
     assert_eq!(first.operands().values(), [3, 1]);
     assert_eq!(second.operands().values(), [3, 1]);
     for (execution, generated) in [first, second].into_iter().zip(&driven.generation().items) {
@@ -2353,7 +2353,7 @@ fn tc_006_no_selected_scalar_item_skips_binding_and_native_execution() {
     let mut generation = kani_input();
     generation.scalar_execution = Some(ScalarExecutionInput {
         call: &call,
-        replay_limits: fsl_replay::ReplayLimits::default(),
+        replay_limits: fsl_replay_base::bounds::ReplayLimits::default(),
         environment: &environment,
         native: None,
     });
@@ -3536,7 +3536,7 @@ fn expected_occurrence(
 
 fn expected_guards(
     driven: &Driven,
-    guards: &[fsl_semantics::check::PathGuard],
+    guards: &[fsl_semantics_check::check::PathGuard],
 ) -> Vec<filament_contract_codegen::RequirementGuard> {
     guards
         .iter()
@@ -3552,7 +3552,7 @@ fn value_validity_records(
 ) -> Vec<(
     usize,
     filament_semantic_value::provenance::OccurrenceKey,
-    fsl_semantics::check::RequirementRecord,
+    fsl_semantics_check::check::RequirementRecord,
 )> {
     driven
         .package()
@@ -3826,11 +3826,11 @@ fn a_routed_item_without_a_record_refuses_before_generation() {
 }
 
 fn rekey(
-    map: fsl_semantics::check::RequirementMap,
+    map: fsl_semantics_check::check::RequirementMap,
     new_key: fn(
         &filament_semantic_value::provenance::OccurrenceKey,
     ) -> filament_semantic_value::provenance::OccurrenceKey,
-) -> fsl_semantics::check::RequirementMap {
+) -> fsl_semantics_check::check::RequirementMap {
     let mut done = false;
     map.iter()
         .map(|(key, record)| {
@@ -3934,7 +3934,7 @@ fn a_guard_whose_node_the_package_lacks_refuses_before_negotiation() {
                     if !vv {
                         return (key.clone(), record.clone());
                     }
-                    let guard = fsl_semantics::check::PathGuard::new(
+                    let guard = fsl_semantics_check::check::PathGuard::new(
                         filament_semantic_value::provenance::OccurrenceKey::new(
                             filament_exact::NodeKey::new(
                                 "missing".to_owned(),
@@ -4149,13 +4149,13 @@ fn two_capabilities_at_one_occurrence_project_only_the_value_validity_record() {
 type VvRecord = (
     usize,
     filament_semantic_value::provenance::OccurrenceKey,
-    fsl_semantics::check::RequirementRecord,
+    fsl_semantics_check::check::RequirementRecord,
 );
 
 fn expected_requirement(
     driven: &Driven,
     key: &filament_semantic_value::provenance::OccurrenceKey,
-    record: &fsl_semantics::check::RequirementRecord,
+    record: &fsl_semantics_check::check::RequirementRecord,
 ) -> filament_contract_codegen::RoutedRequirement {
     filament_contract_codegen::RoutedRequirement {
         occurrence: expected_occurrence(driven, key),
@@ -4193,7 +4193,7 @@ fn expected_item(
     driven: &Driven,
     request_index: usize,
     key: &filament_semantic_value::provenance::OccurrenceKey,
-    record: &fsl_semantics::check::RequirementRecord,
+    record: &fsl_semantics_check::check::RequirementRecord,
 ) -> RoutedGenerationItem {
     let (package, positions) = recorder.generation_input();
     routed_generation_item(

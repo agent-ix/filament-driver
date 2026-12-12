@@ -11,8 +11,8 @@ use std::process::{Command, Output};
 
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::SourceIdentity;
-use fsl_package::wire_id::WireGraph;
-use fsl_replay::QualifiedName;
+use fsl_package_base::wire_id::WireGraph;
+use fsl_foundation::QualifiedName;
 use fsl_replay_spine::spine::{
     call_site::call_site, DependencyInput, SuppliedLibrary,
 };

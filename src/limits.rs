@@ -2,7 +2,7 @@
 //! Resolve and apply FR-003's caller-selected FSL limit settings through FSL.
 
 use fsl_foundation::{Setting, SettingLimits, SettingName, UsageRefusal};
-use fsl_replay::{AccountingLimits, CallerLimits, ObservationLimits};
+use fsl_replay_base::limits::{AccountingLimits, CallerLimits, ObservationLimits};
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_spine::spine::{Call, ClauseRunRequest};
 
@@ -280,7 +280,7 @@ mod tests {
     use fsl_foundation::{
         AccountingSetting, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
     };
-    use fsl_replay::AccountingLimits;
+    use fsl_replay_base::limits::AccountingLimits;
     use fsl_replay_base::limits::spine_limits::SpineLimits;
     use fsl_replay_spine::spine::{Call, default_accounting};
 
@@ -316,14 +316,14 @@ mod tests {
             selection: fsl_replay_spine::spine::ClauseRunSelection::Function {
                 name: "yes".to_owned(),
                 arguments: Vec::new(),
-                snapshot: fsl_semantics::model::observation::DocumentRef {
+                snapshot: fsl_semantics_model::model::observation::DocumentRef {
                     authority: "issuer".to_owned(),
                     identity: "snapshot".to_owned(),
                 },
                 snapshot_path: None,
             },
             limits: SpineLimits::default(),
-            observation_limits: fsl_replay::ObservationLimits::default(),
+            observation_limits: fsl_replay_base::limits::ObservationLimits::default(),
             accounting: default_accounting(17),
             clocks: Default::default(),
         }

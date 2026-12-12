@@ -17,8 +17,9 @@ use fsl_foundation::{
     diagnostic::{Code, Staged},
     Setting, SettingLimits, Source, SourceIdentity,
 };
-use fsl_replay::Cancel;
-use fsl_replay::{Operation, OutcomeDocument};
+use filament_exact::Cancel;
+use fsl_replay::OutcomeDocument;
+use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_replay_spine::spine::{
@@ -2939,7 +2940,7 @@ fn text_form(document: &OutcomeDocument) -> Vec<u8> {
         document,
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
-        fsl_replay::RenderLimits::default(),
+        fsl_replay_base::limits::RenderLimits::default(),
         &Cancel::new(),
     )
     .expect("text form")

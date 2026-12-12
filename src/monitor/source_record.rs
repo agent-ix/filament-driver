@@ -8,7 +8,7 @@ use filament_contract_model::{
     NativeJoinBudget, SelectedExactIdentities, SelectedSourceRecordMemberRow,
     SelectedSourceRecordRow,
 };
-use fsl_package::Emission;
+use fsl_package_base::Emission;
 
 use super::request::MonitorPreparationLimits;
 
