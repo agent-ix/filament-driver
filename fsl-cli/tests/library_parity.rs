@@ -11,9 +11,10 @@ use filament_exact::{Integer, Value};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::SourceIdentity;
-use fsl_replay::spine::{
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_spine::spine::{
     check, default_accounting, package, parse, select, Call, CallArgument, DependencyInput,
-    PackageEmissionLimits, ParseRequest, SpineLimits, DEFAULT_WORK_UNITS,
+    PackageEmissionLimits, ParseRequest, DEFAULT_WORK_UNITS,
 };
 use fsl_replay::Cancel;
 use fsl_replay::OutcomeDocument;
@@ -94,7 +95,7 @@ fn library_check(path: &str, bytes: &[u8]) -> OutcomeDocument {
     };
     OutcomeDocument::from_check(&check(
         parsed.value(),
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             path.to_owned(),
             models.value(),
             &DependencyInput::default(),
@@ -127,7 +128,7 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
     };
     let checked = match check(
         parsed.value(),
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             path.to_owned(),
             models.value(),
             &DependencyInput::default(),
@@ -181,7 +182,7 @@ fn library_execute_with_law(
             supplied: SuppliedLimits::default(),
             backend: Default::default(),
             clocks: Default::default(),
-            live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+            live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
             wire_arguments: Vec::new(),
             canonical_values: true,
             snapshot: None,

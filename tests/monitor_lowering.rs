@@ -12,7 +12,8 @@ use filament_driver::monitor::{
 use filament_exact::{OrderingOperator, ValueType};
 use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
 use fsl_model_intake::package_input;
-use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
 use fsl_replay::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 
@@ -113,7 +114,7 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
         .into_value();
     let checked = check(
         &parsed,
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             package_name.to_owned(),
             &selected,
             &DependencyInput::default(),
@@ -135,7 +136,7 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
             serde_json::from_value::<CheckedNodeId>(wire).expect("IR reads that original key shape")
         })
         .collect::<Vec<_>>();
-    let emission = fsl_replay::spine::package(&checked, limits.package, &cancel)
+    let emission = fsl_replay_spine::spine::package(&checked, limits.package, &cancel)
         .expect("the real FSL producer emits")
         .into_value();
     let package = match read_checked_package(

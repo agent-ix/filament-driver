@@ -140,7 +140,7 @@ fn assert_counter_export_correspondence(source: &Value, selected: &Value, packag
         fsl_package::checked_package_evidence(&documents, &std::collections::BTreeMap::new())
             .expect("the selected model as package evidence");
     let limits =
-        fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+        fsl_package::V2ReadLimits::bounded(fsl_replay_spine::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
     let mut budget = limits
         .native_join_limits()
         .budget()

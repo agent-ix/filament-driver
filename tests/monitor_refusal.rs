@@ -15,7 +15,8 @@ use filament_exact::{Integer, Rational};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_package::{emit_monitor_plan_over, Emission, MonitorPlanWire, V2ReadLimits};
-use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
 use fsl_replay::Cancel;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
@@ -135,7 +136,7 @@ fn fixture() -> Fixture {
         .into_value();
     let checked = check(
         &parsed,
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             "agent-ix/monitor-diagnostic".to_owned(),
             &selected,
             &DependencyInput::default(),
@@ -145,7 +146,7 @@ fn fixture() -> Fixture {
     )
     .unwrap()
     .into_value();
-    let base = fsl_replay::spine::package(&checked, limits.package, &cancel)
+    let base = fsl_replay_spine::spine::package(&checked, limits.package, &cancel)
         .unwrap()
         .into_value();
     let mut evidence = base.evidence().clone();

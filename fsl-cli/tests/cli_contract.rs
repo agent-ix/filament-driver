@@ -18,12 +18,11 @@ use fsl_foundation::{
     Setting, SettingLimits, Source, SourceIdentity,
 };
 use fsl_replay::Cancel;
-use fsl_replay::{
-    spine::{
-        check, package, parse, select, DependencyInput, PackageEmissionLimits, ParseRequest,
-        SpineLimits,
-    },
-    Operation, OutcomeDiagnostic, OutcomeDocument,
+use fsl_replay::{Operation, OutcomeDocument};
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+use fsl_replay_spine::spine::{
+    check, package, parse, select, DependencyInput, PackageEmissionLimits, ParseRequest,
 };
 use ix_cli_kit::version::Agreement;
 use ix_trace_rs::trace;
@@ -361,7 +360,7 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
             Err(failure) => OutcomeDocument::from_package(&Err(failure)),
             Ok(models) => match check(
                 parsed.value(),
-                fsl_replay::spine::UnitCheckOptions::new(
+                fsl_replay_spine::spine::UnitCheckOptions::new(
                     path.to_owned(),
                     models.value(),
                     &dependencies,

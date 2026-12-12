@@ -4,9 +4,11 @@
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::Code;
 use fsl_foundation::SourceIdentity;
-use fsl_replay::spine::{Call, CallOutcome, DependencyInput, RunRefusal, SpineLimits};
 use fsl_replay::Cancel;
-use fsl_replay::{CauseCodecError, OutcomeDiagnostic, OutcomeDocument, OutcomeWriteError};
+use fsl_replay::{CauseCodecError, OutcomeDocument, OutcomeWriteError};
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+use fsl_replay_spine::spine::{Call, CallOutcome, DependencyInput, RunRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
@@ -130,7 +132,7 @@ impl ExecutionFailure {
         match self {
             Self::UnsupportedEngine(engine) => {
                 OutcomeDocument::new(fsl_replay::Operation::Execute, None, Category::Unsupported)
-                    .with_diagnostics(vec![fsl_replay::OutcomeDiagnostic::new(
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
                         None,
                         Code::UnimplementedCapability.as_str(),
                         None,
@@ -157,8 +159,8 @@ impl ExecutionFailure {
 /// AOT and JIT selections return Unsupported before compiling the source.
 pub fn execute(request: ExecutionRequest<'_>) -> Result<ExecutionResult, ExecutionFailure> {
     execute_using(request, |request, object_environment| {
-        fsl_replay::spine::run(fsl_replay::spine::RunRequest {
-            unit: fsl_replay::CompileUnit {
+        fsl_replay_spine::spine::run(fsl_replay_spine::spine::RunRequest {
+            unit: fsl_replay_spine::spine::CompileUnit {
                 source: request.source.clone(),
                 package_name: request.package_name.to_owned(),
                 path: request.path,
@@ -218,22 +220,22 @@ mod tests {
     use fsl_foundation::Setting;
     use fsl_foundation::SourceIdentity;
     use fsl_model_intake::package_input;
-    use fsl_replay::spine::{
-        default_accounting, Call, CallArgument, CallOutcome, CallValue, DependencyInput,
-        SpineLimits,
-    };
-    use fsl_replay::spine::{CompileRefusal, RunRefusal};
     use fsl_replay::OutcomeDocument;
     use fsl_replay::{Cancel, CancelCause};
+    use fsl_replay_base::limits::spine_limits::SpineLimits;
+    use fsl_replay_spine::spine::{
+        Call, CallArgument, CallOutcome, CallValue, DependencyInput, default_accounting,
+    };
+    use fsl_replay_spine::spine::{CompileRefusal, RunRefusal};
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
-        PopulationDocument, PopulationMember,
+        AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
+        PopulationMember, admit_binding,
     };
 
-    use super::{execute, ExecutionEngine, ExecutionFailure, ExecutionRequest};
+    use super::{ExecutionEngine, ExecutionFailure, ExecutionRequest, execute};
 
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
@@ -258,7 +260,7 @@ mod tests {
                 supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
                 backend: Default::default(),
                 clocks: Default::default(),
-                live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+                live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
             },
             integer_division: None,
             object_environment: &EMPTY_OBJECT_ENVIRONMENT,
@@ -309,8 +311,8 @@ mod tests {
              function query_absent using v(p: Population<M::Thing>[1], r: M::Thing): M::Thing pure { lookup<M::Thing>(p, r) absent undefined }\n";
         let source_identity = SourceIdentity::new("filament-driver-test", "object-context");
         let cancel = Cancel::new();
-        let parsed = fsl_replay::spine::parse(
-            &fsl_replay::spine::ParseRequest {
+        let parsed = fsl_replay_spine::spine::parse(
+            &fsl_replay_spine::spine::ParseRequest {
                 source: &source_identity,
                 path: "object-context.fsl",
                 bytes: source.as_bytes(),
@@ -320,13 +322,17 @@ mod tests {
         )
         .expect("model-call source parses")
         .into_value();
-        let models =
-            fsl_replay::spine::select(&parsed, &packages, SpineLimits::default().model, &cancel)
-                .expect("model-call package selects")
-                .into_value();
-        let checked = fsl_replay::spine::check(
+        let models = fsl_replay_spine::spine::select(
             &parsed,
-            fsl_replay::spine::UnitCheckOptions::new(
+            &packages,
+            SpineLimits::default().model,
+            &cancel,
+        )
+        .expect("model-call package selects")
+        .into_value();
+        let checked = fsl_replay_spine::spine::check(
+            &parsed,
+            fsl_replay_spine::spine::UnitCheckOptions::new(
                 "object-context".to_owned(),
                 &models,
                 &DependencyInput::default(),
@@ -459,7 +465,7 @@ mod tests {
                 supplied: Default::default(),
                 backend: Default::default(),
                 clocks: Default::default(),
-                live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+                live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
             },
             integer_division: None,
             object_environment: environment,
@@ -469,8 +475,8 @@ mod tests {
     }
 
     fn direct_document(request: &ExecutionRequest<'_>) -> OutcomeDocument {
-        let mut run_request = fsl_replay::spine::RunRequest::new(
-            fsl_replay::CompileUnit {
+        let mut run_request = fsl_replay_spine::spine::RunRequest::new(
+            fsl_replay_spine::spine::CompileUnit {
                 source: request.source.clone(),
                 package_name: request.package_name.to_owned(),
                 path: request.path,
@@ -484,7 +490,7 @@ mod tests {
             &request.cancel,
         );
         run_request.integer_division = request.integer_division;
-        let mut outcome = fsl_replay::spine::run(run_request);
+        let mut outcome = fsl_replay_spine::spine::run(run_request);
         document_for_run(request, &mut outcome)
     }
 
@@ -516,8 +522,8 @@ mod tests {
     #[test]
     fn execute_result_uses_fsl_outcome_document_serializer() {
         let request = request(ExecutionEngine::default(), SpineLimits::default());
-        let mut run_request = fsl_replay::spine::RunRequest::new(
-            fsl_replay::CompileUnit {
+        let mut run_request = fsl_replay_spine::spine::RunRequest::new(
+            fsl_replay_spine::spine::CompileUnit {
                 source: request.source.clone(),
                 package_name: request.package_name.to_owned(),
                 path: request.path,
@@ -531,7 +537,7 @@ mod tests {
             &request.cancel,
         );
         run_request.integer_division = request.integer_division;
-        let mut expected_run = fsl_replay::spine::run(run_request);
+        let mut expected_run = fsl_replay_spine::spine::run(run_request);
         let expected_document = document_for_run(&request, &mut expected_run);
         let result = execute(request).expect("interpreter runs");
         assert_eq!(
@@ -552,8 +558,8 @@ mod tests {
         let mut request = request(ExecutionEngine::Interpreter, SpineLimits::default());
         request.object_environment = &objects;
 
-        let mut run_request = fsl_replay::spine::RunRequest::new(
-            fsl_replay::CompileUnit {
+        let mut run_request = fsl_replay_spine::spine::RunRequest::new(
+            fsl_replay_spine::spine::CompileUnit {
                 source: request.source.clone(),
                 package_name: request.package_name.to_owned(),
                 path: request.path,
@@ -567,7 +573,7 @@ mod tests {
             &request.cancel,
         );
         run_request.integer_division = request.integer_division;
-        let mut expected = fsl_replay::spine::run(run_request);
+        let mut expected = fsl_replay_spine::spine::run(run_request);
         let expected_document = document_for_run(&request, &mut expected);
         let actual = execute(request).expect("the public driver run completes");
         let expected_bytes = expected_document
@@ -726,10 +732,12 @@ mod tests {
             )
             .expect("valid JSON document");
             assert_eq!(json["diagnostics"][0]["code"], "unimplemented_capability");
-            assert!(json["diagnostics"][0]["message"]
-                .as_str()
-                .expect("diagnostic message")
-                .contains(engine.as_str()));
+            assert!(
+                json["diagnostics"][0]["message"]
+                    .as_str()
+                    .expect("diagnostic message")
+                    .contains(engine.as_str())
+            );
         }
     }
 
@@ -741,8 +749,8 @@ mod tests {
         source.source_bytes = 1;
         request.limits.source = source;
 
-        let mut run_request = fsl_replay::spine::RunRequest::new(
-            fsl_replay::CompileUnit {
+        let mut run_request = fsl_replay_spine::spine::RunRequest::new(
+            fsl_replay_spine::spine::CompileUnit {
                 source: request.source.clone(),
                 package_name: request.package_name.to_owned(),
                 path: request.path,
@@ -756,7 +764,7 @@ mod tests {
             &request.cancel,
         );
         run_request.integer_division = request.integer_division;
-        let mut expected = fsl_replay::spine::run(run_request);
+        let mut expected = fsl_replay_spine::spine::run(run_request);
         let expected_document = document_for_run(&request, &mut expected);
         let failure = execute(request).expect_err("selected interpreter returns its refusal");
         let ExecutionFailure::Run {
@@ -782,8 +790,8 @@ mod tests {
         let request = request(ExecutionEngine::Interpreter, SpineLimits::default());
         request.cancel.cancel(CancelCause::Requested);
 
-        let mut run_request = fsl_replay::spine::RunRequest::new(
-            fsl_replay::CompileUnit {
+        let mut run_request = fsl_replay_spine::spine::RunRequest::new(
+            fsl_replay_spine::spine::CompileUnit {
                 source: request.source.clone(),
                 package_name: request.package_name.to_owned(),
                 path: request.path,
@@ -797,7 +805,7 @@ mod tests {
             &request.cancel,
         );
         run_request.integer_division = request.integer_division;
-        let mut expected_run = fsl_replay::spine::run(run_request);
+        let mut expected_run = fsl_replay_spine::spine::run(run_request);
         let expected_document = document_for_run(&request, &mut expected_run);
         let expected_refusal = expected_run.expect_err("FSL observes the caller's cancellation");
         assert!(matches!(

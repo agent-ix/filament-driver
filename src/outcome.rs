@@ -2,7 +2,8 @@
 //! Driver-owned outcomes for accepted commands this build does not route.
 
 use filament_semantic_value::catalog::Category;
-use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
+use fsl_replay::{Operation, OutcomeDocument};
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use ix_trace_rs::implements;
 
 /// The operation-owner code for an accepted but unrouted command.
@@ -97,7 +98,7 @@ mod tests {
         UnavailabilityCause,
     };
     use ix_trace_rs::trace;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     fn subject(consumer: &str, operation: &str) -> Subject {
         serde_json::from_value(json!({"consumer_type": consumer, "operation": operation})).unwrap()

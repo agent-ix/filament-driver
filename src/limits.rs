@@ -2,10 +2,9 @@
 //! Resolve and apply FR-003's caller-selected FSL limit settings through FSL.
 
 use fsl_foundation::{Setting, SettingLimits, SettingName, UsageRefusal};
-use fsl_replay::{
-    spine::{Call, ClauseRunRequest, SpineLimits},
-    AccountingLimits, CallerLimits, ObservationLimits,
-};
+use fsl_replay::{AccountingLimits, CallerLimits, ObservationLimits};
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_spine::spine::{Call, ClauseRunRequest};
 
 /// A recognized caller-selected setting unavailable to the selected operation.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -281,8 +280,9 @@ mod tests {
     use fsl_foundation::{
         AccountingSetting, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
     };
-    use fsl_replay::spine::{default_accounting, Call, SpineLimits};
     use fsl_replay::AccountingLimits;
+    use fsl_replay_base::limits::spine_limits::SpineLimits;
+    use fsl_replay_spine::spine::{Call, default_accounting};
 
     use super::{LimitError, LimitOverrides};
 
@@ -297,13 +297,13 @@ mod tests {
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: Default::default(),
             clocks: Default::default(),
-            live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+            live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
         }
     }
 
-    fn clause_request() -> fsl_replay::spine::ClauseRunRequest {
-        fsl_replay::spine::ClauseRunRequest {
-            source: fsl_replay::spine::ClauseRunSource::Program {
+    fn clause_request() -> fsl_replay_spine::spine::ClauseRunRequest {
+        fsl_replay_spine::spine::ClauseRunRequest {
+            source: fsl_replay_spine::spine::ClauseRunSource::Program {
                 identity: fsl_foundation::SourceIdentity::new("issuer", "unit"),
                 path: "unit.fsl".to_owned(),
                 bytes: Vec::new(),
@@ -313,7 +313,7 @@ mod tests {
             dependencies: Default::default(),
             snapshots: Default::default(),
             invocations: Default::default(),
-            selection: fsl_replay::spine::ClauseRunSelection::Function {
+            selection: fsl_replay_spine::spine::ClauseRunSelection::Function {
                 name: "yes".to_owned(),
                 arguments: Vec::new(),
                 snapshot: fsl_semantics::model::observation::DocumentRef {

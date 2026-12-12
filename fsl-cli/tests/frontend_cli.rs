@@ -661,7 +661,7 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                 bytes: input.source.text().as_bytes(),
                 packages: &input.packages,
                 dependencies: &input.dependencies,
-                limits: fsl_replay::spine::SpineLimits::default(),
+                limits: fsl_replay_base::limits::spine_limits::SpineLimits::default(),
                 call: input.call,
                 integer_division: input.integer_division,
                 object_environment: &ObjectEnvironment::default(),
@@ -769,7 +769,7 @@ fn request_byte_options_reach_owner_limits_and_compile_accepts_none() {
 #[test]
 fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_providers() {
     use fsl_command::command::{prepare_run, PreparedRun};
-    use fsl_replay::spine::ClauseRunSelection;
+    use fsl_replay_spine::spine::ClauseRunSelection;
     use fsl_replay::{OutcomeDocument, OutcomeStage};
     let directory =
         TestDirectory(std::env::temp_dir().join(format!("filament-clause-{}", std::process::id())));
@@ -795,7 +795,7 @@ fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_pro
     };
     let name = name.clone();
     let report =
-        fsl_replay::spine::run_clause(*request.into_request()).expect("actual clause report");
+        fsl_replay_spine::spine::run_clause(*request.into_request()).expect("actual clause report");
     let document =
         OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [(name.as_str(), &report)])
             .expect("core producer");
@@ -2829,7 +2829,7 @@ fn unsupported_package_result_refuses_at_call() {
 /// the header operation replaced by the invoked command `run`.
 fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
     use fsl_command::command::{prepare_run, PreparedRun};
-    use fsl_replay::spine::ClauseRunSelection;
+    use fsl_replay_spine::spine::ClauseRunSelection;
     use fsl_replay::{OutcomeDocument, OutcomeStage};
     let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
     let run_request = fsl_command::command::RunRequest::new(request_path, &negotiation);
@@ -2842,7 +2842,7 @@ fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
         panic!("canonical function claim");
     };
     let name = name.clone();
-    let report = fsl_replay::spine::run_clause(*request.into_request()).expect("the clause report");
+    let report = fsl_replay_spine::spine::run_clause(*request.into_request()).expect("the clause report");
     let document =
         OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [(name.as_str(), &report)])
             .expect("the core producer's document");
@@ -2867,7 +2867,8 @@ fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
 /// The FSL FR-865 text of `fsl check` over `source_path`, rendered by the core
 /// library from the document it builds for the same source.
 fn core_check_text(source_path: &str) -> String {
-    use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+    use fsl_replay_base::limits::spine_limits::SpineLimits;
+    use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
     use fsl_replay::OutcomeDocument;
     let bytes = std::fs::read(source_path).expect("the check source");
     let source = fsl_foundation::SourceIdentity::new("filament", source_path);
@@ -2890,7 +2891,7 @@ fn core_check_text(source_path: &str) -> String {
         .into_value();
     let checked = check(
         &parsed,
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             "filament".to_owned(),
             &selected,
             &DependencyInput::default(),

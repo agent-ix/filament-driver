@@ -23,12 +23,12 @@ use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 #[cfg(all(unix, feature = "tc018-test-adapter"))]
-use fsl_replay::spine::{check, parse, select, ParseRequest};
-use fsl_replay::spine::{
-    default_accounting, Call, DependencyInput, SpineLimits, DEFAULT_WORK_UNITS,
-};
+use fsl_replay_spine::spine::{check, parse, select, ParseRequest};
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+use fsl_replay_spine::spine::{default_accounting, Call, DependencyInput, DEFAULT_WORK_UNITS};
 use fsl_replay::Cancel;
-use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
+use fsl_replay::{Operation, OutcomeDocument};
 
 #[path = "common/test_provider_path.rs"]
 mod test_provider_path;
@@ -521,7 +521,7 @@ fn machine_run_writes_the_canonical_fsl_outcome() {
             supplied: SuppliedLimits::default(),
             backend: Default::default(),
             clocks: Default::default(),
-            live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+            live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
             wire_arguments: Vec::new(),
             canonical_values: true,
             snapshot: None,

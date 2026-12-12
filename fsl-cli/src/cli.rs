@@ -26,12 +26,14 @@ use fsl_foundation::{
     AccountingSetting, BackendId, Setting, SettingLimits, SettingName, Source, SourceIdentity,
     UsageCause, UsageRefusal,
 };
-use fsl_replay::spine::{
+use fsl_replay_spine::spine::{
     check_native_fences, parse, parse_selecting_extensions, CheckLimits, CompileRefusal,
-    DependencyInput, NativeFenceRequest, ParseRequest, ProfileCatalogInput, SpineLimits,
+    DependencyInput, NativeFenceRequest, ParseRequest, ProfileCatalogInput,
 };
 use fsl_replay::Cancel;
-use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
+use fsl_replay::{Operation, OutcomeDocument};
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_semantics::library::bundle::ResolvedPackageLimits;
 use ix_cli_kit::exit::{caller_exit_code, RESERVED_COMMAND_NOT_FOUND};
 use ix_cli_kit::streams::{self, Diagnostics};
@@ -2354,7 +2356,8 @@ mod outcome_tests {
     use std::process::ExitCode;
 
     use filament_semantic_value::catalog::Category;
-    use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
+    use fsl_replay::{Operation, OutcomeDocument};
+    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 
     use super::{
         process_exit_code, write_diagnostic, write_result_diagnostics, CliProviderError,

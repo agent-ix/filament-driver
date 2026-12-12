@@ -511,16 +511,17 @@ mod tests {
     use filament_exact::{Integer, Rational};
     use fsl_foundation::BackendId;
     use fsl_foundation::SourceIdentity;
-    use fsl_replay::spine::SpineLimits;
+    use fsl_replay_base::limits::spine_limits::SpineLimits;
     use fsl_replay::statistical::{
         BoundComparison, ClaimForm, Coverage, Decision, StatisticalBasis, StatisticalConfidence,
         StatisticalMethod, StatisticalProvenance, StatisticalVerdict, UndecidedCause, VerdictBound,
     };
     use fsl_replay::{
-        compile_package, Certification, DependencyInput, IncompleteCause, Operation,
+        compile_package, Certification, IncompleteCause, Operation,
         OutcomeDocument, OutcomeItem, OutcomeStage, ProofBasis, ReplayLimits, StageLimits,
         TerminalValue,
     };
+    use fsl_replay_spine::spine::DependencyInput;
     use fsl_replay::{Cancel, CancelCause};
     use ix_trace_rs::trace;
     use serde_json::Value;
@@ -550,7 +551,7 @@ mod tests {
             profile v = \"filament.value.complete/v1\";\n\
             function f using v(x: Int[0, 9]): Boolean pure { x + 1 < 10 }\n";
             let compiled = compile_package(fsl_replay::CompileRequest::new(
-                fsl_replay::CompileUnit {
+                fsl_replay_spine::spine::CompileUnit {
                     source: SourceIdentity::new("driver-test", "provider.native"),
                     package_name: "provider".to_owned(),
                     path: "provider.native",

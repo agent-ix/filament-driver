@@ -7,7 +7,7 @@ use filament_contract_model::{
     CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
 
-use fsl_replay::spine::{admission_evidence, AdmittedModels, CheckedUnit, EmittedUnit};
+use fsl_replay_spine::spine::{AdmittedModels, CheckedUnit, EmittedUnit, admission_evidence};
 
 use crate::{DriverFault, DriverRefusal, Upstream};
 
@@ -28,18 +28,18 @@ pub(crate) fn handoff(
             CheckedPackageDispatchResult::Refused(refusal) => {
                 return Err(DriverRefusal::Fault(DriverFault::HandoffRefused(Box::new(
                     refusal,
-                ))))
+                ))));
             }
             CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
                 return Err(DriverRefusal::Fault(DriverFault::HostAllocationFailed(
                     failure,
-                )))
+                )));
             }
             CheckedPackageDispatchResult::CatalogUnavailable(native) => {
                 return Err(DriverRefusal::HandoffCatalogUnavailable(native));
             }
             CheckedPackageDispatchResult::Incomplete(incomplete) => {
-                return Err(DriverRefusal::HandoffLimit(incomplete))
+                return Err(DriverRefusal::HandoffLimit(incomplete));
             }
         };
     Ok(package)

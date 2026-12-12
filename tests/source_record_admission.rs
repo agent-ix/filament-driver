@@ -16,7 +16,8 @@ use filament_exact::{Presence, ValueType};
 use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
 use fsl_model_intake::package_input;
 use fsl_package::Emission;
-use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
 use fsl_replay::Cancel;
 use ix_trace_rs::trace;
 
@@ -56,7 +57,7 @@ function tree using v(t: Tree): Boolean pure { true }
         .into_value();
     let checked = check(
         &parsed,
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             format!("agent-ix/{identity}"),
             &selected,
             &DependencyInput::default(),
@@ -77,7 +78,7 @@ function tree using v(t: Tree): Boolean pure { true }
     let tagged = id("tagged");
     let tree = id("tree");
     (
-        fsl_replay::spine::package(&checked, limits.package, &cancel)
+        fsl_replay_spine::spine::package(&checked, limits.package, &cancel)
             .unwrap()
             .into_value()
             .emission()
@@ -702,7 +703,7 @@ fn clock_entry_member_type_and_collections_pass_through_admission() {
         .into_value();
     let checked = check(
         &parsed,
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             "agent-ix/clock-entry".to_owned(),
             &selected,
             &DependencyInput::default(),
@@ -712,7 +713,7 @@ fn clock_entry_member_type_and_collections_pass_through_admission() {
     )
     .unwrap()
     .into_value();
-    let emission = fsl_replay::spine::package(&checked, limits.package, &cancel)
+    let emission = fsl_replay_spine::spine::package(&checked, limits.package, &cancel)
         .unwrap()
         .into_value()
         .emission()

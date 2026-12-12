@@ -41,10 +41,11 @@ use filament_exact::{Integer, Value};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::BackendId;
 use fsl_foundation::SourceIdentity;
-use fsl_replay::spine::{
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::outcome::spine_stage::SpineStage;
+use fsl_replay_spine::spine::{
     check, default_accounting, package, parse, select, Call as FslCall, CallArgument, CheckedUnit,
-    CompileRefusal, DependencyInput, EmittedUnit, PackageEmissionLimits, ParseRequest, SpineLimits,
-    SpineStage,
+    CompileRefusal, DependencyInput, EmittedUnit, PackageEmissionLimits, ParseRequest,
 };
 use fsl_replay::{Cancel, CancelCause};
 use fsl_route::routing::RouteDisposition;
@@ -397,7 +398,7 @@ impl Upstream for Recorder {
         packages: &fsl_model_intake::ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
-    ) -> Result<(CheckedUnit, fsl_replay::spine::AdmittedModels, EmittedUnit), DriverRefusal> {
+    ) -> Result<(CheckedUnit, fsl_replay_spine::spine::AdmittedModels, EmittedUnit), DriverRefusal> {
         self.calls.borrow_mut().push(Call::Compile);
         FslCg.compile(source, path, bytes, package_name, packages, limits, cancel)
     }
@@ -630,7 +631,7 @@ fn cancellation_boundaries(
     let after_select = observations.load(Ordering::SeqCst);
     let checked = check(
         &parsed,
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             "cancellation".to_owned(),
             &models,
             &DependencyInput::default(),
@@ -2216,7 +2217,7 @@ fn tc_006_rr16_binds_each_exact_occurrence_to_its_generated_item() {
         supplied: Default::default(),
         backend: Default::default(),
         clocks: Default::default(),
-        live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+        live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
     };
     let environment = ObjectEnvironment::default().with_population_sizes(BTreeMap::from([(
         PopulationKey::decode("rr16-marker".to_owned()),
@@ -2346,7 +2347,7 @@ fn tc_006_no_selected_scalar_item_skips_binding_and_native_execution() {
         supplied: Default::default(),
         backend: Default::default(),
         clocks: Default::default(),
-        live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+        live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
     };
     let environment = ObjectEnvironment::default();
     let mut generation = kani_input();

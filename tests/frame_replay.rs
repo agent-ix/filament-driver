@@ -14,12 +14,12 @@ use filament_driver::{
 };
 use filament_exact::{Origin, Role};
 use fsl_foundation::SourceIdentity;
-use fsl_replay::spine::{default_accounting, DependencyInput, RequestClocks, SpineLimits};
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::shared_wire::request_clocks::RequestClocks;
+use fsl_replay_spine::spine::{default_accounting, DependencyInput};
 use fsl_replay::Cancel;
-use fsl_replay::{
-    CallSiteContext, ClaimedChange, ClauseName, DocumentRef, Identifier, OperationName,
-    ReplayLimits, SelectedObject,
-};
+use fsl_replay::{ClaimedChange, ClauseName, DocumentRef, Identifier, ReplayLimits, SelectedObject};
+use fsl_replay_spine::spine::{call_site::CallSiteContext, OperationName};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -110,7 +110,7 @@ impl Fixture {
         let located = CallSiteContext::new()
             .call_site(
                 source(),
-                fsl_replay::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
+                fsl_replay_spine::spine::call_site::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
                 &packages,
                 &DependencyInput::default(),
                 &RequestClocks::default(),
@@ -120,7 +120,7 @@ impl Fixture {
         let clause = CallSiteContext::new()
             .call_site(
                 source(),
-                fsl_replay::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
+                fsl_replay_spine::spine::call_site::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
                 &packages,
                 &DependencyInput::default(),
                 &RequestClocks::default(),
@@ -374,7 +374,7 @@ fn frame_projection_preserves_fsl_refusal_before_any_join_or_codegen_check() {
     let expected = CallSiteContext::new()
         .call_site(
             source(),
-            fsl_replay::CallSiteUnit::new("frame", "frame", fixture.unit.as_bytes()),
+            fsl_replay_spine::spine::call_site::CallSiteUnit::new("frame", "frame", fixture.unit.as_bytes()),
             &packages,
             &DependencyInput::default(),
             &RequestClocks::default(),
@@ -395,11 +395,11 @@ fn frame_projection_preserves_fsl_refusal_before_any_join_or_codegen_check() {
     };
     assert_eq!(actual.code(), expected.code());
     let (
-        fsl_replay::CallSiteRefusal::UnknownOperation {
+        fsl_replay_base::outcome::call_site_refusal::CallSiteRefusal::UnknownOperation {
             selection: actual_selection,
             package: actual_package,
         },
-        fsl_replay::CallSiteRefusal::UnknownOperation {
+        fsl_replay_base::outcome::call_site_refusal::CallSiteRefusal::UnknownOperation {
             selection: expected_selection,
             package: expected_package,
         },

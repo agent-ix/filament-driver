@@ -470,7 +470,8 @@ mod tests {
     };
     use filament_exact::{Integer, NodeKey, Value};
     use fsl_foundation::SourceIdentity;
-    use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+    use fsl_replay_base::limits::spine_limits::SpineLimits;
+    use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
     use fsl_replay::Cancel;
     use ix_trace_rs::trace;
 
@@ -500,7 +501,7 @@ mod tests {
             .into_value();
         let checked = check(
             &parsed,
-            fsl_replay::spine::UnitCheckOptions::new(
+            fsl_replay_spine::spine::UnitCheckOptions::new(
                 "held".to_owned(),
                 &selected,
                 &DependencyInput::default(),
@@ -510,7 +511,7 @@ mod tests {
         )
         .expect("check")
         .into_value();
-        let emission = fsl_replay::spine::package(&checked, limits.package, &cancel).expect("emit");
+        let emission = fsl_replay_spine::spine::package(&checked, limits.package, &cancel).expect("emit");
         let bytes = emission.value().package().bytes().to_vec();
         let wire: serde_json::Value = serde_json::from_slice(&bytes).expect("package JSON");
         let parameters: Vec<serde_json::Value> = wire["semantic_graph"]["nodes"]

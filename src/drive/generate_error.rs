@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use fsl_command::command::{GenerateExecution, GenerateSettlement};
-use fsl_replay::outcome::OutcomeDiagnostic;
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 
 pub(super) enum GenerateInvariant {
     SelectedRequestIndexLost,
