@@ -13,11 +13,11 @@ use filament_contract_codegen::{
 use fsl_foundation::BackendId;
 use fsl_package_base::EmittedPackage;
 use filament_exact::{Cancel, CancelCause};
-use fsl_replay::{
-    Certification, OutcomeDocument, OutcomeItem, OutcomeStage, OutcomeWriteError, ProofBasis,
-    TerminalRecord, TerminalValue, UnavailabilityCause,
-};
+use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage, OutcomeWriteError};
 use fsl_replay_base::outcome::label::Operation;
+use fsl_replay_base::proof_result::{
+    Certification, ProofBasis, TerminalRecord, TerminalValue, UnavailabilityCause,
+};
 use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
 
@@ -519,11 +519,11 @@ mod tests {
         StatisticalMethod, StatisticalProvenance, StatisticalVerdict, UndecidedCause, VerdictBound,
     };
     use fsl_replay::{
-        Certification, IncompleteCause, OutcomeDocument, OutcomeItem, OutcomeStage, ProofBasis,
-        StageLimits, TerminalValue,
+        IncompleteCause, OutcomeDocument, OutcomeItem, OutcomeStage, StageLimits,
     };
     use fsl_replay_base::bounds::ReplayLimits;
     use fsl_replay_base::outcome::label::Operation;
+    use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalValue};
     use fsl_replay_spine::spine::DependencyInput;
     use filament_exact::{Cancel, CancelCause};
     use ix_trace_rs::trace;

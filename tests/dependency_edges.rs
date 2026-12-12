@@ -332,10 +332,18 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         "the filament-driver transitive dependency closure reaches a downstream implementation crate"
     );
     let driver_fsl: Vec<&Package> = graph.deps_of(&graph.root).filter(|p| p.is_fsl()).collect();
+    let driver_fsl_names: BTreeSet<&str> = driver_fsl
+        .iter()
+        .map(|package| package.name.as_str())
+        .collect();
+    let expected_fsl_names: BTreeSet<&str> = expected
+        .iter()
+        .copied()
+        .filter(|name| name.starts_with("fsl-"))
+        .collect();
     assert_eq!(
-        driver_fsl.len(),
-        9,
-        "FSL layer and qualification host edges, by source"
+        driver_fsl_names, expected_fsl_names,
+        "direct FSL edges match the allowed owner crates"
     );
     assert!(driver_fsl.iter().all(|p| p.name != FSL_ROOT));
 

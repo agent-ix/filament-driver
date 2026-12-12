@@ -20,7 +20,7 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::value_check::{ParameterDomain, ValueTarget};
 use filament_exact::Cancel;
-use fsl_replay::WitnessValue;
+use fsl_replay_base::witness::WitnessValue;
 
 use crate::process_provider::{
     Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome,

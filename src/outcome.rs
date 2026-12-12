@@ -95,8 +95,9 @@ mod tests {
     use filament_semantic_value::catalog::Category;
     use fsl_qualification::qualify::{Expected, Subject};
     use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_replay::{OutcomeDocument, OutcomeItem, TerminalRecord, UnavailabilityCause};
+    use fsl_replay::{OutcomeDocument, OutcomeItem};
     use fsl_replay_base::outcome::label::Operation;
+    use fsl_replay_base::proof_result::{TerminalRecord, UnavailabilityCause};
     use ix_trace_rs::trace;
     use serde_json::{Value, json};
 
