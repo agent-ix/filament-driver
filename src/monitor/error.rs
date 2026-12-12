@@ -147,7 +147,7 @@ pub enum MonitorPreparationError {
     ClockRead(Box<CheckedMonitorClockReadError>),
     /// The native declaration lookup has no row for the original subject.
     #[error("no final declaration for monitor subject: {0:?}")]
-    MissingFinalSubject(Box<fsl_replay::MonitorSubject>),
+    MissingFinalSubject(Box<fsl_replay_engine::monitor_plan::MonitorSubject>),
     /// Original strict native emission-admission refusal.
     #[error("monitor emission admission refused: {0:?}")]
     EmissionRefused(Box<CheckedPackageRefusal>),

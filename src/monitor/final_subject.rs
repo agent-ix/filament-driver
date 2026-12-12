@@ -7,7 +7,7 @@ use filament_contract_model::{
 };
 use fsl_package_base::Emission;
 use filament_exact::Cancel;
-use fsl_replay::MonitorSubject;
+use fsl_replay_engine::monitor_plan::MonitorSubject;
 
 use super::{
     budget::Budget, selection, AdmittedMonitorClockSelection, AdmittedMonitorSelection,

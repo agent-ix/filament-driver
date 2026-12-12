@@ -471,7 +471,7 @@ fn native_opaque_claim_acceptance_does_not_replace_emission_authority() {
 fn final_real_plan_root_emission_retains_its_source_record_rows() {
     use filament_exact::{Integer, Rational};
     use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
-    use fsl_replay::{MonitorTarget, TimingObligationSettings};
+    use fsl_replay_engine::monitor_plan::{MonitorTarget, TimingObligationSettings};
     use fsl_semantics_library::library::LibraryName;
 
     let document = std::fs::read(dependency_fixtures::fsl_example(

@@ -273,7 +273,7 @@ fn settle(
     host: &DriverAnalysis,
     path: &std::path::Path,
     bytes: &[u8],
-) -> Result<fsl_replay::planner::PlannerResult, Box<fsl_command::command::RunError>> {
+) -> Result<fsl_replay_planner::planner::PlannerResult, Box<fsl_command::command::RunError>> {
     host.settle_composition(
         path,
         RunLimits::default(),
@@ -281,13 +281,13 @@ fn settle(
         &Cancel::new(),
         0,
         bytes,
-        &fsl_replay::planner::ReadLimits::default(),
-        fsl_replay::planner::Budget::default(),
+        &fsl_replay_planner::planner::ReadLimits::default(),
+        fsl_replay_planner::planner::Budget::default(),
     )
 }
 
-fn composition_projection(result: &fsl_replay::planner::PlannerResult) -> Value {
-    use fsl_replay::planner::DischargeSource;
+fn composition_projection(result: &fsl_replay_planner::planner::PlannerResult) -> Value {
+    use fsl_replay_planner::planner::DischargeSource;
     let discharge = result
         .discharge
         .as_ref()
@@ -359,8 +359,8 @@ fn hosted_composition_preserves_public_vector_and_refusal_oracles_for_source_and
                             operation.settle_composition(
                                 0,
                                 &bytes,
-                                &fsl_replay::planner::ReadLimits::default(),
-                                fsl_replay::planner::Budget::default(),
+                                &fsl_replay_planner::planner::ReadLimits::default(),
+                                fsl_replay_planner::planner::Budget::default(),
                             )
                         },
                     )
@@ -428,8 +428,8 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
         let caller = CommandLimits::analyze();
         let error = call(
             99,
-            fsl_replay::planner::ReadLimits::default(),
-            fsl_replay::planner::Budget::default(),
+            fsl_replay_planner::planner::ReadLimits::default(),
+            fsl_replay_planner::planner::Budget::default(),
             &caller,
             &Cancel::new(),
         )
@@ -439,8 +439,8 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
         );
         let error = call(
             0,
-            fsl_replay::planner::ReadLimits { input_bytes: 1 },
-            fsl_replay::planner::Budget::default(),
+            fsl_replay_planner::planner::ReadLimits { input_bytes: 1 },
+            fsl_replay_planner::planner::Budget::default(),
             &caller,
             &Cancel::new(),
         )
@@ -460,8 +460,8 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
                 &Cancel::new(),
                 0,
                 &serde_json::to_vec(&bounded).unwrap(),
-                &fsl_replay::planner::ReadLimits::default(),
-                fsl_replay::planner::Budget { max_work: 0 },
+                &fsl_replay_planner::planner::ReadLimits::default(),
+                fsl_replay_planner::planner::Budget { max_work: 0 },
             )
             .unwrap();
         assert_eq!(result.value.as_str(), "incomplete");
@@ -469,8 +469,8 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
         cancel.cancel(filament_exact::CancelCause::Requested);
         let error = call(
             0,
-            fsl_replay::planner::ReadLimits::default(),
-            fsl_replay::planner::Budget::default(),
+            fsl_replay_planner::planner::ReadLimits::default(),
+            fsl_replay_planner::planner::Budget::default(),
             &caller,
             &cancel,
         )
@@ -485,8 +485,8 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
             .unwrap();
         let error = call(
             0,
-            fsl_replay::planner::ReadLimits::default(),
-            fsl_replay::planner::Budget::default(),
+            fsl_replay_planner::planner::ReadLimits::default(),
+            fsl_replay_planner::planner::Budget::default(),
             &bounded,
             &Cancel::new(),
         )
