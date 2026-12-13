@@ -7,27 +7,30 @@
 //! still run the real functions.
 
 use filament_contract_codegen::{
-    generate_routed, negotiate_contract_package, BackendKind, BackendProviderEnvelope,
-    ContractItemSettlement, ContractNegotiationError, ContractRequestPosition, GenerationContexts,
-    NegotiationDescriptor, RoutedGeneration, RoutedGenerationError, RoutedGenerationItem,
+    BackendKind, BackendProviderEnvelope, ContractItemSettlement, ContractNegotiationError,
+    ContractRequestPosition, GenerationContexts, NegotiationDescriptor, RoutedGeneration,
+    RoutedGenerationError, RoutedGenerationItem, generate_routed, negotiate_contract_package,
 };
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2, ContractPackageV1,
+    CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedPackageV2, ContractPackageV1, read_checked_package,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
+use fsl_foundation::diagnostic::StageFailure;
 use fsl_model_intake::ModelPackageInput;
-use fsl_package::{BoundItem, CheckedPackage, ExportRefusal};
-use fsl_replay::spine::{
-    check, package, parse, refusal_or_fault, select, AdmittedModels, CheckedUnit, DependencyInput,
-    EmittedUnit, FrontEndFailure, ParseRequest, SpineLimits, SpineStage,
+use fsl_package_base::CheckedPackage;
+use fsl_package_read::export::{BoundItem, ExportRefusal};
+use filament_exact::Cancel;
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_spine::spine::{
+    AdmittedModels, CheckedUnit, DependencyInput, EmittedUnit, FrontEndFailure, ParseRequest,
+    SpineStage, parse, refusal_or_fault, select,
 };
-use fsl_replay::Cancel;
-use fsl_route::routing::{route, RouteDisposition};
+use fsl_replay_engine::spine::{check, package};
 use fsl_route::Candidate;
-use fsl_semantics::check::RequirementMap;
+use fsl_route::routing::{RouteDisposition, route};
+use fsl_semantics_check::check::RequirementMap;
 use ix_trace_rs::implements;
 
 use crate::{DriverFault, DriverRefusal};
@@ -152,7 +155,7 @@ impl Upstream for FslCg {
         package: &CheckedPackage,
         items: &[OccurrenceKey],
     ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, ExportRefusal> {
-        Ok(fsl_package::export_bindings(package, items))
+        Ok(fsl_package_read::export::export_bindings(package, items))
     }
     fn compile(
         &self,
@@ -177,7 +180,7 @@ impl Upstream for FslCg {
             .into_value();
         let checked = check(
             &parsed,
-            fsl_replay::spine::UnitCheckOptions::new(
+            fsl_replay_spine::spine::UnitCheckOptions::new(
                 package_name.to_owned(),
                 &models,
                 &DependencyInput::default(),
@@ -302,12 +305,12 @@ impl Upstream for NativeRouteFslCg {
 #[cfg(test)]
 mod tests {
     use filament_semantic_value::catalog::InternalFault;
-    use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
     use fsl_foundation::Setting;
-    use fsl_replay::spine::CompileRefusal;
-    use fsl_replay::CancelCause;
+    use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
+    use filament_exact::CancelCause;
+    use fsl_replay_spine::spine::CompileRefusal;
 
-    use super::{driver_refusal, DriverFault, DriverRefusal, LifecycleOperation, SpineStage};
+    use super::{DriverFault, DriverRefusal, LifecycleOperation, SpineStage, driver_refusal};
     use crate::{DriverStage, OutcomeKind};
 
     const OPERATIONS: [(LifecycleOperation, SpineStage); 4] = [

@@ -22,22 +22,22 @@ fn fspec_directory() -> tempfile::TempDir {
 
 #[implements("FSL-FR-350-AC-6")]
 fn fsl_profiles() -> BTreeSet<String> {
-    let mut profiles = fsl_semantics::value::DefinitionRole::ALL
+    let mut profiles = fsl_semantics_value::value::DefinitionRole::ALL
         .into_iter()
         .map(|role| role.identity().to_owned())
         .collect::<BTreeSet<_>>();
     profiles.extend(
-        fsl_semantics::value::ModelRole::ALL
+        fsl_semantics_value::value::ModelRole::ALL
             .into_iter()
             .map(|role| role.identity().to_owned()),
     );
     profiles.extend(
-        fsl_semantics::value::TemporalRole::ALL
+        fsl_semantics_value::value::TemporalRole::ALL
             .into_iter()
             .map(|role| role.identity().to_owned()),
     );
     profiles.extend(
-        fsl_semantics::value::HeaderLayer::ALL
+        fsl_semantics_value::value::HeaderLayer::ALL
             .into_iter()
             .map(|layer| layer.identity().to_owned()),
     );

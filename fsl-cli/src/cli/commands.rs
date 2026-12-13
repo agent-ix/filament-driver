@@ -26,8 +26,8 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
         Ok(clocks) => clocks,
         Err(refusal) => return clocks_refusal(Operation::Execute, refusal),
     };
-    let mut limits = fsl_replay::CallerLimits::default();
-    let mut accounting = fsl_replay::AccountingLimits::default();
+    let mut limits = fsl_replay_base::limits::CallerLimits::default();
+    let mut accounting = fsl_replay_base::limits::AccountingLimits::default();
     for (name, value) in options.limits.values() {
         let accepted = match name {
             SettingName::Stage(setting) => {
@@ -304,7 +304,7 @@ pub(super) fn check_source(options: CheckOptions, format: OutputFormat) -> Comma
 fn check_markdown_source(
     options: CheckOptions,
     limits: SpineLimits,
-    integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
     extensions: &[command::CheckExtensionInput],
 ) -> CommandResult {
     if !options.model.is_empty() || !options.libraries.is_empty() {
@@ -340,7 +340,9 @@ fn check_markdown_source(
                 fsl_cst::diagnostic::source_refusal(*refusal, limits.source.source_bytes);
             return CommandResult::document(
                 OutcomeDocument::new(Operation::Check, None, diagnostic.code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::from_source_diagnostic(&diagnostic)]),
+                    .with_diagnostics(vec![fsl_replay_spine::spine::from_source_diagnostic(
+                        &diagnostic,
+                    )]),
             );
         }
     };
@@ -365,7 +367,7 @@ fn check_markdown_source(
         }),
         integer_division: integer_division.as_ref(),
     };
-    match check_native_fences(
+    match check_native_fences::<fsl_package_write::UseEmissionBudget>(
         &request,
         CheckLimits {
             spine: limits,
@@ -1431,10 +1433,6 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
         command::GenerateRunFailure::Outcome(error) => CommandResult::failure(
             Category::InternalFailure,
             format!("the generated outcome failed strict readback: {error}"),
-        ),
-        command::GenerateRunFailure::OutcomeWrite(error) => CommandResult::failure(
-            Category::InternalFailure,
-            format!("the generated outcome could not be written: {error}"),
         ),
         command::GenerateRunFailure::Settlement(error) => CommandResult::failure(
             Category::InternalFailure,

@@ -117,9 +117,9 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
         cancel: &filament_exact::Cancel,
         request_index: u64,
         settlement: &[u8],
-        read_limits: &fsl_replay::planner::ReadLimits,
-        budget: fsl_replay::planner::Budget,
-    ) -> Result<fsl_replay::planner::PlannerResult, Box<RunError>> {
+        read_limits: &fsl_replay_planner::planner::ReadLimits,
+        budget: fsl_replay_planner::planner::Budget,
+    ) -> Result<fsl_replay_planner::planner::PlannerResult, Box<RunError>> {
         let (negotiation, engines) = self.prepare()?;
         fsl_command::command::with_analyze_execution(
             path,

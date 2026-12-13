@@ -6,11 +6,12 @@ use std::sync::OnceLock;
 
 use ix_trace_rs::implements;
 
-static CALL_SITE_CONTEXT: OnceLock<fsl_replay::CallSiteContext> = OnceLock::new();
+static CALL_SITE_CONTEXT: OnceLock<fsl_replay_spine::spine::call_site::CallSiteContext> =
+    OnceLock::new();
 
 #[implements("NFR-141-AC-10")]
-fn call_site_context() -> &'static fsl_replay::CallSiteContext {
-    CALL_SITE_CONTEXT.get_or_init(fsl_replay::CallSiteContext::new)
+fn call_site_context() -> &'static fsl_replay_spine::spine::call_site::CallSiteContext {
+    CALL_SITE_CONTEXT.get_or_init(fsl_replay_spine::spine::call_site::CallSiteContext::new)
 }
 
 use filament_contract_codegen::{
@@ -18,7 +19,9 @@ use filament_contract_codegen::{
 };
 use filament_contract_model::{ContractSourceV1, TemporalBinding};
 use fsl_foundation::SourceIdentity;
-use fsl_replay::spine::{DependencyInput, DependencyInputRefusal, RequestClocks, SuppliedLibrary};
+use fsl_replay_base::outcome::call_site_refusal::CallSiteRefusal;
+use fsl_replay_base::shared_wire::request_clocks::RequestClocks;
+use fsl_replay_spine::spine::{DependencyInput, DependencyInputRefusal, SuppliedLibrary};
 
 use crate::{Driven, DriverFault, DriverRefusal};
 
@@ -30,10 +33,10 @@ pub enum FrameReplayFailure {
     Dependencies(DependencyInputRefusal),
     /// FSL refused to parse the supplied domain-package documents before call-site selection.
     #[error("domain package intake refused: {0:?}")]
-    ModelIntake(fsl_semantics::model::normalize::ModelRefusal),
+    ModelIntake(fsl_semantics_model::model::normalize::ModelRefusal),
     /// FSL refused call-site selection; the complete typed payload is unchanged.
     #[error(transparent)]
-    CallSite(Box<fsl_replay::CallSiteRefusal>),
+    CallSite(Box<CallSiteRefusal>),
     /// The selected frame is not associated with the retained driver run.
     #[error(transparent)]
     Driver(Box<DriverRefusal>),
@@ -88,9 +91,9 @@ impl Driven {
         )
         .map_err(FrameReplayFailure::ModelIntake)?;
         let located = call_site_context()
-            .call_site(
+            .call_site::<fsl_package_write::UseEmissionBudget, _>(
                 SourceIdentity::new(&inputs.run.source.authority, &inputs.run.source.identity),
-                fsl_replay::CallSiteUnit::new(
+                fsl_replay_spine::spine::call_site::CallSiteUnit::new(
                     inputs.run.package_name.clone(),
                     &inputs.run.source.identity,
                     &inputs.run.source.bytes,
@@ -209,7 +212,7 @@ impl FrameReplayFailure {
 fn request_clocks(rows: Option<&[TemporalBinding]>) -> Result<RequestClocks, FrameReplayFailure> {
     let mut members = BTreeMap::new();
     for row in rows.unwrap_or_default() {
-        if fsl_package::is_model_binding_name(&row.clock_name) {
+        if fsl_package_write::is_model_binding_name(&row.clock_name) {
             continue;
         }
         members

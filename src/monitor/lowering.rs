@@ -16,7 +16,7 @@ use filament_contract_model::{
 };
 use filament_contract_runtime::monitor::{Expression, ExpressionId, Function, FunctionId};
 use filament_exact::ValueType;
-use fsl_replay::Cancel;
+use filament_exact::Cancel;
 
 use super::{budget::Budget, MonitorPreparationError as Error, MonitorPreparationLimits};
 use crate::monitor_refusal::unsupported_at;

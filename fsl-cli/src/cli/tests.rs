@@ -64,9 +64,7 @@ fn configured_unbounded_temporal_process_exit_reaches_the_qualification_host() {
     drop(host);
     providers.close();
     let result = result.expect("the public request is admitted before the provider exits");
-    let outcome: serde_json::Value =
-        serde_json::from_slice(&result.value.to_bytes().expect("complete outcome bytes"))
-            .expect("complete outcome JSON");
+    let outcome = result.value.as_value().clone();
     let received: serde_json::Value =
         serde_json::from_slice(&std::fs::read(request_log).unwrap_or_else(|error| {
             panic!("the selected process never received its temporal request: {error}; {outcome}")
@@ -346,7 +344,13 @@ fn export_without_an_export_member_is_invalid_input() {
         OutputFormat::Json,
     );
     assert_eq!(result.category, super::Category::Refusal);
-    let document = serde_json::to_value(result.document.expect("FSL refusal")).unwrap();
+    let document: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &result.document.expect("FSL refusal"),
+        )
+        .expect("FSL refusal bytes"),
+    )
+    .unwrap();
     assert_eq!(document["diagnostics"][0]["code"], "invalid-request");
     assert!(document["diagnostics"][0]["message"]
         .as_str()

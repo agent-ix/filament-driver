@@ -137,18 +137,18 @@ fn assert_counter_export_correspondence(source: &Value, selected: &Value, packag
     let documents = fsl_model_intake::package_input([MODEL.as_bytes()])
         .expect("the selected model as package evidence");
     let evidence =
-        fsl_package::checked_package_evidence(&documents, &std::collections::BTreeMap::new())
+        fsl_package_read::internal::package_admission::checked_package_evidence(&documents, &std::collections::BTreeMap::new())
             .expect("the selected model as package evidence");
     let limits =
-        fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+        fsl_package_base::V2ReadLimits::bounded(fsl_replay_spine::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
     let mut budget = limits
         .native_join_limits()
         .budget()
         .with_read_storage_limit(u64::MAX);
-    let admitted = fsl_package::admit_checked_package_with_catalog(
+    let admitted = fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
         package_bytes,
         &evidence,
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
         limits,
         &mut budget,
     )

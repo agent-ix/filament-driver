@@ -17,10 +17,10 @@ use fsl_analyze::provider::{
     UnusableCounterexample,
 };
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_package::wire_id::WireGraph;
-use fsl_replay::value_check::{ParameterDomain, ValueTarget};
-use fsl_replay::Cancel;
-use fsl_replay::WitnessValue;
+use fsl_package_base::wire_id::WireGraph;
+use fsl_replay_engine::value_check::{ParameterDomain, ValueTarget};
+use filament_exact::Cancel;
+use fsl_replay_base::witness::WitnessValue;
 
 use crate::process_provider::{
     Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome,
@@ -146,9 +146,9 @@ fn process_failure<A, V, F>(
     // establish which resource limit caused it. Preserve only that evidence.
     Some(ProviderVerdict::ProcessFailed {
         cause: if status.code().is_some() {
-            fsl_replay::ToolFailure::NonzeroExit
+            fsl_replay_base::proof_result::ToolFailure::NonzeroExit
         } else {
-            fsl_replay::ToolFailure::Crash
+            fsl_replay_base::proof_result::ToolFailure::Crash
         },
     })
 }
@@ -348,7 +348,7 @@ fn assignment_values(
 ) -> Result<Vec<Value>, Unreadable> {
     let entry = structural_entry(entry, package)?;
     let assignments =
-        fsl_replay::read_plugin_assignments(&entry).map_err(|_| Unreadable::Malformed)?;
+        fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_assignments(&entry).map_err(|_| Unreadable::Malformed)?;
     if assignments.iter().any(|assignment| {
         !parameters
             .iter()
@@ -403,7 +403,7 @@ impl fsl_analyze::analyze::HybridProcessExchange for HybridSessionProvider {
         cancel: &Cancel,
     ) -> Result<Vec<u8>, fsl_analyze::analyze::HybridExchangeError> {
         let crash = || {
-            fsl_analyze::analyze::HybridExchangeError::ToolFailure(fsl_replay::ToolFailure::Crash)
+            fsl_analyze::analyze::HybridExchangeError::ToolFailure(fsl_replay_base::proof_result::ToolFailure::Crash)
         };
         let mut guard = self.session.lock().map_err(|_| crash())?;
         let session = guard.as_mut().ok_or_else(crash)?;
@@ -470,8 +470,9 @@ mod tests {
     };
     use filament_exact::{Integer, NodeKey, Value};
     use fsl_foundation::SourceIdentity;
-    use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
-    use fsl_replay::Cancel;
+    use fsl_replay_base::limits::spine_limits::SpineLimits;
+    use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
+    use filament_exact::Cancel;
     use ix_trace_rs::trace;
 
     /// The emitted package of one function over two `Integer` parameters, with
@@ -498,9 +499,9 @@ mod tests {
         let selected = select(&parsed, &packages, limits.model, &cancel)
             .expect("select")
             .into_value();
-        let checked = check(
+        let checked = check::<fsl_package_write::UseEmissionBudget>(
             &parsed,
-            fsl_replay::spine::UnitCheckOptions::new(
+            fsl_replay_spine::spine::UnitCheckOptions::new(
                 "held".to_owned(),
                 &selected,
                 &DependencyInput::default(),
@@ -510,7 +511,7 @@ mod tests {
         )
         .expect("check")
         .into_value();
-        let emission = fsl_replay::spine::package(&checked, limits.package, &cancel).expect("emit");
+        let emission = fsl_replay_engine::spine::package(&checked, limits.package, &cancel).expect("emit");
         let bytes = emission.value().package().bytes().to_vec();
         let wire: serde_json::Value = serde_json::from_slice(&bytes).expect("package JSON");
         let parameters: Vec<serde_json::Value> = wire["semantic_graph"]["nodes"]
@@ -538,7 +539,7 @@ mod tests {
 
     fn key_of(bytes: &[u8], id: &serde_json::Value) -> NodeKey {
         let graph =
-            fsl_package::wire_id::WireGraph::read_package_bytes(bytes).expect("package graph");
+            fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes).expect("package graph");
         let structural = graph.structural_value(id).expect("structural id");
         fsl_foundation::node_wire::node_key_from_json(&structural).expect("node key")
     }

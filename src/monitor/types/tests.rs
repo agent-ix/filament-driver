@@ -5,7 +5,8 @@ use super::*;
 use filament_contract_model::CheckedPackageReadLimits;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
-use fsl_replay::spine::{parse, select, ParseRequest, SpineLimits};
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_spine::spine::{parse, select, ParseRequest};
 use ix_trace_rs::trace;
 
 /// Unsupported-refusal component: a clock-shaped member refuses as Unsupported with
@@ -37,7 +38,7 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
     let models = select(&parsed, &packages, limits.model, &cancel)
         .unwrap()
         .into_value();
-    let declarations = fsl_semantics::check::PackageDeclarations::assemble(
+    let declarations = fsl_semantics_check::check::PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "clock-row-refusal".to_owned(),
         parsed.unit().clone(),
@@ -45,20 +46,20 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
         Vec::new(),
     )
     .unwrap();
-    let mut source_use = fsl_package::UseEmissionBudget::new(limits.package.emit(), &cancel);
+    let mut source_use = fsl_package_write::UseEmissionBudget::new(limits.package.emit(), &cancel);
     let graph = source_use
         .check_source(
             declarations,
             CheckMode::Linked,
             CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            &fsl_semantics_check::check::test_support::ZeroRewardEvaluator,
             false,
         )
         .unwrap();
-    let prepared = fsl_package::link_prepared(graph, source_use).unwrap();
-    let emission = fsl_package::original_source_operation(&prepared)
+    let prepared = fsl_package_write::link_prepared(graph, source_use).unwrap();
+    let emission = fsl_package_write::original_source_operation(&prepared)
         .unwrap()
-        .emit(&fsl_package::EmitRequest::new(limits.package.emit()))
+        .emit(&fsl_package_write::EmitRequest::new(limits.package.emit()))
         .unwrap();
     let admitted = crate::monitor::source_record::admit_source_records(
         &emission,

@@ -7,7 +7,8 @@ use filament_contract_model::{
     CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
 
-use fsl_replay::spine::{admission_evidence, AdmittedModels, CheckedUnit, EmittedUnit};
+use fsl_replay_spine::spine::{AdmittedModels, CheckedUnit, EmittedUnit};
+use fsl_replay_engine::spine::admission_evidence;
 
 use crate::{DriverFault, DriverRefusal, Upstream};
 
@@ -17,8 +18,8 @@ pub(crate) fn handoff(
     models: &AdmittedModels,
     checked: &CheckedUnit,
     emitted: &EmittedUnit,
-    imports: fsl_package::V2ReadLimits,
-    emit: fsl_package::EmitLimits,
+    imports: fsl_package_base::V2ReadLimits,
+    emit: fsl_package_base::EmitLimits,
 ) -> Result<CheckedPackageV2, DriverRefusal> {
     let evidence = admission_evidence(models, checked, emitted, imports, emit)
         .map_err(DriverRefusal::FslAdmissionEvidence)?;
@@ -28,18 +29,18 @@ pub(crate) fn handoff(
             CheckedPackageDispatchResult::Refused(refusal) => {
                 return Err(DriverRefusal::Fault(DriverFault::HandoffRefused(Box::new(
                     refusal,
-                ))))
+                ))));
             }
             CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
                 return Err(DriverRefusal::Fault(DriverFault::HostAllocationFailed(
                     failure,
-                )))
+                )));
             }
             CheckedPackageDispatchResult::CatalogUnavailable(native) => {
                 return Err(DriverRefusal::HandoffCatalogUnavailable(native));
             }
             CheckedPackageDispatchResult::Incomplete(incomplete) => {
-                return Err(DriverRefusal::HandoffLimit(incomplete))
+                return Err(DriverRefusal::HandoffLimit(incomplete));
             }
         };
     Ok(package)

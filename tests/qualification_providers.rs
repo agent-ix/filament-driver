@@ -172,14 +172,12 @@ fn configured_provider_reaches_the_provider_aware_run_port() {
             &Cancel::new(),
         )
         .expect("the actual provider-aware run admits the request");
-    let outcome: Value = serde_json::from_slice(
-        &result
-            .outcome
-            .expect("the function run retains its actual lifecycle outcome")
-            .to_bytes()
-            .unwrap(),
-    )
-    .unwrap();
+    let document = result
+        .outcome
+        .expect("the function run retains its actual lifecycle outcome");
+    let outcome_bytes = fsl_command::outcome_format::outcome_document_bytes(&document)
+        .expect("the actual provider-aware outcome encodes");
+    let outcome: Value = serde_json::from_slice(&outcome_bytes).unwrap();
     assert_eq!(
         outcome["items"][0]["record"]["backend"], BACKEND,
         "{outcome}"
@@ -273,7 +271,7 @@ fn settle(
     host: &DriverAnalysis,
     path: &std::path::Path,
     bytes: &[u8],
-) -> Result<fsl_replay::planner::PlannerResult, Box<fsl_command::command::RunError>> {
+) -> Result<fsl_replay_planner::planner::PlannerResult, Box<fsl_command::command::RunError>> {
     host.settle_composition(
         path,
         RunLimits::default(),
@@ -281,13 +279,13 @@ fn settle(
         &Cancel::new(),
         0,
         bytes,
-        &fsl_replay::planner::ReadLimits::default(),
-        fsl_replay::planner::Budget::default(),
+        &fsl_replay_planner::planner::ReadLimits::default(),
+        fsl_replay_planner::planner::Budget::default(),
     )
 }
 
-fn composition_projection(result: &fsl_replay::planner::PlannerResult) -> Value {
-    use fsl_replay::planner::DischargeSource;
+fn composition_projection(result: &fsl_replay_planner::planner::PlannerResult) -> Value {
+    use fsl_replay_planner::planner::DischargeSource;
     let discharge = result
         .discharge
         .as_ref()
@@ -359,8 +357,8 @@ fn hosted_composition_preserves_public_vector_and_refusal_oracles_for_source_and
                             operation.settle_composition(
                                 0,
                                 &bytes,
-                                &fsl_replay::planner::ReadLimits::default(),
-                                fsl_replay::planner::Budget::default(),
+                                &fsl_replay_planner::planner::ReadLimits::default(),
+                                fsl_replay_planner::planner::Budget::default(),
                             )
                         },
                     )
@@ -428,8 +426,8 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
         let caller = CommandLimits::analyze();
         let error = call(
             99,
-            fsl_replay::planner::ReadLimits::default(),
-            fsl_replay::planner::Budget::default(),
+            fsl_replay_planner::planner::ReadLimits::default(),
+            fsl_replay_planner::planner::Budget::default(),
             &caller,
             &Cancel::new(),
         )
@@ -439,8 +437,8 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
         );
         let error = call(
             0,
-            fsl_replay::planner::ReadLimits { input_bytes: 1 },
-            fsl_replay::planner::Budget::default(),
+            fsl_replay_planner::planner::ReadLimits { input_bytes: 1 },
+            fsl_replay_planner::planner::Budget::default(),
             &caller,
             &Cancel::new(),
         )
@@ -460,8 +458,8 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
                 &Cancel::new(),
                 0,
                 &serde_json::to_vec(&bounded).unwrap(),
-                &fsl_replay::planner::ReadLimits::default(),
-                fsl_replay::planner::Budget { max_work: 0 },
+                &fsl_replay_planner::planner::ReadLimits::default(),
+                fsl_replay_planner::planner::Budget { max_work: 0 },
             )
             .unwrap();
         assert_eq!(result.value.as_str(), "incomplete");
@@ -469,8 +467,8 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
         cancel.cancel(filament_exact::CancelCause::Requested);
         let error = call(
             0,
-            fsl_replay::planner::ReadLimits::default(),
-            fsl_replay::planner::Budget::default(),
+            fsl_replay_planner::planner::ReadLimits::default(),
+            fsl_replay_planner::planner::Budget::default(),
             &caller,
             &cancel,
         )
@@ -485,8 +483,8 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
             .unwrap();
         let error = call(
             0,
-            fsl_replay::planner::ReadLimits::default(),
-            fsl_replay::planner::Budget::default(),
+            fsl_replay_planner::planner::ReadLimits::default(),
+            fsl_replay_planner::planner::Budget::default(),
             &bounded,
             &Cancel::new(),
         )

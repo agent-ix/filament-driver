@@ -23,12 +23,13 @@ use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 #[cfg(all(unix, feature = "tc018-test-adapter"))]
-use fsl_replay::spine::{check, parse, select, ParseRequest};
-use fsl_replay::spine::{
-    default_accounting, Call, DependencyInput, SpineLimits, DEFAULT_WORK_UNITS,
-};
-use fsl_replay::Cancel;
-use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
+use fsl_replay_spine::spine::{check, parse, select, ParseRequest};
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+use fsl_replay_spine::spine::{default_accounting, Call, DependencyInput, DEFAULT_WORK_UNITS};
+use filament_exact::Cancel;
+use fsl_replay::OutcomeDocument;
+use fsl_replay_base::outcome::label::Operation;
 
 #[path = "common/test_provider_path.rs"]
 mod test_provider_path;
@@ -289,8 +290,7 @@ fn expected_overflow_check_document(path: &str, bytes: &[u8]) -> Vec<u8> {
             )
         })
     });
-    OutcomeDocument::from_check(&result)
-        .to_bytes()
+    fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::from_check(&result))
         .expect("FSL serializes the expected check refusal")
 }
 
@@ -376,10 +376,10 @@ fn expected_document_bytes(code: Code, message: &str) -> Vec<u8> {
         OutcomeDocument::new(Operation::Execute, None, code.category()).with_diagnostics(vec![
             OutcomeDiagnostic::new(None, code.as_str(), None, message),
         ]);
-    let mut bytes =
-        ix_cli_kit::json::encode_canonical(&document, false).expect("encode expected FSL document");
-    bytes.push('\n');
-    bytes.into_bytes()
+    let mut bytes = fsl_command::outcome_format::outcome_document_bytes(&document)
+        .expect("encode expected FSL document");
+    bytes.push(b'\n');
+    bytes
 }
 
 /// Trace: QSL-2185; a violated finite-window clause exits through the binary as 10.
@@ -521,7 +521,7 @@ fn machine_run_writes_the_canonical_fsl_outcome() {
             supplied: SuppliedLimits::default(),
             backend: Default::default(),
             clocks: Default::default(),
-            live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+            live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
             wire_arguments: Vec::new(),
             canonical_values: true,
             snapshot: None,
@@ -532,9 +532,10 @@ fn machine_run_writes_the_canonical_fsl_outcome() {
         engine: ExecutionEngine::Interpreter,
     };
     let result = execute(request).expect("obtain typed FSL result");
-    let expected = ix_cli_kit::json::encode_canonical(&result.document, false)
-        .expect("encode typed outcome through kit");
-    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+    let mut expected = fsl_command::outcome_format::outcome_document_bytes(&result.document)
+        .expect("encode typed outcome through FSL");
+    expected.push(b'\n');
+    assert_eq!(output.stdout, expected);
     let fsl_bytes = result
         .outcome_bytes()
         .expect("encode typed outcome through FSL");
@@ -596,11 +597,14 @@ fn missing_source_emits_fsl_io_error_document_and_diagnostic() {
     let error = fsl_command::command::prepare_run(&request)
         .err()
         .expect("owner refuses missing request");
-    let expected =
-        ix_cli_kit::json::encode_canonical(&error.outcome_document(Operation::Execute), false)
-            .expect("encode owner refusal");
+    let expected = fsl_command::outcome_format::outcome_document_bytes(
+        &error.outcome_document(Operation::Execute),
+    )
+    .expect("encode owner refusal");
     // OS error wording is owned by the same intake operation.
-    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+    let mut expected = expected;
+    expected.push(b'\n');
+    assert_eq!(output.stdout, expected);
 }
 
 /// FSpec FR-561 and FR-006-AC-24: each refusal exits 20 with its refusal outcome on

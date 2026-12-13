@@ -75,7 +75,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             for (request_index, item) in requested.iter().enumerate() {
                 if cancel.poll() {
                     return Err(incomplete_settlement(
-                        cancel.cause().unwrap_or(fsl_replay::CancelCause::Requested),
+                        cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
                     ));
                 }
                 let claim = match rows.claim_context(&item.claim) {
@@ -90,7 +90,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                         continue;
                     }
                 };
-                let kind = match fsl_semantics::check::capability_from_wire(&item.kind) {
+                let kind = match fsl_semantics_check::check::capability_from_wire(&item.kind) {
                     Ok(kind) => kind,
                     Err(_) => {
                         selected_items[request_index] = None;
@@ -279,7 +279,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             };
             let diagnostic = crate::analyze::diagnostic_for_codegen_settlement(
                 &prepared_envelope.generation_descriptors,
-                match fsl_semantics::check::capability_from_wire(&item.kind) {
+                match fsl_semantics_check::check::capability_from_wire(&item.kind) {
                     Ok(kind) => kind,
                     Err(_) => continue,
                 },
@@ -556,12 +556,12 @@ impl GenerateDriver<'_> {
         for (index, item) in requested.iter().enumerate() {
             if cancel.poll() {
                 return Err(incomplete_settlement(
-                    cancel.cause().unwrap_or(fsl_replay::CancelCause::Requested),
+                    cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
                 ));
             }
             let rows = package.requirement_rows();
             let claim_result = rows.claim_context(&item.claim);
-            let kind = match fsl_semantics::check::capability_from_wire(&item.kind) {
+            let kind = match fsl_semantics_check::check::capability_from_wire(&item.kind) {
                 Ok(kind) => kind,
                 Err(_) => {
                     items.push(None);
@@ -651,10 +651,10 @@ impl GenerateDriver<'_> {
         };
         if cancel.poll() {
             return Err(incomplete_settlement(
-                cancel.cause().unwrap_or(fsl_replay::CancelCause::Requested),
+                cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
             ));
         }
-        let models = fsl_replay::spine::select(
+        let models = fsl_replay_spine::spine::select(
             &parsed,
             source.model_packages(),
             source.spine_limits().model,
@@ -664,9 +664,9 @@ impl GenerateDriver<'_> {
         .into_value();
         let temporal_selections = source
             .clocks()
-            .map(|clocks| clocks.check_selections(&parsed))
+            .map(|clocks| fsl_replay_engine::spine::request_check_selections(clocks, &parsed))
             .unwrap_or_default();
-        let mut check_options = fsl_replay::spine::UnitCheckOptions::new(
+        let mut check_options = fsl_replay_spine::spine::UnitCheckOptions::new(
             source.package_name().to_owned(),
             &models,
             source.dependency_input(),
@@ -678,9 +678,9 @@ impl GenerateDriver<'_> {
         check_options.clocks = source.clocks();
         check_options.check_mode = Some(source.check_mode());
         check_options.integer_division = source.integer_division().copied();
-        let checked = fsl_replay::spine::check_with_profile_catalog(
+        let checked = fsl_replay_engine::spine::check_with_profile_catalog(
             &parsed,
-            fsl_replay::spine::ProfileCatalogInput {
+            fsl_replay_spine::spine::ProfileCatalogInput {
                 catalog: source.extension_catalog(),
                 limits: *source.profile_limits(),
             },
@@ -695,12 +695,15 @@ impl GenerateDriver<'_> {
         })?
         .into_value();
         let package_selections = match source.clocks() {
-            Some(clocks) => clocks
-                .package_selections(&checked, &[&parsed])
+            Some(clocks) => fsl_replay_engine::spine::request_package_selections(
+                clocks,
+                &checked,
+                &[&parsed],
+            )
                 .map_err(|refusal| compile_refusal_settlement(&refusal))?,
             None => Vec::new(),
         };
-        let emitted = fsl_replay::spine::package_with_temporal_selections(
+        let emitted = fsl_replay_engine::spine::package_with_temporal_selections(
             &checked,
             &package_selections,
             source.spine_limits().package,
@@ -723,7 +726,7 @@ impl GenerateDriver<'_> {
 }
 
 fn invalid_kind_settlement(index: usize, item: &GenerateRequestItem) -> GenerateSettlement {
-    let diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
+    let diagnostic = fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::new(
         Some("unknown-capability"),
         "invalid_capability",
         None,
@@ -739,7 +742,7 @@ fn invalid_kind_settlement(index: usize, item: &GenerateRequestItem) -> Generate
 }
 
 fn route_candidates(
-    requirements: &fsl_semantics::family::Requirements,
+    requirements: &fsl_semantics_check::family::Requirements,
     evidence: Option<EvidenceKind>,
     registry: &Registry,
     named: Option<&BackendId>,
@@ -840,8 +843,8 @@ fn registry_entries(
 mod generate_registry_tests {
     use std::sync::Arc;
 
-    use super::{registry_entries, GenerateRegistryEntry};
-    use crate::{build_registry, ProviderManifest};
+    use super::{GenerateRegistryEntry, registry_entries};
+    use crate::{ProviderManifest, build_registry};
 
     /// The registry retains the admitted Kani manifest's tool object on its
     /// wire entry. No acceptance criterion is asserted here.

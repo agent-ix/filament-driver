@@ -28,8 +28,13 @@ FR-014-AC-2 and FR-014-AC-3.
    packages by their source,
    `git+https://github.com/agent-ix/filament-spec-language`. Compare the driver's
    complete direct normal/build inventory and its separate direct development
-   inventory with exact-set equality. Retain exactly six normal FSL layer
-   edges. `fsl-replay` owns the default parser context; `fsl-analyze` is a normal edge
+   inventory with exact-set equality and package-id cardinality. Its direct FSL
+   edges are `fsl-analyze`, `fsl-command`, `fsl-foundation`, `fsl-model-intake`,
+   `fsl-package-base`, `fsl-package-read`, `fsl-package-write`,
+   `fsl-qualification`, `fsl-replay`, `fsl-replay-base`, `fsl-replay-engine`,
+   `fsl-replay-planner`, `fsl-replay-spine`, `fsl-route`,
+   `fsl-semantics-check`, `fsl-semantics-library`, `fsl-semantics-model` and
+   `fsl-semantics-value`. `fsl-replay` owns the default parser context; `fsl-analyze` is a normal edge
    ([FR-019](../functional/FR-019-prepare-the-complete-monitor-program-under-one-budget.md) Dependencies).
 2. Traverse the complete normal/build dependency closure from `filament-driver`.
    Identify `filament-cache` and inspect its direct dependency edges. Existing
@@ -43,15 +48,39 @@ FR-014-AC-2 and FR-014-AC-3.
    normal/build closure. It must contain no FSL-source package, IR/model,
    driver or codegen backedge. This dependency direction check alone is not
    evidence that monitor preparation or execution has succeeded.
+5. Independently inspect codegen's direct normal/build FSL edges and compare
+   their exact names and package-id cardinality with the authorized inventory:
+   `fsl-analyze`, `fsl-eval`, `fsl-foundation`, `fsl-model-intake`,
+   `fsl-package`, `fsl-replay`, `fsl-replay-base`,
+   `fsl-replay-certificate-check`, `fsl-route` and `fsl-semantics`.
+   `fsl-replay-base` owns
+   replay request/witness data used by the replay adapters; the certificate
+   checker owns SMT certificate decoding and certificate structures used by
+   routed replay. `fsl-route` owns the shared routing vocabulary and
+   `RouteDisposition` used in routed generation. This focused assertion
+   verifies FR-001-AC-1 without relying on the driver-edge assertions in the
+   main test.
 
-Test: `tests/dependency_edges.rs`, `tc_005_driver_edges_match_the_adr_011_allow_list`.
+Main test: `tests/dependency_edges.rs`,
+`tc_005_driver_edges_match_the_adr_011_allow_list`.
+Independent focused checks: `tc_005_driver_direct_fsl_edges_match_authorized_inventory`
+and `tc_005_codegen_direct_fsl_edges_match_authorized_inventory` in the same file
+(both FR-001-AC-1). The main test can fail first on the inherited
+`filament-checked` edge, so run the independent driver FSL check to establish its
+direct FSL names and package-id cardinality separately.
 
 ## Expected Results
 
-- The driver's normal and build dependencies are exactly `fsl-analyze`,
-  `fsl-foundation`, `fsl-package`, `fsl-replay`, `fsl-route`, `fsl-semantics`,
-  `filament-exact`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`,
-  `ix-trace-rs`, `filament-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`. `ix-trace-rs` compiles production `implements` attributes; `serde_json` is a
+- The driver's normal and build dependencies include exactly the FSL crates
+  listed in Test Procedure step 1, plus the authorized non-FSL exceptions:
+  `filament-exact`, `filament-contract-codegen`, `filament-contract-model`,
+  `filament-contract-runtime`, `ix-trace-rs`, `filament-canonical`,
+  `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and
+  `thiserror`. The full direct inventory is exact-set asserted. In particular,
+  package ownership is expressed by `fsl-package-base/read/write`, replay
+  ownership by `fsl-replay` plus `fsl-replay-base/engine/planner/spine`, and
+  semantics ownership by `fsl-semantics-check/library/model/value`.
+  `ix-trace-rs` compiles production `implements` attributes; `serde_json` is a
   normal edge for production projection of FR-331's retained optional
   `bounds` member. The direct `filament-semantic-value` normal edge supplies
   existing shared catalog owner types after their ownership moved out of
@@ -63,8 +92,10 @@ Test: `tests/dependency_edges.rs`, `tc_005_driver_edges_match_the_adr_011_allow_
   `filament-plugin-host` is not in the driver's normal or build dependency
   closure. No package in the driver's transitive normal/build dependency
   closure is `filament-cache`.
-- The driver's direct development dependencies are exactly `fsl-semantics`
-  and `filament-checked`. `fsl-semantics` enables `test-support`; `fsl-analyze` is not a development edge: FR-019 takes
+- The driver's direct development dependencies are exactly
+  `fsl-semantics-check`, `filament-checked`, `xtask`, `fsl-qualification`,
+  `fsl-eval`, `filament-spec-language`, `filament-eval` and `tempfile`.
+  `fsl-semantics-check` enables `test-support`; `fsl-analyze` is not a development edge: FR-019 takes
   it as a normal dependency for `PlanRoot` and `AdmittedPlanAuthority`.
   `filament-observation` is a normal edge because FR-019's request field
   `progress` has type `filament_observation::authority::progress::View`, issued
@@ -83,7 +114,15 @@ Test: `tests/dependency_edges.rs`, `tc_005_driver_edges_match_the_adr_011_allow_
   current dependency test together with the CLI-to-kit edge. `ix-cli-kit`
   remains outside the driver's closure. The driver's closure
   remains cache-free and host-free.
-- CG's normal and build edges into FSL are exactly `fsl-package` and `fsl-replay`.
+- CG's direct normal/build edges into FSL are exactly
+  `fsl-analyze`, `fsl-eval`, `fsl-foundation`, `fsl-model-intake`,
+  `fsl-package`, `fsl-replay`, `fsl-replay-base`,
+  `fsl-replay-certificate-check`, `fsl-route` and `fsl-semantics`. `fsl-route`
+  owns the shared routing vocabulary and `RouteDisposition` used by routed
+  generation. The exact-name assertion
+  is paired with package-id cardinality so duplicate identities cannot be
+  hidden by set equality. The independent focused test above can run even if
+  the main `tc_005` test first fails on the inherited `filament-checked` edge.
 - The graph holds one copy of `filament-contract-model`: the driver's own
   direct dependency, CG's `filament-contract-ir` and FSL's `fsl-package` all
   resolve the same package id (by identity, not just by revision string).

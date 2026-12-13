@@ -11,12 +11,15 @@ use filament_contract_codegen::{
     TerminalPairError, TractabilityLoadError, TractabilityTable, UnsupportedObligation,
 };
 use fsl_foundation::BackendId;
-use fsl_package::EmittedPackage;
-use fsl_replay::{Cancel, CancelCause};
-use fsl_replay::{
-    Certification, Operation, OutcomeDocument, OutcomeItem, OutcomeStage, OutcomeWriteError,
-    ProofBasis, RequestIndex, TerminalRecord, TerminalValue, UnavailabilityCause,
+use fsl_package_base::EmittedPackage;
+use filament_exact::{Cancel, CancelCause};
+use fsl_command::outcome_format::outcome_document_bytes;
+use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
+use fsl_replay_base::outcome::label::Operation;
+use fsl_replay_base::proof_result::{
+    Certification, ProofBasis, TerminalRecord, TerminalValue, UnavailabilityCause,
 };
+use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
 
 use crate::ProviderManifest;
@@ -263,8 +266,11 @@ impl ProviderResults<KaniExecutionEvidence, KaniProviderFailure> {
                 Ok(OutcomeItem::from_terminal(&mut terminal))
             })
             .collect::<Result<Vec<_>, ProviderOutcomeError>>()?;
-        OutcomeDocument::settled(Operation::Prove, Some(OutcomeStage::S6b), items)
-            .to_bytes()
+        outcome_document_bytes(&OutcomeDocument::settled(
+            Operation::Prove,
+            Some(OutcomeStage::S6b),
+            items,
+        ))
             .map_err(Into::into)
     }
 }
@@ -277,7 +283,7 @@ pub enum ProviderOutcomeError {
     Terminal(#[from] ProviderTerminalError),
     /// FSL's canonical outcome serializer failed.
     #[error(transparent)]
-    Encode(#[from] OutcomeWriteError),
+    Encode(#[from] fsl_foundation::canonical_json::CanonicalJsonError),
 }
 
 /// A provider linked into the driver binary.
@@ -511,17 +517,21 @@ mod tests {
     use filament_exact::{Integer, Rational};
     use fsl_foundation::BackendId;
     use fsl_foundation::SourceIdentity;
-    use fsl_replay::spine::SpineLimits;
-    use fsl_replay::statistical::{
-        BoundComparison, ClaimForm, Coverage, Decision, StatisticalBasis, StatisticalConfidence,
-        StatisticalMethod, StatisticalProvenance, StatisticalVerdict, UndecidedCause, VerdictBound,
+    use fsl_replay_base::limits::spine_limits::SpineLimits;
+    use fsl_replay_base::shared_wire::bound::verdict::{
+        BoundComparison, Decision, UndecidedCause,
     };
-    use fsl_replay::{
-        compile_package, Certification, DependencyInput, IncompleteCause, Operation,
-        OutcomeDocument, OutcomeItem, OutcomeStage, ProofBasis, ReplayLimits, StageLimits,
-        TerminalValue,
+    use fsl_replay_engine::statistical::{
+        ClaimForm, Coverage, StatisticalBasis, StatisticalConfidence, StatisticalMethod,
+        StatisticalProvenance, StatisticalVerdict, VerdictBound,
     };
-    use fsl_replay::{Cancel, CancelCause};
+    use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
+    use fsl_replay_base::bounds::ReplayLimits;
+    use fsl_replay_base::limits::spine_limits::StageLimits;
+    use fsl_replay_base::outcome::label::Operation;
+    use fsl_replay_base::proof_result::{Certification, IncompleteCause, ProofBasis, TerminalValue};
+    use fsl_replay_spine::spine::DependencyInput;
+    use filament_exact::{Cancel, CancelCause};
     use ix_trace_rs::trace;
     use serde_json::Value;
 
@@ -549,18 +559,20 @@ mod tests {
             let source = "language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             function f using v(x: Int[0, 9]): Boolean pure { x + 1 < 10 }\n";
-            let compiled = compile_package(fsl_replay::CompileRequest::new(
-                fsl_replay::CompileUnit {
-                    source: SourceIdentity::new("driver-test", "provider.native"),
-                    package_name: "provider".to_owned(),
-                    path: "provider.native",
-                    bytes: source.as_bytes(),
-                },
-                &fsl_model_intake::ModelPackageInput::new(),
-                &DependencyInput::default(),
-                StageLimits::default(),
-                ReplayLimits::default(),
-            ))
+            let compiled = fsl_replay_engine::compile_entry::compile_package(
+                fsl_replay_spine::spine::compile::CompileRequest::new(
+                    fsl_replay_spine::spine::compile::CompileUnit {
+                        source: SourceIdentity::new("driver-test", "provider.native"),
+                        package_name: "provider".to_owned(),
+                        path: "provider.native",
+                        bytes: source.as_bytes(),
+                    },
+                    &fsl_model_intake::ModelPackageInput::new(),
+                    &DependencyInput::default(),
+                    StageLimits::default(),
+                    ReplayLimits::default(),
+                ),
+            )
             .expect("FSL compiles provider fixture");
             let mut evidence = CheckedPackageEvidence::new();
             evidence.support_feature("filament.value.complete/v1");
@@ -1278,17 +1290,17 @@ mod tests {
     #[test]
     fn provider_tool_failure_retains_cause_and_item_identity() {
         for failure in [
-            fsl_replay::ToolFailure::Crash,
-            fsl_replay::ToolFailure::FrameLength {
+            fsl_replay_base::proof_result::ToolFailure::Crash,
+            fsl_replay_base::proof_result::ToolFailure::FrameLength {
                 limit: 1024,
                 value: 1025,
             },
-            fsl_replay::ToolFailure::TotalBytes {
+            fsl_replay_base::proof_result::ToolFailure::TotalBytes {
                 limit: 4096,
                 value: 5000,
             },
         ] {
-            let request_index = fsl_replay::RequestIndex::new(7);
+            let request_index = fsl_foundation::RequestIndex::new(7);
             let backend = fsl_foundation::BackendId::new("kani".to_owned());
             let record = ProviderItemResult::<KaniExecutionEvidence, KaniProviderFailure>::terminal_record_for_value(
                 TerminalValue::ToolFailed(failure),
@@ -1315,12 +1327,11 @@ mod tests {
         let mut record = results.items[0]
             .terminal_record()
             .expect("verified result has a terminal");
-        let expected = OutcomeDocument::settled(
+        let expected = fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::settled(
             Operation::Prove,
             Some(OutcomeStage::S6b),
             vec![OutcomeItem::from_terminal(&mut record)],
-        )
-        .to_bytes()
+        ))
         .expect("FSL serializes the typed outcome");
 
         assert_eq!(
@@ -1450,7 +1461,7 @@ mod tests {
         assert!(matches!(
             ProviderItemResult::<KaniExecutionEvidence, KaniProviderFailure>::terminal_record_for_value(
                 TerminalValue::Measured(Box::new(verdict)),
-                fsl_replay::RequestIndex::new(0),
+                fsl_foundation::RequestIndex::new(0),
                 fsl_foundation::BackendId::new("agent-ix/provider/kani"),
             ),
             Err(ProviderTerminalError::UnsupportedTerminalValue)

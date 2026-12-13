@@ -11,8 +11,11 @@ use std::process::{Command, Output};
 
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::SourceIdentity;
-use fsl_package::wire_id::WireGraph;
-use fsl_replay::{call_site, DependencyInput, QualifiedName, SuppliedLibrary};
+use fsl_package_base::wire_id::WireGraph;
+use fsl_foundation::QualifiedName;
+use fsl_replay_spine::spine::{
+    call_site::call_site, DependencyInput, SuppliedLibrary,
+};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -235,17 +238,17 @@ fn replay_request(package: &Value) -> Value {
         bytes: LIBRARY_SOURCE.as_bytes().to_vec(),
     }])
     .expect("the library input");
-    let site = call_site(
+    let site = call_site::<fsl_package_write::UseEmissionBudget, _>(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, PROGRAM_ID),
-        fsl_replay::CallSiteUnit::new(
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new(
             package["name"].as_str().expect("a package name"),
             "unit.native",
             PROGRAM.as_bytes(),
         ),
         &fsl_model_intake::ModelPackageInput::new(),
         &dependencies,
-        &fsl_replay::RequestClocks::default(),
+        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
         &entry(),
     )
     .expect("the call site resolves");

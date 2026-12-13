@@ -11,8 +11,9 @@ use filament_contract_model::{
 use filament_contract_runtime::monitor::ProgramRefusal;
 use filament_exact::InvalidNodeKey;
 use fsl_analyze::monitor_root::PlanAuthorityRefusal;
-use fsl_package::{IdentityFileRefusal, NativeRowError, NativeRowErrorCode};
-use fsl_replay::CancelCause;
+use fsl_package_base::{NativeRowError, NativeRowErrorCode};
+use fsl_package_read::bare::IdentityFileRefusal;
+use filament_exact::CancelCause;
 
 use filament_semantic_value::declaration::EnvironmentFailure;
 
@@ -146,7 +147,7 @@ pub enum MonitorPreparationError {
     ClockRead(Box<CheckedMonitorClockReadError>),
     /// The native declaration lookup has no row for the original subject.
     #[error("no final declaration for monitor subject: {0:?}")]
-    MissingFinalSubject(Box<fsl_replay::MonitorSubject>),
+    MissingFinalSubject(Box<fsl_replay_engine::monitor_plan::MonitorSubject>),
     /// Original strict native emission-admission refusal.
     #[error("monitor emission admission refused: {0:?}")]
     EmissionRefused(Box<CheckedPackageRefusal>),
@@ -173,10 +174,10 @@ pub enum MonitorPreparationError {
     Authority(Box<fsl_analyze::monitor_root::PlanAuthorityRefusal>),
     /// FSL refused the identity rows of the final emission.
     #[error(transparent)]
-    IdentityRows(Box<fsl_package::IdentityFileRefusal>),
+    IdentityRows(Box<fsl_package_read::bare::IdentityFileRefusal>),
     /// A FSL row adapter refused or was denied a charge.
     #[error(transparent)]
-    Rows(#[from] fsl_package::NativeRowError),
+    Rows(#[from] fsl_package_base::NativeRowError),
     /// IR refused the same-emission authority row.
     #[error(transparent)]
     AuthorityRow(filament_contract_model::SelectedMonitorAuthorityRowError),

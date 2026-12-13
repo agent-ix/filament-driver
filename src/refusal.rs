@@ -19,9 +19,10 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{BackendId, Code, EmptyBackendIdentity};
-use fsl_package::ExportRefusal;
-use fsl_replay::spine::{BindRefusal, CompileRefusal, RunRefusal, SpineStage};
-use fsl_replay::CancelCause;
+use fsl_package_read::export::ExportRefusal;
+use fsl_replay_base::outcome::spine_stage::SpineStage;
+use fsl_replay_spine::spine::{BindRefusal, CompileRefusal, RunRefusal};
+use filament_exact::CancelCause;
 use fsl_route::RegistrationRefusal;
 use ix_trace_rs::implements;
 

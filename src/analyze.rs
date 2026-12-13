@@ -34,7 +34,7 @@ pub fn analyze(
     negotiation: &AnalyzeNegotiation,
     engines: Vec<fsl_analyze::analyze::Engine>,
     options: &fsl_analyze::provider::ProviderOptions,
-    cancel: &fsl_replay::Cancel,
+    cancel: &filament_exact::Cancel,
 ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
     fsl_command::command::analyze_with_providers_and_limits(
         path,
@@ -192,11 +192,11 @@ fn request_item(item: &ClaimItem, candidates: &CandidateOutcome) -> cg::RequestI
         ),
     };
     cg::RequestItem {
-        kind: cg::CapabilityKind::from_label(fsl_semantics::check::capability_wire(item.kind))
+        kind: cg::CapabilityKind::from_label(fsl_semantics_check::check::capability_wire(item.kind))
             .map_or_else(
                 || {
                     cg::RequestedKind::Unknown(
-                        fsl_semantics::check::capability_wire(item.kind).to_owned(),
+                        fsl_semantics_check::check::capability_wire(item.kind).to_owned(),
                     )
                 },
                 cg::RequestedKind::Known,
@@ -285,7 +285,7 @@ fn unbounded(
     kind: Capability,
     backend: String,
 ) -> DispositionDiagnostic {
-    let modes = cg::CapabilityKind::from_label(fsl_semantics::check::capability_wire(kind))
+    let modes = cg::CapabilityKind::from_label(fsl_semantics_check::check::capability_wire(kind))
         .and_then(|kind| {
             manifest
                 .iter()
@@ -295,7 +295,7 @@ fn unbounded(
                         .backend
                         .advertises()
                         .filter(|(advertised, _)| {
-                            fsl_semantics::check::capability_wire(*advertised) == kind.label()
+                            fsl_semantics_check::check::capability_wire(*advertised) == kind.label()
                         })
                         .map(|(_, mode)| mode)
                         .collect()

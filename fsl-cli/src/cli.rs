@@ -17,6 +17,7 @@ use fsl_analyze::provider::UnusableCounterexample;
 use fsl_command::command::{
     self, CommandLimits, ExportSelection, MonitorPreparationLimits, RunLimits,
 };
+use fsl_command::outcome_format::outcome_document_bytes;
 use fsl_cst::format::{format_with_limits, FormatLimits, FormatRefusal};
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::diagnostic::Staged;
@@ -26,13 +27,16 @@ use fsl_foundation::{
     AccountingSetting, BackendId, Setting, SettingLimits, SettingName, Source, SourceIdentity,
     UsageCause, UsageRefusal,
 };
-use fsl_replay::spine::{
+use fsl_replay_spine::spine::{
     check_native_fences, parse, parse_selecting_extensions, CheckLimits, CompileRefusal,
-    DependencyInput, NativeFenceRequest, ParseRequest, ProfileCatalogInput, SpineLimits,
+    DependencyInput, NativeFenceRequest, ParseRequest, ProfileCatalogInput,
 };
-use fsl_replay::Cancel;
-use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
-use fsl_semantics::library::bundle::ResolvedPackageLimits;
+use filament_exact::Cancel;
+use fsl_replay::OutcomeDocument;
+use fsl_replay_base::outcome::label::Operation;
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+use fsl_semantics_library::library::bundle::ResolvedPackageLimits;
 use ix_cli_kit::exit::{caller_exit_code, RESERVED_COMMAND_NOT_FOUND};
 use ix_cli_kit::streams::{self, Diagnostics};
 use ix_trace_rs::implements;
@@ -596,8 +600,8 @@ struct CheckOptions {
 fn admit_integer_division_law(
     value: &str,
     source: &str,
-) -> Result<fsl_replay::AdmittedIntegerDivision, Box<CommandResult>> {
-    use fsl_replay::DefinitionRole;
+) -> Result<filament_checked::integer_division::AdmittedIntegerDivision, Box<CommandResult>> {
+    use fsl_semantics_value::value::DefinitionRole;
     let role = match value {
         "euclidean" => DefinitionRole::IntegerDivisionEuclidean,
         "floor" => DefinitionRole::IntegerDivisionFloor,
@@ -621,7 +625,7 @@ fn admit_integer_division_law(
             ));
         }
     };
-    fsl_replay::admit_integer_division(&[role.reference()], None).map_err(|refusal| {
+    fsl_semantics_check::check::admit_integer_division(&[role.reference()], None).map_err(|refusal| {
         Box::new(CommandResult::failure(
             Category::InternalFailure,
             format!("FSL did not admit its own `{value}` integer-division law: {refusal:?}"),
@@ -859,7 +863,7 @@ fn export_setting_names() -> Vec<&'static str> {
 /// The settings `fsl run` takes: the spine and observation bounds and the
 /// accounting settings.
 fn run_setting_names() -> Vec<&'static str> {
-    let limits = fsl_replay::CallerLimits::default();
+    let limits = fsl_replay_base::limits::CallerLimits::default();
     let mut names = setting_names(&limits.spine);
     names.extend(setting_names(&limits.observation));
     names.extend(AccountingSetting::ALL.iter().map(|setting| setting.name()));
@@ -1133,7 +1137,7 @@ impl CommandResult {
         sources: fsl_inspect::RenderSources,
         format: OutputFormat,
     ) -> Self {
-        let bytes = match document.to_bytes() {
+        let bytes = match outcome_document_bytes(document) {
             Ok(bytes) => bytes,
             Err(error) => {
                 return Self::failure(
@@ -1168,7 +1172,7 @@ impl CommandResult {
                 document,
                 fsl_inspect::RenderForm::Text,
                 &sources,
-                fsl_replay::RenderLimits::default(),
+                fsl_replay_base::limits::RenderLimits::default(),
                 &Cancel::new(),
             );
             let Ok(rendered) = rendered else {
@@ -1184,7 +1188,7 @@ impl CommandResult {
                 }
                 rendered.push_str(&hint);
             }
-            if rendered.len() > fsl_replay::RenderLimits::default().output_bytes {
+            if rendered.len() > fsl_replay_base::limits::RenderLimits::default().output_bytes {
                 return Self::failure(
                     Category::InternalFailure,
                     "could not render the outcome document as text",
@@ -1980,7 +1984,7 @@ fn with_format_as(
         document,
         fsl_inspect::RenderForm::Text,
         &sources,
-        fsl_replay::RenderLimits::default(),
+        fsl_replay_base::limits::RenderLimits::default(),
         &Cancel::new(),
     ) {
         Ok(staged) => {
@@ -1988,8 +1992,7 @@ fn with_format_as(
             if let Some(command_name) = command_name {
                 // Only the header the renderer wrote is replaced; text without it
                 // (the first diagnostic line, for one) is left untouched.
-                let operation = serde_json::to_value(document)
-                    .ok()
+                let operation = outcome_value(document)
                     .and_then(|value| value["operation"].as_str().map(str::to_owned));
                 if let Some(operation) = operation {
                     rendered = relabel_header(&rendered, &operation, command_name);
@@ -2001,7 +2004,7 @@ fn with_format_as(
                 }
                 rendered.push_str(&hint);
             }
-            if rendered.len() > fsl_replay::RenderLimits::default().output_bytes {
+            if rendered.len() > fsl_replay_base::limits::RenderLimits::default().output_bytes {
                 return CommandResult::failure(
                     Category::InternalFailure,
                     "could not render the outcome document as text",
@@ -2020,7 +2023,7 @@ fn with_format_as(
 /// Add the driver's accepted CLI spelling when a request-provided observation
 /// input limit stops a clause run. The structured FSL result remains unchanged.
 fn observation_input_limit_hint(document: &OutcomeDocument) -> Option<String> {
-    let value = serde_json::to_value(document).ok()?;
+    let value = outcome_value(document)?;
     let items = value.get("items")?.as_array()?;
     let cause = items.iter().find_map(|item| {
         let cause = item.get("cause")?;
@@ -2142,10 +2145,15 @@ mod generate_registry_tests {
 /// The wire form of `document` with the verb as the first diagnostic's
 /// `detail` payload.
 fn unrouted_wire(document: &OutcomeDocument, verb: &str) -> Option<serde_json::Value> {
-    let mut wire = serde_json::to_value(document).ok()?;
+    let mut wire = outcome_value(document)?;
     let diagnostic = wire.get_mut("diagnostics")?.get_mut(0)?.as_object_mut()?;
     diagnostic.insert("detail".to_owned(), serde_json::json!({ "verb": verb }));
     Some(wire)
+}
+
+fn outcome_value(document: &OutcomeDocument) -> Option<serde_json::Value> {
+    let bytes = outcome_document_bytes(document).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// Route a result to stdout in the selected output mode (FR-002): a refusal
@@ -2242,23 +2250,27 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
         && result.document_bytes.is_none()
         && result.analyze_document.is_none();
     let primary = if plain {
-        result.text_output.clone()
+        result.text_output.as_ref().map(|text| text.as_bytes().to_vec())
     } else if format == OutputFormat::Json {
-        let encoded = if let Some(bytes) = &result.document_bytes {
-            Ok(Some(bytes.clone()))
+        let encoded: Result<Option<Vec<u8>>, String> = if let Some(bytes) = &result.document_bytes {
+            Ok(Some(bytes.as_bytes().to_vec()))
         } else {
             match &result.analyze_document {
-                Some(document) => ix_cli_kit::json::encode_canonical(document, false).map(Some),
+                Some(document) => ix_cli_kit::json::encode_canonical(document, false)
+                    .map(|encoded| Some(encoded.into_bytes()))
+                    .map_err(|error| error.to_string()),
                 None => result
                     .document
                     .as_ref()
-                    .map(|document| ix_cli_kit::json::encode_canonical(document, false))
+                    .map(|document| {
+                        outcome_document_bytes(document).map_err(|error| error.to_string())
+                    })
                     .transpose(),
             }
         };
         match encoded {
             Ok(encoded) => encoded.map(|mut encoded| {
-                encoded.push('\n');
+                encoded.push(b'\n');
                 encoded
             }),
             Err(error) => {
@@ -2270,11 +2282,11 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
             }
         }
     } else {
-        result.text_output.clone()
+        result.text_output.as_ref().map(|text| text.as_bytes().to_vec())
     };
     let mut category = result.category;
     if let Some(primary) = primary {
-        match streams::write_primary_stdout(primary.as_bytes()) {
+        match streams::write_primary_stdout(&primary) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return result.category,
             Err(error) => {
@@ -2354,7 +2366,9 @@ mod outcome_tests {
     use std::process::ExitCode;
 
     use filament_semantic_value::catalog::Category;
-    use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
+    use fsl_replay::OutcomeDocument;
+    use fsl_replay_base::outcome::label::Operation;
+    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 
     use super::{
         process_exit_code, write_diagnostic, write_result_diagnostics, CliProviderError,

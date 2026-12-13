@@ -4,7 +4,7 @@
 use std::{collections::TryReserveError, mem::size_of, sync::Arc};
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence};
-use fsl_replay::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::implements;
 
 use super::MonitorRefusalLocus;

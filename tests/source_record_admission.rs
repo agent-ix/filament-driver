@@ -15,9 +15,10 @@ use filament_driver::monitor::{
 use filament_exact::{Presence, ValueType};
 use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
 use fsl_model_intake::package_input;
-use fsl_package::Emission;
-use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
-use fsl_replay::Cancel;
+use fsl_package_base::Emission;
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
+use filament_exact::Cancel;
 use ix_trace_rs::trace;
 
 #[path = "common/dependency_fixtures.rs"]
@@ -54,9 +55,9 @@ function tree using v(t: Tree): Boolean pure { true }
     let selected = select(&parsed, &packages, limits.model, &cancel)
         .unwrap()
         .into_value();
-    let checked = check(
+    let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             format!("agent-ix/{identity}"),
             &selected,
             &DependencyInput::default(),
@@ -77,7 +78,7 @@ function tree using v(t: Tree): Boolean pure { true }
     let tagged = id("tagged");
     let tree = id("tree");
     (
-        fsl_replay::spine::package(&checked, limits.package, &cancel)
+        fsl_replay_engine::spine::package(&checked, limits.package, &cancel)
             .unwrap()
             .into_value()
             .emission()
@@ -470,8 +471,8 @@ fn native_opaque_claim_acceptance_does_not_replace_emission_authority() {
 fn final_real_plan_root_emission_retains_its_source_record_rows() {
     use filament_exact::{Integer, Rational};
     use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
-    use fsl_replay::{MonitorTarget, TimingObligationSettings};
-    use fsl_semantics::library::LibraryName;
+    use fsl_replay_engine::monitor_plan::{MonitorTarget, TimingObligationSettings};
+    use fsl_semantics_library::library::LibraryName;
 
     let document = std::fs::read(dependency_fixtures::fsl_example(
         "config-version/model.semantic-ir.json",
@@ -700,9 +701,9 @@ fn clock_entry_member_type_and_collections_pass_through_admission() {
     let selected = select(&parsed, &packages, limits.model, &cancel)
         .unwrap()
         .into_value();
-    let checked = check(
+    let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             "agent-ix/clock-entry".to_owned(),
             &selected,
             &DependencyInput::default(),
@@ -712,7 +713,7 @@ fn clock_entry_member_type_and_collections_pass_through_admission() {
     )
     .unwrap()
     .into_value();
-    let emission = fsl_replay::spine::package(&checked, limits.package, &cancel)
+    let emission = fsl_replay_engine::spine::package(&checked, limits.package, &cancel)
         .unwrap()
         .into_value()
         .emission()

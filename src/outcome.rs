@@ -2,7 +2,9 @@
 //! Driver-owned outcomes for accepted commands this build does not route.
 
 use filament_semantic_value::catalog::Category;
-use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
+use fsl_replay::OutcomeDocument;
+use fsl_replay_base::outcome::label::Operation;
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use ix_trace_rs::implements;
 
 /// The operation-owner code for an accepted but unrouted command.
@@ -92,12 +94,12 @@ mod tests {
     use super::expected_is_wholly_unsupported;
     use filament_semantic_value::catalog::Category;
     use fsl_qualification::qualify::{Expected, Subject};
-    use fsl_replay::{
-        BackendId, Operation, OutcomeDocument, OutcomeItem, RequestIndex, TerminalRecord,
-        UnavailabilityCause,
-    };
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay::{OutcomeDocument, OutcomeItem};
+    use fsl_replay_base::outcome::label::Operation;
+    use fsl_replay_base::proof_result::{TerminalRecord, UnavailabilityCause};
     use ix_trace_rs::trace;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     fn subject(consumer: &str, operation: &str) -> Subject {
         serde_json::from_value(json!({"consumer_type": consumer, "operation": operation})).unwrap()
@@ -119,11 +121,12 @@ mod tests {
                 TerminalRecord::tested(RequestIndex::new(1), BackendId::new("fsl-en-5"));
             items.push(OutcomeItem::from_terminal(&mut tested));
         }
-        let bytes = OutcomeDocument::new(Operation::Analyze, None, Category::Unsupported)
-            .with_empty_analyze_members()
-            .with_items(items)
-            .to_bytes()
-            .unwrap();
+        let bytes = fsl_command::outcome_format::outcome_document_bytes(
+            &OutcomeDocument::new(Operation::Analyze, None, Category::Unsupported)
+                .with_empty_analyze_members()
+                .with_items(items),
+        )
+        .unwrap();
         fsl_replay::read_outcome_document(&bytes).expect("public native fixture is admitted");
         serde_json::from_slice(&bytes).unwrap()
     }
@@ -187,9 +190,11 @@ mod tests {
             assert_eq!(expected_is_wholly_unsupported(&subject, &expected), None);
         }
         let value: Value = serde_json::from_slice(
-            &super::unrouted_outcome(Operation::Generate, "generate")
-                .to_bytes()
-                .unwrap(),
+            &fsl_command::outcome_format::outcome_document_bytes(&super::unrouted_outcome(
+                Operation::Generate,
+                "generate",
+            ))
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(

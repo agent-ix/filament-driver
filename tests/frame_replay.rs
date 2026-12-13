@@ -14,12 +14,16 @@ use filament_driver::{
 };
 use filament_exact::{Origin, Role};
 use fsl_foundation::SourceIdentity;
-use fsl_replay::spine::{default_accounting, DependencyInput, RequestClocks, SpineLimits};
-use fsl_replay::Cancel;
-use fsl_replay::{
-    CallSiteContext, ClaimedChange, ClauseName, DocumentRef, Identifier, OperationName,
-    ReplayLimits, SelectedObject,
-};
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::shared_wire::request_clocks::RequestClocks;
+use fsl_replay_spine::spine::{default_accounting, DependencyInput};
+use filament_exact::Cancel;
+use filament_exact::Identifier;
+use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_base::outcome::call_site_refusal::ClauseName;
+use fsl_replay_base::witness::ClaimedChange;
+use fsl_semantics_model::model::observation::{DocumentRef, SelectedObject};
+use fsl_replay_spine::spine::{call_site::CallSiteContext, OperationName};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -40,7 +44,7 @@ struct Fixture {
     domain: Vec<u8>,
     driven: Driven,
     harness: cg::StateFrameIdentity,
-    site: fsl_replay::OperationSite,
+    site: fsl_replay_spine::spine::call_site::OperationSite,
     index: usize,
     transcript: String,
 }
@@ -108,9 +112,9 @@ impl Fixture {
         )
         .unwrap();
         let located = CallSiteContext::new()
-            .call_site(
+            .call_site::<fsl_package_write::UseEmissionBudget, _>(
                 source(),
-                fsl_replay::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
+                fsl_replay_spine::spine::call_site::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
                 &packages,
                 &DependencyInput::default(),
                 &RequestClocks::default(),
@@ -118,9 +122,9 @@ impl Fixture {
             )
             .unwrap();
         let clause = CallSiteContext::new()
-            .call_site(
+            .call_site::<fsl_package_write::UseEmissionBudget, _>(
                 source(),
-                fsl_replay::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
+                fsl_replay_spine::spine::call_site::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
                 &packages,
                 &DependencyInput::default(),
                 &RequestClocks::default(),
@@ -128,7 +132,7 @@ impl Fixture {
             )
             .unwrap();
         let package = driven.checked();
-        let mut keys = fsl_package::wire_id::StructuralKeys::default();
+        let mut keys = fsl_package_base::wire_id::StructuralKeys::default();
         let clause_node = package
             .resolved_graph()
             .nodes
@@ -156,7 +160,7 @@ impl Fixture {
                 unwind: 2,
             },
             cg::StateFrameRoleIdentities::new(
-                fsl_package::ObligationIdentity::new(
+                fsl_package_base::obligation_identity::ObligationIdentity::new(
                     clause.site.node.clone(),
                     None,
                     u32::try_from(clause.site.occurrence.origin().ordinal()).unwrap(),
@@ -204,7 +208,7 @@ impl Fixture {
                     identity: "frame".into(),
                     bytes: self.unit.as_bytes().to_vec(),
                 },
-                invocation: fsl_replay::InvocationDocumentRef {
+                invocation: filament_semantic_value::value_path::InvocationDocumentRef {
                     authority: "driver".into(),
                     identity: "frame-replay-run".into(),
                     revision_namespace: "fixture".into(),
@@ -245,7 +249,7 @@ impl Fixture {
             },
             change: ClaimedChange::FieldWrite {
                 object: SelectedObject {
-                    population: fsl_semantics::model::key::PopulationKey::decode(
+                    population: fsl_semantics_model::model::key::PopulationKey::decode(
                         "objects".to_owned(),
                     ),
                     key: "one".into(),
@@ -353,7 +357,7 @@ fn frame_projection_rejects_missing_changed_and_caller_populated_associations() 
         assert_join_fault(fixture.driven.prepare_frame_replay(inputs));
     }
     for (role, ordinal) in [("claim", 0), ("generated", 1)] {
-        let changed = fsl_replay::OccurrenceKey::new(
+        let changed = filament_semantic_value::provenance::OccurrenceKey::new(
             fixture.site.frame_occurrence.node().clone(),
             Origin::new(Role::new(role), ordinal),
         );
@@ -372,9 +376,9 @@ fn frame_projection_preserves_fsl_refusal_before_any_join_or_codegen_check() {
     let fixture = Fixture::new(false);
     let packages = fsl_model_intake::package_input([fixture.domain.as_slice()]).unwrap();
     let expected = CallSiteContext::new()
-        .call_site(
+        .call_site::<fsl_package_write::UseEmissionBudget, _>(
             source(),
-            fsl_replay::CallSiteUnit::new("frame", "frame", fixture.unit.as_bytes()),
+            fsl_replay_spine::spine::call_site::CallSiteUnit::new("frame", "frame", fixture.unit.as_bytes()),
             &packages,
             &DependencyInput::default(),
             &RequestClocks::default(),
@@ -395,11 +399,11 @@ fn frame_projection_preserves_fsl_refusal_before_any_join_or_codegen_check() {
     };
     assert_eq!(actual.code(), expected.code());
     let (
-        fsl_replay::CallSiteRefusal::UnknownOperation {
+        fsl_replay_base::outcome::call_site_refusal::CallSiteRefusal::UnknownOperation {
             selection: actual_selection,
             package: actual_package,
         },
-        fsl_replay::CallSiteRefusal::UnknownOperation {
+        fsl_replay_base::outcome::call_site_refusal::CallSiteRefusal::UnknownOperation {
             selection: expected_selection,
             package: expected_package,
         },

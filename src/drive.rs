@@ -6,7 +6,7 @@ mod generate_error;
 pub use generate_callback::{GenerateDriver, GeneratePreparedState};
 
 use generate_error::{
-    internal_generate_execution, internal_generate_settlement, GenerateInvariant,
+    GenerateInvariant, internal_generate_execution, internal_generate_settlement,
 };
 
 use std::collections::BTreeMap;
@@ -29,16 +29,17 @@ use fsl_command::command::{
     GenerateTarget, GenerateTerminal,
 };
 use fsl_foundation::{BackendId, SourceIdentity};
-use fsl_package::{EmittedPackage, ExportRefusal};
-use fsl_replay::spine::{
-    AdmittedModels, BindOutcome, Call, CheckedUnit, ScalarOccurrence, SpineLimits,
-};
-use fsl_replay::Cancel;
-use fsl_route::request::{items_from_requirements, ExtentClassification, RequirementItem};
+use fsl_package_base::EmittedPackage;
+use fsl_package_read::export::ExportRefusal;
+use filament_exact::Cancel;
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+use fsl_replay_spine::spine::{AdmittedModels, BindOutcome, Call, CheckedUnit, ScalarOccurrence};
+use fsl_route::request::{ExtentClassification, RequirementItem, items_from_requirements};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, CandidateOutcome, CandidateSet, EvidenceKind, Registry};
-use fsl_semantics::check::RequirementMap;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics_check::check::RequirementMap;
+use fsl_semantics_model::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -48,7 +49,7 @@ use crate::{
 };
 
 fn invalid_backend_settlement(index: usize, item: &GenerateRequestItem) -> GenerateSettlement {
-    let diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
+    let diagnostic = OutcomeDiagnostic::new(
         Some("invalid-backend"),
         "invalid_capability",
         None,
@@ -69,7 +70,7 @@ fn generic_unsupported_diagnostic(
     item: &GenerateRequestItem,
     claim: Option<&GenerateClaimContext>,
     message: &str,
-) -> fsl_replay::outcome::OutcomeDiagnostic {
+) -> OutcomeDiagnostic {
     let mut detail = serde_json::Map::from_iter([
         ("request_index".to_owned(), serde_json::json!(index)),
         ("claim".to_owned(), serde_json::json!(item.claim)),
@@ -86,7 +87,7 @@ fn generic_unsupported_diagnostic(
             claim_occurrence_detail(claim),
         );
     }
-    fsl_replay::outcome::OutcomeDiagnostic::new(
+    OutcomeDiagnostic::new(
         Some("unsupported-requested-capability"),
         "unsupported_projection",
         None,
@@ -100,7 +101,7 @@ fn outcome_diagnostic(
     claim: Option<&OccurrenceKey>,
     target: &str,
     backend: Option<String>,
-) -> fsl_replay::outcome::OutcomeDiagnostic {
+) -> OutcomeDiagnostic {
     let mut detail = diagnostic.payload.detail();
     detail.insert("target".to_owned(), serde_json::json!(target));
     detail.insert(
@@ -110,7 +111,7 @@ fn outcome_diagnostic(
     if let Some(occurrence) = claim {
         detail.insert("claim_occurrence".to_owned(), occurrence_detail(occurrence));
     }
-    fsl_replay::outcome::OutcomeDiagnostic::new(
+    OutcomeDiagnostic::new(
         Some(diagnostic.code.cause()),
         diagnostic.code.code(),
         None,
@@ -131,10 +132,10 @@ fn occurrence_detail(occurrence: &OccurrenceKey) -> Value {
     })
 }
 
-fn incomplete_settlement(cause: fsl_replay::CancelCause) -> GenerateSettlement {
+fn incomplete_settlement(cause: filament_exact::CancelCause) -> GenerateSettlement {
     GenerateSettlement::from_diagnostic(
         GenerateTerminal::Incomplete,
-        fsl_replay::outcome::OutcomeDiagnostic::new(
+        OutcomeDiagnostic::new(
             Some("cancelled"),
             "incomplete",
             None,
@@ -147,20 +148,22 @@ fn incomplete_settlement(cause: fsl_replay::CancelCause) -> GenerateSettlement {
     )
 }
 
-fn compile_refusal_settlement(refusal: &fsl_replay::spine::CompileRefusal) -> GenerateSettlement {
-    let classification = fsl_replay::spine::classify_refusal(refusal);
+fn compile_refusal_settlement(
+    refusal: &fsl_replay_spine::spine::CompileRefusal,
+) -> GenerateSettlement {
+    let classification = fsl_replay_spine::spine::classify_refusal(refusal);
     let terminal = match classification.class {
-        fsl_replay::spine::RefinementClass::Incomplete => GenerateTerminal::Incomplete,
-        fsl_replay::spine::RefinementClass::Unsupported
-        | fsl_replay::spine::RefinementClass::Prohibited => GenerateTerminal::Unsupported,
-        fsl_replay::spine::RefinementClass::ToolFailure => GenerateTerminal::InternalFailure,
+        fsl_replay_spine::spine::RefinementClass::Incomplete => GenerateTerminal::Incomplete,
+        fsl_replay_spine::spine::RefinementClass::Unsupported
+        | fsl_replay_spine::spine::RefinementClass::Prohibited => GenerateTerminal::Unsupported,
+        fsl_replay_spine::spine::RefinementClass::ToolFailure => GenerateTerminal::InternalFailure,
         _ => GenerateTerminal::Refusal,
     };
     let diagnostics = refusal
         .causes()
         .into_iter()
         .map(|cause| {
-            let mut diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
+            let mut diagnostic = OutcomeDiagnostic::new(
                 cause.cause,
                 cause.code.as_str(),
                 None,
@@ -180,8 +183,10 @@ fn compile_refusal_settlement(refusal: &fsl_replay::spine::CompileRefusal) -> Ge
     })
 }
 
-fn front_end_failure_settlement(failure: fsl_replay::spine::FrontEndFailure) -> GenerateSettlement {
-    match fsl_replay::spine::refusal_or_fault(failure) {
+fn front_end_failure_settlement(
+    failure: fsl_replay_spine::spine::FrontEndFailure,
+) -> GenerateSettlement {
+    match fsl_replay_spine::spine::refusal_or_fault(failure) {
         Ok(refusal) => compile_refusal_settlement(&refusal),
         Err(fault) => internal_generate_settlement(GenerateInvariant::FslStageFault(format!(
             "FSL stage fault: {fault:?}"
@@ -197,12 +202,7 @@ fn driver_refusal_settlement(refusal: DriverRefusal) -> GenerateSettlement {
     };
     GenerateSettlement::from_diagnostic(
         terminal,
-        fsl_replay::outcome::OutcomeDiagnostic::new(
-            None,
-            refusal.code(),
-            None,
-            refusal.to_string(),
-        ),
+        OutcomeDiagnostic::new(None, refusal.code(), None, refusal.to_string()),
     )
 }
 
@@ -279,7 +279,7 @@ pub struct ScalarExecutionInput<'a> {
     /// The exact FSL call selected by the caller.
     pub call: &'a Call,
     /// Caller-selected FSL replay limits retained for the later replay step.
-    pub replay_limits: fsl_replay::ReplayLimits,
+    pub replay_limits: fsl_replay_base::bounds::ReplayLimits,
     /// The same object environment supplied to the FSL call.
     pub environment: &'a ObjectEnvironment,
     /// Native runner settings, when this call also requests same-artifact
@@ -385,11 +385,11 @@ pub struct ScalarExecution {
     /// The caller's original cancellation handle, shared with FSL and CG.
     cancel: Cancel,
     /// Exact FSL replay limits retained alongside the native observation.
-    replay_limits: fsl_replay::ReplayLimits,
+    replay_limits: fsl_replay_base::bounds::ReplayLimits,
     /// The FSL requirement occurrence selected for this routed item.
     occurrence: ScalarOccurrence,
     /// Concrete FSL-bound operands in the generated harness argument order.
-    operands: fsl_replay::spine::BoundScalarOperands,
+    operands: fsl_replay_spine::spine::BoundScalarOperands,
     /// CG's opaque proof/native receipt for the executed immutable snapshot.
     receipt: Option<cg::KaniScalarNativeReceipt>,
 }
@@ -416,7 +416,7 @@ impl ScalarExecution {
     }
 
     /// Caller replay limits retained with this execution.
-    pub fn replay_limits(&self) -> fsl_replay::ReplayLimits {
+    pub fn replay_limits(&self) -> fsl_replay_base::bounds::ReplayLimits {
         self.replay_limits
     }
 
@@ -426,7 +426,7 @@ impl ScalarExecution {
     }
 
     /// FSL-bound operands in generated harness order.
-    pub fn operands(&self) -> &fsl_replay::spine::BoundScalarOperands {
+    pub fn operands(&self) -> &fsl_replay_spine::spine::BoundScalarOperands {
         &self.operands
     }
 
@@ -697,7 +697,7 @@ fn execute_scalar_items(
             application: item.node().clone(),
             occurrence: item.occurrence().clone(),
         };
-        let bound = match fsl_replay::spine::bind_scalar_operands(
+        let bound = match fsl_replay_spine::spine::bind_scalar_operands(
             admitted,
             models,
             checked_unit,
@@ -764,7 +764,7 @@ fn execute_scalar_items(
 }
 
 fn bound_operands_match_identity(
-    bound: &fsl_replay::spine::BoundScalarOperands,
+    bound: &fsl_replay_spine::spine::BoundScalarOperands,
     arguments: &[cg::ScalarObligationArgument],
 ) -> bool {
     bound.operands().len() == arguments.len()
@@ -782,7 +782,7 @@ fn verify_native_receipt(
     artifacts: &[cg::Artifact],
     harness: &cg::KaniScalarObligationHarness,
     operands: &[i64],
-    retained_limits: fsl_replay::ScalarLimits,
+    retained_limits: filament_exact::ScalarLimits,
 ) -> Result<(), DriverRefusal> {
     if !native_limits_match(receipt, &retained_limits) {
         return Err(DriverRefusal::Fault(
@@ -800,7 +800,7 @@ fn verify_native_receipt(
 
 fn native_limits_match(
     receipt: &cg::KaniScalarNativeReceipt,
-    retained: &fsl_replay::ScalarLimits,
+    retained: &filament_exact::ScalarLimits,
 ) -> bool {
     let returned = receipt.scalar_limits();
     let meter = receipt.meter_observation().limits();
@@ -810,7 +810,7 @@ fn native_limits_match(
 /// Project the caller's FSL limits into CG's public request type while retaining
 /// every named counter. CG is adding this type's root re-export on main.
 fn native_scalar_limits(
-    limits: fsl_replay::ScalarLimits,
+    limits: filament_exact::ScalarLimits,
 ) -> filament_contract_codegen::ScalarLimits {
     filament_contract_codegen::ScalarLimits {
         integer_bits: limits.integer_bits,
@@ -859,8 +859,8 @@ fn refuse_scalar_if_not_tractable(
 
 #[cfg(test)]
 fn fsl_limit_fields_match(
-    left: &fsl_replay::ScalarLimits,
-    right: &fsl_replay::ScalarLimits,
+    left: &filament_exact::ScalarLimits,
+    right: &filament_exact::ScalarLimits,
 ) -> bool {
     native_limit_fields_match!(left, right)
 }
@@ -1455,7 +1455,7 @@ mod scalar_receipt_tests {
             }
         }
 
-        let retained = fsl_replay::spine::default_accounting(1_000_000);
+        let retained = fsl_replay_spine::spine::default_accounting(1_000_000);
         assert!(fsl_limit_fields_match(&retained, &retained));
         for field in 0..10 {
             let mut changed = retained;
@@ -1553,7 +1553,7 @@ mod lowering_order_tests {
                 path: "lowering-order.native",
                 bytes: source.as_bytes(),
                 packages: &packages,
-                limits: fsl_replay::spine::SpineLimits::default(),
+                limits: SpineLimits::default(),
                 cancel: Cancel::new(),
             },
             &registry,
@@ -1647,7 +1647,7 @@ mod scalar_native_tractability_tests {
     use super::*;
     use filament_contract_codegen::ProofCeilings;
     use filament_exact::{Integer, Value};
-    use fsl_replay::spine::{default_accounting, CallArgument};
+    use fsl_replay_spine::spine::{CallArgument, default_accounting};
     use ix_trace_rs::trace;
     use std::num::NonZeroU64;
 
@@ -1674,7 +1674,7 @@ mod scalar_native_tractability_tests {
             supplied: Default::default(),
             backend: Default::default(),
             clocks: Default::default(),
-            live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+            live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
         };
         let environment = ObjectEnvironment::default();
         let installation = KaniInstallation::new("/nonexistent/cargo-kani");
@@ -1693,7 +1693,7 @@ mod scalar_native_tractability_tests {
         .expect("the Kani provider registers");
         let scalar_execution = ScalarExecutionInput {
             call: &call,
-            replay_limits: fsl_replay::ReplayLimits::default(),
+            replay_limits: fsl_replay_base::bounds::ReplayLimits::default(),
             environment: &environment,
             native: Some(ScalarNativeInput {
                 installation: &installation,
@@ -1822,7 +1822,7 @@ mod native_receipt_integration_tests {
     use super::*;
     use filament_contract_codegen::{KaniInstallation, ProofCeilings};
     use filament_exact::{Integer, Value};
-    use fsl_replay::spine::{default_accounting, CallArgument};
+    use fsl_replay_spine::spine::{CallArgument, default_accounting};
     use std::io::Write as _;
     use std::num::NonZeroU64;
     use std::path::PathBuf;
@@ -1892,7 +1892,7 @@ mod native_receipt_integration_tests {
             supplied: Default::default(),
             backend: Default::default(),
             clocks: Default::default(),
-            live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+            live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
         };
         let environment = ObjectEnvironment::default();
         let installation = KaniInstallation::discover().expect("cargo-kani is installed");
@@ -1920,7 +1920,7 @@ mod native_receipt_integration_tests {
             }),
             scalar_execution: Some(ScalarExecutionInput {
                 call: &call,
-                replay_limits: fsl_replay::ReplayLimits::default(),
+                replay_limits: fsl_replay_base::bounds::ReplayLimits::default(),
                 environment: &environment,
                 native: Some(ScalarNativeInput {
                     installation: &installation,
@@ -2083,7 +2083,7 @@ fn envelope(
             continue;
         }
         let extent = Some(cg_extent(item));
-        let label = fsl_semantics::check::capability_wire(item.kind());
+        let label = fsl_semantics_check::check::capability_wire(item.kind());
         let kind = cg::CapabilityKind::from_label(label).map_or_else(
             || cg::RequestedKind::Unknown(label.to_owned()),
             cg::RequestedKind::Known,

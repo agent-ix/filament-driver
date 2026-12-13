@@ -11,11 +11,12 @@ use filament_exact::{Integer, Value};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::SourceIdentity;
-use fsl_replay::spine::{
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_spine::spine::{
     check, default_accounting, package, parse, select, Call, CallArgument, DependencyInput,
-    PackageEmissionLimits, ParseRequest, SpineLimits, DEFAULT_WORK_UNITS,
+    PackageEmissionLimits, ParseRequest, DEFAULT_WORK_UNITS,
 };
-use fsl_replay::Cancel;
+use filament_exact::Cancel;
 use fsl_replay::OutcomeDocument;
 use ix_trace_rs::trace;
 
@@ -62,11 +63,11 @@ fn source_file(label: &str, contents: &str) -> (TestDirectory, String) {
 /// What the binary must print: the kit's canonical encoding of the library
 /// document plus a newline, with the exit code of the document's category.
 fn expected(document: &OutcomeDocument) -> (Vec<u8>, i32) {
-    let mut encoded =
-        ix_cli_kit::json::encode_canonical(document, false).expect("encode library document");
-    encoded.push('\n');
+    let mut encoded = fsl_command::outcome_format::outcome_document_bytes(document)
+        .expect("encode library document");
+    encoded.push(b'\n');
     (
-        encoded.into_bytes(),
+        encoded,
         i32::from(document.category().exit_code()),
     )
 }
@@ -92,9 +93,9 @@ fn library_check(path: &str, bytes: &[u8]) -> OutcomeDocument {
         Ok(models) => models,
         Err(failure) => return OutcomeDocument::from_check(&Err(failure)),
     };
-    OutcomeDocument::from_check(&check(
+    OutcomeDocument::from_check(&check::<fsl_package_write::UseEmissionBudget>(
         parsed.value(),
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             path.to_owned(),
             models.value(),
             &DependencyInput::default(),
@@ -125,9 +126,9 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
         Ok(models) => models,
         Err(failure) => return OutcomeDocument::from_package(&Err(failure)),
     };
-    let checked = match check(
+    let checked = match check::<fsl_package_write::UseEmissionBudget>(
         parsed.value(),
-        fsl_replay::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             path.to_owned(),
             models.value(),
             &DependencyInput::default(),
@@ -138,7 +139,11 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
         Ok(checked) => checked,
         Err(failure) => return OutcomeDocument::from_package(&Err(failure)),
     };
-    let packaged = package(checked.value(), PackageEmissionLimits::default(), &cancel);
+    let packaged = package::<fsl_package_write::UseEmissionBudget>(
+        checked.value(),
+        PackageEmissionLimits::default(),
+        &cancel,
+    );
     let document = OutcomeDocument::from_package(&packaged);
     // FSL FR-286 "Compile results": a compile success carries the `packaged`
     // result with the package length.
@@ -162,7 +167,7 @@ fn library_execute_with_law(
     bytes: &[u8],
     function: &str,
     arguments: Vec<CallArgument>,
-    integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
 ) -> OutcomeDocument {
     let packages = fsl_model_intake::ModelPackageInput::new();
     let dependencies = DependencyInput::default();
@@ -181,7 +186,7 @@ fn library_execute_with_law(
             supplied: SuppliedLimits::default(),
             backend: Default::default(),
             clocks: Default::default(),
-            live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+            live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
             wire_arguments: Vec::new(),
             canonical_values: true,
             snapshot: None,
@@ -343,7 +348,7 @@ fn a_malformed_check_source_is_named_by_the_supplied_path() {
 /// byte, and the two laws give different values for `q(-7, 3)`.
 #[test]
 fn binary_run_equals_the_library_run_under_each_integer_division_law() {
-    use fsl_replay::DefinitionRole;
+    use fsl_semantics_value::value::DefinitionRole;
     let (_directory, path) = source_file("division", DIVISION_SOURCE);
     let source_path = std::fs::canonicalize(&path).expect("existing source");
     let arguments = vec![
@@ -374,7 +379,7 @@ fn binary_run_equals_the_library_run_under_each_integer_division_law() {
                     {"parameter": "a", "value": {"type":"integer","value":"-7"}}, {"parameter": "b", "value": {"type":"integer","value":"3"}}]}}})
             .to_string(),
         );
-        let admitted = fsl_replay::admit_integer_division(&[role.reference()], None)
+        let admitted = fsl_semantics_check::check::admit_integer_division(&[role.reference()], None)
             .expect("the law is admitted");
         let library = library_execute_with_law(
             &path,

@@ -15,7 +15,7 @@ use filament_plugin_host::{
     FrameLimits, PluginError, PluginSession, RunLimits, SessionFinished, SessionStart,
 };
 use fsl_foundation::BackendId;
-use fsl_replay::Cancel;
+use filament_exact::Cancel;
 use fsl_route::{BackendDescriptor, ProviderOrigin};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -388,7 +388,7 @@ where
         cancel: &Cancel,
     ) -> Result<Vec<u8>, fsl_analyze::analyze::HybridExchangeError> {
         use fsl_analyze::analyze::HybridExchangeError;
-        use fsl_replay::ToolFailure;
+        use fsl_replay_base::proof_result::ToolFailure;
 
         let _request_active = self.signals.activate(cancel.clone());
         let body: serde_json::Value = serde_json::from_slice(request)
@@ -428,9 +428,9 @@ where
     }
 }
 
-fn hybrid_transport_failure<A, V, F>(error: &PluginError<A, V, F>) -> fsl_replay::ToolFailure {
+fn hybrid_transport_failure<A, V, F>(error: &PluginError<A, V, F>) -> fsl_replay_base::proof_result::ToolFailure {
     use filament_plugin_host::FrameError;
-    use fsl_replay::ToolFailure;
+    use fsl_replay_base::proof_result::ToolFailure;
 
     match error {
         PluginError::Frame(FrameError::FrameTooLarge { actual, maximum }) => {
@@ -547,7 +547,7 @@ mod tests {
         ProcessProviderSession, ProviderItemResult, ProviderManifest, ProviderResults,
     };
     use fsl_foundation::BackendId;
-    use fsl_replay::Cancel;
+    use filament_exact::Cancel;
     use fsl_route::{descriptor_from_manifest, BackendDescriptor, Candidate, ProviderOrigin};
     use serde::Deserialize;
 
