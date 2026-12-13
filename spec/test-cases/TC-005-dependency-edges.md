@@ -32,7 +32,7 @@ FR-014-AC-2 and FR-014-AC-3.
    edges are `fsl-analyze`, `fsl-command`, `fsl-foundation`, `fsl-model-intake`,
    `fsl-package-base`, `fsl-package-read`, `fsl-package-write`,
    `fsl-qualification`, `fsl-replay`, `fsl-replay-base`, `fsl-replay-engine`,
-   `fsl-replay-planner`, `fsl-replay-spine`, `fsl-route`,
+   `fsl-replay-planner`, `fsl-replay-settle`, `fsl-replay-spine`, `fsl-route`,
    `fsl-semantics-check`, `fsl-semantics-library`, `fsl-semantics-model` and
    `fsl-semantics-value`. `fsl-replay` owns the default parser context; `fsl-analyze` is a normal edge
    ([FR-019](../functional/FR-019-prepare-the-complete-monitor-program-under-one-budget.md) Dependencies).

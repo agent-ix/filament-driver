@@ -278,7 +278,8 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
     let graph = Graph::load();
     assert_eq!(graph.package(&graph.root).name, "filament-driver");
 
-    // §6.1 driver row: FSL layer crates, filament-exact
+    // §6.1 driver row: FSL layer crates (including replay-settle's terminal
+    // record constructors), filament-exact
     // (FSL's caller-owned Cancel API), CG, IR's model crate (E5's reader and `CheckedNodeId`),
     // RT (retained native program/arena types), FSV (shared catalog owner types), serde, serde_json (FR-331 bounds
     // projection), the compile-time `ix-trace-rs` attributes and thiserror. Never the
@@ -300,6 +301,7 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         "fsl-replay-base",
         "fsl-replay-engine",
         "fsl-replay-planner",
+        "fsl-replay-settle",
         "fsl-replay-spine",
         "fsl-route",
         "fsl-semantics-check",
@@ -557,6 +559,7 @@ fn tc_005_driver_direct_fsl_edges_match_authorized_inventory() {
         "fsl-replay-base",
         "fsl-replay-engine",
         "fsl-replay-planner",
+        "fsl-replay-settle",
         "fsl-replay-spine",
         "fsl-route",
         "fsl-semantics-check",
