@@ -629,7 +629,7 @@ fn cancellation_boundaries(
         .expect("cancellation model selects")
         .into_value();
     let after_select = observations.load(Ordering::SeqCst);
-    let checked = check(
+    let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
             "cancellation".to_owned(),

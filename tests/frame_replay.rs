@@ -19,7 +19,6 @@ use fsl_replay_base::shared_wire::request_clocks::RequestClocks;
 use fsl_replay_spine::spine::{default_accounting, DependencyInput};
 use filament_exact::Cancel;
 use filament_exact::Identifier;
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::outcome::call_site_refusal::ClauseName;
 use fsl_replay_base::witness::ClaimedChange;
@@ -113,7 +112,7 @@ impl Fixture {
         )
         .unwrap();
         let located = CallSiteContext::new()
-            .call_site(
+            .call_site::<fsl_package_write::UseEmissionBudget, _>(
                 source(),
                 fsl_replay_spine::spine::call_site::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
                 &packages,
@@ -123,7 +122,7 @@ impl Fixture {
             )
             .unwrap();
         let clause = CallSiteContext::new()
-            .call_site(
+            .call_site::<fsl_package_write::UseEmissionBudget, _>(
                 source(),
                 fsl_replay_spine::spine::call_site::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
                 &packages,
@@ -377,7 +376,7 @@ fn frame_projection_preserves_fsl_refusal_before_any_join_or_codegen_check() {
     let fixture = Fixture::new(false);
     let packages = fsl_model_intake::package_input([fixture.domain.as_slice()]).unwrap();
     let expected = CallSiteContext::new()
-        .call_site(
+        .call_site::<fsl_package_write::UseEmissionBudget, _>(
             source(),
             fsl_replay_spine::spine::call_site::CallSiteUnit::new("frame", "frame", fixture.unit.as_bytes()),
             &packages,

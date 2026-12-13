@@ -135,7 +135,7 @@ fn fixture() -> Fixture {
     let selected = select(&parsed, &packages, limits.model, &cancel)
         .unwrap()
         .into_value();
-    let checked = check(
+    let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
             "agent-ix/monitor-diagnostic".to_owned(),
@@ -147,7 +147,7 @@ fn fixture() -> Fixture {
     )
     .unwrap()
     .into_value();
-    let base = fsl_replay_spine::spine::package(&checked, limits.package, &cancel)
+    let base = fsl_replay_engine::spine::package(&checked, limits.package, &cancel)
         .unwrap()
         .into_value();
     let mut evidence = base.evidence().clone();

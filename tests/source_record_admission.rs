@@ -55,7 +55,7 @@ function tree using v(t: Tree): Boolean pure { true }
     let selected = select(&parsed, &packages, limits.model, &cancel)
         .unwrap()
         .into_value();
-    let checked = check(
+    let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
             format!("agent-ix/{identity}"),
@@ -78,7 +78,7 @@ function tree using v(t: Tree): Boolean pure { true }
     let tagged = id("tagged");
     let tree = id("tree");
     (
-        fsl_replay_spine::spine::package(&checked, limits.package, &cancel)
+        fsl_replay_engine::spine::package(&checked, limits.package, &cancel)
             .unwrap()
             .into_value()
             .emission()
@@ -701,7 +701,7 @@ fn clock_entry_member_type_and_collections_pass_through_admission() {
     let selected = select(&parsed, &packages, limits.model, &cancel)
         .unwrap()
         .into_value();
-    let checked = check(
+    let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
             "agent-ix/clock-entry".to_owned(),
@@ -713,7 +713,7 @@ fn clock_entry_member_type_and_collections_pass_through_admission() {
     )
     .unwrap()
     .into_value();
-    let emission = fsl_replay_spine::spine::package(&checked, limits.package, &cancel)
+    let emission = fsl_replay_engine::spine::package(&checked, limits.package, &cancel)
         .unwrap()
         .into_value()
         .emission()

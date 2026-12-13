@@ -13,7 +13,8 @@ use filament_contract_codegen::{
 use fsl_foundation::BackendId;
 use fsl_package_base::EmittedPackage;
 use filament_exact::{Cancel, CancelCause};
-use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage, OutcomeWriteError};
+use fsl_command::outcome_format::outcome_document_bytes;
+use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
 use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_base::proof_result::{
     Certification, ProofBasis, TerminalRecord, TerminalValue, UnavailabilityCause,
@@ -265,8 +266,11 @@ impl ProviderResults<KaniExecutionEvidence, KaniProviderFailure> {
                 Ok(OutcomeItem::from_terminal(&mut terminal))
             })
             .collect::<Result<Vec<_>, ProviderOutcomeError>>()?;
-        OutcomeDocument::settled(Operation::Prove, Some(OutcomeStage::S6b), items)
-            .to_bytes()
+        outcome_document_bytes(&OutcomeDocument::settled(
+            Operation::Prove,
+            Some(OutcomeStage::S6b),
+            items,
+        ))
             .map_err(Into::into)
     }
 }
@@ -279,7 +283,7 @@ pub enum ProviderOutcomeError {
     Terminal(#[from] ProviderTerminalError),
     /// FSL's canonical outcome serializer failed.
     #[error(transparent)]
-    Encode(#[from] OutcomeWriteError),
+    Encode(#[from] fsl_foundation::canonical_json::CanonicalJsonError),
 }
 
 /// A provider linked into the driver binary.
@@ -555,18 +559,18 @@ mod tests {
             let source = "language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             function f using v(x: Int[0, 9]): Boolean pure { x + 1 < 10 }\n";
-            let compiled = fsl_replay_spine::spine::compile_package(
-                fsl_replay_spine::spine::CompileRequest::new(
-                fsl_replay_spine::spine::CompileUnit {
-                    source: SourceIdentity::new("driver-test", "provider.native"),
-                    package_name: "provider".to_owned(),
-                    path: "provider.native",
-                    bytes: source.as_bytes(),
-                },
-                &fsl_model_intake::ModelPackageInput::new(),
-                &DependencyInput::default(),
-                StageLimits::default(),
-                ReplayLimits::default(),
+            let compiled = fsl_replay_engine::compile_entry::compile_package(
+                fsl_replay_spine::spine::compile::CompileRequest::new(
+                    fsl_replay_spine::spine::compile::CompileUnit {
+                        source: SourceIdentity::new("driver-test", "provider.native"),
+                        package_name: "provider".to_owned(),
+                        path: "provider.native",
+                        bytes: source.as_bytes(),
+                    },
+                    &fsl_model_intake::ModelPackageInput::new(),
+                    &DependencyInput::default(),
+                    StageLimits::default(),
+                    ReplayLimits::default(),
                 ),
             )
             .expect("FSL compiles provider fixture");
@@ -1323,12 +1327,11 @@ mod tests {
         let mut record = results.items[0]
             .terminal_record()
             .expect("verified result has a terminal");
-        let expected = OutcomeDocument::settled(
+        let expected = fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::settled(
             Operation::Prove,
             Some(OutcomeStage::S6b),
             vec![OutcomeItem::from_terminal(&mut record)],
-        )
-        .to_bytes()
+        ))
         .expect("FSL serializes the typed outcome");
 
         assert_eq!(

@@ -290,8 +290,7 @@ fn expected_overflow_check_document(path: &str, bytes: &[u8]) -> Vec<u8> {
             )
         })
     });
-    OutcomeDocument::from_check(&result)
-        .to_bytes()
+    fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::from_check(&result))
         .expect("FSL serializes the expected check refusal")
 }
 

@@ -328,15 +328,14 @@ fn parse_outcome_bytes(path: &'static str) -> Vec<u8> {
         limits.source,
         &Cancel::new(),
     );
-    OutcomeDocument::from_parse(&result)
-        .to_bytes()
+    fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::from_parse(&result))
         .expect("FSL serializes its parse outcome")
 }
 
 fn check_outcome_bytes(path: &'static str) -> Vec<u8> {
-    command::check_outcome(Path::new(path), &CheckInputs::default())
-        .document()
-        .to_bytes()
+    fsl_command::outcome_format::outcome_document_bytes(
+        command::check_outcome(Path::new(path), &CheckInputs::default()).document(),
+    )
         .expect("FSL serializes its check outcome")
 }
 
@@ -387,8 +386,7 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
             },
         },
     };
-    document
-        .to_bytes()
+    fsl_command::outcome_format::outcome_document_bytes(&document)
         .expect("FSL serializes its package outcome")
 }
 
@@ -407,20 +405,20 @@ fn format_outcome_bytes(path: &'static str) -> Vec<u8> {
     )
     .map_err(FormatRefusal::DiagnosedSource)
     .and_then(|parsed| format_with_limits(&parsed, FormatLimits::default()).map(Staged::new));
-    OutcomeDocument::from_format(&result)
-        .to_bytes()
+    fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::from_format(&result))
         .expect("FSL serializes its format outcome")
 }
 
 fn argument_refusal_bytes(operation: Operation, message: &str) -> Vec<u8> {
-    OutcomeDocument::new(operation, None, Code::InvalidRequest.category())
+    fsl_command::outcome_format::outcome_document_bytes(
+        &OutcomeDocument::new(operation, None, Code::InvalidRequest.category())
         .with_diagnostics(vec![OutcomeDiagnostic::new(
             None,
             Code::InvalidRequest.as_str(),
             None,
             message,
-        )])
-        .to_bytes()
+        )]),
+    )
         .expect("FSL serializes the argument refusal")
 }
 
@@ -818,9 +816,10 @@ fn check_markdown_source_read_refusal_keeps_requested_identity() {
     )
     .expect_err("invalid UTF-8 must be refused at source admission");
     let diagnostic = fsl_cst::diagnostic::source_refusal(*refusal, limits.source.source_bytes);
-    let expected = OutcomeDocument::new(Operation::Check, None, diagnostic.code.category())
-        .with_diagnostics(vec![OutcomeDiagnostic::from_source_diagnostic(&diagnostic)])
-        .to_bytes()
+    let expected = fsl_command::outcome_format::outcome_document_bytes(
+        &OutcomeDocument::new(Operation::Check, None, diagnostic.code.category())
+            .with_diagnostics(vec![OutcomeDiagnostic::from_source_diagnostic(&diagnostic)]),
+    )
         .expect("serialize typed source refusal");
     assert_fsl_document(&output.stdout, &expected);
 
@@ -1620,14 +1619,15 @@ fn check_missing_source_emits_fsl_io_error_document() {
         .expect("I/O refusal has a diagnostic message");
     assert!(message.starts_with(&format!("could not read source {missing}:")));
 
-    let expected = OutcomeDocument::new(Operation::Check, None, Code::IoError.category())
+    let expected = fsl_command::outcome_format::outcome_document_bytes(
+        &OutcomeDocument::new(Operation::Check, None, Code::IoError.category())
         .with_diagnostics(vec![OutcomeDiagnostic::new(
             None,
             Code::IoError.as_str(),
             None,
             message,
-        )])
-        .to_bytes()
+        )]),
+    )
         .expect("FSL serializes the check I/O outcome");
     assert_fsl_document(&output.stdout, &expected);
 }

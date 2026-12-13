@@ -664,7 +664,7 @@ impl GenerateDriver<'_> {
         .into_value();
         let temporal_selections = source
             .clocks()
-            .map(|clocks| clocks.check_selections(&parsed))
+            .map(|clocks| fsl_replay_engine::spine::request_check_selections(clocks, &parsed))
             .unwrap_or_default();
         let mut check_options = fsl_replay_spine::spine::UnitCheckOptions::new(
             source.package_name().to_owned(),
@@ -678,7 +678,7 @@ impl GenerateDriver<'_> {
         check_options.clocks = source.clocks();
         check_options.check_mode = Some(source.check_mode());
         check_options.integer_division = source.integer_division().copied();
-        let checked = fsl_replay_spine::spine::check_with_profile_catalog(
+        let checked = fsl_replay_engine::spine::check_with_profile_catalog(
             &parsed,
             fsl_replay_spine::spine::ProfileCatalogInput {
                 catalog: source.extension_catalog(),
@@ -695,12 +695,15 @@ impl GenerateDriver<'_> {
         })?
         .into_value();
         let package_selections = match source.clocks() {
-            Some(clocks) => clocks
-                .package_selections(&checked, &[&parsed])
+            Some(clocks) => fsl_replay_engine::spine::request_package_selections(
+                clocks,
+                &checked,
+                &[&parsed],
+            )
                 .map_err(|refusal| compile_refusal_settlement(&refusal))?,
             None => Vec::new(),
         };
-        let emitted = fsl_replay_spine::spine::package_with_temporal_selections(
+        let emitted = fsl_replay_engine::spine::package_with_temporal_selections(
             &checked,
             &package_selections,
             source.spine_limits().package,

@@ -7,7 +7,8 @@ use filament_contract_model::{
     CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
 
-use fsl_replay_spine::spine::{AdmittedModels, CheckedUnit, EmittedUnit, admission_evidence};
+use fsl_replay_spine::spine::{AdmittedModels, CheckedUnit, EmittedUnit};
+use fsl_replay_engine::spine::admission_evidence;
 
 use crate::{DriverFault, DriverRefusal, Upstream};
 

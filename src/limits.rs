@@ -2,8 +2,9 @@
 //! Resolve and apply FR-003's caller-selected FSL limit settings through FSL.
 
 use fsl_foundation::{Setting, SettingLimits, SettingName, UsageRefusal};
-use fsl_replay_base::limits::{AccountingLimits, CallerLimits, ObservationLimits};
+use fsl_replay_base::limits::{AccountingLimits, CallerLimits};
 use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_semantics_model::model::observation::ObservationLimits;
 use fsl_replay_spine::spine::{Call, ClauseRunRequest};
 
 /// A recognized caller-selected setting unavailable to the selected operation.
@@ -323,7 +324,7 @@ mod tests {
                 snapshot_path: None,
             },
             limits: SpineLimits::default(),
-            observation_limits: fsl_replay_base::limits::ObservationLimits::default(),
+            observation_limits: fsl_semantics_model::model::observation::ObservationLimits::default(),
             accounting: default_accounting(17),
             clocks: Default::default(),
         }

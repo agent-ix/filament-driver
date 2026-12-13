@@ -172,14 +172,12 @@ fn configured_provider_reaches_the_provider_aware_run_port() {
             &Cancel::new(),
         )
         .expect("the actual provider-aware run admits the request");
-    let outcome: Value = serde_json::from_slice(
-        &result
-            .outcome
-            .expect("the function run retains its actual lifecycle outcome")
-            .to_bytes()
-            .unwrap(),
-    )
-    .unwrap();
+    let document = result
+        .outcome
+        .expect("the function run retains its actual lifecycle outcome");
+    let outcome_bytes = fsl_command::outcome_format::outcome_document_bytes(&document)
+        .expect("the actual provider-aware outcome encodes");
+    let outcome: Value = serde_json::from_slice(&outcome_bytes).unwrap();
     assert_eq!(
         outcome["items"][0]["record"]["backend"], BACKEND,
         "{outcome}"

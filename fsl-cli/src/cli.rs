@@ -17,6 +17,7 @@ use fsl_analyze::provider::UnusableCounterexample;
 use fsl_command::command::{
     self, CommandLimits, ExportSelection, MonitorPreparationLimits, RunLimits,
 };
+use fsl_command::outcome_format::outcome_document_bytes;
 use fsl_cst::format::{format_with_limits, FormatLimits, FormatRefusal};
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::diagnostic::Staged;
@@ -1136,7 +1137,7 @@ impl CommandResult {
         sources: fsl_inspect::RenderSources,
         format: OutputFormat,
     ) -> Self {
-        let bytes = match document.to_bytes() {
+        let bytes = match outcome_document_bytes(document) {
             Ok(bytes) => bytes,
             Err(error) => {
                 return Self::failure(

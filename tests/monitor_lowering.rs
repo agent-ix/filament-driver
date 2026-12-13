@@ -112,7 +112,7 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
     let selected = select(&parsed, &packages, limits.model, &cancel)
         .unwrap()
         .into_value();
-    let checked = check(
+    let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
             package_name.to_owned(),
@@ -136,7 +136,7 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
             serde_json::from_value::<CheckedNodeId>(wire).expect("IR reads that original key shape")
         })
         .collect::<Vec<_>>();
-    let emission = fsl_replay_spine::spine::package(&checked, limits.package, &cancel)
+    let emission = fsl_replay_engine::spine::package(&checked, limits.package, &cancel)
         .expect("the real FSL producer emits")
         .into_value();
     let package = match read_checked_package(

@@ -91,7 +91,7 @@ impl Driven {
         )
         .map_err(FrameReplayFailure::ModelIntake)?;
         let located = call_site_context()
-            .call_site(
+            .call_site::<fsl_package_write::UseEmissionBudget, _>(
                 SourceIdentity::new(&inputs.run.source.authority, &inputs.run.source.identity),
                 fsl_replay_spine::spine::call_site::CallSiteUnit::new(
                     inputs.run.package_name.clone(),

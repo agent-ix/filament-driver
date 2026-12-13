@@ -65,7 +65,7 @@ fn configured_unbounded_temporal_process_exit_reaches_the_qualification_host() {
     providers.close();
     let result = result.expect("the public request is admitted before the provider exits");
     let outcome: serde_json::Value =
-        serde_json::from_slice(&result.value.to_bytes().expect("complete outcome bytes"))
+        serde_json::from_slice(&fsl_command::outcome_format::outcome_document_bytes(&result.value).expect("complete outcome bytes"))
             .expect("complete outcome JSON");
     let received: serde_json::Value =
         serde_json::from_slice(&std::fs::read(request_log).unwrap_or_else(|error| {

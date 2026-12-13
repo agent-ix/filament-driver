@@ -25,8 +25,9 @@ use filament_exact::Cancel;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_spine::spine::{
     AdmittedModels, CheckedUnit, DependencyInput, EmittedUnit, FrontEndFailure, ParseRequest,
-    SpineStage, check, package, parse, refusal_or_fault, select,
+    SpineStage, parse, refusal_or_fault, select,
 };
+use fsl_replay_engine::spine::{check, package};
 use fsl_route::Candidate;
 use fsl_route::routing::{RouteDisposition, route};
 use fsl_semantics_check::check::RequirementMap;

@@ -121,11 +121,12 @@ mod tests {
                 TerminalRecord::tested(RequestIndex::new(1), BackendId::new("fsl-en-5"));
             items.push(OutcomeItem::from_terminal(&mut tested));
         }
-        let bytes = OutcomeDocument::new(Operation::Analyze, None, Category::Unsupported)
-            .with_empty_analyze_members()
-            .with_items(items)
-            .to_bytes()
-            .unwrap();
+        let bytes = fsl_command::outcome_format::outcome_document_bytes(
+            &OutcomeDocument::new(Operation::Analyze, None, Category::Unsupported)
+                .with_empty_analyze_members()
+                .with_items(items),
+        )
+        .unwrap();
         fsl_replay::read_outcome_document(&bytes).expect("public native fixture is admitted");
         serde_json::from_slice(&bytes).unwrap()
     }
@@ -189,9 +190,11 @@ mod tests {
             assert_eq!(expected_is_wholly_unsupported(&subject, &expected), None);
         }
         let value: Value = serde_json::from_slice(
-            &super::unrouted_outcome(Operation::Generate, "generate")
-                .to_bytes()
-                .unwrap(),
+            &fsl_command::outcome_format::outcome_document_bytes(&super::unrouted_outcome(
+                Operation::Generate,
+                "generate",
+            ))
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(

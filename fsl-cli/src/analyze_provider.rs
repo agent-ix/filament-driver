@@ -511,7 +511,7 @@ mod tests {
         )
         .expect("check")
         .into_value();
-        let emission = fsl_replay_spine::spine::package(&checked, limits.package, &cancel).expect("emit");
+        let emission = fsl_replay_engine::spine::package(&checked, limits.package, &cancel).expect("emit");
         let bytes = emission.value().package().bytes().to_vec();
         let wire: serde_json::Value = serde_json::from_slice(&bytes).expect("package JSON");
         let parameters: Vec<serde_json::Value> = wire["semantic_graph"]["nodes"]
