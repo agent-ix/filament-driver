@@ -144,6 +144,10 @@ fn help_lists_every_accepted_option() {
     for (verb, option) in [
         ("check", options::INTEGER_DIVISION),
         ("check", options::MARKDOWN),
+        ("check", options::FENCES),
+        ("check", options::ROOT),
+        ("check", options::ALIAS),
+        ("check", options::MODULE_ROOT),
         ("check", options::EXTENSIONS),
         ("parse", options::EXTENSIONS),
         ("run", options::PROVIDER_LIMIT),
@@ -156,7 +160,7 @@ fn help_lists_every_accepted_option() {
     ] {
         let entry = options::entry(verb).expect("verb entry");
         assert!(entry.option(option).is_some(), "{verb} {option}");
-        if option == options::LIMIT {
+        if matches!(option, options::LIMIT | options::MODULE_ROOT) {
             assert!(
                 entry.option(option).is_some_and(|spec| spec.repeatable),
                 "{verb} {option} is repeatable"
@@ -212,9 +216,14 @@ fn verb_help_writes_its_section() {
     let expected = concat!(
         "Usage: fsl check [options] <source-path>\n",
         "       fsl check [options] <authority> <identity> <source-path>\n",
+        "       fsl check --fences --root <directory> --alias <name> --module-root <directory> <artifact>...\n",
         "\n",
         "check options:\n",
         "  --markdown\n",
+        "  --fences\n",
+        "  --root <directory>\n",
+        "  --alias <name>\n",
+        "  --module-root <directory> (repeatable)\n",
         "  --model <identity>=<file> (repeatable)\n",
         "  --library <identity>=<file> (repeatable)\n",
         "  --dependent-bytes <bytes>\n",

@@ -241,7 +241,7 @@ impl Verb {
                 "Writes a source file reformatted; needs <authority> <identity> <source-path>."
             }
             Self::Check => {
-                "Checks a source file and reports its diagnostics; needs <source-path>, and --model for each import. Output is text by default; --format json selects JSON."
+                "Checks a source file and reports its diagnostics; needs <source-path>, and --model for each import. Use --fences for named artifacts. Output is text by default; --format json selects JSON."
             }
             Self::Compile => {
                 "Checks a native-compile/1 request file and builds its package; needs <request-file>, --output writes the package. Output is text by default; --format json selects JSON."
@@ -705,6 +705,51 @@ impl CompileOptions {
             output,
             limits,
         })
+    }
+}
+
+/// The inventory form has no source, extension, or limit operands. Check
+/// every argument before the shared command opens the first artifact.
+fn check_fence_inventory(scanned: &Scanned) -> CommandResult {
+    let usage = || CommandResult::input_refusal(Operation::Check, entry_usage(Verb::Check));
+    if !scanned.has(options::FENCES)
+        || scanned
+            .options
+            .iter()
+            .any(|(name, _)| *name != options::FORMAT && !options::FENCE_OPTIONS.contains(name))
+    {
+        return usage();
+    }
+    fn operand(value: &OsString) -> Option<&str> {
+        value.to_str().filter(|text| !text.is_empty())
+    }
+    let (Some(root), Some(alias), Some(modules), Some(artifacts)) = (
+        scanned.value(options::ROOT).and_then(operand),
+        scanned.value(options::ALIAS).and_then(operand),
+        scanned
+            .values(options::MODULE_ROOT)
+            .map(operand)
+            .collect::<Option<Vec<_>>>(),
+        scanned
+            .positionals
+            .iter()
+            .map(operand)
+            .collect::<Option<Vec<_>>>(),
+    ) else {
+        return usage();
+    };
+    match command::check_fences(Path::new("."), root, alias, &modules, &artifacts) {
+        Ok(result) => {
+            let sources = fsl_command::render_sources(result.sources());
+            match result.outcome {
+                Some(outcome) => CommandResult::document(outcome).with_sources(sources),
+                None => CommandResult::failure(Category::InternalFailure, "missing fence outcome"),
+            }
+        }
+        Err(cause) => CommandResult::document(
+            command::RunError::new(cause, fsl_command::Sources::default())
+                .outcome_document(Operation::CheckFences),
+        ),
     }
 }
 
@@ -1816,6 +1861,9 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
             Ok(options) => with_format(compile(options, format), format),
             Err(error) => CommandResult::input_refusal(operation, error),
         },
+        Verb::Check if options::FENCE_OPTIONS.iter().any(|name| scanned.has(name)) => {
+            with_format(check_fence_inventory(&scanned), format)
+        }
         Verb::Check => match CheckOptions::from_scanned(&scanned) {
             Ok(options) => with_format(check_source(options, format), format),
             Err(error) => option_refusal(operation, &error),

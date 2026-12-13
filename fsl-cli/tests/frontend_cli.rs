@@ -3230,6 +3230,139 @@ fn diagnostic_codes(output: &Output) -> Vec<(String, String)> {
         .collect()
 }
 
+#[test]
+fn check_fences_preserves_the_shared_outcome() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let cwd = dir.path();
+    std::fs::create_dir_all(cwd.join("bundle/spec"))?;
+    std::fs::create_dir_all(cwd.join("module/schemas"))?;
+    std::fs::write(
+        cwd.join("module/manifest.yaml"),
+        r#"manifest_version: 1.0.0
+name: fixture-domain
+version: 0.1.0
+description: A single entity with one invariant
+semantic:
+  contract_version: 1.0.0
+  package: fixture/domain
+  exports: [entity]
+  imports: {}
+  targets: [json-schema]
+  mappings: [typed-table, presence]
+  compatibility_posture: strict
+  legacy_forms: warning
+edge_types: {}
+roles: {}
+archetypes: []
+grammars: []
+artifact_types: []
+lint_rules: []
+object_types:
+  - name: entity
+    construct:
+      identity: identified
+      shape: record
+      members: {fields: required, identityFields: required}
+      rules: [identity_field_required]
+      meaning: filament.meaning.model.object-type/v1
+    allowed_links: {}
+    data_schema: {schema: schemas/Entity.json}
+    body_extraction:
+      yield_pattern:
+        match:
+          id: {from: frontmatter_field, path: [id], required: true}
+          title: {from: frontmatter_field, path: [title], required: true}
+          type: {from: frontmatter_field, path: [type], required: true}
+          invariants: {from: section_body, after_heading: Invariants, required: false}
+          properties: {from: section_body, after_heading: Properties, required: true}
+"#,
+    )?;
+    std::fs::write(
+        cwd.join("module/schemas/Entity.json"),
+        r#"{
+      "$schema":"https://json-schema.org/draft/2020-12/schema",
+      "$id":"https://schemas.agent-ix.org/fixture/domain/0.1.0/Entity.json",
+      "type":"object","properties":{
+         "fields":{"type":"array","items":{"$ref":"https://schemas.agent-ix.org/semantic-core/0.4.4/FieldDecl.json"}},
+         "clauses":{"type":"array","items":{"$ref":"https://schemas.agent-ix.org/semantic-core/0.4.4/ClauseRef.json"}}
+      },"required":["fields"]
+    }"#,
+    )?;
+    std::fs::write(
+        cwd.join("bundle/spec/spec.md"),
+        "---\norg: fixture\nname: domain\ntitle: Accounts\n---\n# Accounts\n",
+    )?;
+    let account = cwd.join("bundle/spec/account.md");
+    let paths = ["spec/spec.md", "spec/account.md"];
+    for (clause, success) in [("self.account_id > 0", true), ("self.unknown > 0", false)] {
+        std::fs::write(&account, format!("---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n\n## Invariants\n\n### positive\n\n```filament\n{clause}\n```\n"))?;
+        let output = Command::new(FSL)
+            .current_dir(cwd)
+            .args([
+                "check",
+                "--fences",
+                "--alias",
+                "Shop",
+                "--root",
+                "bundle",
+                "--module-root",
+                "module",
+                "--format",
+                "json",
+            ])
+            .args(paths)
+            .output()?;
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let document: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(output.status.success(), success, "{document}");
+        assert_eq!(document["operation"], "check_fences");
+        let direct = fsl_command::command::check_fences(cwd, "bundle", "Shop", &["module"], &paths)
+            .expect("typed inventory outcome");
+        assert_eq!(output.status.code(), Some(i32::from(direct.exit_code)));
+        assert_eq!(document, serde_json::to_value(direct.value)?);
+        if success {
+            assert_eq!(document["items"][0]["clause"], "positive");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn check_fences_refuses_mixed_or_incomplete_argv_before_reading() {
+    let complete = [
+        "--fences",
+        "--root",
+        "absent",
+        "--alias",
+        "Shop",
+        "--module-root",
+        "module",
+        "spec.md",
+    ];
+    for extra in [
+        vec!["--markdown"],
+        vec!["--model", "m=absent"],
+        vec!["--limit", "s1.input_bytes=1"],
+        vec!["--extensions", "absent"],
+        vec!["--fences"],
+        vec!["--alias", "Other"],
+        vec!["--root", "elsewhere"],
+    ] {
+        let mut args = vec!["check", "--format", "json"];
+        args.extend(complete);
+        args.extend(extra);
+        let text = assert_refused_quietly(&fsl(&args), &format!("{args:?}"));
+        assert!(text.contains("usage: fsl check"), "{text}");
+    }
+    for missing in [0..1, 1..3, 3..5, 5..7, 7..8] {
+        let mut args = complete.to_vec();
+        args.drain(missing);
+        args.splice(0..0, ["check", "--format", "json"]);
+        let text = assert_refused_quietly(&fsl(&args), &format!("{args:?}"));
+        assert!(text.contains("invalid-request"), "{text}");
+    }
+}
+
 /// FSL FR-767-AC-7: `fsl check --integer-division <law>` passes the admitted
 /// law to the check; an unknown law refuses before the source is read; the
 /// option given twice refuses with usage and no stdout byte; a header law
