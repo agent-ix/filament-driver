@@ -10,16 +10,16 @@ use filament_contract_codegen::{
     KaniInstallation, KindOutput, ReplaySettlement, RoutedItemOutput, StaleNotTractable,
     TerminalPairError, TractabilityLoadError, TractabilityTable, UnsupportedObligation,
 };
-use fsl_foundation::BackendId;
-use fsl_package_base::EmittedPackage;
 use filament_exact::{Cancel, CancelCause};
 use fsl_command::outcome_format::outcome_document_bytes;
+use fsl_foundation::BackendId;
+use fsl_foundation::RequestIndex;
+use fsl_package_base::EmittedPackage;
 use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
 use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_base::proof_result::{
     Certification, ProofBasis, TerminalRecord, TerminalValue, UnavailabilityCause,
 };
-use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
 
 use crate::ProviderManifest;
@@ -107,38 +107,47 @@ impl ProviderItemResult<KaniExecutionEvidence, KaniProviderFailure> {
             {
                 return Err(ProviderTerminalError::UnsupportedProofBasis);
             }
-        } else {
-            match effective {
-                TerminalValue::Refuted => {
-                    return Err(ProviderTerminalError::ReplayUnavailableForScalarObligation);
-                }
-                TerminalValue::Measured(_) => {
-                    return Err(ProviderTerminalError::UnsupportedTerminalValue);
-                }
-                TerminalValue::Unsupported(UnavailabilityCause::Disposition) => {
-                    return Err(ProviderTerminalError::UnsupportedTerminalValue);
-                }
-                TerminalValue::Proved { .. } | TerminalValue::ProofView(_) => {
-                    return Err(ProviderTerminalError::UnsupportedProofBasis);
-                }
-                TerminalValue::Shared(_)
-                | TerminalValue::Incomplete(_)
-                | TerminalValue::IncompleteShared(_)
-                | TerminalValue::Inconclusive(_)
-                | TerminalValue::Failed
-                | TerminalValue::ToolFailed(_)
-                | TerminalValue::SpillStorageFailed(_)
-                | TerminalValue::Tested
-                | TerminalValue::Declined { .. }
-                | TerminalValue::Unsupported(_) => {}
+        }
+        match value {
+            TerminalValue::Proved {
+                basis: ProofBasis::Checks { success_checks },
+                certification: Certification::Certified,
+            } => Ok(TerminalRecord::proved(
+                request_index,
+                backend,
+                success_checks,
+            )),
+            TerminalValue::Incomplete(cause) => {
+                Ok(TerminalRecord::incomplete(request_index, backend, cause))
+            }
+            TerminalValue::IncompleteShared(cause) => Ok(TerminalRecord::incomplete_shared(
+                request_index,
+                backend,
+                cause,
+            )),
+            TerminalValue::Failed => Ok(TerminalRecord::failed(request_index, backend)),
+            TerminalValue::ToolFailed(failure) => {
+                Ok(TerminalRecord::tool_failed(request_index, backend, failure))
+            }
+            TerminalValue::Refuted => {
+                Err(ProviderTerminalError::ReplayUnavailableForScalarObligation)
+            }
+            TerminalValue::Measured(_)
+            | TerminalValue::Unsupported(UnavailabilityCause::Disposition) => {
+                Err(ProviderTerminalError::UnsupportedTerminalValue)
+            }
+            TerminalValue::Proved { .. } | TerminalValue::ProofView(_) => {
+                Err(ProviderTerminalError::UnsupportedProofBasis)
+            }
+            TerminalValue::Shared(_)
+            | TerminalValue::Tested
+            | TerminalValue::Declined { .. }
+            | TerminalValue::Unsupported(_)
+            | TerminalValue::Inconclusive(_)
+            | TerminalValue::SpillStorageFailed(_) => {
+                Err(ProviderTerminalError::UnsupportedTerminalValue)
             }
         }
-        // Replacing the placeholder's value through the parts API preserves the original
-        // non-Clone causes and any storage-only sharing exactly as CG returned them.
-        Ok(TerminalRecord::tested(request_index, backend)
-            .into_parts()
-            .0
-            .with_value(value))
     }
 
     /// Ask CG to map the original evidence and optional replay settlement to a typed terminal.
@@ -271,7 +280,7 @@ impl ProviderResults<KaniExecutionEvidence, KaniProviderFailure> {
             Some(OutcomeStage::S6b),
             items,
         ))
-            .map_err(Into::into)
+        .map_err(Into::into)
     }
 }
 
@@ -503,7 +512,7 @@ mod tests {
     use std::num::NonZeroU64;
     use std::path::{Path, PathBuf};
     use std::process::Command;
-    use std::sync::LazyLock;
+    use std::sync::{Arc, LazyLock};
     use std::time::Duration;
 
     use filament_contract_codegen::{
@@ -514,24 +523,24 @@ mod tests {
         KaniExecutableHarness, KaniFailureCause, KaniFailurePhase, KaniNoVerdictDiagnostics,
         KaniStreamExcerpt, ReplaySettlement,
     };
+    use filament_exact::{Cancel, CancelCause};
     use filament_exact::{Integer, Rational};
     use fsl_foundation::BackendId;
     use fsl_foundation::SourceIdentity;
+    use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
+    use fsl_replay_base::bounds::ReplayLimits;
     use fsl_replay_base::limits::spine_limits::SpineLimits;
-    use fsl_replay_base::shared_wire::bound::verdict::{
-        BoundComparison, Decision, UndecidedCause,
+    use fsl_replay_base::limits::spine_limits::StageLimits;
+    use fsl_replay_base::outcome::label::Operation;
+    use fsl_replay_base::proof_result::{
+        Certification, IncompleteCause, ProofBasis, TerminalValue,
     };
+    use fsl_replay_base::shared_wire::bound::verdict::{BoundComparison, Decision, UndecidedCause};
     use fsl_replay_engine::statistical::{
         ClaimForm, Coverage, StatisticalBasis, StatisticalConfidence, StatisticalMethod,
         StatisticalProvenance, StatisticalVerdict, VerdictBound,
     };
-    use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
-    use fsl_replay_base::bounds::ReplayLimits;
-    use fsl_replay_base::limits::spine_limits::StageLimits;
-    use fsl_replay_base::outcome::label::Operation;
-    use fsl_replay_base::proof_result::{Certification, IncompleteCause, ProofBasis, TerminalValue};
     use fsl_replay_spine::spine::DependencyInput;
-    use filament_exact::{Cancel, CancelCause};
     use ix_trace_rs::trace;
     use serde_json::Value;
 
@@ -1239,7 +1248,8 @@ mod tests {
         ));
     }
 
-    /// Trace: FR-009-AC-4.
+    /// Trace: FR-009-AC-4, FSpec-FR-331-AC-77.
+    #[trace("FSpec-FR-331-AC-77")]
     #[test]
     fn proved_kani_result_uses_cgs_terminal_mapping() {
         let terminal = result(KaniRunOutcome::Verified)
@@ -1286,7 +1296,68 @@ mod tests {
         ));
     }
 
-    #[trace("TC-016", "FR-009-AC-25")]
+    /// Trace: FSpec-FR-331-AC-77; cancellation remains the same typed incomplete cause.
+    #[trace("FSpec-FR-331-AC-77")]
+    #[test]
+    fn cancelled_incomplete_terminal_uses_fsl_constructor() {
+        let request_index = fsl_foundation::RequestIndex::new(8);
+        let backend = BackendId::new("kani".to_owned());
+        let cause = IncompleteCause::Cancelled {
+            source: CancelCause::Deadline,
+        };
+        let record = ProviderItemResult::<KaniExecutionEvidence, KaniProviderFailure>::terminal_record_for_value(
+            TerminalValue::Incomplete(cause.clone()),
+            request_index,
+            backend.clone(),
+        )
+        .expect("a cancellation maps to an FSL incomplete record");
+
+        assert_eq!(record.value(), &TerminalValue::Incomplete(cause));
+        assert_eq!(record.request_index(), request_index);
+        assert_eq!(record.backend(), Some(&backend));
+    }
+
+    /// Trace: FSpec-FR-331-AC-77; keep the shared cause allocation intact.
+    #[trace("FSpec-FR-331-AC-77")]
+    #[test]
+    fn shared_incomplete_terminal_preserves_cause_identity() {
+        let request_index = fsl_foundation::RequestIndex::new(9);
+        let backend = BackendId::new("kani".to_owned());
+        let cause = Arc::new(IncompleteCause::TimedOut);
+        let record = ProviderItemResult::<KaniExecutionEvidence, KaniProviderFailure>::terminal_record_for_value(
+            TerminalValue::IncompleteShared(Arc::clone(&cause)),
+            request_index,
+            backend.clone(),
+        )
+        .expect("a shared incomplete cause has an FSL owner constructor");
+
+        let TerminalValue::IncompleteShared(retained) = record.value() else {
+            panic!("FSL keeps the shared incomplete representation");
+        };
+        assert!(Arc::ptr_eq(retained, &cause));
+        assert_eq!(record.request_index(), request_index);
+        assert_eq!(record.backend(), Some(&backend));
+    }
+
+    /// Trace: FSpec-FR-331-AC-77; failed evidence maps to FSL's failed constructor.
+    #[trace("FSpec-FR-331-AC-77")]
+    #[test]
+    fn failed_kani_result_uses_fsl_failed_constructor() {
+        let failed = result(KaniRunOutcome::Inconclusive {
+            reason: KaniInconclusiveReason::NoVerdict,
+        })
+        .terminal_record()
+        .expect("CG maps no-verdict evidence to failed");
+
+        assert_eq!(failed.value(), &TerminalValue::Failed);
+        assert_eq!(failed.request_index().get(), 4);
+        assert_eq!(
+            failed.backend().map(BackendId::as_str),
+            Some("agent-ix/provider/kani")
+        );
+    }
+
+    #[trace("TC-016", "FR-009-AC-25", "FSpec-FR-331-AC-77")]
     #[test]
     fn provider_tool_failure_retains_cause_and_item_identity() {
         for failure in [
@@ -1327,12 +1398,13 @@ mod tests {
         let mut record = results.items[0]
             .terminal_record()
             .expect("verified result has a terminal");
-        let expected = fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::settled(
-            Operation::Prove,
-            Some(OutcomeStage::S6b),
-            vec![OutcomeItem::from_terminal(&mut record)],
-        ))
-        .expect("FSL serializes the typed outcome");
+        let expected =
+            fsl_command::outcome_format::outcome_document_bytes(&OutcomeDocument::settled(
+                Operation::Prove,
+                Some(OutcomeStage::S6b),
+                vec![OutcomeItem::from_terminal(&mut record)],
+            ))
+            .expect("FSL serializes the typed outcome");
 
         assert_eq!(
             results
