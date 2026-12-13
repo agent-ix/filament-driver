@@ -1428,6 +1428,7 @@ dependencies = [
  "fsl-replay",
  "fsl-replay-base",
  "fsl-replay-certificate-check",
+ "fsl-replay-clause",
  "fsl-replay-engine",
  "fsl-replay-spine",
  "fsl-route",

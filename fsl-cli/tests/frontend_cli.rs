@@ -42,6 +42,14 @@ const COMPILE_REFUSED: &str = concat!(
     "/tests/fixtures/frontend-compile-refused.json"
 );
 
+fn outcome_value(document: &fsl_replay::OutcomeDocument) -> serde_json::Value {
+    serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(document)
+            .expect("canonical outcome bytes"),
+    )
+    .expect("canonical outcome JSON")
+}
+
 fn refusal_code() -> i32 {
     i32::from(Category::Refusal.exit_code())
 }
@@ -607,7 +615,7 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
     );
     assert_eq!(
         actual,
-        serde_json::to_value(expected).expect("owner document")
+        outcome_value(&expected)
     );
 }
 
@@ -632,14 +640,14 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                 std::path::Path::new(request),
             )) {
                 Ok(outcome) => (
-                    serde_json::to_value(outcome.document()).expect("producer document"),
+                    outcome_value(outcome.document()),
                     outcome.document().category().exit_code(),
                 ),
                 Err(error) => {
                     let document = error.outcome_document(Operation::Package);
                     let exit_code = document.category().exit_code();
                     (
-                        serde_json::to_value(document).expect("producer document"),
+                        outcome_value(&document),
                         exit_code,
                     )
                 }
@@ -672,7 +680,7 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                 Ok(result) => {
                     let exit_code = result.document.category().exit_code();
                     (
-                        serde_json::to_value(result.document).expect("producer document"),
+                        outcome_value(&result.document),
                         exit_code,
                     )
                 }
@@ -680,7 +688,7 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                     let document = error.into_document();
                     let exit_code = document.category().exit_code();
                     (
-                        serde_json::to_value(document).expect("producer document"),
+                        outcome_value(&document),
                         exit_code,
                     )
                 }
@@ -794,8 +802,8 @@ fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_pro
         panic!("canonical function claim");
     };
     let name = name.clone();
-    let report =
-        fsl_replay_spine::spine::run_clause(*request.into_request()).expect("actual clause report");
+    let report = fsl_replay_clause::spine::clause::run_clause(*request.into_request())
+        .expect("actual clause report");
     let document =
         OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [(name.as_str(), &report)])
             .expect("core producer");
@@ -1682,9 +1690,9 @@ fn timed_event_profile_cause_removed() {
         &filament_exact::Cancel::new(),
     )
     .expect_err("the frontend refuses model time over an untimed model");
-    let frontend_document =
-        serde_json::to_value(frontend_error.outcome_document(fsl_replay_base::outcome::label::Operation::Analyze))
-            .expect("serialize the frontend refusal document");
+    let frontend_document = outcome_value(&frontend_error.outcome_document(
+        fsl_replay_base::outcome::label::Operation::Analyze,
+    ));
     let (document, exit) = request.json();
     assert_eq!(exit, Some(20), "{document}");
     assert_eq!(document["operation"], "analyze");
@@ -2842,7 +2850,8 @@ fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
         panic!("canonical function claim");
     };
     let name = name.clone();
-    let report = fsl_replay_spine::spine::run_clause(*request.into_request()).expect("the clause report");
+    let report = fsl_replay_clause::spine::clause::run_clause(*request.into_request())
+        .expect("the clause report");
     let document =
         OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [(name.as_str(), &report)])
             .expect("the core producer's document");
@@ -2889,7 +2898,7 @@ fn core_check_text(source_path: &str) -> String {
     let selected = select(&parsed, &packages, limits.model, &cancel)
         .expect("select")
         .into_value();
-    let checked = check(
+    let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
             "filament".to_owned(),

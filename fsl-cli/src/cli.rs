@@ -2256,7 +2256,8 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
             Ok(Some(bytes.clone()))
         } else {
             match &result.analyze_document {
-                Some(document) => ix_cli_kit::json::encode_canonical(document, false).map(Some),
+                Some(document) => ix_cli_kit::json::encode_canonical(document, false)
+                    .map(|encoded| Some(encoded.into_bytes())),
                 None => result
                     .document
                     .as_ref()
@@ -2266,7 +2267,7 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
         };
         match encoded {
             Ok(encoded) => encoded.map(|mut encoded| {
-                encoded.push('\n');
+                encoded.push(b'\n');
                 encoded
             }),
             Err(error) => {
