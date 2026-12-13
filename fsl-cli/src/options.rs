@@ -17,6 +17,16 @@ use ix_trace_rs::implements;
 
 /// `check --markdown`.
 pub const MARKDOWN: &str = "--markdown";
+/// Check named Quire artifacts instead of a source file.
+pub const FENCES: &str = "--fences";
+/// Base directory for the named artifacts.
+pub const ROOT: &str = "--root";
+/// Import alias for the fence inventory.
+pub const ALIAS: &str = "--alias";
+/// An installed module directory for the inventory.
+pub const MODULE_ROOT: &str = "--module-root";
+/// Options that cannot be used by an ordinary source check.
+pub const FENCE_OPTIONS: [&str; 4] = [FENCES, ROOT, ALIAS, MODULE_ROOT];
 /// `check --model <identity>=<file>` (FSL FR-866).
 pub const MODEL: &str = "--model";
 /// `check --library <identity>=<file>` (FSL FR-866).
@@ -268,9 +278,14 @@ fn build() -> Vec<VerbEntry> {
             usage: vec![
                 "check [options] <source-path>",
                 "check [options] <authority> <identity> <source-path>",
+                "check --fences --root <directory> --alias <name> --module-root <directory> <artifact>...",
             ],
             options: vec![
                 OptionSpec::flag(MARKDOWN),
+                OptionSpec::flag(FENCES),
+                OptionSpec::valued(ROOT, "<directory>", PATH),
+                OptionSpec::valued(ALIAS, "<name>", "a name"),
+                OptionSpec::valued(MODULE_ROOT, "<directory>", PATH).repeated(),
                 OptionSpec::valued(MODEL, "<identity>=<file>", "<identity>=<file>").repeated(),
                 OptionSpec::valued(LIBRARY, "<identity>=<file>", "<identity>=<file>").repeated(),
                 bytes(DEPENDENT_BYTES),

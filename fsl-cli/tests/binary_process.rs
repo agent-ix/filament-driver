@@ -30,6 +30,7 @@ use fsl_replay_spine::spine::{default_accounting, Call, DependencyInput, DEFAULT
 use filament_exact::Cancel;
 use fsl_replay::OutcomeDocument;
 use fsl_replay_base::outcome::label::Operation;
+use ix_trace_rs::trace;
 
 #[path = "common/test_provider_path.rs"]
 mod test_provider_path;
@@ -1098,11 +1099,12 @@ fn root_argv_refusal_names_invalid_format_without_result_output() {
 
 /// Trace: FR-002-AC-1, FR-002-AC-8; an option the verb does not list is refused and named.
 #[test]
+#[trace("TC-049", "FR-002-AC-24", "FR-002-AC-31")]
 fn unlisted_option_refuses_and_names_the_option() {
     for (verb, accepted) in [
         (
             "check",
-            "--markdown, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
+            "--markdown, --fences, --root, --alias, --module-root, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
         ),
         ("analyze", "--limit, --provider-config, --provider-limit, --example, --format"),
         (

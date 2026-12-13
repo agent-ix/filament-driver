@@ -17,7 +17,7 @@ the docs generator reads; that `fsl <verb> --help` writes the verb's usage
 lines and options section with the specified precedence; that `--version`
 is a root option only; and that `--color` is refused everywhere.
 Scope: FR-002-AC-24, FR-002-AC-25, FR-002-AC-26, FR-002-AC-28, FR-002-AC-29,
-FR-002-AC-30, FR-002-AC-31, FR-002-AC-32, FR-002-AC-33.
+FR-002-AC-30, FR-002-AC-31, FR-002-AC-32, FR-002-AC-33, FR-002-AC-34.
 
 ## Test Procedure
 
@@ -43,7 +43,8 @@ FR-002-AC-30, FR-002-AC-31, FR-002-AC-32, FR-002-AC-33.
    copy.
 5. Scan `fsl-cli`'s parsing source for string literals that start with `-`
    outside the table definition.
-6. Check that the `check` entry holds `--integer-division`, `--markdown` and
+6. Check that the `check` entry holds `--integer-division`, `--markdown`,
+   `--fences`, `--root`, `--alias`, repeatable `--module-root` and
    `--limit name=value`; the `analyze`, `monitor` and `replay` entries also
    hold repeatable `--limit name=value`; check that
    the `parse` and `check` entries hold `--extensions <file>`, the `run`
@@ -83,6 +84,11 @@ FR-002-AC-30, FR-002-AC-31, FR-002-AC-32, FR-002-AC-33.
     no `dot` value.
 17. Run `fsl render`, `fsl render --format json`, `fsl render --help` and
     `fsl help render` (AC-33).
+18. Compare the binary and shared command on a named entity invariant,
+    then replace the selected field with an unknown one. Try incomplete
+    inventories and mixed source and inventory options over absent files.
+
+Test: `fsl-cli/tests/frontend_cli.rs` for step 18 (AC-34).
 
 Test: `cli-contracts/tests/messages.rs` for steps 8, 13, 14, 15, 16 and 17 (AC-25, AC-30..AC-33, AC-23).
 
@@ -132,3 +138,5 @@ unit test `removing_a_table_option_removes_it_from_parser_and_help`.
   format, check, compile, run, export, analyze, monitor, prove, replay,
   generate, inspect; run `fsl --help` for usage`` with no suggestion, stdout
   empty, exit 20.
+- Step 18: documents and exits match the shared command for both outcomes.
+  Invalid arguments refuse before any file read.

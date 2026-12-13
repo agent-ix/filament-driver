@@ -1514,6 +1514,7 @@ fn check_text_refusal_prints_its_message_once() {
 /// Provenance: QSL-2202.
 #[test]
 #[trace("FSpec-FR-301-AC-3")]
+#[trace("TC-049", "FR-002-AC-31")]
 fn check_bad_option_json_refuses_on_stdout_only() {
     let output = Command::new(FSL)
         .args(["check", SOURCE, "--bogus", "--format", "json"])
@@ -1526,7 +1527,7 @@ fn check_bad_option_json_refuses_on_stdout_only() {
     assert_eq!(document["operation"], "check", "{document}");
     assert_eq!(
         document["diagnostics"][0]["message"],
-        "unknown check option `--bogus`; check accepts --markdown, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
+        "unknown check option `--bogus`; check accepts --markdown, --fences, --root, --alias, --module-root, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
         "{document}"
     );
 }
@@ -1950,6 +1951,7 @@ fn null_expression_refusal_exits_twenty_at_s3() {
 
 /// Trace: FR-002-AC-1, FR-002-AC-3; argument refusals retain the selected FSL operation.
 #[test]
+#[trace("FR-002-AC-1", "FR-002-AC-3")]
 fn implemented_verb_argument_refusals_use_the_selected_operation() {
     let cases = [
         (
@@ -1960,7 +1962,7 @@ fn implemented_verb_argument_refusals_use_the_selected_operation() {
         (
             "check",
             Operation::Check,
-            "unknown check option `--unknown`; check accepts --markdown, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
+            "unknown check option `--unknown`; check accepts --markdown, --fences, --root, --alias, --module-root, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
         ),
         (
             "compile",
@@ -2494,7 +2496,7 @@ fn root_help_identifies_current_command_availability_and_text_restrictions() {
             .expect("every recognized lifecycle command has its own help row")
     };
     for (command, description) in [
-        ("check", "Checks a source file and reports its diagnostics; needs <source-path>, and --model for each import. Output is text by default; --format json selects JSON."),
+        ("check", "Checks a source file and reports its diagnostics; needs <source-path>, and --model for each import. Use --fences for named artifacts. Output is text by default; --format json selects JSON."),
         ("compile", "Checks a native-compile/1 request file and builds its package; needs <request-file>, --output writes the package. Output is text by default; --format json selects JSON."),
         ("parse", "Parses a source file and reports its outcome; needs <authority> <identity> <source-path>. Output is text by default; --format json selects JSON."),
         ("run", "Runs a native-run/1 request file; needs <request-file>. Output is text by default; --format json selects JSON."),

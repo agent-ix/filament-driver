@@ -56,7 +56,7 @@ fn an_unknown_option_names_the_nearest_option_and_lists_the_verbs_options(
     let case = CliCase::from_environment()?;
     assert_eq!(
         message(&case.run(&["check", "--modle", "x", "a.fsl", "--format", "json"])?),
-        "unknown check option `--modle`; did you mean `--model`; check accepts --markdown, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format"
+        "unknown check option `--modle`; did you mean `--model`; check accepts --markdown, --fences, --root, --alias, --module-root, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format"
     );
     assert_eq!(
         message(&case.run(&["run", "--engin", "jit", "r.json", "--format", "json"])?),
@@ -320,7 +320,7 @@ fn root_help_describes_each_verb_the_operands_and_the_exit_codes(
     for line in [
         "  parse      Parses a source file and reports its outcome; needs <authority> <identity> <source-path>. Output is text by default; --format json selects JSON.\n",
         "  format     Writes a source file reformatted; needs <authority> <identity> <source-path>.\n",
-        "  check      Checks a source file and reports its diagnostics; needs <source-path>, and --model for each import. Output is text by default; --format json selects JSON.\n",
+        "  check      Checks a source file and reports its diagnostics; needs <source-path>, and --model for each import. Use --fences for named artifacts. Output is text by default; --format json selects JSON.\n",
         "  compile    Checks a native-compile/1 request file and builds its package; needs <request-file>, --output writes the package. Output is text by default; --format json selects JSON.\n",
         "  run        Runs a native-run/1 request file; needs <request-file>. Output is text by default; --format json selects JSON.\n",
     ] {
