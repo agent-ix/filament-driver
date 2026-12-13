@@ -42,14 +42,23 @@ fn assert_owner_parity(path: &Path, overrides: &RequestOverrides<'_>, actual: &O
     let (expected, exit) = match command::run(&request) {
         Ok(result) => {
             let value = match result.outcome {
-                Some(outcome) => serde_json::to_value(outcome).expect("outcome JSON"),
+                Some(outcome) => serde_json::from_slice(
+                    &fsl_command::outcome_format::outcome_document_bytes(&outcome)
+                        .expect("outcome bytes"),
+                )
+                .expect("outcome JSON"),
                 None => result.value.as_value().clone(),
             };
             (value, result.exit_code)
         }
         Err(error) => (
-            serde_json::to_value(error.outcome_document(fsl_replay_base::outcome::label::Operation::Execute))
-                .expect("refusal JSON"),
+            serde_json::from_slice(
+                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document(
+                    fsl_replay_base::outcome::label::Operation::Execute,
+                ))
+                .expect("refusal bytes"),
+            )
+            .expect("refusal JSON"),
             error.category().exit_code(),
         ),
     };
