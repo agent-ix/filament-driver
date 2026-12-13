@@ -43,8 +43,19 @@ FR-014-AC-2 and FR-014-AC-3.
    normal/build closure. It must contain no FSL-source package, IR/model,
    driver or codegen backedge. This dependency direction check alone is not
    evidence that monitor preparation or execution has succeeded.
+5. Independently inspect codegen's direct normal/build FSL edges and compare
+   their exact names and package-id cardinality with the authorized inventory:
+   `fsl-analyze`, `fsl-eval`, `fsl-foundation`, `fsl-model-intake`,
+   `fsl-package`, `fsl-replay`, `fsl-replay-base`,
+   `fsl-replay-certificate-check` and `fsl-semantics`. `fsl-replay-base` owns
+   replay request/witness data used by the replay adapters; the certificate
+   checker owns SMT certificate decoding and certificate structures used by
+   routed replay. This focused assertion verifies FR-001-AC-1 without relying
+   on the driver-edge assertions in the main test.
 
 Test: `tests/dependency_edges.rs`, `tc_005_driver_edges_match_the_adr_011_allow_list`.
+Focused codegen test: `tests/dependency_edges.rs`,
+`tc_005_codegen_direct_fsl_edges_match_authorized_inventory` (FR-001-AC-1).
 
 ## Expected Results
 
@@ -83,7 +94,13 @@ Test: `tests/dependency_edges.rs`, `tc_005_driver_edges_match_the_adr_011_allow_
   current dependency test together with the CLI-to-kit edge. `ix-cli-kit`
   remains outside the driver's closure. The driver's closure
   remains cache-free and host-free.
-- CG's normal and build edges into FSL are exactly `fsl-package` and `fsl-replay`.
+- CG's direct normal/build edges into FSL are exactly
+  `fsl-analyze`, `fsl-eval`, `fsl-foundation`, `fsl-model-intake`,
+  `fsl-package`, `fsl-replay`, `fsl-replay-base`,
+  `fsl-replay-certificate-check` and `fsl-semantics`. The exact-name assertion
+  is paired with package-id cardinality so duplicate identities cannot be
+  hidden by set equality. The independent focused test above can run even if
+  the main `tc_005` test first fails on the inherited `filament-checked` edge.
 - The graph holds one copy of `filament-contract-model`: the driver's own
   direct dependency, CG's `filament-contract-ir` and FSL's `fsl-package` all
   resolve the same package id (by identity, not just by revision string).
