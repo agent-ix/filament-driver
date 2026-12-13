@@ -642,7 +642,12 @@ fn cancellation_boundaries(
     .expect("cancellation fixture checks")
     .into_value();
     let after_check = observations.load(Ordering::SeqCst);
-    package(&checked, PackageEmissionLimits::default(), &cancel).expect("cancellation fixture packages");
+    package::<fsl_package_write::UseEmissionBudget>(
+        &checked,
+        PackageEmissionLimits::default(),
+        &cancel,
+    )
+    .expect("cancellation fixture packages");
     let after_package = observations.load(Ordering::SeqCst);
     assert!(0 < after_parse && after_parse < after_select);
     assert!(after_select < after_check && after_check < after_package);
