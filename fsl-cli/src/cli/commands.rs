@@ -367,7 +367,7 @@ fn check_markdown_source(
         }),
         integer_division: integer_division.as_ref(),
     };
-    match check_native_fences(
+    match check_native_fences::<fsl_package_write::UseEmissionBudget>(
         &request,
         CheckLimits {
             spine: limits,

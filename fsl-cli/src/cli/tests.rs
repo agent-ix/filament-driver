@@ -344,7 +344,7 @@ fn export_without_an_export_member_is_invalid_input() {
         OutputFormat::Json,
     );
     assert_eq!(result.category, super::Category::Refusal);
-    let document = serde_json::from_slice(
+    let document: serde_json::Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(
             &result.document.expect("FSL refusal"),
         )

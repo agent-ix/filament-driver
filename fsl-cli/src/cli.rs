@@ -2260,7 +2260,7 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
                 None => result
                     .document
                     .as_ref()
-                    .map(|document| ix_cli_kit::json::encode_canonical(document, false))
+                    .map(|document| outcome_document_bytes(document))
                     .transpose(),
             }
         };

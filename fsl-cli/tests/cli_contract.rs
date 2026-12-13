@@ -370,7 +370,11 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
             ) {
                 Err(failure) => OutcomeDocument::from_package(&Err(failure)),
                 Ok(checked) => {
-                    let packaged = package(checked.value(), PackageEmissionLimits::default(), &cancel);
+                    let packaged = package::<fsl_package_write::UseEmissionBudget>(
+                        checked.value(),
+                        PackageEmissionLimits::default(),
+                        &cancel,
+                    );
                     let document = OutcomeDocument::from_package(&packaged);
                     // FSL FR-286 "Compile results": a compile success carries
                     // the `packaged` result with the package length.

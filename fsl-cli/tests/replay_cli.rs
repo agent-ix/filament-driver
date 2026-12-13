@@ -238,7 +238,7 @@ fn replay_request(package: &Value) -> Value {
         bytes: LIBRARY_SOURCE.as_bytes().to_vec(),
     }])
     .expect("the library input");
-    let site = call_site(
+    let site = call_site::<fsl_package_write::UseEmissionBudget, _>(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, PROGRAM_ID),
         fsl_replay_spine::spine::call_site::CallSiteUnit::new(
