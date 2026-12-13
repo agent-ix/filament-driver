@@ -40,7 +40,10 @@ struct Graph {
 /// Whether a Cargo metadata dependency edge enables the checker fixture feature
 /// as a normal (non-development) dependency.
 fn is_normal_fsl_test_support_dependency(dependency: &Value) -> bool {
-    dependency["name"] == "fsl-semantics-check"
+    matches!(
+        dependency["name"].as_str(),
+        Some("fsl-semantics" | "fsl-semantics-check")
+    )
         && dependency["kind"].is_null()
         && dependency["features"]
             .as_array()
@@ -189,19 +192,27 @@ impl Graph {
 #[trace("FR-001-AC-1")]
 #[test]
 fn consumer_manifest_guard_rejects_normal_test_support_and_allows_dev_only() {
-    let normal_dependency = serde_json::json!({
-        "name": "fsl-semantics-check",
-        "kind": null,
-        "features": ["test-support"],
-    });
-    let dev_dependency = serde_json::json!({
-        "name": "fsl-semantics-check",
-        "kind": "dev",
-        "features": ["test-support"],
-    });
+    for name in ["fsl-semantics", "fsl-semantics-check"] {
+        let normal_dependency = serde_json::json!({
+            "name": name,
+            "kind": null,
+            "features": ["test-support"],
+        });
+        let dev_dependency = serde_json::json!({
+            "name": name,
+            "kind": "dev",
+            "features": ["test-support"],
+        });
 
-    assert!(has_normal_fsl_test_support_dependency(&[normal_dependency]));
-    assert!(!has_normal_fsl_test_support_dependency(&[dev_dependency]));
+        assert!(
+            has_normal_fsl_test_support_dependency(&[normal_dependency]),
+            "normal {name}/test-support is forbidden"
+        );
+        assert!(
+            !has_normal_fsl_test_support_dependency(&[dev_dependency]),
+            "dev-only {name}/test-support is allowed"
+        );
+    }
 }
 
 #[trace("FR-001-AC-26")]
@@ -347,6 +358,11 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         driver_fsl_names, expected_fsl_names,
         "direct FSL edges match the allowed owner crates"
     );
+    assert_eq!(
+        driver_fsl.len(),
+        expected_fsl_names.len(),
+        "each allowed direct FSL crate has exactly one package identity"
+    );
     assert!(driver_fsl.iter().all(|p| p.name != FSL_ROOT));
 
     let runtime = graph.ids_named("filament-contract-runtime");
@@ -404,22 +420,37 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         );
     }
 
-    // CG borrows its direct public FSL owners at the aligned FSL revision.
+    // CG's replay adapters use fsl-replay and fsl-analyze; it owns low-level
+    // replay request and witness data through fsl-replay-base, while SMT
+    // certificate decoding and certificate structures are owned by
+    // fsl-replay-certificate-check. Remaining direct facades supply model,
+    // evaluation, foundation, semantics and routing APIs used by generation.
     let cg = graph.ids_named("filament-contract-codegen");
     assert_eq!(cg.len(), 1, "one CG revision");
     let cg_fsl: Vec<&Package> = graph.deps_of(cg[0]).filter(|p| p.is_fsl()).collect();
-    let cg_fsl_names: Vec<&str> = cg_fsl.iter().map(|p| p.name.as_str()).collect();
+    let cg_fsl_names: BTreeSet<&str> = cg_fsl.iter().map(|p| p.name.as_str()).collect();
+    let expected_cg_fsl_names: BTreeSet<&str> = [
+        "fsl-analyze",
+        "fsl-eval",
+        "fsl-foundation",
+        "fsl-model-intake",
+        "fsl-package",
+        "fsl-replay",
+        "fsl-replay-base",
+        "fsl-replay-certificate-check",
+        "fsl-semantics",
+    ]
+    .into_iter()
+    .collect();
     assert_eq!(
         cg_fsl_names,
-        [
-            "fsl-analyze",
-            "fsl-eval",
-            "fsl-foundation",
-            "fsl-model-intake",
-            "fsl-package",
-            "fsl-replay",
-            "fsl-semantics",
-        ]
+        expected_cg_fsl_names,
+        "codegen direct FSL edges match the owner inventory"
+    );
+    assert_eq!(
+        cg_fsl.len(),
+        expected_cg_fsl_names.len(),
+        "each codegen direct FSL crate has exactly one package identity"
     );
 
     // The driver's model crate is the one CG's IR crate re-exports, so a
@@ -455,5 +486,41 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
             .reachable_from(fsl_package[0])
             .contains(driver_model[0].as_str()),
         "FSL's package emitter must resolve the same model package as the driver and CG"
+    );
+}
+
+#[trace("FR-001-AC-1")]
+#[test]
+fn tc_005_codegen_direct_fsl_edges_match_authorized_inventory() {
+    let graph = Graph::load();
+    let codegen = graph.ids_named("filament-contract-codegen");
+    assert_eq!(codegen.len(), 1, "one codegen package");
+    let direct_fsl: Vec<&Package> = graph
+        .deps_of(codegen[0])
+        .filter(|package| package.is_fsl())
+        .collect();
+    let actual: BTreeSet<&str> = direct_fsl
+        .iter()
+        .map(|package| package.name.as_str())
+        .collect();
+    let expected: BTreeSet<&str> = [
+        "fsl-analyze",
+        "fsl-eval",
+        "fsl-foundation",
+        "fsl-model-intake",
+        "fsl-package",
+        "fsl-replay",
+        "fsl-replay-base",
+        "fsl-replay-certificate-check",
+        "fsl-semantics",
+    ]
+    .into_iter()
+    .collect();
+
+    assert_eq!(actual, expected, "codegen's direct FSL owners are authorized");
+    assert_eq!(
+        direct_fsl.len(),
+        expected.len(),
+        "each authorized codegen FSL owner has exactly one package id"
     );
 }
