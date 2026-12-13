@@ -38,9 +38,7 @@ FSL=/absolute/path/to/fsl CARGO_TARGET_DIR="$PWD/target" \
   --test check check_cases::dependencies:: -- --test-threads=1
 ```
 
-Use the delivered CLI build that accepts identity-qualified model/library options. Model documents are original caller-owned semantic-IR inputs. The test executes the public check with them.
-
-The strict model/library-only dependent-byte boundary case is ignored under QSL-2657: the current check incorrectly charges the primary source to that ceiling. Its expected success and exact library-byte boundary remain executable required oracles, not passing coverage. The actionable invalid-format diagnostic work remains QSL-2642. Native model-package authoring remains with QSL-1980.
+Model documents are original caller-owned semantic-IR inputs. The test executes the public check with them.
 
 ## Analyze contracts
 
@@ -68,12 +66,6 @@ its actual violation. Its `trusted` proof is distinct from a core-certified
 proof. SIGINT/SIGTERM are sent only by the owned provider to its FSL parent
 after it receives a request; the existing harness bounds and reaps the process.
 
-Two required oracles remain ignored and uncounted: QSL-2662 owns oversized
-analyze admission returning incomplete/22 instead of refusal/20; QSL-2234 owns
-the missing default hybrid reference provider. The hybrid source preserves
-its required proof and reproduced counterexample rather than accepting the
-current unsupported outcome.
-
 ## Inspect contracts
 
 The `inspect` target generates an original handoff through public compile and
@@ -93,4 +85,4 @@ FSL=/absolute/path/to/fsl CARGO_TARGET_DIR="$PWD/cli-contracts/target" \
 The directory operand remains authoritative when stdin contains other bytes.
 The supported handoff form accepts text and JSON; `dot` with `--handoff`
 refuses, and an `inspect` without `--handoff` refuses `invalid-request`
-naming `--handoff`, exit 20 (FR-029-AC-3).
+naming `--handoff`, exit 20.

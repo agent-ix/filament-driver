@@ -3,15 +3,17 @@
     "verb_parse": {"from":"regex","path":"fsl-cli/src/cli.rs","pattern":"Self::Parse => \"(\\w+)\""},
     "verb_check": {"from":"regex","path":"fsl-cli/src/cli.rs","pattern":"Self::Check => \"(\\w+)\""},
     "verb_compile": {"from":"regex","path":"fsl-cli/src/cli.rs","pattern":"Self::Compile => \"(\\w+)\""},
-    "verb_run": {"from":"regex","path":"fsl-cli/src/cli.rs","pattern":"Self::Run => \"(\\w+)\""}
+    "verb_run": {"from":"regex","path":"fsl-cli/src/cli.rs","pattern":"Self::Run => \"(\\w+)\""},
+    "verb_prove": {"from":"regex","path":"fsl-cli/src/cli.rs","pattern":"Self::Prove => \"(\\w+)\""},
+    "verb_generate": {"from":"regex","path":"fsl-cli/src/cli.rs","pattern":"Self::Generate => \"(\\w+)\""}
   },
   "figures": [
     {
       "id": "hero",
-      "width": 980, "height": 470,
-      "label": "The fsl command takes FSL source through parse, check and compile to a checked package, and its run verb evaluates a function to an outcome with an exit code. The driver library also reads the package back, routes it, negotiates with backends and generates code. The prove and generate commands and their verdict are planned.",
+      "width": 980, "height": 446,
+      "label": "The fsl command takes FSL source through parse, check and compile to a checked package, and its run verb evaluates a function to an outcome with an exit code. The driver library reads the package back, routes it, negotiates with backends and generates code. The prove and generate verbs read request files and return per-item results.",
       "items": [
-        {"k":"text","at":[0,12],"text":"FSL COMMAND · WORKS TODAY","role":"muted","size":12},
+        {"k":"text","at":[0,12],"text":"FSL COMMAND","role":"muted","size":12},
         {"k":"box","at":[0,24,140,56],"role":"code","title":"FSL source","subs":[".native file"]},
         {"k":"box","at":[180,24,110,56],"role":"logic","title":"{verb_parse}","subs":["fsl {verb_parse}"]},
         {"k":"box","at":[330,24,110,56],"role":"logic","title":"{verb_check}","subs":["fsl {verb_check}"]},
@@ -25,7 +27,7 @@
         {"k":"box","at":[360,140,220,56],"role":"evidence","title":"outcome","subs":["result · exit code"]},
         {"k":"line","points":[[70,80],[70,168],[177,168]],"role":"code"},
         {"k":"line","points":[[310,168],[357,168]],"role":"logic"},
-        {"k":"text","at":[0,250],"text":"DRIVER LIBRARY · TESTED, NO COMMAND YET","role":"muted","size":12},
+        {"k":"text","at":[0,250],"text":"DRIVER LIBRARY","role":"muted","size":12},
         {"k":"line","points":[[745,80],[745,242]],"role":"model","arrow":false},
         {"k":"line","points":[[370,242],[915,242]],"role":"model","arrow":false},
         {"k":"line","points":[[435,242],[435,259]],"role":"model"},
@@ -39,12 +41,10 @@
         {"k":"line","points":[[500,290],[530,290]],"role":"logic"},
         {"k":"line","points":[[660,290],[690,290]],"role":"logic"},
         {"k":"line","points":[[820,290],[850,290]],"role":"logic"},
-        {"k":"text","at":[0,368],"text":"PLANNED","role":"muted","size":12},
-        {"k":"box","at":[780,380,200,56],"role":"logic","title":"fsl prove · generate","subs":["command verbs"],"dashed":true},
-        {"k":"line","points":[[915,318],[915,377]],"role":"logic","dashed":true},
-        {"k":"box","at":[480,380,240,56],"role":"evidence","title":"verdict","subs":["evidence from a backend"],"dashed":true},
-        {"k":"line","points":[[780,408],[723,408]],"role":"evidence","dashed":true},
-        {"k":"legend","at":[0,464],"entries":[["logic","works today","box"],["logic","planned","dash"]]}
+        {"k":"text","at":[0,368],"text":"REQUEST VERBS","role":"muted","size":12},
+        {"k":"box","at":[780,380,200,56],"role":"logic","title":"fsl {verb_prove} · {verb_generate}","subs":["request file"]},
+        {"k":"box","at":[480,380,240,56],"role":"evidence","title":"per-item results","subs":["settlements · artifacts"]},
+        {"k":"line","points":[[780,408],[723,408]],"role":"evidence"}
       ]
     },
     {"id":"ecosystem","construct":{"name":"ecosystem","here":"filament-driver"}}
