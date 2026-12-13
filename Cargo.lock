@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "filament-driver"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "arch-lint",
  "filament-canonical",
@@ -1399,7 +1399,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-cli"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "filament-cache",
