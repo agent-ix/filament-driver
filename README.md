@@ -8,39 +8,43 @@ It runs a FSL specification from source to result.
 
 It reads the source, has FSL check and package the rule, passes the checked
 package to Contract IR and the code generators, and reports the result with one
-exit code. It is the only component that calls both FSL and the code
-generators.
+exit code.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.svg">
-  <img alt="The fsl command takes FSL source through parse, check and compile to a checked package, and its run verb evaluates a function to an outcome with an exit code. The driver library also reads the package back, routes it, negotiates with backends, proves selected claims and generates code. The generate command remains planned." src="docs/images/hero-light.svg">
+  <img alt="The fsl command takes FSL source through parse, check and compile to a checked package, and its run verb evaluates a function to an outcome with an exit code. The driver library reads the package back, routes it, negotiates with backends and generates code. The prove and generate verbs read request files and return per-item results." src="docs/images/hero-light.svg">
 </picture>
 
 ## Getting started
 
-Download the prebuilt `fsl` and `fsl-plugin-launch` binaries from the [latest release](https://github.com/agent-ix/filament-driver/releases/latest)
-(Linux x86_64 and aarch64, macOS arm64 and x86_64). Each release carries a
-`SHA256SUMS.txt`. Or build from source: `rust-toolchain.toml` pins Rust 1.100.0,
-which `rustup` installs on first use. Install the `fsl` command (from the `fsl-cli` crate) and the
-`fsl-plugin-launch` launcher (from the `filament-plugin-host` crate) using the
-repository's locked dependencies. Set `FSL_REVISION` to the commit or release
-tag revision you want to install. The driver's own release profile needs more
-than 8 GB of memory, so the `CARGO_*` overrides turn off incremental builds,
-debug info and link-time optimization and use 16 code-generation units:
+Download the archive for your platform and `SHA256SUMS.txt` from the
+[latest release](https://github.com/agent-ix/filament-driver/releases/latest).
+Archives exist for Linux x86_64 and aarch64 and for macOS arm64 and x86_64.
+Each holds `fsl` and the `fsl-plugin-launch` launcher. With the GitHub CLI, on
+macOS arm64:
 
-```
-FSL_REVISION=<commit or release tag>
-CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_INCREMENTAL=false \
-  CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
-  cargo install --git https://github.com/agent-ix/filament-driver --rev "$FSL_REVISION" --locked fsl-cli
-CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_INCREMENTAL=false \
-  CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
-  cargo install --git https://github.com/agent-ix/filament-driver --rev "$FSL_REVISION" --locked filament-plugin-host
+```sh
+gh release download --repo agent-ix/filament-driver \
+  --pattern '*-aarch64-apple-darwin.tar.gz' --pattern SHA256SUMS.txt
+shasum -a 256 --check --ignore-missing SHA256SUMS.txt
+tar -xzf fsl-*-aarch64-apple-darwin.tar.gz
+./fsl --version
 ```
 
-To install from a local checkout instead, with the same overrides:
+`fsl --version` prints the driver version and the FSL revision it links. Put
+both binaries in one directory on your `PATH`.
 
-```
+The launcher applies memory limits on Linux and CPU limits on Unix before it
+starts a provider. CPU milliseconds round up to whole seconds. On macOS an
+explicit `max_memory_bytes` setting is refused before the provider starts.
+
+### Build from source
+
+`rustup` installs the toolchain named in `rust-toolchain.toml` on first use.
+The release profile needs more than 8 GB of memory; the `CARGO_*` overrides
+below lower that:
+
+```sh
 git clone https://github.com/agent-ix/filament-driver
 cd filament-driver
 CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_INCREMENTAL=false \
@@ -51,60 +55,9 @@ CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_INCREMEN
   cargo install --path filament-plugin-host --locked
 ```
 
-Check the install with `fsl --version`.
+## Usage
 
-Keep both binaries in the same directory. The launcher applies process memory
-limits on Linux and CPU limits on Unix before executing the provider. CPU
-milliseconds round up to whole seconds, the operating system's unit.
-
-On macOS, default provider runs enforce CPU time and report that memory is not
-enforced on this platform. An explicit `max_memory_bytes` setting is refused
-before the provider starts.
-
-## Commands
-
-The binary is built from the `fsl-cli` package. Its verbs follow the FSL
-command-line design:
-
-| Verb | State | What it does |
-| --- | --- | --- |
-| `parse`, `check`, `compile`, `run` | works | Run the FSL stage of that name on one source file and print FSL's result document. Use `--format json`. |
-| `format` | works | Print the source in FSL's canonical layout. |
-| `analyze`, `monitor`, `prove`, `replay` | works | Read a `native-analyze/1`, `native-monitor/1`, `native-prove/1` or `native-replay/1` request file and print FSL's result. `prove` accepts `--require-certified` to require certified provider results. |
-| `generate` | works | Read a `native-generate/1` request file and print typed per-item results; `--output` writes generated artifacts to a new directory. |
-| `inspect` | works | `fsl inspect --handoff <directory>` verifies a checked-package handoff written by `compile` and prints FSL's result. It takes a handoff directory only, and `--format text` or `--format json`. |
-
-The [`native-prove/1` route](https://github.com/agent-ix/filament-specification/blob/main/spec/functional/tooling/FR-833-carry-prove-requests-and-results-as-documents.md)
-returns per-item settlements. `generate` routes `native-generate/1` and
-preserves each item's target, artifact and source-map data in its outcome.
-
-`parse` and `format` take two logical source labels followed by the file path:
-
-```sh
-fsl parse example.org requirements source.fsl --format json
-fsl format example.org requirements source.fsl
-```
-
-The labels identify the source; the file path is its physical location.
-
-`run` accepts `--engine interpreter|aot|jit` and `--limit` overrides. The
-interpreter is the linked engine, and the other engines are refused before
-anything runs. The command supplies an empty object environment.
-
-Every command ends with FSL's own exit code, passed through unchanged:
-
-| Exit code | Meaning |
-| --- | --- |
-| 0 | success |
-| 10 | violation or undefined |
-| 20 | refused |
-| 21 | unsupported |
-| 22 | incomplete or inconclusive |
-| 30 | internal failure |
-
-### Example
-
-This source defines one function that always returns true:
+This source defines a function that returns true:
 
 ```
 language "ix:native" edition "1-draft";
@@ -113,73 +66,149 @@ function yes using v(): Boolean pure { true }
 ```
 
 Save it as `yes.fsl`, then save this request as `yes.json`. Source labels are
-logical names independent of the physical file path:
+logical names, independent of the file path:
 
 ```json
 {"format":"native-run/1","request":{"models":[],"program":{"source":{"file":"yes.fsl","authority":"example","identity":"yes","document":"ExampleYes","formal_revision":1}},"call":{"function":"yes","arguments":[]}}}
 ```
 
-Run the request; the command exits with code 0:
+Run the request:
+
+```sh
+fsl run yes.json
+```
+
+The command prints the result and exits with code 0:
 
 ```
-fsl run yes.json --format json
+run: success (exit 0) at stage execution
+result: completed {"value":{"type":"boolean","value":true}}
 ```
 
-`fsl compile` likewise takes a `native-compile/1` request file. Run intake
-accepts `--request-bytes` and `--dependent-bytes`; compile uses fixed ceilings.
+## Commands
 
-Provider configuration files use the strict `filament.provider-config/v1`
-shape. Each provider entry names an executable `path` and may supply an array
-of string `arguments`:
+Source verbs take a source file:
+
+| Verb | What it does |
+| --- | --- |
+| `parse` | Parse a source file and report its outcome. |
+| `format` | Print the source in FSL's canonical layout. |
+| `check` | Check a source file and report its diagnostics. |
+
+`parse` and `format` take two source labels, an authority and an identity,
+followed by the file path. The labels name the source in diagnostics and
+outcome documents; the file path is its physical location:
+
+```sh
+fsl parse example yes yes.fsl
+fsl format example yes yes.fsl
+```
+
+`check` takes the path alone or the two labels and the path. Pass each imported
+model with `--model <identity>=<file>` and each library with
+`--library <identity>=<file>`. `check --fences` checks the FSL fences in
+Markdown artifacts.
+
+Request verbs take a JSON request file, whose `format` member names its kind.
+`inspect` takes a handoff directory:
+
+| Verb | Input | What it does |
+| --- | --- | --- |
+| `compile` | `native-compile/1` | Check the program and build its checked package. |
+| `run` | `native-run/1` | Call one function and print its outcome. |
+| `export` | `native-run/1` with `export` | Export the named obligations in an export profile. |
+| `analyze` | `native-analyze/1` | Analyze the program and print FSL's result. |
+| `monitor` | `native-monitor/1` | Evaluate clauses over a stream of observation records. |
+| `prove` | `native-prove/1` | Settle each requested item; return per-item settlements. |
+| `replay` | `native-replay/1` | Replay a request over a checked package. |
+| `generate` | `native-generate/1` | Generate code per item; return typed per-item results. |
+| `inspect` | handoff directory | Verify a checked-package handoff. |
+
+`fsl <verb> --example` prints a minimal request for `compile`, `run`,
+`export`, `analyze`, `monitor` and `replay`. `fsl <verb> --help` shows the
+options of one verb. Output is text by default; `--format json` selects the
+outcome document.
+
+`compile` writes a handoff directory for `inspect --handoff` when its request
+has a `handoff` member. The member names a new directory, the package name and
+the native join ceilings. This `compile.json` compiles `yes.fsl` and writes its
+handoff to `handoff`:
+
+```json
+{"format":"native-compile/1","request":{"models":[],"program":{"source":{"file":"yes.fsl","authority":"example","identity":"yes","document":"ExampleYes","formal_revision":1}},"handoff":{"directory":"handoff","package_name":"yes","native_join":{"work_units":1000000,"storage":1000000}}}}
+```
+
+```sh
+fsl compile compile.json
+fsl inspect --handoff handoff
+```
+
+`run --engine` accepts `interpreter`, `aot` or `jit`. The interpreter is the
+linked engine; the others are refused before anything runs.
+
+Every command ends with FSL's own exit code, passed through unchanged:
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | success |
+| 10 | violation or undefined |
+| 11 | a finite observation window did not decide the result |
+| 20 | refused |
+| 21 | unsupported |
+| 22 | incomplete or inconclusive |
+| 30 | internal failure |
+
+A provider configuration file names each provider's executable `path` and its
+optional `arguments`:
 
 ```json
 {"format":"filament.provider-config/v1","providers":[{"path":"./provider","arguments":["--mode","safe"]}]}
 ```
 
-Pass the file with `--provider-config <path>`. The file is read only when named;
-there is no discovery or ambient provider search. Invalid files and unsupported
-format versions are refused before execution. Provider process limits remain
-caller-owned settings and do not belong in this document. Relative executable
-paths are resolved from the configuration file's directory.
+Pass it with `--provider-config <path>`; `fsl` reads no other provider
+configuration. Invalid files are refused before execution. Relative paths
+resolve from the file's directory.
 
 ## Library
 
 The `filament-driver` library crate exposes `drive`, which runs one request
-through the stages below. FSL owns the language and the generators own code
-generation, and the driver is the one place that joins them.
+through these stages:
 
-1. Parse, select, check and package the source with FSL, sharing one `Cancel`
-   handle. The result is the `checked-package/v2` bytes and their identity.
-2. Read those bytes back through Contract IR's reader. The package it admits
-   carries the identity FSL just emitted.
-3. Write the items to negotiate from the package's own checked requirement
-   records, one per record. A unit with no scalar operation application has no
-   records, so nothing is routed and nothing is generated.
+1. Check and package the source with FSL, sharing one `Cancel` handle. The
+   result is the `checked-package/v2` bytes and their identity.
+2. Read those bytes back through Contract IR's reader.
+3. Write one item to negotiate per checked requirement record in the package.
 4. Convert every registered backend to the code generator's backend kind. An
-   id with no kind refuses the run before any negotiation, naming each one.
+   id with no kind refuses the run before any negotiation.
 5. Negotiate with the backend providers, then route the items settled as
    supported.
-6. Ask the code generator to generate for each routed item and return its
-   settlements, claim map and generated artifacts.
+6. Generate code for each routed item and return its settlements, claim map
+   and generated artifacts.
 
-The registry of backends is a value the caller builds from provider manifests
-and passes in.
+The caller builds the registry of backends from provider manifests and passes
+it in.
 
 `execute` is the smaller entry point behind `fsl run`: it compiles one
 source and calls one function on the selected engine, returning FSL's typed
 outcome unchanged.
 
+`analyze` runs FSL's native analysis and settles each item through the
+driver's backend negotiation.
+
+The library re-exports FSL's `ObjectEnvironment`, so a caller can build the
+object environment for `execute` without depending on an FSL crate.
+
 ## Crates
+
+The default build holds these crates:
 
 | Crate | Role |
 | --- | --- |
-| `filament-driver` (root) | The library: `drive`, `execute`, the registry, limits and the cache interface. Depends on FSL and the code generator. |
-| `fsl-cli` | The `fsl` binary: argument parsing and the command handlers. Depends on the driver and the cache. |
-| `filament-plugin-host` | The process boundary for out-of-process backend providers: framing, wire types and lifecycle for the `filament.plugin-wire/v1` protocol. |
-| `filament-cache` | A content-addressed on-disk cache that implements the driver's cache interface. |
-
-The driver defines the cache interface and the cache implements it, so the
-library never depends on its own cache.
+| `filament-driver` (root) | The library: `drive`, `execute`, `analyze`, limits and the cache interface. |
+| `fsl-cli` | The `fsl` binary. Depends on the driver and the cache. |
+| `filament-plugin-host` | The `filament.plugin-wire/v1` process boundary for backend providers. |
+| `filament-cache` | A content-addressed on-disk cache behind the driver's cache interface. |
+| `fsl-test-provider` | A process provider used by the command-line tests. |
 
 ## Filament ecosystem
 
@@ -188,16 +217,22 @@ library never depends on its own cache.
   <img alt="The Filament repositories. The main chain runs from the standard, filament-specification, to the compiler, filament-spec-language, then filament-contract-ir, filament-contract-codegen and filament-contract-runtime. filament-spec-language also feeds filament-protocol, and filament-contract-ir feeds filament-analyze. filament-observation feeds filament-protocol and filament-mltl. Above the chain, filament-driver runs it, filament-integration tests it and filament-verification plans verification. Below it, shared libraries used throughout: filament-eval, filament-exact, filament-semantic-value, filament-walk, filament-canonical and filament-verification-contracts." src="docs/images/ecosystem-light.svg">
 </picture>
 
-filament-driver sits above the main chain and runs it. It
-depends on the FSL layer crates from
+filament-driver runs the main chain. Its `drive`, `execute` and `analyze`
+entry points call the FSL command, analyze, package, replay and semantics crates from
 [filament-spec-language](https://github.com/agent-ix/filament-spec-language),
-on [filament-contract-codegen](https://github.com/agent-ix/filament-contract-codegen),
-on the model crate of
-[filament-contract-ir](https://github.com/agent-ix/filament-contract-ir), and on
-[filament-canonical](https://github.com/agent-ix/quire-canonical) and
-[filament-exact](https://github.com/agent-ix/filament-exact). No FSL, IR or
-code-generator crate depends on it. It also uses `ix-cli-kit` for the
-command-line exit and stream conventions.
+all at one FSL revision. They also call
+[filament-contract-codegen](https://github.com/agent-ix/filament-contract-codegen)
+and the model crate of
+[filament-contract-ir](https://github.com/agent-ix/filament-contract-ir).
+The driver also depends on
+[filament-contract-runtime](https://github.com/agent-ix/filament-contract-runtime),
+[filament-eval](https://github.com/agent-ix/filament-eval),
+[filament-observation](https://github.com/agent-ix/filament-observation),
+[filament-semantic-value](https://github.com/agent-ix/filament-semantic-value),
+[filament-canonical](https://github.com/agent-ix/filament-canonical) and
+[filament-exact](https://github.com/agent-ix/filament-exact).
+
+No FSL, IR or code-generator crate depends on the driver.
 
 ## Building and testing
 
@@ -207,8 +242,11 @@ make lint        # clippy, warnings are errors
 make test        # cargo test
 make deny        # license and source policy
 make spec        # quire validate over spec/
-make ci          # every gate above plus doc checks
+make ci          # every gate above plus size-ratchet, examples-check and docs
 ```
+
+`make cli-contracts FSL=/absolute/path/to/fsl` tests a prebuilt `fsl` through
+real subprocesses; see [cli-contracts](cli-contracts/README.md).
 
 `make build` makes a release build. Requirements live in
 [`spec/`](spec/spec.md).
@@ -217,8 +255,6 @@ make ci          # every gate above plus doc checks
 
 Contributions are welcome under the contributor license agreement. See
 [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md).
-
-Maintainers: see the [FSL alpha release runbook](RELEASE.md).
 
 ## License
 

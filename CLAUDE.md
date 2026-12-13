@@ -15,7 +15,7 @@ make tools          # install/check rustfmt, clippy, cargo-deny, and quire
 make deny           # cargo deny check licenses sources
 make spec           # quire validate 'spec/**/*.md'
 make examples-check # build fsl here, run the filament-examples suite (running + staged)
-make ci             # fmt-check + lint + test + examples-check + deny + docs + spec
+make ci             # fmt-check + lint + test + size-ratchet + examples-check + deny + docs + spec
 ```
 
 The `fsl-cli` tests `signal_is_forwarded_after_active_cleanup_and_defaults_without_a_session`
@@ -35,22 +35,29 @@ or exceed a bounded wait (observed in about 6–7 s in sandbox runs versus about
 ## Layout
 
 ```
-src/lib.rs             # filament-driver library root
+src/lib.rs                # filament-driver library root
 filament-plugin-host/     # process-provider transport and lifecycle boundary
-tests/drive.rs         # driver acceptance tests (real FSL and CG calls)
+filament-cache/           # content-addressed cache implementing the driver cache interface
+fsl-test-provider/        # test process provider for the provider-config tests
+tests/drive.rs            # driver acceptance tests (real FSL and CG calls)
 tests/dependency_edges.rs # driver package-graph assertion
-fsl-cli/src/cli.rs   # user-facing command parser and handlers
-fsl-cli/src/main.rs  # fsl binary entry point
-fsl-cli/tests/       # CLI contract and binary process tests
-benches/               # criterion benchmarks (opt-in; add criterion to dev-deps)
-spec/                  # requirements artifacts
-scripts/               # local tooling
+fsl-cli/src/cli.rs        # user-facing command parser and handlers
+fsl-cli/src/main.rs       # fsl binary entry point
+fsl-cli/tests/            # CLI contract and binary process tests
+cli-contracts/            # separate workspace: tests a prebuilt fsl through subprocesses
+tools/                    # alpha-journey-gate: runs the install and tutorial journeys
+spec/                     # requirements artifacts
+docs/images/              # figures.json and the generated README figures
 ```
 
 ## Place in the package graph
 
-The `filament-driver` package depends on the FSL layer crates
-and CG. Do not add a dependency from `filament-driver` to the downstream
+The `filament-driver` package depends on the FSL facades (`fsl-command`,
+`fsl-analyze`, `fsl-replay`) and named FSL member crates (`fsl-package-*`,
+`fsl-replay-*`, `fsl-semantics-*` and others), all at one FSL revision, and on
+CG, IR's model crate, `filament-checked`, `filament-contract-runtime`,
+`filament-observation`, `filament-semantic-value`, `filament-canonical` and
+`filament-exact`. Do not add a dependency from `filament-driver` to the downstream
 `filament-cache` package. The separate `fsl-cli` package depends on the driver
 interface and cache package. Do not
 add a dependency on the FSL root crate
