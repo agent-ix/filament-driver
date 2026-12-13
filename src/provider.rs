@@ -18,9 +18,10 @@ use fsl_package_base::EmittedPackage;
 use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
 use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_base::proof_result::{
-    Certification, ProofBasis, TerminalRecord, TerminalValue, UnavailabilityCause,
+    Certification, ProofBasis, TerminalValue, UnavailabilityCause,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_settle::TerminalRecord;
 use ix_trace_rs::implements;
 
 use crate::ProviderManifest;

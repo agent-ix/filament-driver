@@ -67,6 +67,7 @@ fsl-replay-engine = { git = "https://github.com/agent-ix/filament-spec-language"
 fsl-replay-planner = { git = "https://github.com/agent-ix/filament-spec-language", rev = "abe72851ff72289a3b3640f27c9bb9024e91a99e" }
 fsl-replay-base = { git = "https://github.com/agent-ix/filament-spec-language", rev = "abe72851ff72289a3b3640f27c9bb9024e91a99e" }
 fsl-replay-spine = { git = "https://github.com/agent-ix/filament-spec-language", rev = "abe72851ff72289a3b3640f27c9bb9024e91a99e" }
+fsl-replay-settle = { git = "https://github.com/agent-ix/filament-spec-language", rev = "abe72851ff72289a3b3640f27c9bb9024e91a99e" }
 fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", rev = "abe72851ff72289a3b3640f27c9bb9024e91a99e" }
 fsl-semantics-check = { git = "https://github.com/agent-ix/filament-spec-language", rev = "abe72851ff72289a3b3640f27c9bb9024e91a99e" }
 fsl-semantics-library = { git = "https://github.com/agent-ix/filament-spec-language", rev = "abe72851ff72289a3b3640f27c9bb9024e91a99e" }
