@@ -694,9 +694,9 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                 }
             }
         };
-        let mut expected = fsl_command::outcome_format::outcome_document_bytes(&document)
+        let mut expected = ix_cli_kit::json::encode_canonical(&document, false)
             .expect("producer document");
-        expected.push(b'\n');
+        expected.push('\n');
         let path = std::path::Path::new(request);
         let relative = Command::new(FSL)
             .current_dir(fixtures)
