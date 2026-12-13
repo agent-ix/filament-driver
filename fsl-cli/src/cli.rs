@@ -1992,8 +1992,7 @@ fn with_format_as(
             if let Some(command_name) = command_name {
                 // Only the header the renderer wrote is replaced; text without it
                 // (the first diagnostic line, for one) is left untouched.
-                let operation = serde_json::to_value(document)
-                    .ok()
+                let operation = outcome_value(document)
                     .and_then(|value| value["operation"].as_str().map(str::to_owned));
                 if let Some(operation) = operation {
                     rendered = relabel_header(&rendered, &operation, command_name);
@@ -2024,7 +2023,7 @@ fn with_format_as(
 /// Add the driver's accepted CLI spelling when a request-provided observation
 /// input limit stops a clause run. The structured FSL result remains unchanged.
 fn observation_input_limit_hint(document: &OutcomeDocument) -> Option<String> {
-    let value = serde_json::to_value(document).ok()?;
+    let value = outcome_value(document)?;
     let items = value.get("items")?.as_array()?;
     let cause = items.iter().find_map(|item| {
         let cause = item.get("cause")?;
@@ -2146,10 +2145,15 @@ mod generate_registry_tests {
 /// The wire form of `document` with the verb as the first diagnostic's
 /// `detail` payload.
 fn unrouted_wire(document: &OutcomeDocument, verb: &str) -> Option<serde_json::Value> {
-    let mut wire = serde_json::to_value(document).ok()?;
+    let mut wire = outcome_value(document)?;
     let diagnostic = wire.get_mut("diagnostics")?.get_mut(0)?.as_object_mut()?;
     diagnostic.insert("detail".to_owned(), serde_json::json!({ "verb": verb }));
     Some(wire)
+}
+
+fn outcome_value(document: &OutcomeDocument) -> Option<serde_json::Value> {
+    let bytes = outcome_document_bytes(document).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// Route a result to stdout in the selected output mode (FR-002): a refusal

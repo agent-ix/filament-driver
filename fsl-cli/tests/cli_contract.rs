@@ -358,7 +358,7 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
         Err(failure) => OutcomeDocument::from_package(&Err(failure)),
         Ok(parsed) => match select(parsed.value(), &packages, limits.model, &cancel) {
             Err(failure) => OutcomeDocument::from_package(&Err(failure)),
-            Ok(models) => match check(
+            Ok(models) => match check::<fsl_package_write::UseEmissionBudget>(
                 parsed.value(),
                 fsl_replay_spine::spine::UnitCheckOptions::new(
                     path.to_owned(),
@@ -818,7 +818,9 @@ fn check_markdown_source_read_refusal_keeps_requested_identity() {
     let diagnostic = fsl_cst::diagnostic::source_refusal(*refusal, limits.source.source_bytes);
     let expected = fsl_command::outcome_format::outcome_document_bytes(
         &OutcomeDocument::new(Operation::Check, None, diagnostic.code.category())
-            .with_diagnostics(vec![OutcomeDiagnostic::from_source_diagnostic(&diagnostic)]),
+            .with_diagnostics(vec![fsl_replay_spine::spine::from_source_diagnostic(
+                &diagnostic,
+            )]),
     )
         .expect("serialize typed source refusal");
     assert_fsl_document(&output.stdout, &expected);
@@ -2928,10 +2930,10 @@ fn run_fsl(arguments: &[&std::ffi::OsStr]) -> std::process::Output {
 
 /// The canonical JSON line `fsl --format json` writes for `document`.
 fn canonical_line(document: &OutcomeDocument) -> Vec<u8> {
-    let mut encoded =
-        ix_cli_kit::json::encode_canonical(document, false).expect("canonical outcome document");
-    encoded.push('\n');
-    encoded.into_bytes()
+    let mut encoded = fsl_command::outcome_format::outcome_document_bytes(document)
+        .expect("canonical outcome document");
+    encoded.push(b'\n');
+    encoded
 }
 
 /// The FSL FR-865 text form of `document`, as `fsl` writes it by default.

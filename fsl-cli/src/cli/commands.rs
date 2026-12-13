@@ -340,7 +340,9 @@ fn check_markdown_source(
                 fsl_cst::diagnostic::source_refusal(*refusal, limits.source.source_bytes);
             return CommandResult::document(
                 OutcomeDocument::new(Operation::Check, None, diagnostic.code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::from_source_diagnostic(&diagnostic)]),
+                    .with_diagnostics(vec![fsl_replay_spine::spine::from_source_diagnostic(
+                        &diagnostic,
+                    )]),
             );
         }
     };
@@ -1431,10 +1433,6 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
         command::GenerateRunFailure::Outcome(error) => CommandResult::failure(
             Category::InternalFailure,
             format!("the generated outcome failed strict readback: {error}"),
-        ),
-        command::GenerateRunFailure::OutcomeWrite(error) => CommandResult::failure(
-            Category::InternalFailure,
-            format!("the generated outcome could not be written: {error}"),
         ),
         command::GenerateRunFailure::Settlement(error) => CommandResult::failure(
             Category::InternalFailure,

@@ -499,7 +499,7 @@ mod tests {
         let selected = select(&parsed, &packages, limits.model, &cancel)
             .expect("select")
             .into_value();
-        let checked = check(
+        let checked = check::<fsl_package_write::UseEmissionBudget>(
             &parsed,
             fsl_replay_spine::spine::UnitCheckOptions::new(
                 "held".to_owned(),
