@@ -3231,6 +3231,7 @@ fn diagnostic_codes(output: &Output) -> Vec<(String, String)> {
 }
 
 #[test]
+#[trace("TC-049", "FR-002-AC-34")]
 fn check_fences_preserves_the_shared_outcome() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let cwd = dir.path();
@@ -3328,6 +3329,7 @@ object_types:
 }
 
 #[test]
+#[trace("TC-049", "FR-002-AC-34")]
 fn check_fences_refuses_mixed_or_incomplete_argv_before_reading() {
     let complete = [
         "--fences",

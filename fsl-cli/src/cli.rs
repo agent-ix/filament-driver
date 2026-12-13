@@ -710,6 +710,7 @@ impl CompileOptions {
 
 /// The inventory form has no source, extension, or limit operands. Check
 /// every argument before the shared command opens the first artifact.
+#[implements("FR-002-AC-34")]
 fn check_fence_inventory(scanned: &Scanned) -> CommandResult {
     let usage = || CommandResult::input_refusal(Operation::Check, entry_usage(Verb::Check));
     if !scanned.has(options::FENCES)
@@ -1811,7 +1812,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
 /// ran in [`parse_invocation`]; then an option the verb's table entry does
 /// not list refuses, a help option answers, the verb's operand and value
 /// checks refuse, and only then does the operation run.
-#[implements("FR-002-AC-28")]
+#[implements("FR-002-AC-28", "FR-002-AC-34")]
 fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> CommandResult {
     let Some(entry) = options::entry(verb.name()) else {
         return unrouted_option_refusal(verb, raw_arguments)

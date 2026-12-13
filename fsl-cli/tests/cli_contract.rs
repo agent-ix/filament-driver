@@ -1514,6 +1514,7 @@ fn check_text_refusal_prints_its_message_once() {
 /// Provenance: QSL-2202.
 #[test]
 #[trace("FSpec-FR-301-AC-3")]
+#[trace("TC-049", "FR-002-AC-31")]
 fn check_bad_option_json_refuses_on_stdout_only() {
     let output = Command::new(FSL)
         .args(["check", SOURCE, "--bogus", "--format", "json"])
@@ -1950,6 +1951,7 @@ fn null_expression_refusal_exits_twenty_at_s3() {
 
 /// Trace: FR-002-AC-1, FR-002-AC-3; argument refusals retain the selected FSL operation.
 #[test]
+#[trace("FR-002-AC-1", "FR-002-AC-3")]
 fn implemented_verb_argument_refusals_use_the_selected_operation() {
     let cases = [
         (
