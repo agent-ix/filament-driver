@@ -218,7 +218,7 @@ The default build holds these crates:
 </picture>
 
 filament-driver runs the main chain. Its `drive`, `execute` and `analyze`
-entry points call the FSL command, package, replay and semantics crates from
+entry points call the FSL command, analyze, package, replay and semantics crates from
 [filament-spec-language](https://github.com/agent-ix/filament-spec-language),
 all at one FSL revision. They also call
 [filament-contract-codegen](https://github.com/agent-ix/filament-contract-codegen)
