@@ -2252,16 +2252,19 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
     let primary = if plain {
         result.text_output.clone()
     } else if format == OutputFormat::Json {
-        let encoded = if let Some(bytes) = &result.document_bytes {
+        let encoded: Result<Option<Vec<u8>>, String> = if let Some(bytes) = &result.document_bytes {
             Ok(Some(bytes.clone()))
         } else {
             match &result.analyze_document {
                 Some(document) => ix_cli_kit::json::encode_canonical(document, false)
-                    .map(|encoded| Some(encoded.into_bytes())),
+                    .map(|encoded| Some(encoded.into_bytes()))
+                    .map_err(|error| error.to_string()),
                 None => result
                     .document
                     .as_ref()
-                    .map(|document| outcome_document_bytes(document))
+                    .map(|document| {
+                        outcome_document_bytes(document).map_err(|error| error.to_string())
+                    })
                     .transpose(),
             }
         };

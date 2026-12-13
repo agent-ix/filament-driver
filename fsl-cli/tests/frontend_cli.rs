@@ -694,10 +694,9 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                 }
             }
         };
-        let expected = format!(
-            "{}\n",
-            ix_cli_kit::json::encode_canonical(&document, false).expect("producer document")
-        );
+        let mut expected = fsl_command::outcome_format::outcome_document_bytes(&document)
+            .expect("producer document");
+        expected.push(b'\n');
         let path = std::path::Path::new(request);
         let relative = Command::new(FSL)
             .current_dir(fixtures)
@@ -813,11 +812,10 @@ fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_pro
         .args(["--format", "json"])
         .output()
         .expect("run clause");
-    let expected = format!(
-        "{}\n",
-        ix_cli_kit::json::encode_canonical(&document, false).expect("canonical monitor")
-    );
-    assert_eq!(output.stdout, expected.as_bytes());
+    let mut expected = fsl_command::outcome_format::outcome_document_bytes(&document)
+        .expect("canonical monitor");
+    expected.push(b'\n');
+    assert_eq!(output.stdout, expected);
     assert_eq!(
         output.status.code(),
         Some(i32::from(document.category().exit_code()))
@@ -2561,6 +2559,9 @@ fn run_refuses_a_bare_integer_argument_with_the_owner_refusal() {
         .err()
         .expect("the owner refuses a bare argument before preparing a call");
     let expected = error.outcome_document(fsl_replay_base::outcome::label::Operation::Execute);
+    let mut expected_bytes = fsl_command::outcome_format::outcome_document_bytes(&expected)
+        .expect("the owner refusal document");
+    expected_bytes.push(b'\n');
     let output = fsl(&[
         "run",
         path.to_str().expect("UTF-8 path"),
@@ -2574,12 +2575,7 @@ fn run_refuses_a_bare_integer_argument_with_the_owner_refusal() {
     );
     assert_eq!(
         output.stdout,
-        format!(
-            "{}\n",
-            ix_cli_kit::json::encode_canonical(&expected, false)
-                .expect("the owner refusal document")
-        )
-        .as_bytes()
+        expected_bytes
     );
 }
 

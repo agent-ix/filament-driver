@@ -63,11 +63,11 @@ fn source_file(label: &str, contents: &str) -> (TestDirectory, String) {
 /// What the binary must print: the kit's canonical encoding of the library
 /// document plus a newline, with the exit code of the document's category.
 fn expected(document: &OutcomeDocument) -> (Vec<u8>, i32) {
-    let mut encoded =
-        ix_cli_kit::json::encode_canonical(document, false).expect("encode library document");
-    encoded.push('\n');
+    let mut encoded = fsl_command::outcome_format::outcome_document_bytes(document)
+        .expect("encode library document");
+    encoded.push(b'\n');
     (
-        encoded.into_bytes(),
+        encoded,
         i32::from(document.category().exit_code()),
     )
 }
@@ -93,7 +93,7 @@ fn library_check(path: &str, bytes: &[u8]) -> OutcomeDocument {
         Ok(models) => models,
         Err(failure) => return OutcomeDocument::from_check(&Err(failure)),
     };
-    OutcomeDocument::from_check(&check(
+    OutcomeDocument::from_check(&check::<fsl_package_write::UseEmissionBudget>(
         parsed.value(),
         fsl_replay_spine::spine::UnitCheckOptions::new(
             path.to_owned(),
@@ -126,7 +126,7 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
         Ok(models) => models,
         Err(failure) => return OutcomeDocument::from_package(&Err(failure)),
     };
-    let checked = match check(
+    let checked = match check::<fsl_package_write::UseEmissionBudget>(
         parsed.value(),
         fsl_replay_spine::spine::UnitCheckOptions::new(
             path.to_owned(),
@@ -139,7 +139,11 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
         Ok(checked) => checked,
         Err(failure) => return OutcomeDocument::from_package(&Err(failure)),
     };
-    let packaged = package(checked.value(), PackageEmissionLimits::default(), &cancel);
+    let packaged = package::<fsl_package_write::UseEmissionBudget>(
+        checked.value(),
+        PackageEmissionLimits::default(),
+        &cancel,
+    );
     let document = OutcomeDocument::from_package(&packaged);
     // FSL FR-286 "Compile results": a compile success carries the `packaged`
     // result with the package length.
