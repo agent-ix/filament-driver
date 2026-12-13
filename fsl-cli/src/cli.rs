@@ -2250,10 +2250,10 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
         && result.document_bytes.is_none()
         && result.analyze_document.is_none();
     let primary = if plain {
-        result.text_output.clone()
+        result.text_output.as_ref().map(|text| text.as_bytes().to_vec())
     } else if format == OutputFormat::Json {
         let encoded: Result<Option<Vec<u8>>, String> = if let Some(bytes) = &result.document_bytes {
-            Ok(Some(bytes.clone()))
+            Ok(Some(bytes.as_bytes().to_vec()))
         } else {
             match &result.analyze_document {
                 Some(document) => ix_cli_kit::json::encode_canonical(document, false)
@@ -2282,11 +2282,11 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
             }
         }
     } else {
-        result.text_output.clone()
+        result.text_output.as_ref().map(|text| text.as_bytes().to_vec())
     };
     let mut category = result.category;
     if let Some(primary) = primary {
-        match streams::write_primary_stdout(primary.as_bytes()) {
+        match streams::write_primary_stdout(&primary) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return result.category,
             Err(error) => {
