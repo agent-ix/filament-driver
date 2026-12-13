@@ -1312,7 +1312,10 @@ mod tests {
         )
         .expect("a cancellation maps to an FSL incomplete record");
 
-        assert_eq!(record.value(), &TerminalValue::Incomplete(cause));
+        assert!(matches!(
+            record.value(),
+            TerminalValue::Incomplete(actual) if actual == &cause
+        ));
         assert_eq!(record.request_index(), request_index);
         assert_eq!(record.backend(), Some(&backend));
     }
@@ -1349,7 +1352,7 @@ mod tests {
         .terminal_record()
         .expect("CG maps no-verdict evidence to failed");
 
-        assert_eq!(failed.value(), &TerminalValue::Failed);
+        assert!(matches!(failed.value(), TerminalValue::Failed));
         assert_eq!(failed.request_index().get(), 4);
         assert_eq!(
             failed.backend().map(BackendId::as_str),
