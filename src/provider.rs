@@ -1302,11 +1302,10 @@ mod tests {
     fn cancelled_incomplete_terminal_uses_fsl_constructor() {
         let request_index = fsl_foundation::RequestIndex::new(8);
         let backend = BackendId::new("kani".to_owned());
-        let cause = IncompleteCause::Cancelled {
-            source: CancelCause::Deadline,
-        };
         let record = ProviderItemResult::<KaniExecutionEvidence, KaniProviderFailure>::terminal_record_for_value(
-            TerminalValue::Incomplete(cause.clone()),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Deadline,
+            }),
             request_index,
             backend.clone(),
         )
@@ -1314,7 +1313,9 @@ mod tests {
 
         assert!(matches!(
             record.value(),
-            TerminalValue::Incomplete(actual) if actual == &cause
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Deadline,
+            })
         ));
         assert_eq!(record.request_index(), request_index);
         assert_eq!(record.backend(), Some(&backend));
