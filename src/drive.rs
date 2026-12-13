@@ -697,7 +697,7 @@ fn execute_scalar_items(
             application: item.node().clone(),
             occurrence: item.occurrence().clone(),
         };
-        let bound = match fsl_replay_spine::spine::bind_scalar_operands(
+        let bound = match fsl_replay_engine::spine::bind_scalar_operands(
             admitted,
             models,
             checked_unit,
