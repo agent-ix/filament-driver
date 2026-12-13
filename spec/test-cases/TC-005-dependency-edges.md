@@ -28,8 +28,13 @@ FR-014-AC-2 and FR-014-AC-3.
    packages by their source,
    `git+https://github.com/agent-ix/filament-spec-language`. Compare the driver's
    complete direct normal/build inventory and its separate direct development
-   inventory with exact-set equality. Retain exactly six normal FSL layer
-   edges. `fsl-replay` owns the default parser context; `fsl-analyze` is a normal edge
+   inventory with exact-set equality and package-id cardinality. Its direct FSL
+   edges are `fsl-analyze`, `fsl-command`, `fsl-foundation`, `fsl-model-intake`,
+   `fsl-package-base`, `fsl-package-read`, `fsl-package-write`,
+   `fsl-qualification`, `fsl-replay`, `fsl-replay-base`, `fsl-replay-engine`,
+   `fsl-replay-planner`, `fsl-replay-spine`, `fsl-route`,
+   `fsl-semantics-check`, `fsl-semantics-library`, `fsl-semantics-model` and
+   `fsl-semantics-value`. `fsl-replay` owns the default parser context; `fsl-analyze` is a normal edge
    ([FR-019](../functional/FR-019-prepare-the-complete-monitor-program-under-one-budget.md) Dependencies).
 2. Traverse the complete normal/build dependency closure from `filament-driver`.
    Identify `filament-cache` and inspect its direct dependency edges. Existing
@@ -53,16 +58,26 @@ FR-014-AC-2 and FR-014-AC-3.
    routed replay. This focused assertion verifies FR-001-AC-1 without relying
    on the driver-edge assertions in the main test.
 
-Test: `tests/dependency_edges.rs`, `tc_005_driver_edges_match_the_adr_011_allow_list`.
-Focused codegen test: `tests/dependency_edges.rs`,
-`tc_005_codegen_direct_fsl_edges_match_authorized_inventory` (FR-001-AC-1).
+Main test: `tests/dependency_edges.rs`,
+`tc_005_driver_edges_match_the_adr_011_allow_list`.
+Independent focused checks: `tc_005_driver_direct_fsl_edges_match_authorized_inventory`
+and `tc_005_codegen_direct_fsl_edges_match_authorized_inventory` in the same file
+(both FR-001-AC-1). The main test can fail first on the inherited
+`filament-checked` edge, so run the independent driver FSL check to establish its
+direct FSL names and package-id cardinality separately.
 
 ## Expected Results
 
-- The driver's normal and build dependencies are exactly `fsl-analyze`,
-  `fsl-foundation`, `fsl-package`, `fsl-replay`, `fsl-route`, `fsl-semantics`,
-  `filament-exact`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`,
-  `ix-trace-rs`, `filament-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`. `ix-trace-rs` compiles production `implements` attributes; `serde_json` is a
+- The driver's normal and build dependencies include exactly the FSL crates
+  listed in Test Procedure step 1, plus the authorized non-FSL exceptions:
+  `filament-exact`, `filament-contract-codegen`, `filament-contract-model`,
+  `filament-contract-runtime`, `ix-trace-rs`, `filament-canonical`,
+  `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and
+  `thiserror`. The full direct inventory is exact-set asserted. In particular,
+  package ownership is expressed by `fsl-package-base/read/write`, replay
+  ownership by `fsl-replay` plus `fsl-replay-base/engine/planner/spine`, and
+  semantics ownership by `fsl-semantics-check/library/model/value`.
+  `ix-trace-rs` compiles production `implements` attributes; `serde_json` is a
   normal edge for production projection of FR-331's retained optional
   `bounds` member. The direct `filament-semantic-value` normal edge supplies
   existing shared catalog owner types after their ownership moved out of
@@ -74,8 +89,10 @@ Focused codegen test: `tests/dependency_edges.rs`,
   `filament-plugin-host` is not in the driver's normal or build dependency
   closure. No package in the driver's transitive normal/build dependency
   closure is `filament-cache`.
-- The driver's direct development dependencies are exactly `fsl-semantics`
-  and `filament-checked`. `fsl-semantics` enables `test-support`; `fsl-analyze` is not a development edge: FR-019 takes
+- The driver's direct development dependencies are exactly
+  `fsl-semantics-check`, `filament-checked`, `xtask`, `fsl-qualification`,
+  `fsl-eval`, `filament-spec-language`, `filament-eval` and `tempfile`.
+  `fsl-semantics-check` enables `test-support`; `fsl-analyze` is not a development edge: FR-019 takes
   it as a normal dependency for `PlanRoot` and `AdmittedPlanAuthority`.
   `filament-observation` is a normal edge because FR-019's request field
   `progress` has type `filament_observation::authority::progress::View`, issued

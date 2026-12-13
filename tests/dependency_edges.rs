@@ -524,3 +524,48 @@ fn tc_005_codegen_direct_fsl_edges_match_authorized_inventory() {
         "each authorized codegen FSL owner has exactly one package id"
     );
 }
+
+#[trace("FR-001-AC-1")]
+#[test]
+fn tc_005_driver_direct_fsl_edges_match_authorized_inventory() {
+    let graph = Graph::load();
+    let driver = graph.ids_named("filament-driver");
+    assert_eq!(driver.len(), 1, "one driver package");
+    let direct_fsl: Vec<&Package> = graph
+        .deps_of(driver[0])
+        .filter(|package| package.is_fsl())
+        .collect();
+    let actual: BTreeSet<&str> = direct_fsl
+        .iter()
+        .map(|package| package.name.as_str())
+        .collect();
+    let expected: BTreeSet<&str> = [
+        "fsl-analyze",
+        "fsl-command",
+        "fsl-foundation",
+        "fsl-model-intake",
+        "fsl-package-base",
+        "fsl-package-read",
+        "fsl-package-write",
+        "fsl-qualification",
+        "fsl-replay",
+        "fsl-replay-base",
+        "fsl-replay-engine",
+        "fsl-replay-planner",
+        "fsl-replay-spine",
+        "fsl-route",
+        "fsl-semantics-check",
+        "fsl-semantics-library",
+        "fsl-semantics-model",
+        "fsl-semantics-value",
+    ]
+    .into_iter()
+    .collect();
+
+    assert_eq!(actual, expected, "driver's direct FSL owners are authorized");
+    assert_eq!(
+        direct_fsl.len(),
+        expected.len(),
+        "each authorized driver FSL owner has exactly one package id"
+    );
+}

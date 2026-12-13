@@ -291,7 +291,12 @@ the request's selected byte ceiling.
   and its retained root-source bytes do not exceed
   `SpineLimits.source.source_bytes`.
 - The driver's normal and build dependencies SHALL be exactly
-  `fsl-analyze`, `fsl-command`, `fsl-foundation`, `fsl-model-intake`, `fsl-package`, `fsl-qualification`, `fsl-replay`, `fsl-route`, `fsl-semantics`,
+  `fsl-analyze`, `fsl-command`, `fsl-foundation`, `fsl-model-intake`,
+  `fsl-package-base`, `fsl-package-read`, `fsl-package-write`,
+  `fsl-qualification`, `fsl-replay`, `fsl-replay-base`, `fsl-replay-engine`,
+  `fsl-replay-planner`, `fsl-replay-spine`, `fsl-route`,
+  `fsl-semantics-check`, `fsl-semantics-library`, `fsl-semantics-model`,
+  `fsl-semantics-value`,
   `filament-exact`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`,
   `ix-trace-rs`, `filament-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`. The direct
   `serde_json` edge is required to project FR-331's optional `bounds` member
@@ -319,12 +324,12 @@ the request's selected byte ceiling.
   attributes; it is not used at runtime. This edge is permitted by ADR-011 §6.1.
   The cache boundary is specified separately in FR-001-AC-11 and FR-012.
 - The driver's direct development dependencies SHALL be exactly
-  `fsl-semantics`, `filament-checked`, `xtask`, `fsl-qualification`, `fsl-eval`,
+  `fsl-semantics-check`, `filament-checked`, `xtask`, `fsl-qualification`, `fsl-eval`,
   `filament-spec-language`, `filament-eval` and `tempfile`. The qualification
   tests enable `fsl-qualification/test-support`; the FSL root development
   edge supplies only its public version inventory. The test-only `xtask` edge
   supplies the separately owned published-FSpec fixture helper.
-  `fsl-semantics` is test-only and
+  `fsl-semantics-check` is test-only and
   enables `test-support`; `filament-checked` is test-only and supplies the
   existing `DeclarationKey` plain-value owner after extraction from FSL.
   `fsl-analyze` is a normal edge
@@ -340,7 +345,7 @@ the request's selected byte ceiling.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-001-AC-1 | The driver's normal and build dependency set matches FSL ADR-011 §6.1 and the specified driver-layer exceptions: it contains exactly `fsl-analyze`, `fsl-command`, `fsl-foundation`, `fsl-model-intake`, `fsl-package`, `fsl-qualification`, `fsl-replay`, `fsl-route`, `fsl-semantics`, `filament-exact`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`, `ix-trace-rs`, `filament-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`; `fsl-command` supplies native analysis, `fsl-qualification` supplies the public product qualification host/assembly, no direct normal/build FSL-root edge is added, `fsl-replay` owns the default parser context, and `ix-trace-rs` compiles production `implements` attributes. `serde_json` is required for production projection of FR-331's retained optional `bounds` member and RT supplies FR-015/FR-017's native retained program/arena types. RT's normal/build closure contains no FSL package, IR/model, driver or codegen backedge. The driver's `filament-contract-model` is the one CG's IR crate depends on, CG's normal/build FSL edges are exactly `fsl-analyze`, `fsl-eval`, `fsl-foundation`, `fsl-model-intake`, `fsl-package`, `fsl-replay` and `fsl-semantics`, and the lock holds exactly one `filament-contract-model` package, so the driver's direct edge, CG's IR crate and FSL's `fsl-package` all resolve the same package id. | Test (TC-005) |
+| FR-001-AC-1 | The driver's normal and build dependency set matches FSL ADR-011 §6.1 and the specified driver-layer exceptions: it contains exactly `fsl-analyze`, `fsl-command`, `fsl-foundation`, `fsl-model-intake`, `fsl-package-base`, `fsl-package-read`, `fsl-package-write`, `fsl-qualification`, `fsl-replay`, `fsl-replay-base`, `fsl-replay-engine`, `fsl-replay-planner`, `fsl-replay-spine`, `fsl-route`, `fsl-semantics-check`, `fsl-semantics-library`, `fsl-semantics-model`, `fsl-semantics-value`, `filament-exact`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`, `ix-trace-rs`, `filament-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`; `fsl-command` supplies native analysis, `fsl-qualification` supplies the public product qualification host/assembly, no direct normal/build FSL-root edge is added, `fsl-replay` owns the default parser context, and `ix-trace-rs` compiles production `implements` attributes. `serde_json` is required for production projection of FR-331's retained optional `bounds` member and RT supplies FR-015/FR-017's native retained program/arena types. RT's normal/build closure contains no FSL package, IR/model, driver or codegen backedge. The driver's `filament-contract-model` is the one CG's IR crate depends on. CG's normal/build FSL edges are exactly `fsl-analyze`, `fsl-eval`, `fsl-foundation`, `fsl-model-intake`, `fsl-package`, `fsl-replay`, `fsl-replay-base`, `fsl-replay-certificate-check` and `fsl-semantics`: replay-base owns replay request/witness data used by replay adapters, while replay-certificate-check owns SMT certificate decoding/types used by routed replay. The lock holds exactly one `filament-contract-model` package, so the driver's direct edge, CG's IR crate and FSL's `fsl-package` resolve the same package id. `tests/dependency_edges.rs` asserts names and package-id cardinality; run `tc_005_driver_direct_fsl_edges_match_authorized_inventory` and `tc_005_codegen_direct_fsl_edges_match_authorized_inventory` independently when the main tc_005 test is stopped by its inherited `filament-checked` edge. | Tests (TC-005 and focused FR-001-AC-1 filters) |
 | FR-001-AC-2 | A run whose registry holds a `BackendId` with no CG kind refuses before any negotiation, with `invalid_capability`/`unknown-backend` and the unconverted ids in bytewise order. | Test (TC-002) |
 | FR-001-AC-3 | `route` is called only after negotiation, and only for `supported` items. | Test (TC-003) |
 | FR-001-AC-4 | The steps run in the order of the Description: compile and emit, the E5 read, the candidate step, conversion, negotiation, routing, generation. | Test (TC-001) |
