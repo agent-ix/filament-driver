@@ -534,10 +534,10 @@ mod tests {
     use fsl_replay_base::bounds::ReplayLimits;
     use fsl_replay_base::limits::spine_limits::SpineLimits;
     use fsl_replay_base::limits::spine_limits::StageLimits;
+    use fsl_replay_base::model_check::bound::verdict::{BoundComparison, Decision, UndecidedCause};
     use fsl_replay_base::outcome::label::Operation;
     use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalValue};
     use fsl_replay_base::result::terminal_data::IncompleteCause;
-    use fsl_replay_base::shared_wire::bound::verdict::{BoundComparison, Decision, UndecidedCause};
     use fsl_replay_engine::statistical::{
         ClaimForm, Coverage, StatisticalBasis, StatisticalConfidence, StatisticalMethod,
         StatisticalProvenance, StatisticalVerdict, VerdictBound,

@@ -97,7 +97,8 @@ mod tests {
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay::{OutcomeDocument, OutcomeItem};
     use fsl_replay_base::outcome::label::Operation;
-    use fsl_replay_base::proof_result::{TerminalRecord, UnavailabilityCause};
+    use fsl_replay_base::proof_result::UnavailabilityCause;
+    use fsl_replay_settle::TerminalRecord;
     use ix_trace_rs::trace;
     use serde_json::{Value, json};
 
