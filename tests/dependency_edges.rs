@@ -423,8 +423,11 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
     // CG's replay adapters use fsl-replay and fsl-analyze; it owns low-level
     // replay request and witness data through fsl-replay-base, while SMT
     // certificate decoding and certificate structures are owned by
-    // fsl-replay-certificate-check. Remaining direct facades supply model,
-    // evaluation, foundation, semantics and routing APIs used by generation.
+    // fsl-replay-certificate-check. fsl-route owns the shared routing
+    // vocabulary (Candidate, EvidenceKind, Mode, ProviderOrigin and
+    // BackendDescriptor) and RouteDisposition used by routed generation.
+    // Remaining direct facades supply model, evaluation, foundation and
+    // semantics APIs used by generation.
     let cg = graph.ids_named("filament-contract-codegen");
     assert_eq!(cg.len(), 1, "one CG revision");
     let cg_fsl: Vec<&Package> = graph.deps_of(cg[0]).filter(|p| p.is_fsl()).collect();
@@ -438,6 +441,7 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         "fsl-replay",
         "fsl-replay-base",
         "fsl-replay-certificate-check",
+        "fsl-route",
         "fsl-semantics",
     ]
     .into_iter()
@@ -512,6 +516,7 @@ fn tc_005_codegen_direct_fsl_edges_match_authorized_inventory() {
         "fsl-replay",
         "fsl-replay-base",
         "fsl-replay-certificate-check",
+        "fsl-route",
         "fsl-semantics",
     ]
     .into_iter()

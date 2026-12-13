@@ -52,11 +52,14 @@ FR-014-AC-2 and FR-014-AC-3.
    their exact names and package-id cardinality with the authorized inventory:
    `fsl-analyze`, `fsl-eval`, `fsl-foundation`, `fsl-model-intake`,
    `fsl-package`, `fsl-replay`, `fsl-replay-base`,
-   `fsl-replay-certificate-check` and `fsl-semantics`. `fsl-replay-base` owns
+   `fsl-replay-certificate-check`, `fsl-route` and `fsl-semantics`.
+   `fsl-replay-base` owns
    replay request/witness data used by the replay adapters; the certificate
    checker owns SMT certificate decoding and certificate structures used by
-   routed replay. This focused assertion verifies FR-001-AC-1 without relying
-   on the driver-edge assertions in the main test.
+   routed replay. `fsl-route` owns the shared routing vocabulary and
+   `RouteDisposition` used in routed generation. This focused assertion
+   verifies FR-001-AC-1 without relying on the driver-edge assertions in the
+   main test.
 
 Main test: `tests/dependency_edges.rs`,
 `tc_005_driver_edges_match_the_adr_011_allow_list`.
@@ -114,7 +117,9 @@ direct FSL names and package-id cardinality separately.
 - CG's direct normal/build edges into FSL are exactly
   `fsl-analyze`, `fsl-eval`, `fsl-foundation`, `fsl-model-intake`,
   `fsl-package`, `fsl-replay`, `fsl-replay-base`,
-  `fsl-replay-certificate-check` and `fsl-semantics`. The exact-name assertion
+  `fsl-replay-certificate-check`, `fsl-route` and `fsl-semantics`. `fsl-route`
+  owns the shared routing vocabulary and `RouteDisposition` used by routed
+  generation. The exact-name assertion
   is paired with package-id cardinality so duplicate identities cannot be
   hidden by set equality. The independent focused test above can run even if
   the main `tc_005` test first fails on the inherited `filament-checked` edge.
