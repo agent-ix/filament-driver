@@ -17,10 +17,8 @@ use revision::{local_path_revision, lock_entry, pinned_commit, LockEntry};
 const SHA: &str = "86acfdeedabe40674067342aaf2f639d48fc15f3";
 const OTHER: &str = "0123456789abcdef0123456789abcdef01234567";
 
-fn git_source(selector: &str, resolved: &str) -> String {
-    format!(
-        "git+https://github.com/agent-ix/filament-spec-language?rev={selector}#{resolved}"
-    )
+fn git_source(commit: &str) -> String {
+    format!("git+https://github.com/agent-ix/filament-spec-language?rev={SHA}#{commit}")
 }
 
 /// Trace: FR-002-AC-11, a git-pinned lock entry yields the full commit.
@@ -29,15 +27,13 @@ fn git_source(selector: &str, resolved: &str) -> String {
 fn a_git_source_lock_entry_yields_the_pinned_commit() {
     let lock = format!(
         "[[package]]\nname = \"other\"\nsource = \"x\"\n\n[[package]]\nname = \"fsl-analyze\"\nversion = \"0.1.0\"\nsource = \"{}\"\n",
-        git_source(SHA, SHA)
+        git_source(SHA)
     );
     let LockEntry::Source(source) = lock_entry(&lock) else {
         panic!("expected a source");
     };
     assert_eq!(pinned_commit(&source).as_deref(), Ok(SHA));
-    assert_eq!(pinned_commit(&git_source(SHA, OTHER)).as_deref(), Ok(OTHER));
-    assert!(pinned_commit(&git_source("short", OTHER)).is_err());
-    assert!(pinned_commit(&git_source(SHA, "short")).is_err());
+    assert!(pinned_commit(&git_source(OTHER)).is_err());
     assert!(pinned_commit("registry+https://example.test").is_err());
 }
 

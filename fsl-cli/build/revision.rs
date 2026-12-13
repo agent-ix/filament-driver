@@ -51,8 +51,8 @@ pub fn lock_entry(lock: &str) -> LockEntry {
     }
 }
 
-/// The 40-character commit a git `source` resolves, or why it is not a pinned
-/// FSL git source with full-length revision hashes.
+/// The 40-character commit a git `source` pins, checked against its `rev`
+/// query, or why it is not a pinned FSL git source.
 pub fn pinned_commit(source: &str) -> Result<String, String> {
     let (repository, commit) = source
         .rsplit_once('#')
@@ -60,10 +60,8 @@ pub fn pinned_commit(source: &str) -> Result<String, String> {
     let pinned = repository
         .strip_prefix("git+https://github.com/agent-ix/filament-spec-language?rev=")
         .ok_or("fsl-analyze must resolve from the pinned FSL git repository")?;
-    if !is_sha(pinned) {
-        return Err(format!(
-            "fsl-analyze source has an invalid revision query: {pinned}"
-        ));
+    if pinned != commit {
+        return Err("fsl-analyze Cargo.lock revision query and resolved commit differ".into());
     }
     if !is_sha(commit) {
         return Err(format!(
