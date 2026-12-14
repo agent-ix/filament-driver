@@ -927,8 +927,10 @@ fn configured_run_invokes_only_the_selected_process_and_retains_its_typed_result
     assert!(shutdown_markers.iter().all(|marker| marker.is_file()));
 }
 
-/// Trace: FR-006-AC-26; duplicate admitted identities refuse before any
-/// request and close both sessions. QSL-2192.
+/// Duplicate admitted identities refuse before any request and close both
+/// sessions. QSL-2192. Where the host does not enforce memory (every OS but
+/// Linux), stderr carries exactly one notice per started provider.
+#[trace("FR-006-AC-26", "FR-013-AC-18")]
 #[test]
 fn duplicate_provider_identities_refuse_before_negotiation_and_close_sessions() {
     let directory = tempfile::tempdir().expect("create isolated duplicate test directory");
@@ -967,7 +969,17 @@ fn duplicate_provider_identities_refuse_before_negotiation_and_close_sessions() 
         output.stdout,
         expected_document_bytes(Code::InvalidRequest, &message)
     );
-    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    let provider = test_provider_path::executable();
+    let expected_stderr = if cfg!(target_os = "linux") {
+        String::new()
+    } else {
+        format!(
+            "process provider `{}`: max_memory_bytes is not enforced on this platform\n",
+            provider.display()
+        )
+        .repeat(providers.len())
+    };
+    assert_eq!(String::from_utf8_lossy(&output.stderr), expected_stderr);
     assert!(request_markers.iter().all(|marker| !marker.exists()));
     assert!(shutdown_markers.iter().all(|marker| marker.is_file()));
 }
