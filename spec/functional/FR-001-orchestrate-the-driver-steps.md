@@ -318,7 +318,8 @@ the request's selected byte ceiling.
   The normal FSL `fsl-qualification` product edge supplies the public
   qualification host contract and complete corpus/matrix/parity assembly.
   No normal/build dependency of `filament-driver` or `fsl-cli` reaches
-  `xtask`, `fsl-conformance` or `fsl-jit`. The driver adds no
+  `xtask` or `fsl-conformance`. The driver and CLI may reach `fsl-jit`
+  transitively through FSL but neither depends on it directly. The driver adds no
   direct normal or build edge to the FSL root crate.
   The normal `ix-trace-rs` edge compiles the driver's production `implements`
   attributes; it is not used at runtime. This edge is permitted by ADR-011 §6.1.
@@ -377,7 +378,7 @@ the request's selected byte ceiling.
 | FR-001-AC-23 | Two generated function items that select the same checked node at different application occurrences retain two distinct contexts keyed by their original request indices. Each context contains the FSL-selected function declaration and exact occurrence, its producing source and dependency lock, the same E5-admitted package identity, and the matching CG `KaniObligationIdentity`; CG `ReplayInputs` use those retained source, lock, accounting, stage, domain and replay inputs; playback intake uses the smaller caller/proving-run byte and value decode limits. No identity or source is reconstructed from caller text or proof output. | Planned (TC-016; IR-610 E9 function producer; IR-1121 CG current-V2 function proof producer) |
 | FR-001-AC-24 | A FSL selection, IR admission or CG generation refusal is preserved as that owner’s typed refusal. After all three succeed, a missing, duplicate or mismatched request-index, occurrence, package, declaration or generated-identity association returns a driver `runtime_invariant` fault before provider execution or replay, without selecting another item or fallback context. | Planned (TC-016; IR-610 E9 function producer; IR-1121 CG current-V2 function proof producer) |
 | FR-001-AC-25 | The driver passes the caller's `SpineLimits.package.emit()` to FSL admission evidence at E5, preserving the exact `emit.output_bytes` value used for E4, including a caller-selected value. | Test and Inspection (TC-001) |
-| FR-001-AC-26 | The normal/build dependency closure rooted at `fsl-cli` contains none of `xtask`, `fsl-conformance` or `fsl-jit`; `tests/dependency_edges.rs` fails when a fixture adds any of those packages to that closure. | Test (TC-005) |
+| FR-001-AC-26 | The normal/build dependency closure rooted at `fsl-cli` excludes `xtask` and `fsl-conformance`. The CLI may reach `fsl-jit` transitively but has no direct normal/build dependency on it. Fixtures in `tests/dependency_edges.rs` verify both the forbidden edges and the allowed transitive edge. | Test (TC-005) |
 
 ## Dependencies
 

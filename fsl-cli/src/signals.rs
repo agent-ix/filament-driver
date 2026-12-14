@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Linux and macOS signal forwarding for explicitly routed plugin sessions,
-//! and signal reporting for `fsl analyze` and `fsl monitor`.
+//! and signal reporting for `fsl run`, `analyze`, `prove`, `generate` and `monitor`.
 //!
 //! Other CLI commands do not install handlers. A routed plugin session
 //! re-raises a received signal once its cleanup ends; a reporting session
@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use filament_exact::Cancel;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use filament_exact::CancelCause;
+use ix_trace_rs::implements;
 
 /// Shared cancellation state used by the CLI operation and process adapter.
 #[derive(Clone, Default)]
@@ -78,6 +79,18 @@ impl SignalContext {
         self.register(cancel, true)
     }
 
+    /// An earlier signal may already have stopped provider startup or
+    /// negotiation. Catch it here without copying an item-only cancellation.
+    #[implements("FR-004-AC-13")]
+    pub(crate) fn activate_execution(&self, cancel: Cancel) -> ActiveSession {
+        let session = self.activate_reporting(cancel.clone());
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.shared.received.load(Ordering::Acquire) != 0 {
+            cancel.cancel(CancelCause::Requested);
+        }
+        session
+    }
+
     fn register(&self, cancel: Cancel, reports: bool) -> ActiveSession {
         let token = self.shared.next_token.fetch_add(1, Ordering::Relaxed);
         lock_active(&self.shared).insert(token, cancel);
@@ -116,6 +129,51 @@ impl SignalContext {
             emulate_default_handler(signal);
         }
     }
+}
+
+/// Give the function its own handle even when no providers are configured.
+#[implements("FR-004-AC-13")]
+pub(crate) fn execution_cancel(_settlement: &Cancel) -> Arc<Cancel> {
+    #[cfg(all(feature = "tc018-test-adapter", debug_assertions))]
+    if let Some(marker) = std::env::var_os("TC018_RUN_ACTIVE") {
+        return observed_execution(_settlement.clone(), marker);
+    }
+    Arc::new(Cancel::new())
+}
+
+/// The opt-in process fixture pauses at a meter charge in the long-running
+/// call. The same source with a short call never reaches this threshold.
+#[cfg(all(feature = "tc018-test-adapter", debug_assertions))]
+fn observed_execution(settlement: Cancel, marker: std::ffi::OsString) -> Arc<Cancel> {
+    use filament_exact::CancelCause;
+    use std::time::{Duration, Instant};
+
+    let deadline = std::env::var_os("TC018_RUN_DEADLINE").is_some();
+    Arc::new_cyclic(|weak: &std::sync::Weak<Cancel>| {
+        let execution = weak.clone();
+        let polls = AtomicU64::new(0);
+        Cancel::observing(move || {
+            if polls.fetch_add(1, Ordering::Relaxed) != 9_999 {
+                return;
+            }
+            if deadline {
+                if let Some(handle) = execution.upgrade() {
+                    handle.cancel(CancelCause::Deadline);
+                }
+            }
+            if std::fs::write(&marker, b"active").is_err() {
+                return;
+            }
+            let start = Instant::now();
+            while settlement.cause() != Some(CancelCause::Requested) {
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "no signal at the registered settlement handle"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        })
+    })
 }
 
 impl Drop for ActiveSession {

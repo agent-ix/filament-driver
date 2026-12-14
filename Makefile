@@ -60,6 +60,8 @@ test:
 	}; \
 	run_tc018_test reserved_exit_code_uses_internal_failure_fallback; \
 	run_tc018_test fifo_broken_pipe_keeps_refusal_exit_without_output_failure_diagnostic; \
+	run_tc018_test jit_signals::run_reports_sigterm_during_execution; \
+	run_tc018_test jit_signals::execution_deadline_wins; \
 	case "$$(uname -s)" in \
 		Linux) run_tc018_test full_stdout_device_selects_internal_failure_and_output_failure_diagnostic ;; \
 		Darwin) ;; \

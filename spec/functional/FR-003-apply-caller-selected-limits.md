@@ -60,6 +60,12 @@ limit outcome and report no success.
   selected operation's `SettingLimits::bounds()`.
 - When a resolved stage setting is exposed by those bounds, the driver SHALL
   apply it with FSL's `CallerLimits::set_bound`.
+- When `run --engine jit` selects a source function call, the driver SHALL
+  expose `prepare.compile_work_units` and `prepare.code_bytes`.
+  They apply to preparation on both the ordinary and provider paths,
+  including calls with requirements. The interpreter and operations that
+  do not consume preparation limits SHALL refuse those settings. FR-004-AC-12
+  specifies the independent limits and their outcomes.
 - When FSL resolves an accounting setting, the driver SHALL apply it with
   FSL's `AccountingLimits::set_bound` to the selected `Call.accounting` without
   checking stage bounds, except on a `fsl run` whose call carries

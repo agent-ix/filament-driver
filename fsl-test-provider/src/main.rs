@@ -9,7 +9,7 @@
 //! request log). Unset, the parameter is null, a malformed witness.
 //!
 //! Usage: `fsl-test-provider <backend> <mode> <result> [<request-log>|-]
-//! [<shutdown-marker>|-] [<descendant-ready> <descendant-leaked>]`.
+//! [<shutdown-marker>|-] [<descendant-ready> <descendant-leaked>] [<startup-marker>]`.
 //! When `<request-log>` is given, each request body is written to it; when
 //! `<shutdown-marker>` is given, it is written once `shutdown` arrives. The
 //! results `term` and `int` instead signal the parent `fsl` process while
@@ -70,14 +70,17 @@ fn main() -> io::Result<()> {
     let [backend, mode, result, rest @ ..] = arguments.as_slice() else {
         return Err(io::Error::other(
             "usage: fsl-test-provider <backend> <mode> <result> [<request-log>|-] \
-             [<shutdown-marker>|-] [<descendant-ready> <descendant-leaked>]",
+             [<shutdown-marker>|-] [<descendant-ready> <descendant-leaked>] [<startup-marker>]",
         ));
     };
     let log = rest.first().filter(|log| log.as_str() != "-");
     let shutdown_marker = rest.get(1).filter(|marker| marker.as_str() != "-");
     // With `term` or `int`, a descendant in the provider's process group
-    // that the host must reap before `fsl` re-raises the signal.
+    // that the host must reap before `fsl` reports the settled outcome.
     let descendant_markers = rest.get(2).zip(rest.get(3));
+    if let Some(started) = rest.get(4) {
+        std::fs::write(started, b"started")?;
+    }
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let hybrid = mode.starts_with("hybrid");

@@ -258,6 +258,7 @@ fn provider_limit() -> OptionSpec {
 }
 
 #[implements("FR-002-AC-24", "FR-002-AC-25")]
+#[implements("FR-004-AC-12")]
 fn build() -> Vec<VerbEntry> {
     let bytes = |name| OptionSpec::valued(name, "<bytes>", "a non-negative byte count");
     vec![
@@ -315,7 +316,12 @@ fn build() -> Vec<VerbEntry> {
             options: vec![
                 bytes(REQUEST_BYTES),
                 bytes(DEPENDENT_BYTES),
-                limit(),
+                OptionSpec::valued(
+                    LIMIT,
+                    "name=value (JIT also accepts prepare.compile_work_units and prepare.code_bytes)",
+                    "name=value",
+                )
+                .repeated(),
                 OptionSpec::valued(ENGINE, "interpreter|aot|jit", "interpreter, aot, or jit"),
                 provider_config(),
                 provider_limit(),
