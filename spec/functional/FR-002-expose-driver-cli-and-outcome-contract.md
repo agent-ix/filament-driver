@@ -62,6 +62,12 @@ plugin session as specified below. The driver SHALL use FSL's single total
 `Category::exit_code` function as the category-to-exit mapping; AC-6 specifies
 the fallback when that function returns reserved value `5`.
 
+The generic outcome-preservation and FR-298/FR-865 text-rendering rules in
+Outputs, Behavior and AC-13 apply only to routes that write a
+`filament-outcome/1` document; the listed native result routes use their
+specified machine and text forms, while an error before a native result
+document exists remains on the existing outcome path.
+
 ## Inputs
 
 - A lifecycle command and its options as defined by FSL ADR-029.
