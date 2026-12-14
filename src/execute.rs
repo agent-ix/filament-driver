@@ -161,6 +161,7 @@ impl ExecutionFailure {
 /// This lower-level library entry supplies only FSL's interpreter. It refuses
 /// AOT and JIT before compiling the source. The CLI uses FSL's separate
 /// command entry for linked JIT execution.
+#[implements("FR-004-AC-5", "FR-004-AC-10")]
 pub fn execute(request: ExecutionRequest<'_>) -> Result<ExecutionResult, ExecutionFailure> {
     execute_using(request, |request, object_environment| {
         run(fsl_replay_spine::spine::RunRequest {

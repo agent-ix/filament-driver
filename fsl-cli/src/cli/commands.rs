@@ -2,6 +2,13 @@
 
 use super::*;
 
+#[implements(
+    "FR-004-AC-1",
+    "FR-004-AC-3",
+    "FR-004-AC-11",
+    "FR-004-AC-12",
+    "FR-004-AC-13"
+)]
 pub(super) fn run(options: RunOptions) -> CommandResult {
     use fsl_replay::ExecutionBackendChoice;
 
@@ -92,6 +99,7 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
 }
 
 /// A verb signal reaches both handles. Item settlement can stop independently.
+#[implements("FR-004-AC-11", "FR-004-AC-13")]
 fn run_selected(
     request: command::RunRequest<'_>,
     selected: &command::LinkedExecution,
@@ -1134,6 +1142,7 @@ pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandRe
 /// session consumes a received signal so the command writes FSL's
 /// cancellation outcome (FR-022); otherwise the signal is re-raised after
 /// cleanup (FR-006-AC-4).
+#[implements("FR-004-AC-13")]
 pub(super) fn with_started_providers<T>(
     config: crate::provider_config::ProviderConfig,
     arguments: &ProviderArguments,
@@ -1206,6 +1215,7 @@ fn with_started_generation_providers<T: Send + 'static>(
 }
 
 /// Start configured process providers around the public run coordinator.
+#[implements("FR-004-AC-11", "FR-004-AC-12", "FR-004-AC-13")]
 fn run_with_providers(
     options: RunOptions,
     config: crate::provider_config::ProviderConfig,

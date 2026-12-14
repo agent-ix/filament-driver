@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use filament_exact::Cancel;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use filament_exact::CancelCause;
+use ix_trace_rs::implements;
 
 /// Shared cancellation state used by the CLI operation and process adapter.
 #[derive(Clone, Default)]
@@ -80,6 +81,7 @@ impl SignalContext {
 
     /// An earlier signal may already have stopped provider startup or
     /// negotiation. Catch it here without copying an item-only cancellation.
+    #[implements("FR-004-AC-13")]
     pub(crate) fn activate_execution(&self, cancel: Cancel) -> ActiveSession {
         let session = self.activate_reporting(cancel.clone());
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -130,6 +132,7 @@ impl SignalContext {
 }
 
 /// Give the function its own handle even when no providers are configured.
+#[implements("FR-004-AC-13")]
 pub(crate) fn execution_cancel(_settlement: &Cancel) -> Arc<Cancel> {
     #[cfg(all(feature = "tc018-test-adapter", debug_assertions))]
     if let Some(marker) = std::env::var_os("TC018_RUN_ACTIVE") {

@@ -917,6 +917,7 @@ fn export_setting_names() -> Vec<&'static str> {
 }
 
 /// Settings accepted by the selected run engine, shared by usage and dispatch.
+#[implements("FR-002-AC-31", "FR-004-AC-12")]
 fn run_setting_names(engine: ExecutionEngine) -> Vec<&'static str> {
     let limits = fsl_replay_base::limits::CallerLimits::default();
     let mut names = setting_names(&limits.spine);
@@ -1035,6 +1036,7 @@ fn request_override_maps(
 }
 
 impl RunOptions {
+    #[implements("FR-004-AC-1", "FR-004-AC-2", "FR-004-AC-12")]
     fn from_scanned(scanned: &Scanned) -> Result<Self, OptionRefusal> {
         let mut intake_limits = RunLimits::default();
         for (name, slot) in [
