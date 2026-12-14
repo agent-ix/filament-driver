@@ -179,6 +179,7 @@ pub fn execute(request: ExecutionRequest<'_>) -> Result<ExecutionResult, Executi
             profile_catalog: None,
             execution: None,
         })
+        .map(|execution| execution.outcome)
     })
 }
 
@@ -494,7 +495,8 @@ mod tests {
             &request.cancel,
         );
         run_request.integer_division = request.integer_division;
-        let mut outcome = fsl_replay_engine::spine::run(run_request);
+        let mut outcome =
+            fsl_replay_engine::spine::run(run_request).map(|execution| execution.outcome);
         document_for_run(request, &mut outcome)
     }
 
@@ -541,7 +543,8 @@ mod tests {
             &request.cancel,
         );
         run_request.integer_division = request.integer_division;
-        let mut expected_run = fsl_replay_engine::spine::run(run_request);
+        let mut expected_run =
+            fsl_replay_engine::spine::run(run_request).map(|execution| execution.outcome);
         let expected_document = document_for_run(&request, &mut expected_run);
         let result = execute(request).expect("interpreter runs");
         assert_eq!(
@@ -576,7 +579,8 @@ mod tests {
             &request.cancel,
         );
         run_request.integer_division = request.integer_division;
-        let mut expected = fsl_replay_engine::spine::run(run_request);
+        let mut expected =
+            fsl_replay_engine::spine::run(run_request).map(|execution| execution.outcome);
         let expected_document = document_for_run(&request, &mut expected);
         let actual = execute(request).expect("the public driver run completes");
         let expected_bytes = outcome_document_bytes(&expected_document)
@@ -759,7 +763,8 @@ mod tests {
             &request.cancel,
         );
         run_request.integer_division = request.integer_division;
-        let mut expected = fsl_replay_engine::spine::run(run_request);
+        let mut expected =
+            fsl_replay_engine::spine::run(run_request).map(|execution| execution.outcome);
         let expected_document = document_for_run(&request, &mut expected);
         let failure = execute(request).expect_err("selected interpreter returns its refusal");
         let ExecutionFailure::Run {
@@ -800,7 +805,8 @@ mod tests {
             &request.cancel,
         );
         run_request.integer_division = request.integer_division;
-        let mut expected_run = fsl_replay_engine::spine::run(run_request);
+        let mut expected_run =
+            fsl_replay_engine::spine::run(run_request).map(|execution| execution.outcome);
         let expected_document = document_for_run(&request, &mut expected_run);
         let expected_refusal = expected_run.expect_err("FSL observes the caller's cancellation");
         assert!(matches!(
