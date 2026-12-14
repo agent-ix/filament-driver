@@ -2922,6 +2922,7 @@ fn core_check_text(source_path: &str) -> String {
 #[trace("TC-2456", "FR-865-AC-3")]
 #[trace("TC-2456", "FR-865-AC-4")]
 #[trace("TC-036", "FR-621-AC-6")]
+#[trace("TC-036", "FR-022-AC-7")]
 #[trace("TC-039", "FR-025-AC-8")]
 #[test]
 fn text_command_first_lines_cover_run_check_analyze_and_monitor() {
@@ -2998,13 +2999,22 @@ fn text_command_first_lines_cover_run_check_analyze_and_monitor() {
     let analyze = AnalyzeRequest::new("first-lines", one_item("BelowThree"), serde_json::json!({}));
     let analyze_output = analyze.run("text");
     assert_eq!(analyze_output.status.code(), Some(10));
+    // The extent is the item's whole `request.extent`, as the machine document
+    // carries it, `domains` included.
+    let (analyze_machine, _) = analyze.json();
+    let extent = &analyze_machine["items"][0]["request"]["extent"];
+    assert_eq!(extent["classification"], "unbounded", "{extent}");
+    assert_eq!(extent["finite_bound_available"], false, "{extent}");
+    assert!(
+        extent["domains"].as_array().is_some_and(|d| !d.is_empty()),
+        "{extent}"
+    );
+    let extent = ix_cli_kit::json::encode_canonical(extent, false).expect("canonical extent");
     assert_eq!(
         String::from_utf8_lossy(&analyze_output.stdout)
             .lines()
             .next(),
-        Some(
-            "0 BelowThree refuted backend=en-1 extent={\"classification\":\"unbounded\",\"finite_bound_available\":false}"
-        )
+        Some(format!("0 BelowThree refuted backend=en-1 extent={extent}").as_str())
     );
 
     let monitor_source_path = directory.0.join("monitor.native");
