@@ -1506,6 +1506,7 @@ mod provider_message_tests {
                 fsl_foundation::BackendId::from_wire("fsl.test").expect("backend identity"),
             ),
             fsl_route::ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             [(Some("value-validity"), Some("eventually"))],
             fsl_route::ManifestMembers::default(),
         )

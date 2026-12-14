@@ -34,10 +34,17 @@ impl fsl_analyze::provider::ExternalProvider for Capture {
         if let Some(body) = body {
             body(request);
         }
-        Ok(crate::analyze_provider::answers(vec![
-            fsl_analyze::provider::ProviderVerdict::Unknown;
-            request.items().len()
-        ]))
+        Ok(crate::analyze_provider::answers(
+            request
+                .items()
+                .iter()
+                .map(|item| crate::analyze_provider::Answered {
+                    index: item.index(),
+                    kind: item.kind(),
+                    verdict: fsl_analyze::provider::ProviderVerdict::Unknown,
+                })
+                .collect(),
+        ))
     }
 }
 

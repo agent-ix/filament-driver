@@ -532,8 +532,8 @@ mod tests {
             ProcessProvider, ProcessProviderLimits, ProcessProviderRequest, ProcessProviderSession,
             ProviderManifest, ProviderResults,
         };
-        use fsl_foundation::BackendId;
         use filament_exact::Cancel;
+        use fsl_foundation::BackendId;
         use fsl_route::{descriptor_from_manifest, Candidate, ProviderOrigin};
         use serde_json::Value;
 
@@ -583,6 +583,7 @@ mod tests {
                                 BackendId::from_wire(identity).map_err(|e| e.to_string())?,
                             ),
                             ProviderOrigin::Process,
+                            fsl_route::ProviderParty::ThirdParty,
                             Vec::<(Option<&str>, Option<&str>)>::new(),
                             fsl_route::ManifestMembers::default(),
                         )

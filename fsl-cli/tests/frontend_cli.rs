@@ -613,10 +613,7 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
         output.status.code(),
         Some(i32::from(expected.category().exit_code()))
     );
-    assert_eq!(
-        actual,
-        outcome_value(&expected)
-    );
+    assert_eq!(actual, outcome_value(&expected));
 }
 
 #[trace("TC-1262", "FR-287-AC-9")]
@@ -646,10 +643,7 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                 Err(error) => {
                     let document = error.outcome_document(Operation::Package);
                     let exit_code = document.category().exit_code();
-                    (
-                        outcome_value(&document),
-                        exit_code,
-                    )
+                    (outcome_value(&document), exit_code)
                 }
             }
         } else {
@@ -679,23 +673,17 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
             match result {
                 Ok(result) => {
                     let exit_code = result.document.category().exit_code();
-                    (
-                        outcome_value(&result.document),
-                        exit_code,
-                    )
+                    (outcome_value(&result.document), exit_code)
                 }
                 Err(error) => {
                     let document = error.into_document();
                     let exit_code = document.category().exit_code();
-                    (
-                        outcome_value(&document),
-                        exit_code,
-                    )
+                    (outcome_value(&document), exit_code)
                 }
             }
         };
-        let mut expected = ix_cli_kit::json::encode_canonical(&document, false)
-            .expect("producer document");
+        let mut expected =
+            ix_cli_kit::json::encode_canonical(&document, false).expect("producer document");
         expected.push('\n');
         let path = std::path::Path::new(request);
         let relative = Command::new(FSL)
@@ -776,8 +764,8 @@ fn request_byte_options_reach_owner_limits_and_compile_accepts_none() {
 #[test]
 fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_providers() {
     use fsl_command::command::{prepare_run, PreparedRun};
-    use fsl_replay_spine::spine::ClauseRunSelection;
     use fsl_replay::{OutcomeDocument, OutcomeStage};
+    use fsl_replay_spine::spine::ClauseRunSelection;
     let directory =
         TestDirectory(std::env::temp_dir().join(format!("filament-clause-{}", std::process::id())));
     std::fs::create_dir_all(&directory.0).expect("clause directory");
@@ -812,8 +800,8 @@ fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_pro
         .args(["--format", "json"])
         .output()
         .expect("run clause");
-    let mut expected = fsl_command::outcome_format::outcome_document_bytes(&document)
-        .expect("canonical monitor");
+    let mut expected =
+        fsl_command::outcome_format::outcome_document_bytes(&document).expect("canonical monitor");
     expected.push(b'\n');
     assert_eq!(output.stdout, expected);
     assert_eq!(
@@ -1688,9 +1676,9 @@ fn timed_event_profile_cause_removed() {
         &filament_exact::Cancel::new(),
     )
     .expect_err("the frontend refuses model time over an untimed model");
-    let frontend_document = outcome_value(&frontend_error.outcome_document(
-        fsl_replay_base::outcome::label::Operation::Analyze,
-    ));
+    let frontend_document = outcome_value(
+        &frontend_error.outcome_document(fsl_replay_base::outcome::label::Operation::Analyze),
+    );
     let (document, exit) = request.json();
     assert_eq!(exit, Some(20), "{document}");
     assert_eq!(document["operation"], "analyze");
@@ -2023,6 +2011,141 @@ fn analyze_provider_without_a_verdict_is_inconclusive() {
     assert_eq!(
         document["items"][0]["record"]["result"], "inconclusive",
         "{document}"
+    );
+}
+
+/// Run the Even item on the test provider answering `mode` with `limits`,
+/// beside one native item, and return the document and the provider item's
+/// record. The native item must equal its provider-free run.
+fn provider_transport_record(
+    mode: &str,
+    limits: &[&str],
+) -> (serde_json::Value, serde_json::Value) {
+    let items = serde_json::json!([
+        {"claim": "Even", "kind": "value-validity", "backend": PROVIDER_BACKEND},
+        {"claim": "Bounded"}]);
+    let request = AnalyzeRequest::new(mode, items, serde_json::json!({})).with_file(
+        "/request/program/source/file",
+        "even.fsl",
+        &even_program(),
+    );
+    let config = provider_config(&request, &[PROVIDER_BACKEND, "unbounded", mode]);
+    let mut command = Command::new(FSL);
+    command
+        .arg("analyze")
+        .arg(request.path())
+        .arg("--provider-config")
+        .arg(&config);
+    for limit in limits {
+        command.args(["--provider-limit", limit]);
+    }
+    let output = command
+        .args(["--format", "json"])
+        .output()
+        .expect("run fsl analyze --provider-config");
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
+        panic!(
+            "a document; stderr {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    let (without, _) = request.json();
+    assert_eq!(
+        document["items"][1], without["items"][1],
+        "an item routed elsewhere changed: {document}"
+    );
+    let record = document["items"][0]["record"].clone();
+    (document, record)
+}
+
+fn assert_tool_failure(mode: &str, limits: &[&str], cause: serde_json::Value) {
+    let (document, record) = provider_transport_record(mode, limits);
+    assert_eq!(record["result"], "failed", "{document}");
+    assert_eq!(record["cause"], cause, "{document}");
+}
+
+/// FSpec FR-462 "Lifecycle": a deadline overrun ends the process and settles
+/// the open item `incomplete` with cause `timed-out`, never `inconclusive`.
+#[trace("FR-006-AC-30", "FSpec-FR-305-AC-3", "FSpec-FR-462-AC-5")]
+#[test]
+fn provider_deadline_overrun_settles_incomplete_timed_out() {
+    let (document, record) = provider_transport_record("timeout", &["deadline_ms=400"]);
+    assert_eq!(record["result"], "incomplete", "{document}");
+    assert_eq!(
+        record["cause"],
+        serde_json::json!({"kind": "timed-out"}),
+        "{document}"
+    );
+}
+
+/// A frame one byte over a 1048576-byte frame limit settles `failed` with the
+/// `frame-length` defect and both byte counts.
+#[trace("FR-006-AC-31", "FSpec-FR-305-AC-3", "FSpec-FR-462-AC-10")]
+#[test]
+fn provider_frame_over_the_limit_settles_failed_frame_length() {
+    assert_tool_failure(
+        "frame-overflow",
+        &["max_frame_bytes=1048576"],
+        serde_json::json!({"kind": "tool-failure", "defect": "frame-length",
+            "limit": 1_048_576, "value": 1_048_577}),
+    );
+}
+
+/// A frame that is not RFC 8785 canonical settles `failed` `noncanonical-frame`.
+#[trace("FR-006-AC-31", "FSpec-FR-305-AC-3", "FSpec-FR-462-AC-2")]
+#[test]
+fn provider_noncanonical_frame_settles_failed() {
+    assert_tool_failure(
+        "noncanonical",
+        &[],
+        serde_json::json!({"kind": "tool-failure", "defect": "noncanonical-frame"}),
+    );
+}
+
+/// A result that is not an FR-331 result settles `failed` `malformed-body`.
+#[trace("FR-006-AC-31", "FSpec-FR-305-AC-3", "FSpec-FR-462-AC-8")]
+#[test]
+fn provider_malformed_result_settles_failed() {
+    assert_tool_failure(
+        "garbage",
+        &[],
+        serde_json::json!({"kind": "tool-failure", "defect": "malformed-body"}),
+    );
+}
+
+/// A result the host's validation refuses (a backend the hello did not admit)
+/// settles `failed` `malformed-body`.
+#[trace("FR-006-AC-31", "FSpec-FR-305-AC-3", "FSpec-FR-462-AC-8")]
+#[test]
+fn provider_result_failing_validation_settles_failed() {
+    assert_tool_failure(
+        "wrong-backend",
+        &[],
+        serde_json::json!({"kind": "tool-failure", "defect": "malformed-body"}),
+    );
+}
+
+/// A result for another capability kind than the routed item's settles
+/// `failed` `unadvertised-kind`.
+#[trace("FR-006-AC-32", "FSpec-FR-462-AC-4")]
+#[test]
+fn provider_wrong_kind_result_settles_failed() {
+    assert_tool_failure(
+        "wrong-kind",
+        &[],
+        serde_json::json!({"kind": "tool-failure", "defect": "unadvertised-kind"}),
+    );
+}
+
+/// A result at an index the request never held settles `failed`
+/// `unrouted-item`.
+#[trace("FR-006-AC-32", "FSpec-FR-462-AC-4")]
+#[test]
+fn provider_unrouted_result_settles_failed() {
+    assert_tool_failure(
+        "unrouted",
+        &[],
+        serde_json::json!({"kind": "tool-failure", "defect": "unrouted-item"}),
     );
 }
 
@@ -2573,10 +2696,7 @@ fn run_refuses_a_bare_integer_argument_with_the_owner_refusal() {
         output.status.code(),
         Some(i32::from(expected.category().exit_code()))
     );
-    assert_eq!(
-        output.stdout,
-        expected_bytes
-    );
+    assert_eq!(output.stdout, expected_bytes);
 }
 
 /// FSL FR-650-AC-1: a Rational result is normalized.
@@ -2833,8 +2953,8 @@ fn unsupported_package_result_refuses_at_call() {
 /// the header operation replaced by the invoked command `run`.
 fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
     use fsl_command::command::{prepare_run, PreparedRun};
-    use fsl_replay_spine::spine::ClauseRunSelection;
     use fsl_replay::{OutcomeDocument, OutcomeStage};
+    use fsl_replay_spine::spine::ClauseRunSelection;
     let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
     let run_request = fsl_command::command::RunRequest::new(request_path, &negotiation);
     let PreparedRun::Clause(request) =
@@ -2872,9 +2992,9 @@ fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
 /// The FSL FR-865 text of `fsl check` over `source_path`, rendered by the core
 /// library from the document it builds for the same source.
 fn core_check_text(source_path: &str) -> String {
+    use fsl_replay::OutcomeDocument;
     use fsl_replay_base::limits::spine_limits::SpineLimits;
     use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
-    use fsl_replay::OutcomeDocument;
     let bytes = std::fs::read(source_path).expect("the check source");
     let source = fsl_foundation::SourceIdentity::new("filament", source_path);
     let limits = SpineLimits::default();
@@ -3678,27 +3798,6 @@ fn analyze_unregistered_provider_is_refused_with_unknown_backend() {
     assert_eq!(exit, Some(20), "{document}");
     assert!(
         document.to_string().contains("unknown-backend"),
-        "{document}"
-    );
-}
-
-/// FSL FR-281: a provider answering with an outcome that is not a FR-331
-/// result settles the item `inconclusive`, never `proved`. QSL-2132.
-#[trace("TC-036", "FR-022-AC-9")]
-#[test]
-fn analyze_provider_garbage_is_inconclusive() {
-    let items = serde_json::json!([
-        {"claim": "Even", "kind": "value-validity", "backend": PROVIDER_BACKEND}]);
-    let request = AnalyzeRequest::new("provider-garbage", items, serde_json::json!({})).with_file(
-        "/request/program/source/file",
-        "even.fsl",
-        &even_program(),
-    );
-    let config = provider_config(&request, &[PROVIDER_BACKEND, "unbounded", "garbage"]);
-    let output = analyze_with_config(&request, &config);
-    let document: serde_json::Value = serde_json::from_slice(&output.stdout).expect("a document");
-    assert_eq!(
-        document["items"][0]["record"]["result"], "inconclusive",
         "{document}"
     );
 }

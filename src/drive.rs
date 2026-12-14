@@ -2587,6 +2587,7 @@ mod origin_projection_tests {
         fsl_route::descriptor_from_manifest(
             candidate,
             origin,
+            fsl_route::ProviderParty::FirstParty,
             [(Some("value-validity"), Some("bounded"))],
             fsl_route::ManifestMembers {
                 domains: Some(&domains),
@@ -2617,6 +2618,7 @@ mod origin_projection_tests {
         fsl_route::descriptor_from_manifest(
             candidate,
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [
                 (Some("temporal-satisfaction"), Some("unbounded")),
                 (Some("probabilistic-satisfaction"), Some("bounded")),

@@ -11,12 +11,13 @@ use filament_driver::{
     ProcessProvider, ProcessProviderLimits, ProcessProviderRequest, ProcessProviderSession,
     ProviderItemResult, ProviderResults,
 };
+use filament_exact::Cancel;
 use filament_plugin_host::{
     FrameLimits, PluginError, PluginSession, RunLimits, SessionFinished, SessionStart,
 };
 use fsl_foundation::BackendId;
-use filament_exact::Cancel;
 use fsl_route::{BackendDescriptor, ProviderOrigin};
+use ix_trace_rs::implements;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
@@ -407,6 +408,7 @@ where
 {
     /// Transport an opaque FSL request through the same bounded session.
     /// FSL alone reads the hybrid result and admits its semantic evidence.
+    #[implements("FR-006-AC-30", "FR-006-AC-31")]
     pub(crate) fn exchange_hybrid(
         &mut self,
         request: &[u8],
@@ -430,18 +432,18 @@ where
                 std::time::Duration::from_millis(deadline_ms),
                 |_, _: &serde_json::Value| Ok::<_, Infallible>(()),
             )
-            .map_err(|error| {
-                if let Some(source) = cancel.cause() {
-                    let _ = cancel.poll();
-                    HybridExchangeError::Cancelled { source }
-                } else if matches!(error.primary_cause(), PluginError::TimedOut) {
-                    HybridExchangeError::TimedOut
-                } else {
-                    HybridExchangeError::ToolFailure(hybrid_transport_failure(
-                        error.primary_cause(),
-                    ))
-                }
-            })?;
+            .map_err(
+                |error| match transport_outcome(error.primary_cause(), cancel) {
+                    TransportOutcome::Cancelled { source } => {
+                        let _ = cancel.poll();
+                        HybridExchangeError::Cancelled { source }
+                    }
+                    TransportOutcome::TimedOut => HybridExchangeError::TimedOut,
+                    TransportOutcome::ToolFailure(failure) => {
+                        HybridExchangeError::ToolFailure(failure)
+                    }
+                },
+            )?;
         // The host admits only exact canonical frames. Re-encoding their
         // opaque body preserves every member while the host owns byte limits.
         filament_canonical::to_vec(&result, filament_canonical::Limits::new(u64::MAX))
@@ -453,11 +455,58 @@ where
     }
 }
 
-fn hybrid_transport_failure<A, V, F>(error: &PluginError<A, V, F>) -> fsl_replay_base::proof_result::ToolFailure {
+/// How one process-transport failure settles (FSpec FR-462 "Failures" and
+/// "Lifecycle"). The general and the hybrid process paths both use it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TransportOutcome {
+    /// The item settles `failed` with `tool-failure{defect}`.
+    ToolFailure(fsl_replay_base::proof_result::ToolFailure),
+    /// A deadline overrun: the item settles `incomplete` with cause
+    /// `timed-out`.
+    TimedOut,
+    /// The run's cancellation ended the exchange: the item settles
+    /// `incomplete` with the cause the caller's handle recorded.
+    Cancelled {
+        /// The cause the caller's handle recorded.
+        source: filament_exact::CancelCause,
+    },
+}
+
+/// The one mapping from a host failure of an open request to its settlement.
+///
+/// The run's own cancellation takes precedence over whatever the host
+/// reported while ending the process. A deadline overrun is `incomplete`;
+/// every other defect is `failed` with its FSpec FR-462 defect.
+#[implements(
+    "FR-006-AC-30",
+    "FR-006-AC-31",
+    "FSpec-FR-305-AC-3",
+    "FSpec-FR-462-AC-4",
+    "FSpec-FR-462-AC-5",
+    "FSpec-FR-462-AC-8"
+)]
+pub(crate) fn transport_outcome<A, V, F>(
+    error: &PluginError<A, V, F>,
+    cancel: &Cancel,
+) -> TransportOutcome {
+    if let Some(source) = cancel.cause() {
+        return TransportOutcome::Cancelled { source };
+    }
+    match transport_defect(error) {
+        Some(defect) => TransportOutcome::ToolFailure(defect),
+        None => TransportOutcome::TimedOut,
+    }
+}
+
+/// The defect of a host failure, or `None` for a deadline overrun.
+#[implements("FR-006-AC-30", "FR-006-AC-31")]
+fn transport_defect<A, V, F>(
+    error: &PluginError<A, V, F>,
+) -> Option<fsl_replay_base::proof_result::ToolFailure> {
     use filament_plugin_host::FrameError;
     use fsl_replay_base::proof_result::ToolFailure;
 
-    match error {
+    Some(match error {
         PluginError::Frame(FrameError::FrameTooLarge { actual, maximum }) => {
             ToolFailure::FrameLength {
                 limit: *maximum,
@@ -479,7 +528,7 @@ fn hybrid_transport_failure<A, V, F>(error: &PluginError<A, V, F>) -> fsl_replay
         PluginError::MissingFrame | PluginError::Exited(_) => ToolFailure::MissingTerminalRecord,
         PluginError::SessionClosed => ToolFailure::Crash,
         PluginError::Fault(_) | PluginError::ResultValidation(_) => ToolFailure::MalformedBody,
-        PluginError::WithDiagnostics { cause, .. } => hybrid_transport_failure(cause),
+        PluginError::WithDiagnostics { cause, .. } => return transport_defect(cause),
         PluginError::BareExecutableName(_)
         | PluginError::UnsupportedPlatform { .. }
         | PluginError::ShellScriptExecutable(_)
@@ -493,7 +542,6 @@ fn hybrid_transport_failure<A, V, F>(error: &PluginError<A, V, F>) -> fsl_replay
         | PluginError::ShutdownTimeout
         | PluginError::ProcessTreeCleanupTimeout
         | PluginError::Cancelled
-        | PluginError::TimedOut
         | PluginError::ManifestAdmission(_)
         | PluginError::Json(_)
         | PluginError::TimerThread
@@ -505,6 +553,31 @@ fn hybrid_transport_failure<A, V, F>(error: &PluginError<A, V, F>) -> fsl_replay
         | PluginError::CaptureThread
         | PluginError::Stderr(_)
         | PluginError::Frame(_) => ToolFailure::MalformedFrame,
+        PluginError::TimedOut => return None,
+    })
+}
+
+/// The settlement of a failed `invoke`: a host failure goes through
+/// [`transport_outcome`]; a result the driver could not retain, or a request
+/// it could not project, is a malformed body.
+#[implements("FR-006-AC-30", "FR-006-AC-31")]
+pub(crate) fn adapter_outcome<A, V, F>(
+    error: &AdapterError<A, V, F>,
+    cancel: &Cancel,
+) -> TransportOutcome {
+    match error {
+        AdapterError::Request(host) => transport_outcome(host.primary_cause(), cancel),
+        AdapterError::Start(host) | AdapterError::Shutdown(host) => {
+            transport_outcome(host.primary_cause(), cancel)
+        }
+        AdapterError::Encode(_)
+        | AdapterError::Convert(_)
+        | AdapterError::MissingAdmittedDescriptor => cancel.cause().map_or(
+            TransportOutcome::ToolFailure(
+                fsl_replay_base::proof_result::ToolFailure::MalformedBody,
+            ),
+            |source| TransportOutcome::Cancelled { source },
+        ),
     }
 }
 
@@ -622,16 +695,20 @@ where
         &self.manifest
     }
 
+    #[implements("FR-006-AC-30")]
     fn invoke(
         &mut self,
         request: ProcessProviderRequest<'_>,
     ) -> Result<ProviderResults<Self::ItemResult, Self::ItemFailure>, Self::Error> {
         let cancel = request.cancel;
+        let deadline = std::time::Duration::from_millis(request.request.deadline_ms());
         let _request_active = self.signals.activate(cancel.clone());
         let body = (self.encode)(request).map_err(AdapterError::Encode)?;
+        // The request carries the run's deadline, and the host ends the process
+        // when it passes (FSpec FR-462 "Lifecycle").
         let result = self
             .host
-            .request(&body, cancel, |manifest, result| {
+            .request_with_timeout(&body, cancel, deadline, |manifest, result| {
                 (self.validate)(manifest, result)
             })
             .map_err(AdapterError::Request)?;
@@ -661,9 +738,10 @@ mod tests {
         build_linked_providers, ProcessProvider, ProcessProviderLimits, ProcessProviderRequest,
         ProcessProviderSession, ProviderItemResult, ProviderManifest, ProviderResults,
     };
-    use fsl_foundation::BackendId;
     use filament_exact::Cancel;
+    use fsl_foundation::BackendId;
     use fsl_route::{descriptor_from_manifest, BackendDescriptor, Candidate, ProviderOrigin};
+    use ix_trace_rs::trace;
     use serde::Deserialize;
 
     use super::{fixture_executable, HostProcessProvider};
@@ -686,6 +764,7 @@ mod tests {
         let descriptor = descriptor_from_manifest(
             Candidate::new(identity),
             origin,
+            fsl_route::ProviderParty::FirstParty,
             manifest
                 .advertises
                 .iter()
@@ -1104,5 +1183,72 @@ mod tests {
             assert_eq!(message, expected);
             assert!(!message.contains("FR-"), "{message}");
         }
+    }
+
+    /// One mapping settles every host failure: the general and the hybrid
+    /// process paths read the same table (FSpec FR-462 "Failures", "Lifecycle").
+    #[trace(
+        "FR-006-AC-30",
+        "FR-006-AC-31",
+        "FSpec-FR-305-AC-3",
+        "FSpec-FR-462-AC-5"
+    )]
+    #[test]
+    fn transport_outcome_is_one_table_for_every_host_failure() {
+        use filament_plugin_host::{FrameError, PluginError};
+        use fsl_replay_base::proof_result::ToolFailure;
+
+        use super::{transport_outcome, TransportOutcome};
+
+        type Error = PluginError<(), (), ()>;
+        let cancel = Cancel::new();
+        let failed = |cause| TransportOutcome::ToolFailure(cause);
+        assert_eq!(
+            transport_outcome(&Error::TimedOut, &cancel),
+            TransportOutcome::TimedOut
+        );
+        assert_eq!(
+            transport_outcome(
+                &Error::Frame(FrameError::FrameTooLarge {
+                    actual: 1_048_577,
+                    maximum: 1_048_576
+                }),
+                &cancel
+            ),
+            failed(ToolFailure::FrameLength {
+                limit: 1_048_576,
+                value: 1_048_577
+            })
+        );
+        assert_eq!(
+            transport_outcome(
+                &Error::Frame(FrameError::RunTooLarge {
+                    actual: 2_097_153,
+                    maximum: 2_097_152
+                }),
+                &cancel
+            ),
+            failed(ToolFailure::TotalBytes {
+                limit: 2_097_152,
+                value: 2_097_153
+            })
+        );
+        assert_eq!(
+            transport_outcome(&Error::Frame(FrameError::NonCanonical), &cancel),
+            failed(ToolFailure::NoncanonicalFrame)
+        );
+        assert_eq!(
+            transport_outcome(&Error::ResultValidation(()), &cancel),
+            failed(ToolFailure::MalformedBody)
+        );
+        assert_eq!(
+            transport_outcome(&Error::MissingFrame, &cancel),
+            failed(ToolFailure::MissingTerminalRecord)
+        );
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        assert!(matches!(
+            transport_outcome(&Error::TimedOut, &cancel),
+            TransportOutcome::Cancelled { .. }
+        ));
     }
 }

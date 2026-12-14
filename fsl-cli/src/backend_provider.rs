@@ -240,7 +240,7 @@ impl ManifestStage {
     /// capability, mode and domain admission; this method neither normalizes
     /// labels nor assigns an origin from wire data. Evidence-label admission
     /// remains FSL-owned without a driver-side vocabulary rule.
-    #[implements("FR-005-AC-23")]
+    #[implements("FR-005-AC-23", "FR-006-AC-33")]
     pub fn admit_process(
         &self,
         max_frame_bytes: u64,
@@ -307,6 +307,7 @@ impl ManifestStage {
         let descriptor = descriptor_from_manifest_with_dynamics(
             Candidate::new(BackendId::from_wire(&shape.backend)?),
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             shape
                 .advertises
                 .iter()

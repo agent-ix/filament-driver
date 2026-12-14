@@ -16,6 +16,10 @@
 //! the request is open (Linux and macOS), first starting a descendant that
 //! writes `<descendant-ready>` and, if it survives three seconds,
 //! `<descendant-leaked>`.
+//! Transport-failure results are `timeout` (no response), `frame-overflow`
+//! (a 1048577-byte frame), `noncanonical` (noncanonical JSON), `garbage`
+//! (an invalid result body), `wrong-kind`, `unrouted` and `wrong-backend`
+//! (a result whose capability, request index or backend differs from the request).
 
 use std::io::{self, Read, Write};
 
@@ -129,6 +133,35 @@ fn main() -> io::Result<()> {
             output.write_all(b"{\"")?;
             output.flush()?;
         }
+        // The transport failures the driver must settle: an answer that never
+        // comes (the host ends the process at the deadline), a length prefix
+        // one byte over a 1048576-byte frame limit, and a frame that is not
+        // RFC 8785 canonical.
+        match result.as_str() {
+            "timeout" => {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                return Ok(());
+            }
+            "frame-overflow" => {
+                output.write_all(&1_048_577_u64.to_be_bytes())?;
+                output.flush()?;
+                let _ = read_frame(&mut input);
+                return Ok(());
+            }
+            "noncanonical" => {
+                let payload = serde_json::to_vec_pretty(&json!({
+                    "protocol": PROTOCOL, "id": envelope["id"], "kind": "result",
+                    "body": {},
+                }))?;
+                let length = u64::try_from(payload.len()).map_err(io::Error::other)?;
+                output.write_all(&length.to_be_bytes())?;
+                output.write_all(&payload)?;
+                output.flush()?;
+                let _ = read_frame(&mut input);
+                return Ok(());
+            }
+            _ => {}
+        }
         match result.as_str() {
             "memory-breach" | "memory-breach-partial" => {
                 fsl_test_provider::consume_resource(fsl_test_provider::ResourceWorkload::Memory)
@@ -212,11 +245,20 @@ fn main() -> io::Result<()> {
             .into_iter()
             .flatten()
             .map(|item| {
+                // `wrong-kind` answers another capability kind than the
+                // item's, `unrouted` an index the request never held, and
+                // `wrong-backend` names a backend the hello did not admit.
+                let (kind, index, answer) = match result.as_str() {
+                    "wrong-kind" => (json!("operation-contract"), item["request_index"].clone(), "proved"),
+                    "unrouted" => (item["kind"].clone(), json!(7), "proved"),
+                    "wrong-backend" => (item["kind"].clone(), item["request_index"].clone(), "proved"),
+                    _ => (item["kind"].clone(), item["request_index"].clone(), result.as_str()),
+                };
                 json!({
-                    "request_index": item["request_index"],
-                    "backend": backend,
-                    "kind": item["kind"],
-                    "result": result,
+                    "request_index": index,
+                    "backend": if result == "wrong-backend" { "other/backend" } else { backend.as_str() },
+                    "kind": kind,
+                    "result": answer,
                 })
             })
             .collect();

@@ -37,6 +37,7 @@ fn temporal_registry(
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(identity)),
         origin,
+        fsl_route::ProviderParty::FirstParty,
         [(Some("temporal-satisfaction"), Some("bounded"))],
         fsl_route::ManifestMembers {
             domains: Some(&domains),
@@ -107,6 +108,7 @@ fn value_validity_registry() -> filament_driver::LinkedProviders<'static> {
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new("kani")),
         fsl_route::ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some("value-validity"), Some("bounded"))],
         fsl_route::ManifestMembers {
             domains: Some(&domains),
