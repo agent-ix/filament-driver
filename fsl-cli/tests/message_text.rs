@@ -523,3 +523,66 @@ fn check_markdown_limit_message_carries_no_debug() {
         assert!(output.contains("extraction line limit"), "{output}");
     }
 }
+
+/// `fsl generate` for target `runtime-monitor` with the built-in registry:
+/// the temporal claim has no FR-290 candidate, so the item settles FSpec
+/// FR-834-AC-6's refusal naming kind and target and no backend, located at
+/// the claim's checked node, exit 21, with no artifact and an empty output
+/// directory; neither rendering names a requirement id.
+#[trace("FSpec-FR-834-AC-6", "FSpec-FR-834-AC-14")]
+#[test]
+fn generate_runtime_monitor_refusal_is_located_at_the_claim() {
+    let directory = counter_directory(include_str!("fixtures/analyze-counter.fsl"));
+    write_json(
+        directory.path(),
+        "generate.json",
+        &json!({"format": "native-generate/1", "request": {"models": counter_model(),
+            "program": {"source": source("unit.fsl")},
+            "items": [{"claim": "Bounded", "kind": "temporal-satisfaction",
+                "target": "runtime-monitor"}]}}),
+    );
+    let machine = fsl_in(
+        directory.path(),
+        &[
+            "generate",
+            "generate.json",
+            "--format",
+            "json",
+            "--output",
+            "out",
+        ],
+    );
+    assert_eq!(machine.status.code(), Some(21), "{machine:?}");
+    let document: Value = serde_json::from_slice(&machine.stdout).expect("generate document");
+    let item = &document["items"][0];
+    assert_eq!(item["result"], "unsupported", "{document}");
+    assert_eq!(item["target"], "runtime-monitor", "{document}");
+    assert_eq!(item["artifacts"], json!([]), "{document}");
+    assert_eq!(document["artifacts"], json!([]), "{document}");
+    let diagnostic = &item["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "unsupported_projection", "{document}");
+    assert_eq!(
+        diagnostic["cause"], "unsupported-requested-capability",
+        "{document}"
+    );
+    assert_eq!(
+        diagnostic["details"]["kind"], "temporal-satisfaction",
+        "{document}"
+    );
+    assert_eq!(diagnostic["details"]["backend"], Value::Null, "{document}");
+    let node = diagnostic["details"]["claim_occurrence"]["node"]
+        .as_str()
+        .expect("the claim's checked node");
+    assert_eq!(diagnostic["locus"]["kind"], "occurrence", "{document}");
+    let locus = diagnostic["locus"]["occurrence"]
+        .as_str()
+        .expect("a located diagnostic");
+    assert!(locus.contains(node), "{locus} names {node}");
+    let output = directory.path().join("out");
+    assert!(output.is_dir(), "{document}");
+    assert_eq!(std::fs::read_dir(&output).expect("read output").count(), 0);
+    assert!(!names_requirement_id(&stdout(&machine)), "{machine:?}");
+    let text = fsl_in(directory.path(), &["generate", "generate.json"]);
+    assert_eq!(text.status.code(), Some(21), "{text:?}");
+    assert!(!names_requirement_id(&stdout(&text)), "{text:?}");
+}
