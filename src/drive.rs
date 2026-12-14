@@ -71,6 +71,38 @@ fn generic_unsupported_diagnostic(
     claim: Option<&GenerateClaimContext>,
     message: &str,
 ) -> OutcomeDiagnostic {
+    unsupported_diagnostic_at(
+        index,
+        item,
+        claim.map(GenerateClaimContext::occurrence),
+        message,
+    )
+}
+
+/// The `unsupported-requested-capability` diagnostic for an item whose claim
+/// occurrence, if any, is `occurrence`.
+fn unsupported_diagnostic_at(
+    index: usize,
+    item: &GenerateRequestItem,
+    occurrence: Option<&OccurrenceKey>,
+    message: &str,
+) -> OutcomeDiagnostic {
+    OutcomeDiagnostic::new(
+        Some("unsupported-requested-capability"),
+        "unsupported_projection",
+        None,
+        message,
+    )
+    .with_details(Some(item_detail(index, item, occurrence)))
+}
+
+/// The request index, claim, kind, target, requested backend and claim
+/// occurrence of a generate item, as its diagnostic details.
+fn item_detail(
+    index: usize,
+    item: &GenerateRequestItem,
+    occurrence: Option<&OccurrenceKey>,
+) -> serde_json::Map<String, Value> {
     let mut detail = serde_json::Map::from_iter([
         ("request_index".to_owned(), serde_json::json!(index)),
         ("claim".to_owned(), serde_json::json!(item.claim)),
@@ -81,19 +113,10 @@ fn generic_unsupported_diagnostic(
             item.backend.clone().map_or(Value::Null, Value::String),
         ),
     ]);
-    if let Some(claim) = claim {
-        detail.insert(
-            "claim_occurrence".to_owned(),
-            claim_occurrence_detail(claim),
-        );
+    if let Some(occurrence) = occurrence {
+        detail.insert("claim_occurrence".to_owned(), occurrence_detail(occurrence));
     }
-    OutcomeDiagnostic::new(
-        Some("unsupported-requested-capability"),
-        "unsupported_projection",
-        None,
-        message,
-    )
-    .with_details(Some(detail))
+    detail
 }
 
 #[implements("FR-002-AC-37")]
@@ -121,10 +144,6 @@ fn outcome_diagnostic(
         format!("the code generator settled claim `{claim_name}` for target `{target}` as {cause}"),
     )
     .with_details(Some(detail))
-}
-
-fn claim_occurrence_detail(claim: &GenerateClaimContext) -> Value {
-    occurrence_detail(claim.occurrence())
 }
 
 fn occurrence_detail(occurrence: &OccurrenceKey) -> Value {

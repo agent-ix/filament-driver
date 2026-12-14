@@ -273,12 +273,22 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 _ => item.backend.clone(),
             };
             let Some(cg_disposition) = cg_disposition else {
+                // A function name has no table row: its locus is the packed
+                // item's occurrence, as for a settled disposition below.
                 let claim = rows.claim_context(&item.claim).ok();
+                let locus = claim
+                    .as_ref()
+                    .map(GenerateClaimContext::occurrence)
+                    .or_else(|| {
+                        packed_items
+                            .get(packed_index)
+                            .map(RequirementItem::occurrence)
+                    });
                 selections[index] = GenerateSelection::Settled(
                     contract_model_refusal_settlement(
                         index,
                         item,
-                        claim.as_ref(),
+                        locus,
                         &settlement.admitted.record,
                     )
                     .map_err(internal_generate_settlement)?,
@@ -755,14 +765,17 @@ fn invalid_kind_settlement(index: usize, item: &GenerateRequestItem) -> Generate
 ///
 /// A claim the model cannot represent (an unsupported construct, or a type
 /// with no bound) is a claim the generator cannot emit: it settles
-/// `unsupported` like any other. The model's other records are not a claim
-/// it cannot represent and stay internal failures.
+/// `unsupported` like any other. A limit the model's lowering of this item
+/// reached settles it `incomplete`, as the same limit does for a whole
+/// lowering. The model's other records stay internal failures.
+///
+/// `occurrence` is the claim's source occurrence, named in the details.
 #[implements("FSpec-FR-834-AC-6")]
 #[implements("FR-002-AC-37")]
 fn contract_model_refusal_settlement(
     index: usize,
     item: &GenerateRequestItem,
-    claim: Option<&GenerateClaimContext>,
+    occurrence: Option<&OccurrenceKey>,
     record: &filament_contract_model::ContractFeatureRecordV1,
 ) -> Result<GenerateSettlement, GenerateInvariant> {
     use filament_contract_model::ContractFeatureRecordV1 as Record;
@@ -774,9 +787,35 @@ fn contract_model_refusal_settlement(
         Record::RequiresBound { .. } => format!(
             "the code generator could not lower claim `{name}` for target `{target}` into its contract model because one of its types has no bound, so no backend was chosen"
         ),
+        Record::Failed {
+            limit_kind,
+            limit,
+            consumed,
+            ..
+        } => {
+            let limit_kind = serde_json::to_value(limit_kind)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let mut detail = item_detail(index, item, occurrence);
+            detail.insert("limit_kind".to_owned(), serde_json::json!(limit_kind));
+            detail.insert("limit".to_owned(), serde_json::json!(limit));
+            detail.insert("consumed".to_owned(), serde_json::json!(consumed));
+            return Ok(GenerateSettlement::from_diagnostic(
+                GenerateTerminal::Incomplete,
+                OutcomeDiagnostic::new(
+                    None,
+                    fsl_foundation::Code::ResourceExhausted.as_str(),
+                    None,
+                    format!(
+                        "the code generator stopped lowering claim `{name}` for target `{target}` at its {limit_kind} limit ({consumed} over {limit}), so no backend was chosen"
+                    ),
+                )
+                .with_details(Some(detail)),
+            ));
+        }
         Record::Lowered { .. }
         | Record::InvalidInput { .. }
-        | Record::Failed { .. }
         | Record::InvalidBody { .. }
         | Record::BodyIncomplete { .. } => {
             return Err(GenerateInvariant::StrictPackageRefusalBeforeNegotiation {
@@ -785,9 +824,9 @@ fn contract_model_refusal_settlement(
             });
         }
     };
-    Ok(GenerateSettlement::unsupported(
-        generic_unsupported_diagnostic(index, item, claim, &message),
-    ))
+    Ok(GenerateSettlement::unsupported(unsupported_diagnostic_at(
+        index, item, occurrence, &message,
+    )))
 }
 
 fn route_candidates(
@@ -944,5 +983,141 @@ mod generate_registry_tests {
                 }
             }])
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed fixture or settlement is the test failure report"
+)]
+mod contract_model_refusal_tests {
+    use std::sync::Arc;
+
+    use filament_contract_model::{
+        CheckedNodeId, CheckedNodePathSegment, CheckedPackageLimit, ContractFeatureRecordV1,
+    };
+    use filament_exact::{NodeKey, Origin, PathSegment, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_command::command::{
+        GenerateItemResult, GenerateRequestItem, GenerateSettlement, GenerateTarget,
+        GenerateTerminal,
+    };
+    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    use super::contract_model_refusal_settlement;
+
+    /// A function-name claim: a `value-validity` item for target `aot-crate`.
+    fn item() -> GenerateRequestItem {
+        GenerateRequestItem {
+            claim: "Small".to_owned(),
+            kind: "value-validity".to_owned(),
+            backend: None,
+            target: GenerateTarget::AotCrate,
+            required: true,
+            kani: None,
+        }
+    }
+
+    fn node() -> CheckedNodeId {
+        CheckedNodeId {
+            package: Arc::from("pkg"),
+            path: vec![CheckedNodePathSegment::Name(Arc::from("Small"))],
+            ordinal: 0,
+        }
+    }
+
+    /// The packed item's occurrence, which a function-name claim's locus is.
+    fn occurrence() -> OccurrenceKey {
+        OccurrenceKey::new(
+            NodeKey::new(
+                "pkg".to_owned(),
+                vec![PathSegment::Text("Small".to_owned())],
+                0,
+            )
+            .expect("a fixture key is admissible"),
+            Origin::new(Role::new("declaration"), 0),
+        )
+    }
+
+    fn details(claim_occurrence: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        serde_json::Map::from_iter([
+            ("request_index".to_owned(), json!(3)),
+            ("claim".to_owned(), json!("Small")),
+            ("kind".to_owned(), json!("value-validity")),
+            ("target".to_owned(), json!("aot-crate")),
+            ("backend".to_owned(), serde_json::Value::Null),
+            ("claim_occurrence".to_owned(), claim_occurrence),
+        ])
+    }
+
+    fn occurrence_json() -> serde_json::Value {
+        json!({"node": occurrence().node().to_string(), "role": "declaration", "ordinal": 0})
+    }
+
+    /// An item the contract model cannot represent settles `unsupported`,
+    /// and its details name the claim's source occurrence even when the
+    /// claim is a function name with no claim-table row.
+    #[trace("FSpec-FR-834-AC-6")]
+    #[test]
+    fn unsupported_record_names_the_packed_occurrence() {
+        let record = ContractFeatureRecordV1::Unsupported {
+            node_id: node(),
+            unsupported_node_id: node(),
+            node_tag: "hybrid".into(),
+        };
+        let settlement =
+            contract_model_refusal_settlement(3, &item(), Some(&occurrence()), &record)
+                .unwrap_or_else(|_| panic!("an unsupported record settles"));
+        let expected = GenerateSettlement::unsupported(
+            OutcomeDiagnostic::new(
+                Some("unsupported-requested-capability"),
+                "unsupported_projection",
+                None,
+                "the code generator could not lower claim `Small` for target `aot-crate` \
+                 into its contract model, so no backend was chosen",
+            )
+            .with_details(Some(details(occurrence_json()))),
+        );
+        assert_eq!(settlement, expected);
+    }
+
+    /// A limit the contract model's lowering of one item reached settles that
+    /// item `incomplete` with `resource_exhausted`, naming the limit kind, the
+    /// limit and the consumed count; it is not an internal failure. No
+    /// criterion owns a per-item lowering limit in generate, so this test
+    /// carries no trace tag. CG's lowering work limit is fixed at 65,536, so
+    /// no CLI request can reach it practically; this is the unit case.
+    #[test]
+    fn failed_record_settles_incomplete_naming_the_limit() {
+        let record = ContractFeatureRecordV1::Failed {
+            node_id: node(),
+            limit_kind: CheckedPackageLimit::Work,
+            limit: "65536".into(),
+            consumed: "65537".into(),
+        };
+        let settlement =
+            contract_model_refusal_settlement(3, &item(), Some(&occurrence()), &record)
+                .unwrap_or_else(|_| panic!("a failed record settles"));
+        assert_eq!(settlement.result(), GenerateItemResult::Incomplete);
+        let mut detail = details(occurrence_json());
+        detail.insert("limit_kind".to_owned(), json!("work"));
+        detail.insert("limit".to_owned(), json!("65536"));
+        detail.insert("consumed".to_owned(), json!("65537"));
+        let expected = GenerateSettlement::from_diagnostic(
+            GenerateTerminal::Incomplete,
+            OutcomeDiagnostic::new(
+                None,
+                "resource_exhausted",
+                None,
+                "the code generator stopped lowering claim `Small` for target `aot-crate` \
+                 at its work limit (65537 over 65536), so no backend was chosen",
+            )
+            .with_details(Some(detail)),
+        );
+        assert_eq!(settlement, expected);
     }
 }
