@@ -216,7 +216,16 @@ under QSL-2234.
   cause code is `invalid-request`) and the record's `result` otherwise, and `claim_name` is `-`
   when the item has no name, followed by the first present of the record's
   diagnostic `code/cause`, its cause and its proof-basis type; then one line
-  with the document category. For an item with FR-290's typed
+  with the document category. A cause object with a `kind` is written as that
+  kind followed by ` <member>=<value>` for each member in name order: a
+  scalar as its value, a list of scalars as its values joined by `,`, a
+  nested object member by member as ` <member>.<inner>=<value>` and a list
+  of objects by position as ` <member>.<index>.<inner>=<value>`, recursively;
+  a transition (an object with an `operation`) as
+  `<member>=<receiver>.<operation>(<arguments>)` with the receiver's identity
+  text and the operation's declared name. Only state payloads are left out:
+  the `post_states` list and every state locus (an object whose only member
+  is `key`). For an item with FR-290's typed
   unusable-provider-counterexample diagnostic, the driver SHALL print one
   indented line immediately after that item's line as
   `  diagnostic: <code>/<cause>: <message>`. For this diagnostic, the
@@ -281,6 +290,7 @@ with counter `a` at 0.
 | FR-022-AC-15 | A configured discrete process provider advertising only temporal-satisfaction/unbounded is admitted through the existing external-provider path. Through DriverAnalysis, the Counter's unbounded `always holds(c.value <= 3)` claim naming that provider reaches it as the original FR-331 model-subject item with unbounded extent. A literal nonzero process exit after receiving that request settles failed with tool-failure/nonzero-exit, internal-failure exit30 and FR-622's failed axes, retaining the selected backend and mandatory accounting; no linked proof substitutes for the exited process. A bounded hybrid claim does not become eligible for this discrete provider. | Test and Inspection |
 
 | FR-022-AC-15 | Hosted composition settlement over source and genuine admitted-package requests uses the original FSL analyze execution with the configured negotiation, retained started providers and options. It forwards the actual request index, full settlement bytes, caller run/command limits and cancellation, read limits and planner budget; original certification policy and cumulative native allowances remain effective. Valid public premises settle, wrong-subject and unmet-assumption premises refuse, and typed command/planner refusals and original sources are returned unchanged. | Test and Inspection |
+| FR-022-AC-16 | In text mode an item whose record is `unsupported` with the EN-5 cause `{"kind": "not-markov", ...}` (a workload operation whose post state is not determined) prints `<index> <claim> unsupported not-markov post_state_count=<n> transition=<receiver>.<operation>()` on its item line, with the receiver identity `a` and the operation name `inc` for the counter fixture; the line holds no `post_states`, `state` or `key` member and no base64 state key, and the exit status is the `--format json` run's. A cause with a list of scalars, such as the `cross-model-state` refusal's `models`, writes `models=<a>,<b>`, and a cause with a nested object, such as `stale-dependency`'s `requested`, writes `requested.kind=<kind> requested.name=<name>`. | Test |
 
 ## Dependencies
 

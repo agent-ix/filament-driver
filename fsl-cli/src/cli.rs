@@ -42,6 +42,7 @@ use ix_cli_kit::streams::{self, Diagnostics};
 use ix_trace_rs::implements;
 
 use crate::extension_set;
+use crate::native_text;
 use crate::options::{self, Scan, Scanned};
 use crate::provider_config::{OptionRefusal, ProviderArguments};
 use crate::usage_error::UsageError;
@@ -1310,7 +1311,7 @@ fn other_request_format(path: &Path) -> Option<String> {
 }
 
 /// A run result FSL writes as its native document rather than an FR-286
-/// outcome: the document unchanged in machine mode and its JSON text
+/// outcome: the document unchanged in machine mode and its text form
 /// otherwise, under the category FSL's exit code names (FR-285).
 fn native_result(document: serde_json::Value, exit_code: u8) -> CommandResult {
     let Some(category) = Category::ALL
@@ -1329,7 +1330,11 @@ fn native_result(document: serde_json::Value, exit_code: u8) -> CommandResult {
         diagnostic: None,
         diagnostic_on_stderr: false,
         output: CommandOutput::Primary,
-        text_output: Some(document.to_string()),
+        text_output: Some(native_text::run_text(&document, category).unwrap_or_else(|| {
+            let mut text = document.to_string();
+            text.push('\n');
+            text
+        })),
         analyze_document: Some(document),
         render_sources: None,
         streamed: false,
@@ -1524,7 +1529,7 @@ fn analyze_detail(record: &serde_json::Value) -> Option<String> {
         });
     }
     if let Some(cause) = record.get("cause").filter(|cause| !cause.is_null()) {
-        return Some(compact_json(cause));
+        return Some(native_text::cause_text(cause));
     }
     let basis = record.get("basis").filter(|basis| !basis.is_null())?;
     Some(compact_json(basis))
@@ -1859,7 +1864,7 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
             Err(error) => CommandResult::input_refusal(operation, error),
         },
         Verb::Compile => match CompileOptions::from_scanned(&scanned) {
-            Ok(options) => with_format(compile(options, format), format),
+            Ok(options) => with_format_as(compile(options, format), format, Some("compile")),
             Err(error) => CommandResult::input_refusal(operation, error),
         },
         Verb::Check if options::FENCE_OPTIONS.iter().any(|name| scanned.has(name)) => {
@@ -2010,6 +2015,15 @@ fn relabel_header(rendered: &str, operation: &str, command: &str) -> String {
         Some(rest) => format!("{command}: {rest}"),
         None => rendered.to_owned(),
     }
+}
+
+/// `result` with its text output's `<operation>: ` header relabelled to `<command>: `.
+#[implements("FR-002-AC-13")]
+fn with_text_header(mut result: CommandResult, operation: &str, command: &str) -> CommandResult {
+    if let Some(text) = result.text_output.as_deref() {
+        result.text_output = Some(relabel_header(text, operation, command));
+    }
+    result
 }
 
 /// Render a result using the invoked CLI verb as its text header when one is
@@ -2237,7 +2251,7 @@ fn finalize(mut result: CommandResult, verb: Verb, format: OutputFormat) -> Comm
         && result.analyze_document.is_none()
         && (result.document.is_some() || result.document_bytes.is_some())
     {
-        let name = (verb == Verb::Run).then_some("run");
+        let name = matches!(verb, Verb::Run | Verb::Compile).then(|| verb.name());
         return with_format_as(result, format, name);
     }
     result
@@ -2690,7 +2704,7 @@ mod outcome_tests {
             assert_eq!(
                 analyze_text(&document, Category::Inconclusive),
                 format!(
-                    "0 Three inconclusive {{\"kind\":\"replay-parity\"}}\n{expected}\ninconclusive\n"
+                    "0 Three inconclusive replay-parity\n{expected}\ninconclusive\n"
                 )
             );
         }

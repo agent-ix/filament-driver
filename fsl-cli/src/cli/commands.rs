@@ -217,10 +217,14 @@ pub(super) fn compile(options: CompileOptions, format: OutputFormat) -> CommandR
     let mut request = command::CompileRequest::new(&options.path);
     request.overrides = overrides;
     match command::compile(&request) {
-        Ok(outcome) => CommandResult::from_borrowed_document(
-            outcome.document(),
-            fsl_command::render_sources(outcome.sources()),
-            format,
+        Ok(outcome) => with_text_header(
+            CommandResult::from_borrowed_document(
+                outcome.document(),
+                fsl_command::render_sources(outcome.sources()),
+                format,
+            ),
+            "package",
+            Verb::Compile.name(),
         ),
         Err(error) if matches!(error.cause, command::RunCause::EmptyCompileProgram) => {
             let code = Code::InvalidPackage;
@@ -301,6 +305,7 @@ pub(super) fn check_source(options: CheckOptions, format: OutputFormat) -> Comma
 }
 
 /// Check each native fence in an explicitly named Markdown document (FR-662).
+#[implements("FR-002-AC-36")]
 fn check_markdown_source(
     options: CheckOptions,
     limits: SpineLimits,
@@ -377,31 +382,7 @@ fn check_markdown_source(
     ) {
         Ok(report) => CommandResult::document(OutcomeDocument::from_native_fences(report.value())),
         Err(failure) => {
-            let (category, code) = match &failure {
-                fsl_foundation::diagnostic::StageFailure::Refused(cause) => {
-                    let code = cause.code();
-                    (code.category(), code)
-                }
-                fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(cause, _) => {
-                    let code = cause.code();
-                    (code.category(), code)
-                }
-                fsl_foundation::diagnostic::StageFailure::Limit(_)
-                | fsl_foundation::diagnostic::StageFailure::LimitWithPayload(_, _) => {
-                    (Category::Incomplete, Code::ResourceExhausted)
-                }
-                fsl_foundation::diagnostic::StageFailure::Cancelled(_) => {
-                    (Category::Incomplete, Code::Cancelled)
-                }
-                fsl_foundation::diagnostic::StageFailure::Fault(_) => {
-                    (Category::InternalFailure, Code::RuntimeInvariant)
-                }
-            };
-            CommandResult::document(
-                OutcomeDocument::new(Operation::Check, None, category).with_diagnostics(vec![
-                    OutcomeDiagnostic::new(None, code.as_str(), None, format!("{failure:?}")),
-                ]),
-            )
+            CommandResult::document(OutcomeDocument::from_native_fence_failure(&failure))
         }
     }
 }
@@ -869,8 +850,7 @@ pub(super) fn start_providers(
         }
         let Some(tool) = tool else {
             refusal = Some(format!(
-                "process provider `{}` did not register: its hello manifest names no `tool` \
-                 (FSpec FR-331-AC-37)",
+                "process provider `{}` did not register: its hello manifest names no `tool`",
                 descriptor.id().as_str()
             ));
             continue;

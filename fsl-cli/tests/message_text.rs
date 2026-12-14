@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Text mode and driver-written messages name what the user wrote: no Rust
+//! `Debug` structure, requirement id or raw JSON document.
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed fixture or process launch is the test failure report"
+)]
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use filament_exact::Cancel;
+use fsl_foundation::{Source, SourceIdentity};
+use fsl_replay::OutcomeDocument;
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_spine::spine::{
+    check_native_fences, CheckLimits, DependencyInput, NativeFenceRequest,
+};
+use ix_trace_rs::trace;
+use serde_json::{json, Value};
+
+const FSL: &str = env!("CARGO_BIN_EXE_fsl");
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+const COUNTER_MODEL: &str = include_str!("fixtures/analyze-counter.semantic-ir.json");
+const COUNTER_START: &str = include_str!("fixtures/analyze-counter-start.json");
+
+fn fsl_in(directory: &Path, arguments: &[&str]) -> Output {
+    Command::new(FSL)
+        .current_dir(directory)
+        .args(arguments)
+        .output()
+        .expect("run fsl")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).expect("stdout is UTF-8")
+}
+
+fn write(directory: &Path, name: &str, contents: &str) {
+    std::fs::write(directory.join(name), contents).expect("write fixture");
+}
+
+fn write_json(directory: &Path, name: &str, value: &Value) {
+    write(
+        directory,
+        name,
+        &serde_json::to_string(value).expect("JSON fixture"),
+    );
+}
+
+fn source(file: &str) -> Value {
+    json!({"file": file, "authority": "test", "identity": format!("test:{file}"),
+        "document": "Unit", "formal_revision": 1})
+}
+
+fn counter_model() -> Value {
+    json!([{"format": "semantic-ir/2.0.0", "source": source("model.json")}])
+}
+
+/// The counter model, its start snapshot and `unit` as `unit.fsl`.
+fn counter_directory(unit: &str) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    write(directory.path(), "model.json", COUNTER_MODEL);
+    write(directory.path(), "start.json", COUNTER_START);
+    write(directory.path(), "unit.fsl", unit);
+    directory
+}
+
+/// Run `request` in text mode and in machine mode; the exit statuses agree.
+fn run_text(directory: &Path, request: &Value) -> (Option<i32>, String) {
+    write_json(directory, "request.json", request);
+    let text = fsl_in(directory, &["run", "request.json"]);
+    let machine = fsl_in(directory, &["run", "request.json", "--format", "json"]);
+    assert_eq!(text.status.code(), machine.status.code(), "{text:?}");
+    assert!(text.stderr.is_empty(), "{text:?}");
+    let document: Value = serde_json::from_slice(&machine.stdout).expect("one JSON document");
+    assert!(document.is_object(), "{document}");
+    (text.status.code(), stdout(&text))
+}
+
+fn assert_no_json_object(text: &str) {
+    assert!(!text.contains("{\""), "{text}");
+    assert!(text.ends_with('\n'), "{text:?}");
+}
+
+/// A requirement id anywhere in the text: `FR-` followed by a digit.
+fn names_requirement_id(text: &str) -> bool {
+    text.match_indices("FR-").any(|(at, _)| {
+        text[at + 3..]
+            .chars()
+            .next()
+            .is_some_and(|next| next.is_ascii_digit())
+    })
+}
+
+/// A hybrid temporal claim the code generator refuses for a runtime monitor
+/// before it chooses a backend: the message names the claim and target.
+#[trace("FR-002-AC-37")]
+#[test]
+fn generate_refusal_carries_no_requirement_id() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    write(
+        directory.path(),
+        "tank.fsl",
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile t = \"filament.temporal.infinite-trace/v1\";\n\
+         hybrid Tank using t {\n\
+         \x20 initial { mode Fill when { level = 0 }; }\n\
+         \x20 mode Fill invariant { level >= 0 and level <= 4 }\n\
+         \x20   flow { level' = 2; }\n\
+         \x20   transition to Fill when { level = 4 } reset { level = 0 };\n\
+         }\n\
+         temporal AtMostFour using t over (k: Tank) clock \"model-time\" on origin { always [0, 8] holds(k.level <= 4) }\n",
+    );
+    write_json(
+        directory.path(),
+        "generate.json",
+        &json!({"format": "native-generate/1", "request": {"models": [],
+            "program": {"source": source("tank.fsl")},
+            "items": [{"claim": "AtMostFour", "kind": "temporal-satisfaction",
+                "target": "runtime-monitor"}]}}),
+    );
+    let text = fsl_in(directory.path(), &["generate", "generate.json"]);
+    let machine = fsl_in(
+        directory.path(),
+        &["generate", "generate.json", "--format", "json"],
+    );
+    assert_eq!(text.status.code(), machine.status.code(), "{text:?}");
+    let rendered = stdout(&text);
+    let diagnostic = rendered
+        .lines()
+        .find(|line| line.trim_start().starts_with("diagnostic:"))
+        .expect("the item's diagnostic line");
+    assert!(diagnostic.contains("`AtMostFour`"), "{rendered}");
+    assert!(diagnostic.contains("`runtime-monitor`"), "{rendered}");
+    assert!(!names_requirement_id(&rendered), "{rendered}");
+    assert!(!names_requirement_id(&stdout(&machine)), "{:?}", machine);
+}
+
+/// `fsl compile` text heads its output with the invoked command, as `run`
+/// does; the JSON document keeps its `package` operation.
+#[trace("FR-002-AC-13")]
+#[test]
+fn compile_text_header_names_compile() {
+    let directory = Path::new(FIXTURES);
+    let success = fsl_in(directory, &["compile", "frontend-compile.json"]);
+    assert_eq!(success.status.code(), Some(0), "{success:?}");
+    let text = stdout(&success);
+    assert!(
+        text.starts_with("compile: success (exit 0) at stage packaging\n"),
+        "{text}"
+    );
+    let refused = fsl_in(directory, &["compile", "frontend-compile-refused.json"]);
+    assert_eq!(refused.status.code(), Some(20), "{refused:?}");
+    let text = stdout(&refused);
+    assert!(
+        text.starts_with("compile: refusal (exit 20) at stage syntax\n"),
+        "{text}"
+    );
+    let machine = fsl_in(
+        directory,
+        &["compile", "frontend-compile.json", "--format", "json"],
+    );
+    let document: Value = serde_json::from_slice(&machine.stdout).expect("compile document");
+    assert_eq!(document["operation"], "package");
+}
+
+/// An `items` request writes one line per item, its value in source form.
+#[trace("FR-002-AC-35")]
+#[test]
+fn run_text_mode_renders_items() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    write(
+        directory.path(),
+        "calls.fsl",
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         function IdInt using v(a: Integer): Integer pure { a }\n",
+    );
+    let call = |function: &str, arguments: Value| {
+        json!({"call": {"function": function, "arguments": arguments}})
+    };
+    let request = json!({"format": "native-run/1", "request": {"models": [],
+        "program": {"source": source("calls.fsl")},
+        "items": {"selections": [
+            call("IdInt", json!([{"parameter": "a",
+                "value": {"type": "integer", "value": "3"}}])),
+            call("Nope", json!([])),
+        ]}}});
+    let (code, text) = run_text(directory.path(), &request);
+    assert_eq!(code, Some(20), "{text}");
+    assert_eq!(
+        text,
+        "run: refusal (exit 20)\n\
+         item 0: completed IdInt = 3\n\
+         item 1: refused missing_declaration: no function named Nope is declared\n"
+    );
+    assert_no_json_object(&text);
+}
+
+/// A `synthesis` request writes the plan's status, objective and steps.
+#[trace("FR-002-AC-35")]
+#[test]
+fn run_text_mode_renders_synthesis() {
+    let directory = counter_directory(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model M = \"test/counter\";\n\
+         pre CanInc using v on M::Counter::inc { self.value < 3 }\n\
+         post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }\n\
+         type Steps = Int[0, 3];\n\
+         synthesis ReachTwo using v grammar M::Counter domain Steps satisfies {\n\
+         \x20 forall(c in ReachTwo.final.counters : c.value = 2)\n\
+         };\n",
+    );
+    let request = json!({"format": "native-run/1", "request": {"models": counter_model(),
+        "program": {"source": source("unit.fsl")},
+        "synthesis": {"declaration": "ReachTwo", "initial": "start.json", "policy": []}}});
+    let (code, text) = run_text(directory.path(), &request);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "run: success (exit 0)\n\
+         synthesis ReachTwo: optimal (certified)\n\
+         \x20 objective: minimize length = 2\n\
+         \x20 explored: 4 states\n\
+         \x20 step 0: a.inc()\n\
+         \x20 step 1: a.inc()\n\
+         \x20 replay: reproduced (2 steps)\n"
+    );
+    assert_no_json_object(&text);
+}
+
+/// A `verification_plan` request writes the plan's status and each step.
+#[trace("FR-002-AC-35")]
+#[test]
+fn run_text_mode_renders_verification_plan() {
+    let unit = include_str!("fixtures/analyze-counter.fsl")
+        .replace("filament.value.complete/v1", "filament.model.complete/v1");
+    let directory = counter_directory(&format!(
+        "{unit}\nverify Release using v {{ check safe claim Bounded method model_check domain M::Counter bound 2; }}\n"
+    ));
+    let request = json!({"format": "native-run/1", "request": {"models": counter_model(),
+        "program": {"source": source("unit.fsl")},
+        "requirements": {"backend": "en-1"},
+        "verification_plan": {"plan": "Release", "initial": "start.json"}}});
+    let (code, text) = run_text(directory.path(), &request);
+    assert_eq!(code, Some(22), "{text}");
+    assert_eq!(
+        text,
+        "run: incomplete (exit 22)\n\
+         plan Release: incomplete\n\
+         \x20 step safe: inconclusive (model_check) bound-reached depth=2\n"
+    );
+    assert_no_json_object(&text);
+}
+
+/// A refuted model-based test writes its counts, coverage, counterexample
+/// assignment and retained shrink, not the record's JSON.
+#[trace("FR-002-AC-35")]
+#[test]
+fn run_text_mode_renders_model_based_test() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    write(
+        directory.path(),
+        "unit.fsl",
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         predicate Small using v(x: Int[0, 9]): Boolean { x < 5 }\n",
+    );
+    let request = json!({"format": "native-run/1", "request": {"models": [],
+        "program": {"source": source("unit.fsl")},
+        "model_based_test": {"clause": "Small", "seed": 7, "max_cases": 20}}});
+    let (code, text) = run_text(directory.path(), &request);
+    assert_eq!(code, Some(10), "{text}");
+    assert_eq!(
+        text,
+        "run: violation (exit 10)\n\
+         model-based test Small: refuted\n\
+         \x20 cases: 3 generated, 1 passed, 1 failed, 1 discarded\n\
+         \x20 discarded domain-refusal: 1 (first case 0)\n\
+         \x20 checks: 2 evaluated\n\
+         \x20 partitions: partial, 1 uncovered not-generated\n\
+         \x20 counterexample: x = 5\n\
+         \x20 retained: predicate-false, 1-minimal, replay reproduced\n"
+    );
+    assert_no_json_object(&text);
+}
+
+/// A TL lowering writes the clause, disposition and correspondence, then the
+/// lowered formula and atoms, or the dimensions it is unsupported in.
+#[trace("FR-002-AC-35")]
+#[test]
+fn run_text_mode_renders_tl_lowering() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    write(
+        directory.path(),
+        "lower.fsl",
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile t = \"filament.temporal.event-position.false-extension/v1\";\n\
+         record Loading { level: Int[0, 10]; }\n\
+         temporal BoundedLoading using t over (p: Loading) clock \"steps\" on origin {\n\
+         \x20 always[0,2] holds(p.level <= 6)\n\
+         }\n",
+    );
+    let request = |correspondence: &str| {
+        json!({"format": "native-run/1", "request": {"models": [],
+            "program": {"source": source("lower.fsl")},
+            "clocks": {"steps": {"kind": "event_position", "sequence_authority": "steps"}},
+            "tl_lowering": {"clause": "BoundedLoading", "correspondence": correspondence}}})
+    };
+    let (code, text) = run_text(directory.path(), &request("mltl.closed-trace/v1"));
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "run: success (exit 0)\n\
+         lowering BoundedLoading: supported under mltl.closed-trace/v1\n\
+         \x20 formula: G[0,2] p0\n\
+         \x20 atom p0: holds(p.level <= 6)\n\
+         \x20 classification: mltl.closed-trace/v1 bounded-future\n"
+    );
+    let (code, text) = run_text(directory.path(), &request("mltl.infinite-trace/v1"));
+    assert_eq!(code, Some(21), "{text}");
+    assert_eq!(
+        text,
+        "run: unsupported (exit 21)\n\
+         lowering BoundedLoading: unsupported under mltl.infinite-trace/v1 \
+         (classified mltl.closed-trace/v1)\n\
+         \x20 dimensions: profile\n"
+    );
+    assert_no_json_object(&text);
+}
+
+/// A claim the code generator settles as unsupported for a target: the
+/// item's diagnostic names the claim, the target and the settled cause.
+#[trace("FR-002-AC-37")]
+#[test]
+fn generate_disposition_carries_no_requirement_id() {
+    let directory = counter_directory(include_str!("fixtures/analyze-counter.fsl"));
+    write_json(
+        directory.path(),
+        "generate.json",
+        &json!({"format": "native-generate/1", "request": {"models": counter_model(),
+            "program": {"source": source("unit.fsl")},
+            "items": [{"claim": "Bounded", "kind": "temporal-satisfaction",
+                "target": "runtime-monitor"}]}}),
+    );
+    let text = fsl_in(directory.path(), &["generate", "generate.json"]);
+    let machine = fsl_in(
+        directory.path(),
+        &["generate", "generate.json", "--format", "json"],
+    );
+    assert_eq!(text.status.code(), Some(21), "{text:?}");
+    assert_eq!(text.status.code(), machine.status.code(), "{text:?}");
+    let rendered = stdout(&text);
+    let diagnostic = rendered
+        .lines()
+        .find(|line| line.trim_start().starts_with("diagnostic:"))
+        .expect("the item's diagnostic line");
+    assert_eq!(
+        diagnostic,
+        "  diagnostic: unsupported_projection/unsupported-requested-capability: \
+         the code generator settled claim `Bounded` for target `runtime-monitor` \
+         as unsupported-requested-capability",
+        "{rendered}"
+    );
+    assert!(!names_requirement_id(&rendered), "{rendered}");
+    assert!(!names_requirement_id(&stdout(&machine)), "{machine:?}");
+}
+
+/// A workload operation with no post condition gives EN-5's `not-markov`
+/// cause; its text names the transition and post-state count only.
+#[trace("FR-022-AC-16")]
+#[test]
+fn analyze_text_renders_not_markov_cause() {
+    let directory = counter_directory(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         profile ev = \"filament.temporal.event-position.false-extension/v1\";\n\
+         model M = \"test/counter\";\n\
+         pre CanInc using v on M::Counter::inc { self.value < 3 }\n\
+         workload Counting on M {\n\
+         \x20 weight M::Counter::inc = 1;\n\
+         }\n\
+         probabilistic RarelyThree using ev on M over (c: M::Counter) under Counting on origin {\n\
+         \x20 probability <= 0.5 [ eventually[0,4] holds(c.value = 3) ]\n\
+         }\n",
+    );
+    write_json(
+        directory.path(),
+        "analyze.json",
+        &json!({"format": "native-analyze/1", "request": {"models": counter_model(),
+            "program": {"source": source("unit.fsl")},
+            "documents": [{"file": "start.json"}],
+            "items": [{"claim": "RarelyThree", "probabilistic": {"evidence": "exact"}}]}}),
+    );
+    let text = fsl_in(directory.path(), &["analyze", "analyze.json"]);
+    let machine = fsl_in(
+        directory.path(),
+        &["analyze", "analyze.json", "--format", "json"],
+    );
+    assert_eq!(text.status.code(), machine.status.code(), "{text:?}");
+    let document: Value = serde_json::from_slice(&machine.stdout).expect("analyze document");
+    assert_eq!(document["items"][0]["record"]["cause"]["kind"], "not-markov");
+    let rendered = stdout(&text);
+    let line = rendered.lines().next().expect("item line");
+    assert!(
+        line.starts_with(
+            "0 RarelyThree unsupported not-markov post_state_count=4 transition=a.inc() backend=en-5"
+        ),
+        "{line}"
+    );
+    for leaked in ["post_states", "\"state\"", "\"key\"", "eyJ"] {
+        assert!(!rendered.contains(leaked), "{leaked}: {rendered}");
+    }
+}
+
+/// A Markdown document over the extraction line limit is FSL's native-fence
+/// failure document, not a `Debug` rendering of the stage failure.
+#[trace("FR-002-AC-36")]
+#[test]
+fn check_markdown_limit_message_carries_no_debug() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let document = format!("# Doc\n\n```ix:native\nrule\n```\n{}", "\n".repeat(4100));
+    write(directory.path(), "lines.md", &document);
+    let arguments = ["check", "--markdown", "test", "test:doc", "lines.md"];
+    let text = fsl_in(directory.path(), &arguments);
+    let machine = fsl_in(
+        directory.path(),
+        &[&arguments[..], &["--format", "json"]].concat(),
+    );
+    assert_eq!(text.status.code(), Some(22), "{text:?}");
+    assert_eq!(machine.status.code(), Some(22), "{machine:?}");
+
+    let Ok(original) = Source::read_typed(
+        SourceIdentity::new("test", "test:doc"),
+        "lines.md",
+        document.as_bytes(),
+        SpineLimits::default().source.source_bytes,
+    ) else {
+        panic!("the document is a readable source");
+    };
+    let packages = fsl_model_intake::ModelPackageInput::new();
+    let dependencies = DependencyInput::default();
+    let request = NativeFenceRequest {
+        original: &original,
+        packages: &packages,
+        dependencies: &dependencies,
+        extensions: None,
+        integer_division: None,
+    };
+    let Err(failure) = check_native_fences::<fsl_package_write::UseEmissionBudget>(
+        &request,
+        CheckLimits::default(),
+        &Cancel::new(),
+    ) else {
+        panic!("the extraction line limit refuses the document");
+    };
+    let expected: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(
+            &OutcomeDocument::from_native_fence_failure(&failure),
+        )
+        .expect("outcome bytes"),
+    )
+    .expect("outcome JSON");
+    let actual: Value = serde_json::from_slice(&machine.stdout).expect("check document");
+    assert_eq!(actual, expected);
+
+    for output in [stdout(&text), stdout(&machine)] {
+        for leaked in ["Refused(", "Extraction(", "Diagnostic {"] {
+            assert!(!output.contains(leaked), "{leaked}: {output}");
+        }
+        assert!(output.contains("extraction line limit"), "{output}");
+    }
+}

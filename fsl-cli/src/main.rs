@@ -10,6 +10,7 @@ mod backend_provider;
 mod cli;
 mod clocks;
 mod extension_set;
+mod native_text;
 mod options;
 #[allow(
     dead_code,

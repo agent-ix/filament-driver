@@ -274,7 +274,10 @@ impl GenerateExecutor for GenerateDriver<'_> {
             };
             let Some(cg_disposition) = cg_disposition else {
                 return Err(internal_generate_settlement(
-                    GenerateInvariant::StrictPackageRefusalBeforeNegotiation,
+                    GenerateInvariant::StrictPackageRefusalBeforeNegotiation {
+                        claim: item.claim.clone(),
+                        target: item.target.as_str().to_owned(),
+                    },
                 ));
             };
             let diagnostic = crate::analyze::diagnostic_for_codegen_settlement(
@@ -303,6 +306,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 GenerateDispositionDiagnostic::new(outcome_diagnostic(
                     diagnostic,
                     locus,
+                    &item.claim,
                     item.target.as_str(),
                     selected_backend,
                 ))
@@ -730,7 +734,7 @@ fn invalid_kind_settlement(index: usize, item: &GenerateRequestItem) -> Generate
         Some("unknown-capability"),
         "invalid_capability",
         None,
-        "the requested capability kind is not in the admitted FR-290 vocabulary",
+        "the requested capability kind is not one the code generator knows",
     )
     .with_details(Some(serde_json::Map::from_iter([
         ("request_index".to_owned(), serde_json::json!(index)),

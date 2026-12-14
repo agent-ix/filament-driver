@@ -93,7 +93,7 @@ impl ProviderArguments {
         let slot = self
             .limits
             .named_mut(name)
-            .ok_or("names no FR-287 provider limit")?;
+            .ok_or("names no provider limit")?;
         if !self.named.insert(name.to_owned()) {
             return Err("names a limit already given");
         }
