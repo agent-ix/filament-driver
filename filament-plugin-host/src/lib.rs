@@ -479,8 +479,11 @@ where
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // On Unix the program is the resource-limit launcher, not the provider:
+        // a launch failure names the file that could not be started.
+        let program = PathBuf::from(command.get_program());
         let mut child = spawn_process_group(command)
-            .map_err(|error| PluginError::from_spawn(start.executable, error))?;
+            .map_err(|error| PluginError::from_spawn(&program, error))?;
         let mut process_tree = ProcessTree::new(child.as_ref());
         let Some(stdin) = child.stdin().take() else {
             let _ = process_tree.terminate_tree(child.as_mut());
@@ -1324,7 +1327,8 @@ pub enum PluginError<A, V, F> {
     /// Starting the caller-named executable failed.
     #[error("could not start plugin {path:?}: {source}")]
     Spawn {
-        /// The executable path selected by the caller.
+        /// The program the host could not start: the caller's executable, or
+        /// on Unix the resource-limit launcher that replaces itself with it.
         path: PathBuf,
         /// The operating-system error.
         #[source]

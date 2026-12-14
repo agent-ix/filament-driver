@@ -205,7 +205,7 @@ impl AdmittedManifest {
 #[derive(Debug, thiserror::Error)]
 pub enum ManifestAdmissionError {
     /// The manifest-stage envelope identity did not match FR-331.
-    #[error("plugin hello has an unsupported FR-331 contract identity")]
+    #[error("the provider's hello does not name contract `filament.backend-provider/v1`")]
     ContractIdentity,
     /// The manifest-stage capability vocabulary is not recognized by FSL.
     #[error("{0}")]
@@ -364,10 +364,10 @@ pub enum RequestStageError {
     #[error("a process request requires at least one manifest and one item")]
     EmptyRequest,
     /// A retained manifest snapshot could not be reconstructed as JSON.
-    #[error("a retained FR-331 manifest descriptor is invalid")]
+    #[error("a registered provider's retained manifest could not be read back")]
     ManifestDescriptor,
     /// The routed provider is absent from the retained registry manifest.
-    #[error("the routed backend is absent from the retained FR-331 manifest")]
+    #[error("the routed backend is not among the registered providers")]
     RoutedBackendMissing,
     /// FSL's request did not serialize.
     #[error("FSL's provider request did not serialize: {0}")]
@@ -846,5 +846,30 @@ mod tests {
             refusal.cause(),
             fsl_route::RegistrationCause::InvalidDomains(_)
         ));
+    }
+
+    /// The hello and request-framing refusals say what is wrong in user
+    /// terms and name no requirement id.
+    #[trace("TC-013", "FR-006-AC-5")]
+    #[test]
+    fn hello_and_request_refusals_are_prose() {
+        use super::{ManifestAdmissionError, RequestStageError};
+
+        for (message, expected) in [
+            (
+                ManifestAdmissionError::ContractIdentity.to_string(),
+                "the provider's hello does not name contract `filament.backend-provider/v1`",
+            ),
+            (
+                RequestStageError::ManifestDescriptor.to_string(),
+                "a registered provider's retained manifest could not be read back",
+            ),
+            (
+                RequestStageError::RoutedBackendMissing.to_string(),
+                "the routed backend is not among the registered providers",
+            ),
+        ] {
+            assert_eq!(message, expected);
+        }
     }
 }

@@ -20,6 +20,9 @@ use fsl_replay_spine::spine::{
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+#[path = "common/test_provider_path.rs"]
+mod test_provider_path;
+
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 const COUNTER_MODEL: &str = include_str!("fixtures/analyze-counter.semantic-ir.json");
@@ -610,4 +613,158 @@ fn counter_claim_occurrence(directory: &Path, claim: &str) -> String {
         .expect("the claim resolves in the package")
         .occurrence()
         .to_string()
+}
+
+/// Every string a JSON document holds, one per line.
+fn document_strings(value: &Value, strings: &mut String) {
+    match value {
+        Value::String(text) => {
+            strings.push_str(text);
+            strings.push('\n');
+        }
+        Value::Array(values) => values
+            .iter()
+            .for_each(|value| document_strings(value, strings)),
+        Value::Object(members) => members
+            .values()
+            .for_each(|value| document_strings(value, strings)),
+        _ => {}
+    }
+}
+
+/// The text the run wrote for the user: text-mode stdout as written, a
+/// machine document's strings, and stderr.
+fn user_text(output: &Output) -> String {
+    let mut written = String::from_utf8_lossy(&output.stderr).into_owned();
+    match serde_json::from_slice::<Value>(&output.stdout) {
+        Ok(document) => document_strings(&document, &mut written),
+        Err(_) => written.push_str(&stdout(output)),
+    }
+    written
+}
+
+/// [`user_text`] holds no requirement id and no Rust `Debug` structure.
+fn assert_provider_prose(output: &Output) {
+    let written = user_text(output);
+    assert!(!names_requirement_id(&written), "{written}");
+    for leaked in ["FR-", "{", "Some(", "Start(", "Spawn", "Os {"] {
+        assert!(!written.contains(leaked), "{leaked}: {written}");
+    }
+}
+
+/// `program analyze --provider-config` over `providers` in text mode and in
+/// machine mode; the exit statuses agree and each is 20.
+fn analyze_with_providers(program: &Path, directory: &Path, providers: &Value) -> [Output; 2] {
+    write_json(
+        directory,
+        "providers.json",
+        &json!({"format": "filament.provider-config/v1", "providers": providers}),
+    );
+    write_json(
+        directory,
+        "analyze.json",
+        &json!({"format": "native-analyze/1", "request": {"models": counter_model(),
+            "program": {"source": source("unit.fsl")},
+            "documents": [{"file": "start.json"}],
+            "items": [{"claim": "CanInc"}]}}),
+    );
+    let run = |format: &[&str]| {
+        Command::new(program)
+            .current_dir(directory)
+            .args([
+                "analyze",
+                "analyze.json",
+                "--provider-config",
+                "providers.json",
+            ])
+            .args(format)
+            .output()
+            .expect("run fsl")
+    };
+    let text = run(&[]);
+    let machine = run(&["--format", "json"]);
+    assert_eq!(text.status.code(), Some(20), "{text:?}");
+    assert_eq!(machine.status.code(), Some(20), "{machine:?}");
+    [text, machine]
+}
+
+/// A configured process provider that does not start, or whose hello is
+/// refused, is refused before negotiation with a message naming the
+/// provider path and what went wrong: the file that could not be started
+/// and the operating system's reason, the provider's early exit, or FSL's
+/// registration refusal of its hello. No message holds a requirement id or
+/// a Rust `Debug` structure.
+#[trace("TC-028", "FR-006-AC-27")]
+#[test]
+fn provider_messages_carry_no_requirement_id_or_debug() {
+    let directory = counter_directory(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model M = \"test/counter\";\n\
+         pre CanInc using v on M::Counter::inc { self.value < 3 }\n",
+    );
+    let provider = test_provider_path::executable();
+    let fsl = Path::new(FSL);
+    let check = |program: &Path, providers: &Value, expected: &str| {
+        for output in analyze_with_providers(program, directory.path(), providers) {
+            assert!(
+                user_text(&output).contains(expected),
+                "{expected}: {output:?}"
+            );
+            assert_provider_prose(&output);
+        }
+    };
+
+    // An `fsl` installed without its resource-limit launcher (Unix) cannot
+    // start any provider; the message names the launcher it looked for.
+    #[cfg(unix)]
+    {
+        // A hard link beside the build keeps the large binary uncopied.
+        let installed = tempfile::tempdir_in(fsl.parent().expect("build directory"))
+            .expect("install directory");
+        let lonely = installed.path().join("fsl");
+        if std::fs::hard_link(fsl, &lonely).is_err() {
+            std::fs::copy(fsl, &lonely).expect("install fsl alone");
+        }
+        let launcher = installed.path().join("fsl-plugin-launch");
+        check(
+            &lonely,
+            &json!([{"path": provider, "arguments": ["fsl.test-process-provider", "unbounded", "proved"]}]),
+            &format!(
+                "process provider `{}` did not start: its launcher `{}` could not be \
+                 started: {}",
+                provider.display(),
+                launcher.display(),
+                std::io::Error::from_raw_os_error(2)
+            ),
+        );
+    }
+
+    // The launcher starts, but the configured file is no program: the
+    // provider stops before its hello.
+    #[cfg(unix)]
+    {
+        let unlaunchable = directory.path().join("not-executable");
+        write(directory.path(), "not-executable", "not a program\n");
+        check(
+            fsl,
+            &json!([{"path": unlaunchable}]),
+            &format!(
+                "process provider `{}` did not register: it stopped early with exit status: 1",
+                unlaunchable.display()
+            ),
+        );
+    }
+
+    check(
+        fsl,
+        &json!([{"path": provider,
+            "arguments": ["fsl.test-process-provider", "eventually", "proved"]}]),
+        &format!(
+            "process provider `{}` did not register: its hello was refused: \
+             invalid_capability/unknown-mode: registration of \
+             fsl.test-process-provider refused",
+            provider.display()
+        ),
+    );
 }
