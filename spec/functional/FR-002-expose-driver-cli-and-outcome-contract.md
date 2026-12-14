@@ -80,17 +80,20 @@ the fallback when that function returns reserved value `5`.
   header departs from FSL FR-865, whose header names the operation
   (`execute` for `fsl run`); the JSON `operation` is unchanged.
 - `fsl run` over a request whose `items` (FSL FR-651), `synthesis` (FSL
-  FR-1010) or `verification_plan` (FSL FR-1038) member makes FSL write a
+  FR-1010), `verification_plan` (FSL FR-1038), `model_based_test` (FSL
+  FR-752) or `tl_lowering` (FSL FR-931) member makes FSL write a
   native result document in place of an outcome document writes that
   document unchanged in machine mode. In text mode it writes the header
   `run: <category> (exit <code>)` and then lines that name what ran and how
   it settled (AC-35). Values are written in source form, a declared type by
   its declared name, and the text holds no JSON document and ends with a
   newline.
-- Diagnostic messages the driver writes itself name the claim, target or
-  verb the user wrote, never a requirement id, and a refusal FSL already
-  turns into an outcome document is written as that document, not as a Rust
-  `Debug` rendering of the refusal (AC-36, AC-37).
+- The messages `fsl generate` writes for an item (its invariant failures,
+  the code generator's settled dispositions and its contract-model refusal)
+  name the claim and target the user wrote, never a requirement id (AC-37),
+  and `fsl check --markdown` writes a refusal FSL already turns into an
+  outcome document as that document, not as a Rust `Debug` rendering of the
+  refusal (AC-36).
 - `fsl analyze` text mode renders FR-290's typed
   unusable-provider-counterexample diagnostic immediately after its item's
   line using the exact code, cause, typed reason and fixed message form
@@ -478,15 +481,16 @@ the fallback when that function returns reserved value `5`.
 | FR-002-AC-32 | ``fsl help <verb>`` writes the same bytes and exit status as ``fsl <verb> --help`` for every verb root help lists, `prove` and `generate` included; root help describes `prove` and `generate` as unavailable only while each is unrouted and describes `native-prove/1` and `native-generate/1` respectively once routed; root help gives each verb its one-line description and ends with the `Operands:` and `Exit codes:` sections. | Test (TC-049) |
 | FR-002-AC-33 | ``fsl render``, ``fsl render --format json``, ``fsl render --help`` and ``fsl help render`` each write to stderr ``unknown verb `render`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect; run `fsl --help` for usage`` with no `did you mean` suggestion, write nothing to stdout, read no file, start no lifecycle operation, and exit 20; root help names no `render` verb. | Test (TC-049) |
 | FR-002-AC-34 | For an entity with a valid invariant and again with an unknown member, `check --fences --root <directory> --alias <name> --module-root <directory> <artifact>... --format json` yields the same document and exit status as FSL's `check_fences` for that inventory. Module roots may repeat. Omitting a required operand, combining inventory options with source options, or supplying inventory options without `--fences` refuses as `invalid-request` before file I/O. | Test (TC-049) |
-| FR-002-AC-35 | `fsl run R` without `--format`, for `R` a native-run request with `items` whose selections call an identity function with `3` and call an undeclared function `Nope`, writes `run: refusal (exit 20)`, `item 0: completed IdInt = 3` and `item 1: refused missing_declaration: no function named Nope is declared`, each on its own line ending in a newline. For `R` with a `synthesis` member whose plan increments counter `a` twice, it writes `run: success (exit 0)`, then `synthesis <declaration>: optimal (certified)`, an indented `objective:` line, one indented `step <index>: a.inc()` line per plan step and an indented `replay: reproduced (2 steps)` line. For `R` with a `verification_plan` member, it writes `run: <category> (exit <code>)`, then `plan <name>: <status>` and one indented `step <name>: <status> (<method>)` line per disposition. No line holds a `{"` JSON object, and each exit status equals the `--format json` run's, whose stdout is FSL's native document unchanged. | Test |
+| FR-002-AC-35 | `fsl run R` without `--format`, for `R` a native-run request with `items` whose selections call an identity function with `3` and call an undeclared function `Nope`, writes `run: refusal (exit 20)`, `item 0: completed IdInt = 3` and `item 1: refused missing_declaration: no function named Nope is declared`, each on its own line ending in a newline. For `R` with a `synthesis` member whose plan increments counter `a` twice, it writes `run: success (exit 0)`, then `synthesis <declaration>: optimal (certified)`, an indented `objective:` line, one indented `step <index>: a.inc()` line per plan step and an indented `replay: reproduced (2 steps)` line. For `R` with a `verification_plan` member, it writes `run: <category> (exit <code>)`, then `plan <name>: <status>` and one indented `step <name>: <status> (<method>)` line per disposition. For `R` with a `model_based_test` member whose predicate `Small` over `x: Int[0, 9]` is `x < 5`, it writes `run: violation (exit 10)`, then `model-based test Small: refuted`, indented `cases:`, `checks:` and `partitions:` lines, `counterexample: x = 5` and `retained: predicate-false, 1-minimal, replay reproduced`. For `R` with a `tl_lowering` member, it writes `lowering <clause>: <disposition> under <correspondence>`, then for a supported lowering indented `formula:`, `atom <name>:` and `classification:` lines, and for an unsupported one ` (classified <correspondence>)` on the head line and an indented `dimensions:` line. No line holds a `{"` JSON object, and each exit status equals the `--format json` run's, whose stdout is FSL's native document unchanged. | Test |
 | FR-002-AC-36 | `fsl check --markdown <authority> <identity> D` over a document `D` that FSL's native-fence extraction refuses as a whole (more lines than its extraction line limit) writes, under `--format json`, the document FSL's `OutcomeDocument::from_native_fence_failure` returns for that refusal, and, without `--format`, its FR-865 text form; neither holds `Refused(`, `Extraction(` or `Diagnostic {`, the diagnostic names the line limit, and the exit status is 22 in both modes. | Test |
 | FR-002-AC-37 | `fsl generate R`, `R` a native-generate request selecting a hybrid program's temporal claim `C` for target `runtime-monitor` that the code generator refuses before choosing a backend, writes a diagnostic naming `C` and `runtime-monitor` and no requirement id (no `FR-` followed by digits); no message the driver writes for a generate item names a requirement id. | Test |
 
 ## Dependencies
 
 - FSL ADR-029 CB-1, CB-4 and CB-5; FSL FR-285, FR-286 and FR-287.
-- FSL FR-651, FR-1010 and FR-1038 define the `items`, `synthesis` and
-  `verification_plan` run results AC-35 renders; FSL FR-662 and
+- FSL FR-651, FR-1010, FR-1038, FR-752 and FR-931 define the `items`,
+  `synthesis`, `verification_plan`, `model_based_test` and `tl_lowering` run
+  results AC-35 renders; FSL FR-662 and
   `OutcomeDocument::from_native_fence_failure` define the native-fence
   check document AC-36 writes.
 - FSL FR-298 defines typed rendering and `render_outcome`; FSL FR-865

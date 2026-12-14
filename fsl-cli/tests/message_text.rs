@@ -256,6 +256,119 @@ fn run_text_mode_renders_verification_plan() {
     assert_no_json_object(&text);
 }
 
+/// A refuted model-based test writes its counts, coverage, counterexample
+/// assignment and retained shrink, not the record's JSON.
+#[trace("FR-002-AC-35")]
+#[test]
+fn run_text_mode_renders_model_based_test() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    write(
+        directory.path(),
+        "unit.fsl",
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         predicate Small using v(x: Int[0, 9]): Boolean { x < 5 }\n",
+    );
+    let request = json!({"format": "native-run/1", "request": {"models": [],
+        "program": {"source": source("unit.fsl")},
+        "model_based_test": {"clause": "Small", "seed": 7, "max_cases": 20}}});
+    let (code, text) = run_text(directory.path(), &request);
+    assert_eq!(code, Some(10), "{text}");
+    assert_eq!(
+        text,
+        "run: violation (exit 10)\n\
+         model-based test Small: refuted\n\
+         \x20 cases: 3 generated, 1 passed, 1 failed, 1 discarded\n\
+         \x20 discarded domain-refusal: 1 (first case 0)\n\
+         \x20 checks: 2 evaluated\n\
+         \x20 partitions: partial, 1 uncovered not-generated\n\
+         \x20 counterexample: x = 5\n\
+         \x20 retained: predicate-false, 1-minimal, replay reproduced\n"
+    );
+    assert_no_json_object(&text);
+}
+
+/// A TL lowering writes the clause, disposition and correspondence, then the
+/// lowered formula and atoms, or the dimensions it is unsupported in.
+#[trace("FR-002-AC-35")]
+#[test]
+fn run_text_mode_renders_tl_lowering() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    write(
+        directory.path(),
+        "lower.fsl",
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile t = \"filament.temporal.event-position.false-extension/v1\";\n\
+         record Loading { level: Int[0, 10]; }\n\
+         temporal BoundedLoading using t over (p: Loading) clock \"steps\" on origin {\n\
+         \x20 always[0,2] holds(p.level <= 6)\n\
+         }\n",
+    );
+    let request = |correspondence: &str| {
+        json!({"format": "native-run/1", "request": {"models": [],
+            "program": {"source": source("lower.fsl")},
+            "clocks": {"steps": {"kind": "event_position", "sequence_authority": "steps"}},
+            "tl_lowering": {"clause": "BoundedLoading", "correspondence": correspondence}}})
+    };
+    let (code, text) = run_text(directory.path(), &request("mltl.closed-trace/v1"));
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "run: success (exit 0)\n\
+         lowering BoundedLoading: supported under mltl.closed-trace/v1\n\
+         \x20 formula: G[0,2] p0\n\
+         \x20 atom p0: holds(p.level <= 6)\n\
+         \x20 classification: mltl.closed-trace/v1 bounded-future\n"
+    );
+    let (code, text) = run_text(directory.path(), &request("mltl.infinite-trace/v1"));
+    assert_eq!(code, Some(21), "{text}");
+    assert_eq!(
+        text,
+        "run: unsupported (exit 21)\n\
+         lowering BoundedLoading: unsupported under mltl.infinite-trace/v1 \
+         (classified mltl.closed-trace/v1)\n\
+         \x20 dimensions: profile\n"
+    );
+    assert_no_json_object(&text);
+}
+
+/// A claim the code generator settles as unsupported for a target: the
+/// item's diagnostic names the claim, the target and the settled cause.
+#[trace("FR-002-AC-37")]
+#[test]
+fn generate_disposition_carries_no_requirement_id() {
+    let directory = counter_directory(include_str!("fixtures/analyze-counter.fsl"));
+    write_json(
+        directory.path(),
+        "generate.json",
+        &json!({"format": "native-generate/1", "request": {"models": counter_model(),
+            "program": {"source": source("unit.fsl")},
+            "items": [{"claim": "Bounded", "kind": "temporal-satisfaction",
+                "target": "runtime-monitor"}]}}),
+    );
+    let text = fsl_in(directory.path(), &["generate", "generate.json"]);
+    let machine = fsl_in(
+        directory.path(),
+        &["generate", "generate.json", "--format", "json"],
+    );
+    assert_eq!(text.status.code(), Some(21), "{text:?}");
+    assert_eq!(text.status.code(), machine.status.code(), "{text:?}");
+    let rendered = stdout(&text);
+    let diagnostic = rendered
+        .lines()
+        .find(|line| line.trim_start().starts_with("diagnostic:"))
+        .expect("the item's diagnostic line");
+    assert_eq!(
+        diagnostic,
+        "  diagnostic: unsupported_projection/unsupported-requested-capability: \
+         the code generator settled claim `Bounded` for target `runtime-monitor` \
+         as unsupported-requested-capability",
+        "{rendered}"
+    );
+    assert!(!names_requirement_id(&rendered), "{rendered}");
+    assert!(!names_requirement_id(&stdout(&machine)), "{machine:?}");
+}
+
 /// A workload operation with no post condition gives EN-5's `not-markov`
 /// cause; its text names the transition and post-state count only.
 #[trace("FR-022-AC-16")]

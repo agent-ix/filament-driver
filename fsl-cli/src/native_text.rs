@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Text forms of the native documents FSL writes in place of an outcome
-//! document (`items`, `synthesis` and `verification_plan` runs) and of the
-//! values and causes they carry. A value is written in source form and a
-//! declared type by its declared name, so no line holds a JSON document.
+//! document (`items`, `synthesis`, `verification_plan`, `model_based_test`
+//! and `tl_lowering` runs) and of the values and causes they carry. A value is
+//! written in source form and a declared type by its declared name, so no
+//! line holds a JSON document.
 
 use filament_semantic_value::catalog::Category;
 use ix_trace_rs::implements;
@@ -21,6 +22,10 @@ pub(crate) fn run_text(document: &Value, category: Category) -> Option<String> {
         items_lines(document, &mut lines);
     } else if let Some(plan) = document.get("synthesis") {
         synthesis_lines(plan, &mut lines);
+    } else if let Some(test) = document.get("model_based_test") {
+        model_based_test_lines(test, &mut lines);
+    } else if let Some(lowering) = document.get("tl_lowering") {
+        tl_lowering_lines(lowering, &mut lines);
     } else {
         verification_plan_lines(document.get("verification_plan")?, &mut lines);
     }
@@ -163,28 +168,253 @@ fn verification_plan_lines(plan: &Value, lines: &mut Vec<String>) {
     }
 }
 
-/// A cause object as its `kind` and its scalar members, `transition` as the
-/// call it names; state keys and other nested members are left out.
+/// A model-based test record: the clause and result, the settlement cause or
+/// diagnostic, the case and check counts, the partition coverage and a
+/// refuted record's retained counterexample.
+fn model_based_test_lines(test: &Value, lines: &mut Vec<String>) {
+    lines.push(format!(
+        "model-based test {}: {}",
+        node_name(&test["clause"]),
+        test["result"].as_str().unwrap_or("-")
+    ));
+    if test["cause"].is_object() {
+        lines.push(format!("  cause: {}", tagged_text(&test["cause"], "type")));
+    }
+    let diagnostic = &test["diagnostic"];
+    if let Some(code) = diagnostic["code"].as_str() {
+        lines.push(format!(
+            "  diagnostic: {code}/{}: {}",
+            diagnostic["cause"].as_str().unwrap_or("-"),
+            diagnostic["detail"]["reason"].as_str().unwrap_or("-")
+        ));
+    }
+    let cases = &test["cases"];
+    lines.push(format!(
+        "  cases: {} generated, {} passed, {} failed, {} discarded",
+        scalar_text(&cases["generated"]),
+        scalar_text(&cases["passed"]),
+        scalar_text(&cases["failed"]),
+        scalar_text(&cases["discarded"])
+    ));
+    for (reason, discard) in cases["discarded_by"].as_object().into_iter().flatten() {
+        if discard["count"].as_u64().is_some_and(|count| count > 0) {
+            lines.push(format!(
+                "  discarded {reason}: {} (first case {})",
+                scalar_text(&discard["count"]),
+                scalar_text(&discard["first_case"])
+            ));
+        }
+    }
+    lines.push(format!(
+        "  checks: {} evaluated",
+        scalar_text(&test["checks"]["evaluated"])
+    ));
+    let coverage = &test["partition_coverage"];
+    let mut partitions = format!(
+        "  partitions: {}",
+        coverage["status"].as_str().unwrap_or("-")
+    );
+    for (reason, count) in coverage["uncovered"].as_object().into_iter().flatten() {
+        partitions.push_str(&format!(", {} uncovered {reason}", scalar_text(count)));
+    }
+    lines.push(partitions);
+    let counterexample = &test["counterexample"];
+    if counterexample.is_object() {
+        lines.push(format!(
+            "  counterexample: {}",
+            counterexample_text(counterexample)
+        ));
+    }
+    let retained = &test["retained"];
+    if let Some(disposition) = retained["disposition"].as_str() {
+        lines.push(format!(
+            "  retained: {disposition}, {}, replay {}",
+            retained["minimality"].as_str().unwrap_or("-"),
+            retained["replay"].as_str().unwrap_or("-")
+        ));
+    }
+}
+
+/// A value clause's assignments as `<parameter> = <value>`; a trace by its
+/// step count; any other counterexample by its kind.
+fn counterexample_text(counterexample: &Value) -> String {
+    if counterexample["type"] == "assignments" {
+        return counterexample["values"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|assigned| {
+                format!(
+                    "{} = {}",
+                    parameter_name(&assigned["parameter"]),
+                    value_text(&assigned["value"])
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    if let Some(steps) = counterexample["steps"].as_array() {
+        return format!("trace of {} steps", steps.len());
+    }
+    counterexample["type"]
+        .as_str()
+        .or(counterexample["format"].as_str())
+        .unwrap_or("contract")
+        .to_owned()
+}
+
+/// A declaration's name: the last text segment of its node path.
+fn node_name(node: &Value) -> String {
+    node["path"]
+        .as_array()
+        .and_then(|path| path.iter().rev().find_map(Value::as_str))
+        .unwrap_or("-")
+        .to_owned()
+}
+
+/// A parameter's declared name: the first text segment after `name` in its
+/// node path (the segments between are the name's type node).
+fn parameter_name(node: &Value) -> String {
+    let path = node["path"].as_array().map_or(&[][..], Vec::as_slice);
+    path.iter()
+        .skip_while(|segment| segment.as_str() != Some("name"))
+        .skip(1)
+        .find_map(Value::as_str)
+        .unwrap_or("-")
+        .to_owned()
+}
+
+/// A temporal-logic lowering record: the clause, disposition and
+/// correspondence, then a supported lowering's formula, atoms,
+/// classification and cross-evaluation, or an unsupported one's dimensions.
+fn tl_lowering_lines(lowering: &Value, lines: &mut Vec<String>) {
+    let mut head = format!(
+        "lowering {}: {}",
+        lowering["clause"].as_str().unwrap_or("-"),
+        lowering["disposition"].as_str().unwrap_or("-")
+    );
+    if let Some(correspondence) = lowering["correspondence"].as_str() {
+        head.push_str(&format!(" under {correspondence}"));
+    }
+    if let Some(classified) = lowering["classified"].as_str() {
+        head.push_str(&format!(" (classified {classified})"));
+    }
+    lines.push(head);
+    if let Some(formula) = lowering["formula"].as_str() {
+        lines.push(format!("  formula: {formula}"));
+    }
+    for (name, atom) in lowering["atoms"].as_object().into_iter().flatten() {
+        lines.push(format!("  atom {name}: {}", scalar_text(atom)));
+    }
+    let classification = |value: &Value| {
+        format!(
+            "{} {}",
+            value["correspondence"].as_str().unwrap_or("-"),
+            value["fragment"].as_str().unwrap_or("-")
+        )
+    };
+    if lowering["classification"].is_object() {
+        lines.push(format!(
+            "  classification: {}",
+            classification(&lowering["classification"])
+        ));
+    }
+    let fault = &lowering["classification_fault"];
+    if fault.is_object() {
+        lines.push(format!(
+            "  classification-loss: native {}, lowered {}",
+            classification(&fault["native"]),
+            classification(&fault["lowered"])
+        ));
+    }
+    let cross = &lowering["cross_evaluation"];
+    if cross.is_object() {
+        lines.push(format!(
+            "  cross-evaluation: {} traces, {} positions, {}",
+            scalar_text(&cross["traces"]),
+            scalar_text(&cross["positions"]),
+            if cross["agree"] == true {
+                "agree"
+            } else {
+                "disagree"
+            }
+        ));
+        for fault in cross["faults"].as_array().into_iter().flatten() {
+            lines.push(format!(
+                "  correspondence-loss trace {} position {}: native {}, tl {}",
+                scalar_text(&fault["trace"]),
+                scalar_text(&fault["position"]),
+                scalar_text(&fault["native"]),
+                scalar_text(&fault["tl"])
+            ));
+        }
+    }
+    if let Some(dimensions) = lowering["dimensions"].as_array() {
+        let names = dimensions.iter().map(scalar_text).collect::<Vec<_>>();
+        lines.push(format!("  dimensions: {}", names.join(", ")));
+    }
+}
+
+/// A cause object as its `kind` followed by ` <member>=<value>` for each
+/// member in name order. A list of scalars is written `a,b`, a nested object
+/// member by member as `<member>.<inner>=<value>` and a list of objects by
+/// index as `<member>.<index>.<inner>=<value>`. A transition is the call it
+/// names; state payloads (`post_states` and every `{key}` state locus) are
+/// left out.
 #[implements("FR-022-AC-16")]
 pub(crate) fn cause_text(cause: &Value) -> String {
+    tagged_text(cause, "kind")
+}
+
+/// A cause object as its `tag` member followed by its other members, as
+/// [`cause_text`] writes them.
+fn tagged_text(cause: &Value, tag: &str) -> String {
     let Some(fields) = cause.as_object() else {
         return scalar_text(cause);
     };
-    let Some(kind) = fields.get("kind").and_then(Value::as_str) else {
-        return compact_json(cause);
-    };
-    let mut text = kind.to_owned();
+    let mut text = fields.get(tag).map(scalar_text).unwrap_or_default();
     for (name, value) in fields {
-        if name == "kind" {
-            continue;
-        }
-        if name == "transition" && value.is_object() {
-            text.push_str(&format!(" transition={}", call_text(value)));
-        } else if !value.is_object() && !value.is_array() && !value.is_null() {
-            text.push_str(&format!(" {name}={}", scalar_text(value)));
+        if name != tag && name != "post_states" {
+            push_member(&mut text, name, value);
         }
     }
-    text
+    text.trim_start().to_owned()
+}
+
+/// Append ` <path>=<value>` for `value`, recursing into nested objects and
+/// lists of non-scalars.
+fn push_member(text: &mut String, path: &str, value: &Value) {
+    match value {
+        Value::Null => {}
+        Value::Object(members) if is_state_locus(members) => {}
+        Value::Object(members) if members.contains_key("operation") => {
+            text.push_str(&format!(" {path}={}", call_text(value)));
+        }
+        Value::Object(members) => {
+            for (name, inner) in members {
+                push_member(text, &format!("{path}.{name}"), inner);
+            }
+        }
+        Value::Array(items) if items.iter().all(is_scalar) => {
+            let joined = items.iter().map(scalar_text).collect::<Vec<_>>().join(",");
+            text.push_str(&format!(" {path}={joined}"));
+        }
+        Value::Array(items) => {
+            for (index, inner) in items.iter().enumerate() {
+                push_member(text, &format!("{path}.{index}"), inner);
+            }
+        }
+        _ => text.push_str(&format!(" {path}={}", scalar_text(value))),
+    }
+}
+
+/// A state locus, `{"key": <base64 state key>}`: a state payload, not text.
+fn is_state_locus(members: &serde_json::Map<String, Value>) -> bool {
+    members.len() == 1 && members.contains_key("key")
+}
+
+fn is_scalar(value: &Value) -> bool {
+    !value.is_object() && !value.is_array() && !value.is_null()
 }
 
 /// An operation applied to its receiver, `<receiver>.<operation>(<arguments>)`.
@@ -367,7 +597,9 @@ fn compact_json(value: &Value) -> String {
 mod tests {
     use serde_json::json;
 
-    use super::{decimal_text, identity_text, value_text};
+    use ix_trace_rs::trace;
+
+    use super::{cause_text, decimal_text, identity_text, value_text};
 
     /// Scalar and composite values read as source text. No acceptance
     /// criterion is asserted here.
@@ -391,5 +623,43 @@ mod tests {
         assert_eq!(decimal_text("-5", "3"), "-0.005");
         assert_eq!(identity_text("616461"), "ada");
         assert_eq!(identity_text("00ff"), "0x00ff");
+    }
+
+    /// A list of scalars joins its values; a nested object writes each
+    /// member under its path; a state locus and `post_states` are left out
+    /// and a transition is the call it names.
+    #[trace("FR-022-AC-16")]
+    #[test]
+    fn cause_members_render_lists_and_nested_objects() {
+        let cross_model = json!({"kind": "unsupported-requested-capability",
+            "code": "unsupported_projection", "refusal": "cross-model-state",
+            "models": ["test/bank", "test/ledger"]});
+        assert_eq!(
+            cause_text(&cross_model),
+            "unsupported-requested-capability code=unsupported_projection \
+             models=test/bank,test/ledger refusal=cross-model-state"
+        );
+        let stale = json!({"kind": "stale-dependency",
+            "requested": {"kind": "refinement", "name": "OtherRefinement"},
+            "recompiled": {"kind": "refinement", "name": "CasRefinesCounter"}});
+        assert_eq!(
+            cause_text(&stale),
+            "stale-dependency recompiled.kind=refinement recompiled.name=CasRefinesCounter \
+             requested.kind=refinement requested.name=OtherRefinement"
+        );
+        let weak = json!({"kind": "weak-access-shape", "failures": [
+            {"site": "s0", "shape": {"reads": ["a", "b"]}}]});
+        assert_eq!(
+            cause_text(&weak),
+            "weak-access-shape failures.0.shape.reads=a,b failures.0.site=s0"
+        );
+        let not_markov = json!({"kind": "not-markov", "post_state_count": 2,
+            "post_states": [{"key": "eyJh"}, {"key": "eyJi"}], "state": {"key": "eyJj"},
+            "transition": {"type": "transition", "operation": "ix://test/counter/Counter/inc",
+                "arguments": [], "receiver": {"identity": "61"}}});
+        assert_eq!(
+            cause_text(&not_markov),
+            "not-markov post_state_count=2 transition=a.inc()"
+        );
     }
 }

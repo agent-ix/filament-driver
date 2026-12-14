@@ -850,8 +850,7 @@ pub(super) fn start_providers(
         }
         let Some(tool) = tool else {
             refusal = Some(format!(
-                "process provider `{}` did not register: its hello manifest names no `tool` \
-                 (FSpec FR-331-AC-37)",
+                "process provider `{}` did not register: its hello manifest names no `tool`",
                 descriptor.id().as_str()
             ));
             continue;
