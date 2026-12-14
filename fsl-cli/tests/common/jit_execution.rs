@@ -67,7 +67,7 @@ fn success(document: &Value, expected: bool) {
     );
 }
 
-#[trace("FR-004-AC-1", "FR-004-AC-11")]
+#[trace("FR-004-AC-11")]
 #[test]
 fn linked_jit_matches_explicit_and_default_interpreter() {
     for configured in [false, true] {
@@ -101,7 +101,7 @@ fn unsupported(document: &Value, cause: &str, backend: &str) {
     assert_eq!(diagnostic["details"]["backend"], backend, "{document}");
 }
 
-#[trace("FR-004-AC-11")]
+#[trace("FR-004-AC-1", "FR-004-AC-11")]
 #[test]
 fn linked_jit_refuses_an_untranslatable_entry_without_fallback() {
     for configured in [false, true] {
@@ -129,10 +129,9 @@ fn linked_jit_refuses_an_untranslatable_entry_without_fallback() {
             "{document}"
         );
         assert!(details["location"].is_object(), "{document}");
-        success(
-            &run(root, configured, &["--engine", "interpreter"], 0).0,
-            false,
-        );
+        let (interpreted, bytes) = run(root, configured, &["--engine", "interpreter"], 0);
+        success(&interpreted, false);
+        assert_eq!(run(root, configured, &[], 0).1, bytes);
     }
 }
 
@@ -176,7 +175,7 @@ fn engine_preflight_order() {
     }
 }
 
-#[trace("FR-004-AC-12", "FR-003-AC-1", "FR-003-AC-3")]
+#[trace("FR-004-AC-12", "FR-003-AC-3")]
 #[test]
 fn run_jit_limit_overrides() {
     for configured in [false, true] {

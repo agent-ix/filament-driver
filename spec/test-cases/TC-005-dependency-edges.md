@@ -18,7 +18,7 @@ relationships:
 
 Verify the driver's place in the crate graph from `cargo metadata`.
 
-Scope: FR-001-AC-1, FR-001-AC-11, FR-012-AC-13, FR-013-AC-11,
+Scope: FR-001-AC-1, FR-001-AC-11, FR-001-AC-26, FR-012-AC-13, FR-013-AC-11,
 FR-014-AC-2 and FR-014-AC-3.
 
 ## Test Procedure
@@ -60,6 +60,12 @@ FR-014-AC-2 and FR-014-AC-3.
    `RouteDisposition` used in routed generation. This focused assertion
    verifies FR-001-AC-1 without relying on the driver-edge assertions in the
    main test.
+6. In `tests/dependency_edges.rs`, run
+   `tc_005_driver_edges_match_the_adr_011_allow_list` to inspect the direct
+   normal and build dependencies of `fsl-cli` and traverse their full closure
+   in the resolved graph. Run `cli_tooling_edge_guard_detects_each_forbidden_package`
+   to exercise the same guard on fixtures with each of `fsl-jit`, `xtask` and
+   `fsl-conformance` first behind `fsl-command` and then directly on `fsl-cli`.
 
 Main test: `tests/dependency_edges.rs`,
 `tc_005_driver_edges_match_the_adr_011_allow_list`.
@@ -69,6 +75,11 @@ and `tc_005_codegen_direct_fsl_edges_match_authorized_inventory` in the same fil
 package-id cardinality separately from the main test.
 
 ## Expected Results
+
+- The resolved CLI graph passes the guard. The guard rejects a direct normal
+  or build dependency on `fsl-jit` and permits the transitive dependency
+  through `fsl-command`. It rejects both direct and transitive dependencies
+  on `xtask` and `fsl-conformance` anywhere in the CLI normal/build closure.
 
 - The driver's normal and build dependencies include exactly the FSL crates
   listed in Test Procedure step 1, plus the authorized non-FSL exceptions:

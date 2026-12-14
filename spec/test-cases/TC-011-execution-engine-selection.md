@@ -100,9 +100,9 @@ including the `common/jit_execution.rs` and `common/jit_signals.rs` modules.
 - An unknown name is refused before any stage with FSL's refusal category.
 - A recognized but unavailable engine is refused before any stage with exit
   status selected by FSL's category exit function and category unsupported.
-- The CLI run handler explicitly supplies an empty environment under its
-  caller policy; the public library request requires its caller to provide an
-  environment, and the nonempty public-library case is tested separately.
+- The CLI passes the run document without a separate object environment.
+  FSL initializes the empty environment and admits any snapshot bindings.
+  The Rust library caller supplies its own required `ObjectEnvironment`.
 - Callback-injected tests can verify exact FSL failure preservation through
   the current shared dispatch function for both `RunRefusal::UnsupportedResult`
   and a typed preparation refusal. Their callback counts do not establish

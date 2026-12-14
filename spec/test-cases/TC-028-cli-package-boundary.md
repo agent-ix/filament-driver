@@ -5,6 +5,8 @@ type: TC
 relationships:
   - target: ix://agent-ix/filament-driver/FR-002
     type: verifies
+  - target: ix://agent-ix/filament-driver/FR-004
+    type: verifies
   - target: ix://agent-ix/filament-driver/FR-006
     type: verifies
   - target: ix://agent-ix/filament-driver/FR-013
@@ -136,8 +138,11 @@ kill-on-close in this PR.
    the configured provider send each signal while the requirement request
    is open. Check that cleanup reaps its descendant, the process exits 22
    and the single outcome retains the completed function result with the
-   open item incomplete for `cancelled` and source `requested`. The adapter
-   tests exercise the starting and shutdown-waiting states.
+   open item incomplete for `cancelled` and source `requested`. The controls
+   in `fsl-cli/tests/binary_process.rs` are
+   `configured_process_sigint_cleans_active_session_and_reports_cancellation`
+   and `configured_process_sigterm_cleans_active_session_and_reports_cancellation`.
+   The adapter tests exercise the starting and shutdown-waiting states.
 14. Windows forced plugin-tree cleanup is outside this PR's verification.
     AC-14 automatic kill-on-close is deferred to IR-674; that follow-up requires
     native Windows evidence for Job Object assignment before plugin execution
