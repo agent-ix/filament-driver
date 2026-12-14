@@ -8,8 +8,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use fsl_command::command::{monitor, CommandLimits, MonitorPreparationLimits, RunLimits};
 use filament_exact::Cancel;
+use fsl_command::command::{monitor, CommandLimits, MonitorPreparationLimits, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -130,6 +130,199 @@ fn library_lines(request: &Path, lines: &[String]) -> (Vec<String>, u8) {
 
 fn canonical(value: &Value) -> String {
     ix_cli_kit::json::encode_canonical(value, false).expect("canonical JSON")
+}
+
+fn batch_result(request: &Path) -> fsl_command::command::RunResult {
+    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
+    let mut run = fsl_command::command::RunRequest::new(request, &negotiation);
+    run.providers = filament_driver::run_engines(Vec::new()).expect("the hybrid registers");
+    fsl_command::command::run(&run).expect("the batch runs")
+}
+
+fn run_binary(request: &Path, format: Option<&str>) -> Output {
+    let mut command = Command::new(FSL);
+    command.arg("run").arg(request);
+    if let Some(format) = format {
+        command.args(["--format", format]);
+    }
+    command.output().expect("run the fsl binary")
+}
+
+#[trace("FR-002-AC-42")]
+#[test]
+fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_refusal() {
+    let cases = [
+        (
+            "success",
+            "Reaches",
+            records(&[0, 1, 2]),
+            0,
+            "success",
+            true,
+            0,
+        ),
+        (
+            "violation",
+            "Never",
+            records(&[0, 1, 2]),
+            10,
+            "violation",
+            true,
+            0,
+        ),
+        (
+            "pending",
+            "Reaches",
+            vec![level(0), level(1)],
+            0,
+            "pending",
+            false,
+            0,
+        ),
+        (
+            "refusal",
+            "Reaches",
+            vec![
+                level(0),
+                json!({"bogus": 1}).to_string(),
+                level(2),
+                json!({"end": true}).to_string(),
+            ],
+            0,
+            "success",
+            true,
+            1,
+        ),
+    ];
+    for (name, clause, lines, exit, category, settled, refused) in cases {
+        let folder = Folder::new(&format!("run-batch-{name}"));
+        let live = folder.request("live.json", &[clause]);
+        let input = folder.path("records.jsonl");
+        std::fs::write(&input, lines.join("\n")).expect("the records");
+        let mut request: Value = serde_json::from_slice(&std::fs::read(&live).unwrap()).unwrap();
+        request["request"]["records"] = json!("records.jsonl");
+        let batch = folder.path("batch.json");
+        std::fs::write(&batch, request.to_string()).expect("the batch request");
+
+        let owner = batch_result(&batch);
+        assert_eq!(owner.exit_code, exit, "{name}");
+        let output = run_binary(&batch, Some("json"));
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(exit)),
+            "{name}: {output:?}"
+        );
+        assert!(output.stderr.is_empty(), "{name}: {output:?}");
+        assert_eq!(
+            output.stdout,
+            format!("{}\n", canonical(owner.value.as_value())).as_bytes(),
+            "{name}: complete owner value"
+        );
+        let document: Value = serde_json::from_slice(&output.stdout).expect("one batch document");
+        assert_eq!(document["format"], "filament.monitor-run/1", "{name}");
+        let events = document["events"].as_array().expect("events");
+        assert_eq!(
+            events.len(),
+            if name == "pending" { 2 } else { 3 },
+            "{name}: {events:?}"
+        );
+        for (record, event) in events.iter().enumerate() {
+            assert_eq!(event["record"], record, "{name}: event order");
+            assert_eq!(event["format"], "filament.monitor-event/1", "{name}");
+        }
+        let summary = &document["summary"];
+        assert_eq!(summary["format"], "filament.monitor-summary/1", "{name}");
+        assert_eq!(summary["records"], lines.len(), "{name}");
+        assert_eq!(summary["refused"], refused, "{name}");
+        assert_eq!(summary["clauses"][0]["clause"], clause, "{name}");
+        assert_eq!(
+            summary["clauses"][0]["category"], category,
+            "{name}: {summary}"
+        );
+        assert_eq!(summary["clauses"][0]["settled"], settled, "{name}");
+        assert_eq!(events.last().unwrap()["category"], category, "{name}");
+        if name == "refusal" {
+            assert_eq!(events[1]["category"], "refusal");
+            assert_eq!(events[1]["clause"], Value::Null);
+            assert_eq!(events[1]["disposition"]["member"], "bogus");
+        }
+
+        let monitor = Command::new(FSL)
+            .arg("monitor")
+            .arg(&live)
+            .arg("--input")
+            .arg(&input)
+            .output()
+            .expect("the same live stream");
+        assert_eq!(
+            monitor.status.code(),
+            Some(i32::from(exit)),
+            "{name}: {monitor:?}"
+        );
+        assert!(monitor.stderr.is_empty(), "{name}: {monitor:?}");
+        let expected_text = format!(
+            "run: {} (exit {exit})\n{}",
+            owner.outcome.as_ref().unwrap().category().as_str(),
+            String::from_utf8(monitor.stdout).expect("monitor text")
+        );
+        for format in [None, Some("text")] {
+            let output = run_binary(&batch, format);
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(exit)),
+                "{name}: {output:?}"
+            );
+            assert!(output.stderr.is_empty(), "{name}: {output:?}");
+            assert_eq!(
+                output.stdout,
+                expected_text.as_bytes(),
+                "{name}: {format:?}"
+            );
+        }
+    }
+}
+
+#[trace("FR-002-AC-42", "FR-002-AC-3")]
+#[test]
+fn run_function_and_clause_keep_their_lifecycle_outcome() {
+    let folder = Folder::new("run-other-routes");
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ir608-run.fsl");
+    let base = json!({"models": [], "program": {"source": {"file": source,
+        "authority": "issuer", "identity": "document", "document": "RunOtherRoutes", "formal_revision": 1}}});
+    std::fs::write(folder.path("current.json"), json!({"format":"filament.state.snapshot/v1", "identity":{"authority":"issuer", "identity":"current"}, "observation":"current", "populations":[]}).to_string()).unwrap();
+    for clause in [false, true] {
+        let mut request = base.clone();
+        if clause {
+            request["clause"] = json!({"selection":{"function":{"name":"yes", "arguments":[], "snapshot":"current"}}, "observations":{"current":"current.json"}});
+        } else {
+            request["call"] = json!({"function":"yes", "arguments":[]});
+        }
+        let path = folder.path(if clause {
+            "clause.json"
+        } else {
+            "function.json"
+        });
+        std::fs::write(
+            &path,
+            json!({"format":"native-run/1", "request":request}).to_string(),
+        )
+        .unwrap();
+        let owner = batch_result(&path);
+        let outcome = owner.outcome.expect("ordinary routes retain an outcome");
+        let output = run_binary(&path, Some("json"));
+        let mut expected = fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap();
+        expected.push(b'\n');
+        assert_eq!(output.status.code(), Some(0), "clause={clause}: {output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert_eq!(output.stdout, expected, "clause={clause}");
+        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(document["format"], "filament-outcome/1");
+        assert_eq!(
+            document["operation"],
+            if clause { "monitor" } else { "execute" }
+        );
+        assert!(document.get("events").is_none());
+    }
 }
 
 fn stdout_lines(output: &Output) -> Vec<String> {

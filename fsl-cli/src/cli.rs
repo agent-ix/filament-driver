@@ -1343,11 +1343,30 @@ fn native_result(document: serde_json::Value, exit_code: u8) -> CommandResult {
         diagnostic: None,
         diagnostic_on_stderr: false,
         output: CommandOutput::Primary,
-        text_output: Some(native_text::run_text(&document, category).unwrap_or_else(|| {
-            let mut text = document.to_string();
+        text_output: Some(if document["format"] == WireFormat::MonitorRun.as_str() {
+            let mut lines = vec![format!(
+                "run: {} (exit {})",
+                category.as_str(),
+                category.exit_code()
+            )];
+            lines.extend(
+                document["events"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(monitor_event_text),
+            );
+            lines.push(monitor_summary_text(&document["summary"]));
+            let mut text = lines.join("\n");
             text.push('\n');
             text
-        })),
+        } else {
+            native_text::run_text(&document, category).unwrap_or_else(|| {
+                let mut text = document.to_string();
+                text.push('\n');
+                text
+            })
+        }),
         analyze_document: Some(document),
         render_sources: None,
         streamed: false,

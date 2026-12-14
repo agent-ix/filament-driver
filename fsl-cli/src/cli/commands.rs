@@ -121,6 +121,10 @@ fn run_result(result: Result<command::RunResult, Box<command::RunError>>) -> Com
     match result {
         Ok(result) => {
             let sources = fsl_command::render_sources(result.sources());
+            if result.value.as_value()["format"] == WireFormat::MonitorRun.as_str() {
+                return native_result(result.value.as_value().clone(), result.exit_code)
+                    .with_sources(sources);
+            }
             match result.outcome {
                 Some(document) => CommandResult::document(document).with_sources(sources),
                 None => native_result(result.value.as_value().clone(), result.exit_code)
