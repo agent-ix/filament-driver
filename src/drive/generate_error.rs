@@ -11,7 +11,11 @@ pub(super) enum GenerateInvariant {
     CheckedPackageLostAdmittedInputs,
     NegotiationSettlementCountMismatch,
     EnvelopeOmittedRequestItem,
-    /// CG settled the item with no backend: its contract model refused it.
+    /// CG settled the item with no backend, and its contract model's record
+    /// is not one an admitted item can have: `lowered`, an absent key, or a
+    /// defensive body refusal or stop. An unsupported or unbounded claim
+    /// settles `unsupported` and a reached lowering limit `incomplete`
+    /// instead.
     StrictPackageRefusalBeforeNegotiation {
         claim: String,
         target: String,

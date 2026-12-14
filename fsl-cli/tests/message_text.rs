@@ -94,11 +94,51 @@ fn names_requirement_id(text: &str) -> bool {
     })
 }
 
-/// A hybrid temporal claim the code generator refuses for a runtime monitor
-/// before it chooses a backend: the message names the claim and target.
-#[trace("FR-002-AC-37")]
+/// A hybrid temporal claim the code generator cannot lower for a runtime
+/// monitor settles `unsupported`, exit 21, as any claim the generator cannot
+/// emit does; it is not an internal failure. Text and JSON name the claim
+/// and target.
+#[trace("FSpec-FR-834-AC-6", "FR-002-AC-37")]
 #[test]
-fn generate_refusal_carries_no_requirement_id() {
+fn generate_hybrid_item_refusal_is_typed_not_internal() {
+    let directory = tank_generate_directory();
+    let text = fsl_in(directory.path(), &["generate", "generate.json"]);
+    let machine = fsl_in(
+        directory.path(),
+        &["generate", "generate.json", "--format", "json"],
+    );
+    assert_eq!(text.status.code(), Some(21), "{text:?}");
+    assert_eq!(machine.status.code(), Some(21), "{machine:?}");
+    let document: Value = serde_json::from_slice(&machine.stdout).expect("generate document");
+    assert_eq!(document["category"], "unsupported", "{document}");
+    let item = &document["items"][0];
+    assert_eq!(item["category"], "unsupported", "{document}");
+    assert_eq!(item["result"], "unsupported", "{document}");
+    let diagnostic = &item["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "unsupported_projection", "{document}");
+    assert_eq!(
+        diagnostic["cause"], "unsupported-requested-capability",
+        "{document}"
+    );
+    assert_eq!(diagnostic["details"]["claim"], "AtMostFour", "{document}");
+    assert_eq!(
+        diagnostic["details"]["target"], "runtime-monitor",
+        "{document}"
+    );
+    let message = diagnostic["message"].as_str().expect("diagnostic message");
+    assert!(message.contains("`AtMostFour`"), "{message}");
+    assert!(message.contains("`runtime-monitor`"), "{message}");
+    let rendered = stdout(&text);
+    assert!(
+        rendered.starts_with("0 runtime-monitor unsupported\n"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("internal-failure"), "{rendered}");
+}
+
+/// `tank.fsl`, a hybrid program with temporal claim `AtMostFour`, and
+/// `generate.json`, which asks for that claim as a runtime monitor.
+fn tank_generate_directory() -> tempfile::TempDir {
     let directory = tempfile::tempdir().expect("fixture directory");
     write(
         directory.path(),
@@ -121,6 +161,15 @@ fn generate_refusal_carries_no_requirement_id() {
             "items": [{"claim": "AtMostFour", "kind": "temporal-satisfaction",
                 "target": "runtime-monitor"}]}}),
     );
+    directory
+}
+
+/// A hybrid temporal claim the code generator refuses for a runtime monitor
+/// before it chooses a backend: the message names the claim and target.
+#[trace("FR-002-AC-37")]
+#[test]
+fn generate_refusal_carries_no_requirement_id() {
+    let directory = tank_generate_directory();
     let text = fsl_in(directory.path(), &["generate", "generate.json"]);
     let machine = fsl_in(
         directory.path(),
