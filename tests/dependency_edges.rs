@@ -282,8 +282,10 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
     // record constructors), filament-exact
     // (FSL's caller-owned Cancel API), CG, IR's model crate (E5's reader and `CheckedNodeId`),
     // RT (retained native program/arena types), FSV (shared catalog owner types), serde, serde_json (FR-331 bounds
-    // projection), the compile-time `ix-trace-rs` attributes and thiserror. Never the
-    // FSL root crate.
+    // projection), the compile-time `ix-trace-rs` attributes and thiserror, and
+    // `filament-checked`, the FR-400 bottom-rank owner of the checked value types
+    // `Capability` and `AdmittedIntegerDivision` the driver reads and exposes. Never
+    // the FSL root crate.
     let direct: BTreeSet<&str> = graph
         .deps_of(&graph.root)
         .map(|p| p.name.as_str())
@@ -309,6 +311,7 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         "fsl-semantics-model",
         "fsl-semantics-value",
         "filament-exact",
+        "filament-checked",
         "filament-contract-codegen",
         "filament-contract-model",
         "filament-contract-runtime",
@@ -326,8 +329,8 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
     assert_eq!(
         graph.driver_dev_dependencies,
         [
+            "arch-lint",
             "fsl-semantics-check",
-            "filament-checked",
             "xtask",
             "fsl-qualification",
             "fsl-eval",
@@ -443,6 +446,7 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
         "fsl-replay",
         "fsl-replay-base",
         "fsl-replay-certificate-check",
+        "fsl-replay-engine",
         "fsl-route",
         "fsl-semantics",
     ]
