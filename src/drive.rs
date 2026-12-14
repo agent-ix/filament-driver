@@ -96,9 +96,11 @@ fn generic_unsupported_diagnostic(
     .with_details(Some(detail))
 }
 
+#[implements("FR-002-AC-37")]
 fn outcome_diagnostic(
     diagnostic: fsl_analyze::analyze::DispositionDiagnostic,
     claim: Option<&OccurrenceKey>,
+    claim_name: &str,
     target: &str,
     backend: Option<String>,
 ) -> OutcomeDiagnostic {
@@ -111,11 +113,12 @@ fn outcome_diagnostic(
     if let Some(occurrence) = claim {
         detail.insert("claim_occurrence".to_owned(), occurrence_detail(occurrence));
     }
+    let cause = diagnostic.code.cause();
     OutcomeDiagnostic::new(
-        Some(diagnostic.code.cause()),
+        Some(cause),
         diagnostic.code.code(),
         None,
-        "FR-290 provider negotiation disposition",
+        format!("the code generator settled claim `{claim_name}` for target `{target}` as {cause}"),
     )
     .with_details(Some(detail))
 }

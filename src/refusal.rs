@@ -38,7 +38,7 @@ pub enum DriverRefusal {
     /// A linked provider manifest cannot produce an FR-331 descriptor because
     /// it advertises no capabilities. No FSL cause exists for this schema
     /// shape, so the refusal carries only the base catalog code.
-    #[error("linked FR-331 manifest must advertise at least one capability")]
+    #[error("a linked backend manifest must advertise at least one capability")]
     EmptyLinkedManifestAdvertisements,
     /// A provider manifest did not register. Every refusal, ordered by
     /// backend identity.
