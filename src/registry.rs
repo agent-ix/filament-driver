@@ -2,6 +2,7 @@
 //! The registry value (ADR-012 §7.1): built by the driver from provider
 //! manifests and passed to every consumer as an argument.
 
+use fsl_analyze::analyze::{Engine, Engines};
 use fsl_foundation::BackendId;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, FairnessKindsMember, FairnessLabel,
@@ -368,6 +369,129 @@ pub fn build_linked_providers<'a>(
     })
 }
 
+/// The one list of providers linked into the driver binary (FSpec FR-560:
+/// "every provider linked into the binary"): FSL's linked engines, the
+/// reference hybrid engine `fsl-hybrid-reference` and the generation provider
+/// `kani`. Analyze negotiation, `run_engines`, `generate` and `version` each
+/// read their part from this value, so no route registers a linked provider
+/// of its own.
+///
+/// Holding a provider here lists a descriptor. Whether it can run now (for
+/// example whether `cargo-kani` is installed) is decided only by the
+/// operation that uses it.
+pub struct LinkedSet {
+    engines: Engines,
+    hybrid: Engine,
+    generation: LinkedProviders<'static>,
+}
+
+impl LinkedSet {
+    /// The linked analysis engines: FSL's own and `fsl-hybrid-reference`.
+    #[must_use]
+    pub fn engines(&self) -> &Engines {
+        &self.engines
+    }
+
+    /// The `fsl-hybrid-reference` engine, as the analysis run registers it.
+    #[must_use]
+    pub fn hybrid_engine(&self) -> Engine {
+        self.hybrid.clone()
+    }
+
+    /// The linked generation providers (`kani`), ready for the caller to
+    /// append admitted process descriptors to.
+    #[must_use]
+    pub fn into_generation(self) -> LinkedProviders<'static> {
+        self.generation
+    }
+
+    /// The linked generation providers.
+    #[must_use]
+    pub fn generation(&self) -> &LinkedProviders<'static> {
+        &self.generation
+    }
+
+    /// The registry of every linked descriptor, in identity order: the union
+    /// of the analysis engines and the generation providers.
+    ///
+    /// # Errors
+    ///
+    /// [`DriverRefusal::Registration`] when two parts register one identity.
+    #[implements("FR-002-AC-38", "FR-002-AC-40")]
+    pub fn registry(&self) -> Result<Registry, DriverRefusal> {
+        let mut registry = Registry::new();
+        let generation = self
+            .generation
+            .registry()
+            .descriptors()
+            .filter(|descriptor| descriptor.origin() == ProviderOrigin::Linked)
+            .cloned();
+        register_into_registry(
+            &mut registry,
+            self.engines
+                .registrations()
+                .cloned()
+                .chain(generation)
+                .collect::<Vec<_>>(),
+        )?;
+        Ok(registry)
+    }
+}
+
+/// The built-in `kani` generation manifest: a linked descriptor whose
+/// availability the run decides.
+#[must_use]
+pub fn kani_generation_manifest() -> ProviderManifest {
+    ProviderManifest {
+        identity: "kani".to_owned(),
+        advertises: vec![(
+            Some("value-validity".to_owned()),
+            Some("bounded".to_owned()),
+        )],
+        domains: Some(vec!["integer".to_owned()]),
+        bounds: None,
+        fairness_kinds: None,
+        wire: Some(Arc::<[u8]>::from(
+            serde_json::to_vec(&serde_json::json!({
+                "backend": "kani",
+                "advertises": [{
+                    "kind": "value-validity",
+                    "mode": "bounded"
+                }],
+                "domains": ["integer"],
+                "tool": {
+                    "name": "filament-driver",
+                    "version": crate::DRIVER_VERSION
+                }
+            }))
+            .expect("the built-in Kani manifest has a fixed JSON shape"),
+        )),
+    }
+}
+
+/// Build the one set of providers this binary links.
+///
+/// # Errors
+///
+/// [`DriverRefusal::Registration`] when the registry refuses a linked
+/// provider's own manifest or two providers repeat an identity.
+#[implements("FR-002-AC-40")]
+pub fn linked_set() -> Result<LinkedSet, DriverRefusal> {
+    let hybrid =
+        Engine::hybrid_reference().map_err(|refusal| DriverRefusal::Registration(vec![refusal]))?;
+    let engines = Engines::fsl_with_reference_hybrid()
+        .map_err(|refusal| DriverRefusal::Registration(vec![refusal]))?;
+    let generation = LinkedProviders {
+        admitted: build_registry(&[kani_generation_manifest()])?,
+        providers: Vec::new(),
+    };
+    Ok(LinkedSet {
+        engines,
+        hybrid,
+        generation,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -377,7 +501,7 @@ mod tests {
 
     use crate::{KaniProvider, Provider, ProviderManifest};
 
-    use super::build_linked_providers;
+    use super::{build_linked_providers, linked_set};
 
     fn provider(identity: &str) -> KaniProvider {
         KaniProvider::new(ProviderManifest {
@@ -971,5 +1095,50 @@ mod tests {
         assert_eq!(reverse_linked.registry().backends().count(), 1);
         assert!(first_linked.provider(&id).is_none());
         assert!(reverse_linked.provider(&id).is_none());
+    }
+
+    fn identities(registry: &fsl_route::Registry) -> std::collections::BTreeSet<String> {
+        registry
+            .descriptors()
+            .filter(|descriptor| descriptor.origin() == ProviderOrigin::Linked)
+            .map(|descriptor| descriptor.id().as_str().to_owned())
+            .collect()
+    }
+
+    /// Every route's registry is a subset of `linked_set()`'s, and their union
+    /// equals it: analyze negotiation, `run_engines` and generate each read
+    /// their part from the one function.
+    #[ix_trace_rs::trace("FR-002-AC-40")]
+    #[test]
+    fn every_route_registry_is_part_of_the_one_linked_set() {
+        let linked = linked_set().expect("the linked set builds");
+        let all = identities(&linked.registry().expect("the union registers"));
+
+        let negotiation: std::collections::BTreeSet<String> = crate::AnalyzeNegotiation::fsl()
+            .expect("the engines register")
+            .manifest()
+            .iter()
+            .map(|descriptor| descriptor.identity().to_owned())
+            .collect();
+        let mut run = fsl_analyze::analyze::Engines::fsl().expect("the FSL engines");
+        for engine in crate::run_engines(Vec::new()).expect("the hybrid engine registers") {
+            run.with(engine).expect("a new backend");
+        }
+        let run: std::collections::BTreeSet<String> = run
+            .registrations()
+            .map(|descriptor| descriptor.id().as_str().to_owned())
+            .collect();
+        let generate = identities(linked.generation().registry());
+
+        for route in [&negotiation, &run, &generate] {
+            assert!(route.is_subset(&all), "{route:?} is within {all:?}");
+        }
+        let union: std::collections::BTreeSet<String> = negotiation
+            .union(&run)
+            .chain(generate.iter())
+            .cloned()
+            .collect();
+        assert_eq!(union, all);
+        assert!(all.contains("kani") && all.contains("fsl-hybrid-reference"));
     }
 }

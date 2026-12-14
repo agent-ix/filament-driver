@@ -24,8 +24,8 @@ use fsl_foundation::diagnostic::Staged;
 use fsl_foundation::source::{SourceReadCause, SourceReadError, SourceReadRefusal};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{
-    AccountingSetting, BackendId, Setting, SettingLimits, SettingName, Source, SourceIdentity,
-    UsageCause, UsageRefusal,
+    AccountingSetting, Setting, SettingLimits, SettingName, Source, SourceIdentity, UsageCause,
+    UsageRefusal,
 };
 use fsl_replay_spine::spine::{
     check_native_fences, parse, parse_selecting_extensions, CheckLimits, CompileRefusal,
@@ -175,10 +175,11 @@ enum Verb {
     Replay,
     Generate,
     Inspect,
+    Version,
 }
 
 impl Verb {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Parse,
         Self::Format,
         Self::Check,
@@ -191,6 +192,7 @@ impl Verb {
         Self::Replay,
         Self::Generate,
         Self::Inspect,
+        Self::Version,
     ];
 
     fn parse(value: &str) -> Option<Self> {
@@ -211,12 +213,15 @@ impl Verb {
             Self::Replay => "replay",
             Self::Generate => "generate",
             Self::Inspect => "inspect",
+            Self::Version => "version",
         }
     }
 
-    /// The library operation the verb runs.
-    fn operation(self) -> Operation {
-        match self {
+    /// The outcome operation the verb runs; `version` writes no outcome
+    /// document, so it has none.
+    fn operation(self) -> Option<Operation> {
+        Some(match self {
+            Self::Version => return None,
             Self::Parse => Operation::Parse,
             Self::Format => Operation::Format,
             Self::Check => Operation::Check,
@@ -229,7 +234,7 @@ impl Verb {
             Self::Replay => Operation::Replay,
             Self::Generate => Operation::Generate,
             Self::Inspect => Operation::Inspect,
-        }
+        })
     }
 
     #[implements("FR-002-AC-32")]
@@ -260,6 +265,9 @@ impl Verb {
                 "Executes a native-generate/1 request and returns typed per-item generation results; --output names the artifact directory."
             }
             Self::Inspect => "Verifies a checked-package handoff; --handoff names its directory.",
+            Self::Version => {
+                "Writes the build inventory of editions, profiles, families, features and linked consumers; --kind selects one list. Output is text by default; --format json selects JSON."
+            }
             Self::Prove => "Executes a native-prove/1 request; --format json or text.",
         }
     }
@@ -1830,19 +1838,23 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
             .or_else(|| unrouted_help_request(verb, raw_arguments))
             .unwrap_or_else(|| unrouted_verb(verb, format));
     };
-    let operation = verb.operation();
     let scanned = match options::scan(entry, raw_arguments) {
         Ok(Scan::Help) => return CommandResult::plain(entry.help()),
         Ok(Scan::Options(scanned)) => scanned,
-        Err(options::Refusal::Usage(message)) => {
-            return CommandResult::input_refusal(operation, message);
-        }
+        Err(options::Refusal::Usage(message)) => return refusal_for(verb, message),
         Err(options::Refusal::Repeated(message)) => {
-            return CommandResult::failure(Code::InvalidRequest.category(), message);
+            return if verb == Verb::Version {
+                version_refusal(message)
+            } else {
+                CommandResult::failure(Code::InvalidRequest.category(), message)
+            };
         }
     };
+    let Some(operation) = verb.operation() else {
+        return inventory(&scanned, format);
+    };
     if scanned.has(options::EXAMPLE) || scanned.has(options::EXAMPLE_EVIDENCE) {
-        return request_example(verb, &scanned);
+        return request_example(verb, operation, &scanned);
     }
     match verb {
         Verb::Analyze | Verb::Prove | Verb::Replay => {
@@ -1895,6 +1907,71 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
             Ok(options) => inspect(&options, format),
             Err(error) => CommandResult::input_refusal(operation, error),
         },
+        Verb::Version => inventory(&scanned, format),
+    }
+}
+
+/// A refusal of `version`: one diagnostic line on stderr, empty stdout and
+/// exit 20 (FSpec FR-560-AC-3, FR-002-AC-39). `version` writes no outcome
+/// document, so the refusal keeps the configuration-preflight channel rule.
+fn version_refusal(message: impl Into<String>) -> CommandResult {
+    let mut result = CommandResult::failure(Category::Refusal, message);
+    result.output = CommandOutput::ConfigurationPreflight;
+    result
+}
+
+/// The refusal of `verb` for `message`: an outcome document for a verb that
+/// has an operation, the `version` channel for the one that has none.
+fn refusal_for(verb: Verb, message: impl Into<String>) -> CommandResult {
+    match verb.operation() {
+        Some(operation) => CommandResult::input_refusal(operation, message),
+        None => version_refusal(message),
+    }
+}
+
+/// `fsl version [--format text|json] [--kind <list>]` (FSpec FR-560): FSL's
+/// `version` operation over the registry of every provider this binary links,
+/// written unchanged. The listing is a set of descriptors, not an
+/// availability claim.
+#[implements("FR-002-AC-38", "FR-002-AC-39", "FR-002-AC-41")]
+fn inventory(scanned: &Scanned, format: OutputFormat) -> CommandResult {
+    if let Some(extra) = scanned.positionals.first() {
+        return version_refusal(format!(
+            "version takes no operand; unexpected `{}`",
+            extra.to_string_lossy()
+        ));
+    }
+    let kind = match scanned.value(options::KIND).map(|value| value.to_str()) {
+        Some(None) => return version_refusal(format!("{} requires a list name", options::KIND)),
+        Some(Some(kind)) => Some(kind),
+        None => None,
+    };
+    let wire_format = match format {
+        OutputFormat::Text => "text",
+        OutputFormat::Json => "json",
+    };
+    let request = match command::VersionRequest::from_wire(Some(wire_format), kind) {
+        Ok(request) => request,
+        Err(refusal) => return version_refusal(refusal.to_string()),
+    };
+    let registry = match filament_driver::linked_set().and_then(|linked| linked.registry()) {
+        Ok(registry) => registry,
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not build the linked provider set: {error:?}"),
+            );
+        }
+    };
+    match command::version(&request, &registry) {
+        Ok(output) => match String::from_utf8(output.bytes) {
+            Ok(text) => CommandResult::plain(text),
+            Err(error) => CommandResult::failure(
+                Category::InternalFailure,
+                format!("the build inventory is not UTF-8: {error}"),
+            ),
+        },
+        Err(refusal) => version_refusal(refusal.to_string()),
     }
 }
 
@@ -1902,8 +1979,7 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
 /// minimal valid request FSL's `request_example` returns for the verb,
 /// followed by one newline, in every output format. Any operand or option
 /// other than `--format` refuses before a file is read.
-fn request_example(verb: Verb, scanned: &Scanned) -> CommandResult {
-    let operation = verb.operation();
+fn request_example(verb: Verb, operation: Operation, scanned: &Scanned) -> CommandResult {
     let selected = [options::EXAMPLE, options::EXAMPLE_EVIDENCE]
         .into_iter()
         .filter(|name| scanned.has(name))
@@ -1963,9 +2039,7 @@ fn unrouted_option_refusal(verb: Verb, raw_arguments: &[OsString]) -> Option<Com
         .cloned()
         .collect();
     match options::scan(entry, &arguments) {
-        Err(options::Refusal::Usage(message)) => {
-            Some(CommandResult::input_refusal(verb.operation(), message))
-        }
+        Err(options::Refusal::Usage(message)) => Some(refusal_for(verb, message)),
         Ok(_) | Err(options::Refusal::Repeated(_)) => None,
     }
 }
@@ -1999,6 +2073,7 @@ fn unrouted_operation(verb: Verb) -> Option<Operation> {
         | Verb::Prove
         | Verb::Generate
         | Verb::Inspect
+        | Verb::Version
         | Verb::Monitor
         | Verb::Replay => None,
     }
@@ -2129,34 +2204,6 @@ fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
     result
 }
 
-fn kani_generation_manifest() -> filament_driver::ProviderManifest {
-    filament_driver::ProviderManifest {
-        identity: "kani".to_owned(),
-        advertises: vec![(
-            Some("value-validity".to_owned()),
-            Some("bounded".to_owned()),
-        )],
-        domains: Some(vec!["integer".to_owned()]),
-        bounds: None,
-        fairness_kinds: None,
-        wire: Some(std::sync::Arc::<[u8]>::from(
-            serde_json::to_vec(&serde_json::json!({
-                "backend": "kani",
-                "advertises": [{
-                    "kind": "value-validity",
-                    "mode": "bounded"
-                }],
-                "domains": ["integer"],
-                "tool": {
-                    "name": "filament-driver",
-                    "version": filament_driver::DRIVER_VERSION
-                }
-            }))
-            .expect("the built-in Kani manifest has a fixed JSON shape"),
-        )),
-    }
-}
-
 #[cfg(test)]
 #[allow(
     clippy::expect_used,
@@ -2164,7 +2211,8 @@ fn kani_generation_manifest() -> filament_driver::ProviderManifest {
     reason = "a failed assertion is the test failure report"
 )]
 mod generate_registry_tests {
-    use super::{generate_text, kani_generation_manifest, Category};
+    use super::{generate_text, Category};
+    use filament_driver::kani_generation_manifest;
 
     /// `--format text` names each generate item's index, target and result,
     /// the artifact count and the item's diagnostics, not analyze's
@@ -2248,9 +2296,11 @@ fn finalize(mut result: CommandResult, verb: Verb, format: OutputFormat) -> Comm
                 result.category.as_str()
             )
         });
-        let document = message_document(verb.operation(), result.category, message);
-        result.category = document.category();
-        result.document = Some(document);
+        if let Some(operation) = verb.operation() {
+            let document = message_document(operation, result.category, message);
+            result.category = document.category();
+            result.document = Some(document);
+        }
     }
     if format == OutputFormat::Text
         && result.text_output.is_none()
@@ -2402,14 +2452,12 @@ pub(super) fn entrypoint() -> ExitCode {
             }
         }
         Ok(Invocation::Refused { verb, error }) => {
-            let result = CommandResult::catalog_failure_for(
-                verb.operation(),
-                error.code(),
-                error.to_string(),
-            );
-            let result = CommandResult {
-                diagnostic_on_stderr: true,
-                ..result
+            let result = match verb.operation() {
+                Some(operation) => CommandResult {
+                    diagnostic_on_stderr: true,
+                    ..CommandResult::catalog_failure_for(operation, error.code(), error.to_string())
+                },
+                None => version_refusal(error.to_string()),
             };
             let result = finalize(result, verb, OutputFormat::Text);
             process_exit_code(emit_result(&result, OutputFormat::Text))

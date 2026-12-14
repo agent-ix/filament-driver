@@ -65,6 +65,7 @@ fn sample(value: &str) -> &'static str {
         "name=value" => "s1.input_bytes=1024",
         "euclidean|floor|truncating" => "floor",
         "interpreter|aot|jit" => "interpreter",
+        "editions|profiles|families|features|consumers" => "profiles",
         "text|json" => "json",
         _ => "operand.json",
     }
@@ -75,7 +76,7 @@ fn sample(value: &str) -> &'static str {
 fn operands(entry: &VerbEntry) -> Vec<&'static str> {
     match entry.verb {
         "parse" | "format" => vec!["agent-ix", "unit", "nosuch.fsl"],
-        "inspect" => Vec::new(),
+        "inspect" | "version" => Vec::new(),
         _ => vec!["nosuch.json"],
     }
 }

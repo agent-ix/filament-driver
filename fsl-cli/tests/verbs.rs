@@ -100,7 +100,7 @@ fn unbuilt_verb_text_mode_names_the_verb_on_stdout() {
     }
 }
 
-const UNKNOWN_RENDER: &str = "unknown verb `render`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect; run `fsl --help` for usage\n";
+const UNKNOWN_RENDER: &str = "unknown verb `render`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect, version; run `fsl --help` for usage\n";
 
 /// FR-002-AC-33: `render` is not a verb, in every spelling.
 #[trace("TC-049", "FR-002-AC-33")]

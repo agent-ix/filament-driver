@@ -95,6 +95,7 @@ pub use refusal::{
     PackageReadFailure, PackageReadLimit, PackageReadLocation, RequirementRecordUnresolvedCause,
 };
 pub use registry::{
-    build_linked_providers, build_registry, AdmittedRegistry, LinkedProviders, ProviderManifest,
+    build_linked_providers, build_registry, kani_generation_manifest, linked_set, AdmittedRegistry,
+    LinkedProviders, LinkedSet, ProviderManifest,
 };
 pub use upstream::{FslCg, Upstream};

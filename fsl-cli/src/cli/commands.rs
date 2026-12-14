@@ -1280,43 +1280,14 @@ pub(super) fn generate(options: &GenerateOptions, format: OutputFormat) -> Comma
         config,
         &options.providers,
         move |descriptors, manifests, cancel| {
-            let mut linked = match build_linked_providers(&[]) {
-                Ok(linked) => linked,
+            let mut linked = match filament_driver::linked_set() {
+                Ok(linked) => linked.into_generation(),
                 Err(error) => {
                     return Err(GenerateSetupError::Internal(format!(
                         "could not initialize generation registry: {error:?}"
                     )));
                 }
             };
-            let kani_manifest = kani_generation_manifest();
-            let kani_domain_labels = kani_manifest
-                .domains
-                .as_deref()
-                .map(|domains| domains.iter().map(String::as_str).collect::<Vec<_>>());
-            let kani = fsl_route::descriptor_from_manifest(
-                fsl_route::Candidate::new(BackendId::new("kani")),
-                fsl_route::ProviderOrigin::Linked,
-                kani_manifest
-                    .advertises
-                    .iter()
-                    .map(|(kind, mode)| (kind.as_deref(), mode.as_deref())),
-                fsl_route::ManifestMembers {
-                    domains: kani_domain_labels.as_deref(),
-                    ..fsl_route::ManifestMembers::default()
-                },
-            )
-            .map_err(|error| {
-                GenerateSetupError::Internal(format!(
-                    "built-in Kani manifest was refused: {error:?}"
-                ))
-            })?;
-            linked
-                .register_admitted([(kani, kani_manifest)])
-                .map_err(|error| {
-                    GenerateSetupError::Internal(format!(
-                        "built-in Kani manifest was refused: {error:?}"
-                    ))
-                })?;
             let admissions = descriptors.iter().filter_map(|descriptor| {
                 manifests
                     .iter()

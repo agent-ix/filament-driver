@@ -65,6 +65,8 @@ pub const EXAMPLE: &str = "--example";
 pub const EXAMPLE_EVIDENCE: &str = "--example-evidence";
 /// `inspect --handoff <directory>`.
 pub const HANDOFF: &str = "--handoff";
+/// `version --kind <list>` (FSpec FR-560).
+pub const KIND: &str = "--kind";
 
 /// The root help spellings, accepted as the first argument and, after a
 /// verb, as a help request.
@@ -399,6 +401,18 @@ fn build() -> Vec<VerbEntry> {
             options: vec![
                 OptionSpec::valued(HANDOFF, "<directory>", "a directory operand"),
                 OptionSpec::valued(FORMAT, FORMAT_VALUE, "text or json"),
+            ],
+        },
+        VerbEntry {
+            verb: "version",
+            usage: vec!["version [options]"],
+            options: vec![
+                OptionSpec::valued(
+                    KIND,
+                    "editions|profiles|families|features|consumers",
+                    "editions, profiles, families, features, or consumers",
+                ),
+                format(),
             ],
         },
     ]
