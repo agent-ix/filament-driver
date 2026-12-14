@@ -130,13 +130,13 @@ unit test `removing_a_table_option_removes_it_from_parser_and_help`.
 - Step 14: every message equals the text AC-31 gives; `help --format json`
   suggests no verb; no `--limit` list names a setting the verb does not accept.
 - Step 15: `help <verb>` and `<verb> --help` agree byte for byte, exit status
-  included, for all twelve verbs; root help ends with the two sections.
+  included, for all thirteen verbs; root help ends with the two sections.
 - Step 16: the first refuses `invalid-request` naming `--handoff`, exit 20;
   the other two refuse naming `--format` and `dot`, exit 20; no exit 21 and
   no `dot` in root help.
 - Step 17: each writes to stderr ``unknown verb `render`; verbs are parse,
   format, check, compile, run, export, analyze, monitor, prove, replay,
-  generate, inspect; run `fsl --help` for usage`` with no suggestion, stdout
+  generate, inspect, version; run `fsl --help` for usage`` with no suggestion, stdout
   empty, exit 20.
 - Step 18: documents and exits match the shared command for both outcomes.
   Invalid arguments refuse before any file read.

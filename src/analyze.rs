@@ -14,10 +14,12 @@ use filament_checked::model::capability::Capability;
 use filament_contract_codegen as cg;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::document::Negotiate;
-use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, Engines, ItemForm, Payload};
+use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, ItemForm, Payload};
 use fsl_foundation::BackendId;
 use fsl_route::routing::RouteDisposition;
-use fsl_route::{CandidateOutcome, RegistrationRefusal};
+use fsl_route::CandidateOutcome;
+
+use crate::DriverRefusal;
 use ix_trace_rs::implements;
 
 /// Run native analysis through Driver's authoritative item negotiation.
@@ -60,10 +62,15 @@ impl AnalyzeNegotiation {
     /// # Errors
     ///
     /// The registry's refusal of an engine's own manifest.
-    pub fn fsl() -> Result<Self, RegistrationRefusal> {
-        let engines = Engines::fsl_with_reference_hybrid()?;
+    #[implements("FR-002-AC-40")]
+    pub fn fsl() -> Result<Self, DriverRefusal> {
+        let linked = crate::linked_set()?;
         Ok(Self {
-            manifest: engines.registrations().map(manifest_entry).collect(),
+            manifest: linked
+                .engines()
+                .registrations()
+                .map(manifest_entry)
+                .collect(),
         })
     }
 
@@ -77,7 +84,7 @@ impl AnalyzeNegotiation {
     /// The registry's refusal of an engine's own manifest.
     pub fn with_providers<'a>(
         descriptors: impl IntoIterator<Item = &'a fsl_route::BackendDescriptor>,
-    ) -> Result<Self, RegistrationRefusal> {
+    ) -> Result<Self, DriverRefusal> {
         let mut negotiation = Self::fsl()?;
         negotiation
             .manifest
@@ -99,10 +106,11 @@ impl AnalyzeNegotiation {
 /// # Errors
 ///
 /// The registry's refusal of the hybrid engine's own manifest.
+#[implements("FR-002-AC-40")]
 pub fn run_engines(
     providers: Vec<fsl_analyze::analyze::Engine>,
-) -> Result<Vec<fsl_analyze::analyze::Engine>, RegistrationRefusal> {
-    let mut engines = vec![fsl_analyze::analyze::Engine::hybrid_reference()?];
+) -> Result<Vec<fsl_analyze::analyze::Engine>, DriverRefusal> {
+    let mut engines = vec![crate::linked_set()?.hybrid_engine()];
     engines.extend(providers);
     Ok(engines)
 }
@@ -368,6 +376,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+    use fsl_analyze::analyze::Engines;
 
     const KIND: Capability = Capability::TemporalSatisfaction;
 

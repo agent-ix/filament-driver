@@ -8,7 +8,7 @@ use fsl_cli_contracts::{Captured, CliCase};
 use ix_trace_rs::trace;
 
 const VERBS: &str =
-    "parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect";
+    "parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect, version";
 
 fn stderr_only(output: &Captured, expected: &str) {
     assert_eq!(output.0.status.code(), Some(20), "{output:?}");
@@ -439,7 +439,7 @@ fn render_is_an_unknown_verb_with_no_suggestion_in_every_spelling(
     ] {
         stderr_only(
             &case.run(&args)?,
-            "unknown verb `render`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect; run `fsl --help` for usage\n",
+            "unknown verb `render`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect, version; run `fsl --help` for usage\n",
         );
     }
     Ok(())

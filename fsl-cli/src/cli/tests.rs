@@ -740,3 +740,68 @@ fn no_option_literal_appears_outside_the_table() {
         }
     }
 }
+
+fn linked_identities(registry: &fsl_route::Registry) -> std::collections::BTreeSet<String> {
+    registry
+        .descriptors()
+        .filter(|descriptor| descriptor.origin() == fsl_route::ProviderOrigin::Linked)
+        .map(|descriptor| descriptor.id().as_str().to_owned())
+        .collect()
+}
+
+/// Each route's registry, taken from the route's own code, is part of
+/// `linked_set()`'s registry, and together they cover it: analyze negotiation
+/// (`AnalyzeNegotiation::fsl`), the engines a run registers (`run_engines`)
+/// and the registry `generate` routes over (`generation_providers`). A linked
+/// provider registered inline in one route is not in `linked_set()` and fails
+/// the subset check.
+#[test]
+#[trace("FR-002-AC-40")]
+fn every_route_registry_is_part_of_the_one_linked_set() {
+    let all = linked_identities(
+        &filament_driver::linked_set()
+            .expect("the linked set builds")
+            .registry()
+            .expect("the linked registry builds"),
+    );
+
+    let negotiation: std::collections::BTreeSet<String> =
+        filament_driver::AnalyzeNegotiation::fsl()
+            .expect("the engines register")
+            .manifest()
+            .iter()
+            .map(|descriptor| descriptor.identity().to_owned())
+            .collect();
+    let mut run = fsl_analyze::analyze::Engines::fsl().expect("the FSL engines");
+    for engine in filament_driver::run_engines(Vec::new()).expect("the engines register") {
+        run.with(engine).expect("a new backend");
+    }
+    let run: std::collections::BTreeSet<String> = run
+        .registrations()
+        .map(|descriptor| descriptor.id().as_str().to_owned())
+        .collect();
+    let generate = linked_identities(
+        super::commands::generation_providers(&[], &[])
+            .ok()
+            .expect("the generate route registry builds")
+            .registry(),
+    );
+
+    for (route, identities) in [
+        ("negotiation", &negotiation),
+        ("run engines", &run),
+        ("generate", &generate),
+    ] {
+        assert!(
+            identities.is_subset(&all),
+            "{route}: {identities:?} in {all:?}"
+        );
+    }
+    let union: std::collections::BTreeSet<String> = negotiation
+        .union(&run)
+        .chain(generate.iter())
+        .cloned()
+        .collect();
+    assert_eq!(union, all);
+    assert!(all.contains("kani") && all.contains("fsl-hybrid-reference"));
+}

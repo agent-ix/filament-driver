@@ -1280,55 +1280,7 @@ pub(super) fn generate(options: &GenerateOptions, format: OutputFormat) -> Comma
         config,
         &options.providers,
         move |descriptors, manifests, cancel| {
-            let mut linked = match build_linked_providers(&[]) {
-                Ok(linked) => linked,
-                Err(error) => {
-                    return Err(GenerateSetupError::Internal(format!(
-                        "could not initialize generation registry: {error:?}"
-                    )));
-                }
-            };
-            let kani_manifest = kani_generation_manifest();
-            let kani_domain_labels = kani_manifest
-                .domains
-                .as_deref()
-                .map(|domains| domains.iter().map(String::as_str).collect::<Vec<_>>());
-            let kani = fsl_route::descriptor_from_manifest(
-                fsl_route::Candidate::new(BackendId::new("kani")),
-                fsl_route::ProviderOrigin::Linked,
-                kani_manifest
-                    .advertises
-                    .iter()
-                    .map(|(kind, mode)| (kind.as_deref(), mode.as_deref())),
-                fsl_route::ManifestMembers {
-                    domains: kani_domain_labels.as_deref(),
-                    ..fsl_route::ManifestMembers::default()
-                },
-            )
-            .map_err(|error| {
-                GenerateSetupError::Internal(format!(
-                    "built-in Kani manifest was refused: {error:?}"
-                ))
-            })?;
-            linked
-                .register_admitted([(kani, kani_manifest)])
-                .map_err(|error| {
-                    GenerateSetupError::Internal(format!(
-                        "built-in Kani manifest was refused: {error:?}"
-                    ))
-                })?;
-            let admissions = descriptors.iter().filter_map(|descriptor| {
-                manifests
-                    .iter()
-                    .find(|manifest| manifest.identity == descriptor.id().as_str())
-                    .cloned()
-                    .map(|manifest| (descriptor.clone(), manifest))
-            });
-            // A configured provider that collides with a built-in registration
-            // keeps FSL's typed duplicate-backend refusal (FR-005-AC-4).
-            if let Err(refusal) = linked.register_admitted(admissions) {
-                return Err(GenerateSetupError::Registration(Box::new(refusal)));
-            }
+            let linked = generation_providers(descriptors, manifests)?;
             let mut executor = filament_driver::GenerateDriver::new(linked.registry());
             Ok(command::generate_from_path(
                 &path,
@@ -1366,8 +1318,38 @@ pub(super) fn generate(options: &GenerateOptions, format: OutputFormat) -> Comma
     )
 }
 
+/// The registry `generate` routes over: the linked set's generation providers
+/// plus the admitted descriptors of the configured process providers. The
+/// route registers no linked provider of its own.
+pub(super) fn generation_providers(
+    descriptors: &[fsl_route::BackendDescriptor],
+    manifests: &[filament_driver::ProviderManifest],
+) -> Result<filament_driver::LinkedProviders<'static>, GenerateSetupError> {
+    let mut linked = match filament_driver::linked_set() {
+        Ok(linked) => linked.into_generation(),
+        Err(error) => {
+            return Err(GenerateSetupError::Internal(format!(
+                "could not initialize generation registry: {error:?}"
+            )));
+        }
+    };
+    let admissions = descriptors.iter().filter_map(|descriptor| {
+        manifests
+            .iter()
+            .find(|manifest| manifest.identity == descriptor.id().as_str())
+            .cloned()
+            .map(|manifest| (descriptor.clone(), manifest))
+    });
+    // A configured provider that collides with a built-in registration
+    // keeps FSL's typed duplicate-backend refusal (FR-005-AC-4).
+    linked
+        .register_admitted(admissions)
+        .map_err(|refusal| GenerateSetupError::Registration(Box::new(refusal)))?;
+    Ok(linked)
+}
+
 /// Why the generation registry could not be assembled around the run.
-enum GenerateSetupError {
+pub(super) enum GenerateSetupError {
     /// A fault in the driver's own registration.
     Internal(String),
     /// A configured provider's registration FSL refused, such as a backend
