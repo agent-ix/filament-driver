@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Generic `filament-plugin-host` adapter for the driver's process-provider seam.
 
+mod response;
+use response::retain_fr331_response;
+
 use std::convert::Infallible;
 use std::ffi::OsString;
 use std::marker::PhantomData;
@@ -9,7 +12,7 @@ use std::sync::Arc;
 
 use filament_driver::{
     ProcessProvider, ProcessProviderLimits, ProcessProviderRequest, ProcessProviderSession,
-    ProviderItemResult, ProviderResults,
+    ProviderResults,
 };
 use filament_exact::Cancel;
 use filament_plugin_host::{
@@ -81,16 +84,6 @@ pub(crate) enum Fr331ResultKind {
     Failed,
 }
 
-/// Closed FR-331 negotiation dispositions retained without terminal mapping.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum Fr331DispositionKind {
-    Supported,
-    RequiresBound,
-    Unsupported,
-    InvalidRequest,
-}
-
 /// One result or disposition for a routed item, plus its exact received envelope.
 #[derive(Clone, Debug)]
 pub(crate) struct ProcessProviderOutcome {
@@ -107,6 +100,7 @@ pub(crate) fn encode_fr331_request(
 }
 
 /// Validate an FR-331 outcome against the one admitted hello identity.
+#[implements("FR-006-AC-31", "FR-006-AC-32")]
 pub(crate) fn validate_fr331_response(
     manifest: &crate::backend_provider::ManifestStage,
     response: &serde_json::Value,
@@ -117,7 +111,7 @@ pub(crate) fn validate_fr331_response(
         .and_then(|descriptor| descriptor.get("backend"))
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| "the provider's admitted hello names no backend".to_owned())?;
-    let results = retain_fr331_response(response.clone())?;
+    let results = retain_fr331_response(response.clone(), &BackendId::new(admitted_identity))?;
     if let Some(item) = results
         .items
         .iter()
@@ -144,10 +138,12 @@ pub(crate) fn validate_fr331_response(
 }
 
 /// Retain the full FR-331 outcome without selecting FSL terminals.
+#[implements("FR-006-AC-31", "FR-006-AC-32")]
 pub(crate) fn convert_fr331_response(
     response: serde_json::Value,
+    backend: &BackendId,
 ) -> Result<ProviderResults<ProcessProviderOutcome, String>, String> {
-    retain_fr331_response(response)
+    retain_fr331_response(response, backend)
 }
 
 /// One FR-331 item state: a result, with the capability kind it answers,
@@ -158,91 +154,8 @@ pub(crate) enum ProcessProviderItemOutcome {
         capability_kind: String,
         kind: Fr331ResultKind,
     },
+    SupportedWithoutResult,
     Disposition,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Fr331ResponseItem {
-    request_index: u64,
-    backend: String,
-    kind: String,
-    #[serde(default)]
-    result: Option<Fr331ResultKind>,
-    #[serde(default)]
-    disposition: Option<Fr331DispositionKind>,
-    /// The item's other FR-331 members, accepted and left in the retained
-    /// response.
-    #[serde(flatten)]
-    _members: serde_json::Map<String, serde_json::Value>,
-}
-
-fn retain_fr331_response(
-    response: serde_json::Value,
-) -> Result<ProviderResults<ProcessProviderOutcome, String>, String> {
-    let contract = response
-        .get("contract_version")
-        .and_then(serde_json::Value::as_str);
-    let vocabulary = response
-        .get("capability_vocabulary")
-        .and_then(serde_json::Value::as_str);
-    if contract != Some("filament.backend-provider/v1")
-        || vocabulary != Some("filament.capability-kind/v1")
-    {
-        return Err(
-            "the provider's result does not name contract `filament.backend-provider/v1` \
-             with vocabulary `filament.capability-kind/v1`"
-                .to_owned(),
-        );
-    }
-    let response = Arc::new(response);
-    let mut items = Vec::new();
-    for (member, is_result) in [("results", true), ("dispositions", false)] {
-        let entries = response
-            .get(member)
-            .and_then(serde_json::Value::as_array)
-            .ok_or_else(|| format!("the provider's result has no `{member}` list"))?;
-        for (position, value) in entries.iter().enumerate() {
-            let parsed: Fr331ResponseItem =
-                serde_json::from_value(value.clone()).map_err(|error| {
-                    format!("the provider's `{member}` entry {position} is invalid: {error}")
-                })?;
-            if parsed.result.is_some() != is_result || parsed.disposition.is_some() == is_result {
-                let (carries, lacks) = if is_result {
-                    ("result", "disposition")
-                } else {
-                    ("disposition", "result")
-                };
-                return Err(format!(
-                    "the provider's `{member}` entry for request {} must carry a `{carries}` and no `{lacks}`",
-                    parsed.request_index
-                ));
-            }
-            let request_index = usize::try_from(parsed.request_index).map_err(|_| {
-                format!(
-                    "the provider's `{member}` entry names request {}, which this platform cannot index",
-                    parsed.request_index
-                )
-            })?;
-            let outcome = match parsed.result {
-                Some(kind) => ProcessProviderItemOutcome::Result {
-                    capability_kind: parsed.kind,
-                    kind,
-                },
-                None => ProcessProviderItemOutcome::Disposition,
-            };
-            items.push(ProviderItemResult {
-                request_index,
-                backend: filament_driver::Candidate::new(BackendId::new(parsed.backend)),
-                result: Ok(ProcessProviderOutcome {
-                    item: outcome,
-                    response: Arc::clone(&response),
-                }),
-            });
-        }
-    }
-    items.sort_by_key(|item| item.request_index);
-    Ok(ProviderResults { items })
 }
 
 type ProviderWireTypes<M, Q, R, F, A, V, I, E> = fn() -> (M, Q, R, F, A, V, I, E);
@@ -330,7 +243,7 @@ where
     Admit: Fn(&M) -> Result<(BackendDescriptor, filament_driver::ProviderManifest), A> + 'static,
     Encode: for<'a> Fn(ProcessProviderRequest<'a>) -> Result<Q, V> + 'static,
     Validate: Fn(&M, &R) -> Result<(), V> + 'static,
-    Convert: Fn(R) -> Result<ProviderResults<I, E>, V> + 'static,
+    Convert: Fn(R, &BackendId) -> Result<ProviderResults<I, E>, V> + 'static,
 {
     type Session = HostProcessSession<M, Q, R, F, A, V, I, E, Encode, Validate, Convert>;
     type Error = AdapterError<A, V, F>;
@@ -680,7 +593,7 @@ where
     F: DeserializeOwned,
     Encode: for<'a> Fn(ProcessProviderRequest<'a>) -> Result<Q, V>,
     Validate: Fn(&M, &R) -> Result<(), V>,
-    Convert: Fn(R) -> Result<ProviderResults<I, E>, V>,
+    Convert: Fn(R, &BackendId) -> Result<ProviderResults<I, E>, V>,
 {
     type Error = AdapterError<A, V, F>;
     type ItemResult = I;
@@ -712,7 +625,7 @@ where
                 (self.validate)(manifest, result)
             })
             .map_err(AdapterError::Request)?;
-        (self.convert)(result).map_err(AdapterError::Convert)
+        (self.convert)(result, self.descriptor.id()).map_err(AdapterError::Convert)
     }
 
     fn shutdown(self) -> Result<Self::Diagnostics, Self::Error> {
@@ -847,7 +760,7 @@ mod tests {
                     Err("result identity differs from admitted hello".to_owned())
                 }
             },
-            move |result: serde_json::Value| {
+            move |result: serde_json::Value, _: &BackendId| {
                 converted.store(result["items"].as_array().is_some(), Ordering::Release);
                 let identity = result["identity"]
                     .as_str()
@@ -948,7 +861,7 @@ mod tests {
                     Err("result identity differs from admitted hello".to_owned())
                 }
             },
-            |_| Ok(ProviderResults::<serde_json::Value, String>::default()),
+            |_, _: &BackendId| Ok(ProviderResults::<serde_json::Value, String>::default()),
         );
         let cancel = Cancel::new();
         let arguments = fixture_arguments("fr331");
@@ -1035,7 +948,9 @@ mod tests {
                     Err("result identity differs from admitted hello".to_owned())
                 }
             },
-            |_: serde_json::Value| Ok(ProviderResults::<serde_json::Value, String>::default()),
+            |_: serde_json::Value, _: &BackendId| {
+                Ok(ProviderResults::<serde_json::Value, String>::default())
+            },
         );
         let cancel = Cancel::new();
         let arguments = fixture_arguments("wrong-result");
@@ -1084,7 +999,9 @@ mod tests {
             |manifest: &Hello| admit_hello(manifest, ProviderOrigin::Linked),
             |_: ProcessProviderRequest<'_>| Ok(serde_json::json!({})),
             |_: &Hello, _: &serde_json::Value| Ok::<(), String>(()),
-            |_: serde_json::Value| Ok(ProviderResults::<serde_json::Value, String>::default()),
+            |_: serde_json::Value, _: &BackendId| {
+                Ok(ProviderResults::<serde_json::Value, String>::default())
+            },
         );
         let arguments = fixture_arguments("echo");
         let error = provider.start(&fixture_executable(), &arguments, limits(), &Cancel::new());
@@ -1106,6 +1023,7 @@ mod tests {
     /// Each result the provider gets wrong is named in user terms: the
     /// request index, the backend, the list and member at fault. No message
     /// holds a requirement id.
+    #[trace("FR-006-AC-31")]
     #[test]
     fn provider_result_messages_name_the_request_not_the_requirement() {
         use serde_json::json;
@@ -1118,14 +1036,12 @@ mod tests {
             manifest: vec![Arc::new(descriptor)],
         };
         let admitted = hello(json!({"backend": "fsl.test"}));
-        let item = |index: u64, backend: &str| {
-            json!({"request_index": index, "backend": backend,
-                "kind": "value-validity", "result": "proved"})
-        };
-        let outcome = |results: serde_json::Value, dispositions: serde_json::Value| {
-            json!({"contract_version": "filament.backend-provider/v1",
-                "capability_vocabulary": "filament.capability-kind/v1",
-                "results": results, "dispositions": dispositions})
+        let outcome = || {
+            fsl_test_provider::outcome::outcome(
+                "fsl.test",
+                &[json!({"request_index":0,"kind":"value-validity"})],
+                "proved",
+            )
         };
         let refused = |manifest: &ManifestStage, response: serde_json::Value| {
             super::validate_fr331_response(manifest, &response)
@@ -1133,54 +1049,65 @@ mod tests {
         };
         let cases = [
             (
-                refused(&hello(json!({})), outcome(json!([]), json!([]))),
+                refused(&hello(json!({})), outcome()),
                 "the provider's admitted hello names no backend",
             ),
             (
-                refused(
-                    &admitted,
-                    outcome(
-                        json!([item(0, "fsl.test"), item(1, "fsl.other")]),
-                        json!([]),
-                    ),
-                ),
-                "the provider's answer to request 1 names backend `fsl.other`, \
+                refused(&admitted, {
+                    let mut value = outcome();
+                    value["results"][0]["backend"] = json!("fsl.other");
+                    value
+                }),
+                "the provider's answer to request 0 names backend `fsl.other`, \
                  but the provider registered as `fsl.test`",
             ),
             (
-                refused(
-                    &admitted,
-                    outcome(json!([item(2, "fsl.test"), item(2, "fsl.test")]), json!([])),
-                ),
-                "the provider answered request 2 more than once",
+                refused(&admitted, {
+                    let mut value = outcome();
+                    let duplicate = value["results"][0].clone();
+                    value["results"].as_array_mut().unwrap().push(duplicate);
+                    value
+                }),
+                "the provider answered request 0 more than once",
             ),
             (
-                refused(&admitted, json!({"contract_version": "v0", "results": []})),
-                "the provider's result does not name contract \
-                 `filament.backend-provider/v1` with vocabulary \
-                 `filament.capability-kind/v1`",
+                refused(&admitted, {
+                    let mut value = outcome();
+                    value["contract_version"] = json!("v0");
+                    value
+                }),
+                "contract_version",
             ),
             (
-                refused(
-                    &admitted,
-                    json!({"contract_version": "filament.backend-provider/v1",
-                        "capability_vocabulary": "filament.capability-kind/v1",
-                        "results": []}),
-                ),
-                "the provider's result has no `dispositions` list",
+                refused(&admitted, {
+                    let mut value = outcome();
+                    value.as_object_mut().unwrap().remove("dispositions");
+                    value
+                }),
+                "dispositions",
             ),
             (
-                refused(&admitted, outcome(json!([{"request_index": 0}]), json!([]))),
-                "the provider's `results` entry 0 is invalid: missing field `backend`",
+                refused(&admitted, {
+                    let mut value = outcome();
+                    value["results"][0]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("backend");
+                    value
+                }),
+                "backend",
             ),
             (
-                refused(&admitted, outcome(json!([]), json!([item(3, "fsl.test")]))),
-                "the provider's `dispositions` entry for request 3 must carry a \
-                 `disposition` and no `result`",
+                refused(&admitted, {
+                    let mut value = outcome();
+                    value["dispositions"][0]["backend"] = json!("fsl.test");
+                    value
+                }),
+                "dispositions",
             ),
         ];
         for (message, expected) in cases {
-            assert_eq!(message, expected);
+            assert!(message.contains(expected), "{message}");
             assert!(!message.contains("FR-"), "{message}");
         }
     }

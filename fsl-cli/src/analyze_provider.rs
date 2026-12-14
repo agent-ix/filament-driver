@@ -30,6 +30,9 @@ use crate::process_provider::{
     TransportOutcome,
 };
 
+#[cfg(test)]
+mod response_tests;
+
 /// One started session, shared between FSL's engine and the driver, which
 /// shuts it down once the run ends.
 pub(crate) type SharedSession = Arc<Mutex<Option<crate::cli::CliProviderSession>>>;
@@ -81,7 +84,7 @@ impl ExternalProvider for SessionProvider {
                 )?;
             }
         }
-        Ok(answers(answered))
+        Ok(admitted_answers(request, answered))
     }
 }
 
@@ -124,46 +127,66 @@ impl SessionProvider {
                 };
             }
         };
-        let backend = request.backend();
-        let package = &PackageGraph::new(request.package().bytes());
-        let mut answered: Vec<Answered> = request
+        answered_results(request, &results)
+    }
+}
+
+/// Preserve the provider's answer identities before FSL semantic admission.
+#[implements("FR-006-AC-31", "FR-006-AC-32")]
+fn answered_results(
+    request: &ProviderRequest<'_>,
+    results: &filament_driver::ProviderResults<ProcessProviderOutcome, String>,
+) -> Vec<Answered> {
+    let backend = request.backend();
+    let package = &PackageGraph::new(request.package().bytes());
+    let mut answered: Vec<Answered> = request
+        .items()
+        .iter()
+        .zip(request.targets())
+        .map(|(item, target)| {
+            let found = results
+                .items
+                .iter()
+                .find(|result| result.request_index == item.index().get());
+            let (kind, verdict) = match found {
+                Some(result) => result_answer(item.kind(), result, target, backend, package),
+                None => (item.kind(), tool_failed(ToolFailure::MissingTerminalRecord)),
+            };
+            Answered {
+                index: item.index(),
+                kind,
+                verdict,
+            }
+        })
+        .collect();
+    // A result naming no routed item follows the routed answers, so FSL's
+    // admission cannot align the list and refuses it as unrouted.
+    for result in results.items.iter().filter(|result| {
+        !request
             .items()
             .iter()
-            .zip(request.targets())
-            .map(|(item, target)| {
-                let found = results
-                    .items
-                    .iter()
-                    .find(|result| result.request_index == item.index().get());
-                let (kind, verdict) = match found {
-                    Some(result) => result_answer(item.kind(), result, target, backend, package),
-                    None => (item.kind(), tool_failed(ToolFailure::MissingTerminalRecord)),
-                };
-                Answered {
-                    index: item.index(),
-                    kind,
-                    verdict,
-                }
-            })
-            .collect();
-        // A result naming no routed item follows the routed answers, so FSL's
-        // admission cannot align the list and refuses it as unrouted.
-        if let Some(first) = request.items().first() {
-            for result in results.items.iter().filter(|result| {
-                !request
-                    .items()
-                    .iter()
-                    .any(|item| item.index().get() == result.request_index)
-            }) {
-                answered.push(Answered {
-                    index: RequestIndex::new(result.request_index),
-                    kind: first.kind(),
-                    verdict: ProviderVerdict::Unknown,
-                });
-            }
-        }
-        answered
+            .any(|item| item.index().get() == result.request_index)
+    }) {
+        let kind = match &result.result {
+            Ok(ProcessProviderOutcome {
+                item:
+                    ProcessProviderItemOutcome::Result {
+                        capability_kind, ..
+                    },
+                ..
+            }) => match capability_from_wire(capability_kind) {
+                Ok(kind) => kind,
+                Err(_) => return every_item(request, tool_failed(ToolFailure::MalformedBody)),
+            },
+            _ => return every_item(request, tool_failed(ToolFailure::MalformedBody)),
+        };
+        answered.push(Answered {
+            index: RequestIndex::new(result.request_index),
+            kind,
+            verdict: ProviderVerdict::Unknown,
+        });
     }
+    answered
 }
 
 #[implements("FR-006-AC-31")]
@@ -208,12 +231,39 @@ fn result_answer(
         } => (capability_kind, *kind),
         // A disposition settles no claim.
         ProcessProviderItemOutcome::Disposition => return (item_kind, ProviderVerdict::Unknown),
+        ProcessProviderItemOutcome::SupportedWithoutResult => {
+            return (item_kind, tool_failed(ToolFailure::MissingTerminalRecord))
+        }
     };
     let Ok(answered) = capability_from_wire(capability_kind) else {
         return malformed();
     };
     if answered != item_kind {
         return (answered, ProviderVerdict::Unknown);
+    }
+    if kind == Fr331ResultKind::Proved {
+        let entry = outcome.response["results"].as_array().and_then(|entries| {
+            entries.iter().find(|entry| {
+                entry["request_index"]
+                    .as_u64()
+                    .and_then(|index| usize::try_from(index).ok())
+                    == Some(result.request_index)
+            })
+        });
+        let Some(entry) = entry else {
+            return malformed();
+        };
+        if entry
+            .get("basis")
+            .is_none_or(|basis| fsl_replay::read_plugin_basis(basis).is_err())
+            || fsl_replay::read_plugin_certification(
+                entry.get("certification"),
+                fsl_route::ProviderParty::ThirdParty,
+            )
+            .is_err()
+        {
+            return malformed();
+        }
     }
     let index = RequestIndex::new(result.request_index);
     let verdict = match (target, kind) {
@@ -475,14 +525,28 @@ fn structural_entry(
 }
 
 /// Wrap `answered` as FSL's provider answers, in the order given. An answer
-/// whose index FSL cannot account is left out, which FSL refuses as a missing
-/// terminal record.
+/// whose index FSL cannot account aborts the whole conversion.
 #[implements("FR-006-AC-32")]
-pub(crate) fn answers(answered: Vec<Answered>) -> Vec<ProviderAnswer> {
+pub(crate) fn answers(
+    answered: Vec<Answered>,
+) -> Result<Vec<ProviderAnswer>, fsl_replay::outcome::accounting::AccountingError> {
     answered
         .into_iter()
-        .filter_map(|answer| ProviderAnswer::new(answer.index, answer.kind, answer.verdict).ok())
+        .map(|answer| ProviderAnswer::new(answer.index, answer.kind, answer.verdict))
         .collect()
+}
+
+#[implements("FR-006-AC-31", "FR-006-AC-32")]
+fn admitted_answers(request: &ProviderRequest<'_>, answered: Vec<Answered>) -> Vec<ProviderAnswer> {
+    match answers(answered) {
+        Ok(answers) => answers,
+        Err(_) => {
+            // Reject every received answer. If even the owner's routed indices
+            // cannot account failure records, FSL fails the whole missing batch.
+            answers(every_item(request, tool_failed(ToolFailure::MalformedBody)))
+                .unwrap_or_default()
+        }
+    }
 }
 
 #[cfg(test)]

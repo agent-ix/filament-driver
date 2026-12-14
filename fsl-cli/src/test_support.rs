@@ -44,7 +44,8 @@ impl fsl_analyze::provider::ExternalProvider for Capture {
                     verdict: fsl_analyze::provider::ProviderVerdict::Unknown,
                 })
                 .collect(),
-        ))
+        )
+        .expect("FSL-built routed indices are accountable"))
     }
 }
 
@@ -54,11 +55,20 @@ impl fsl_analyze::provider::ExternalProvider for Capture {
 pub fn with_provider_request<T: Send + 'static>(
     body: impl FnOnce(&fsl_analyze::provider::ProviderRequest<'_>) -> T + Send + 'static,
 ) -> T {
+    with_provider_request_items(false, body)
+}
+
+/// Capture one or two actual routed value items for response alignment tests.
+pub fn with_provider_request_items<T: Send + 'static>(
+    two_items: bool,
+    body: impl FnOnce(&fsl_analyze::provider::ProviderRequest<'_>) -> T + Send + 'static,
+) -> T {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let directory = tempfile::tempdir().expect("a request folder");
     let mut program =
         std::fs::read_to_string(fixtures.join("analyze-counter.fsl")).expect("the Counter program");
     program.push_str("\nfunction Even using v(n: Integer): Boolean pure { n * 2 - n = n }\n");
+    program.push_str("\nfunction Other using v(n: Integer): Boolean pure { n + n = n * 2 }\n");
     let program_path = directory.path().join("even.fsl");
     std::fs::write(&program_path, program).expect("the program");
     let mut document: serde_json::Value = serde_json::from_slice(
@@ -77,6 +87,11 @@ pub fn with_provider_request<T: Send + 'static>(
         .into();
     request["items"] = serde_json::json!([
         {"claim": "Even", "kind": "value-validity", "backend": CAPTURE_BACKEND}]);
+    if two_items {
+        request["items"].as_array_mut().expect("request items").push(
+            serde_json::json!({"claim":"Other","kind":"value-validity","backend":CAPTURE_BACKEND})
+        );
+    }
     let request_path = directory.path().join("analyze.json");
     std::fs::write(&request_path, document.to_string()).expect("the request file");
 

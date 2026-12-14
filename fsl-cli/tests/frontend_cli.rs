@@ -2149,6 +2149,93 @@ fn provider_unrouted_result_settles_failed() {
     );
 }
 
+#[trace("FR-022-AC-9", "FR-006-AC-31")]
+#[test]
+fn provider_complete_proof_is_admitted_with_its_supported_disposition() {
+    let (document, record) = provider_transport_record("proved", &[]);
+    assert_eq!(record["result"], "proved", "{document}");
+    assert_eq!(record["certification"], "trusted", "{document}");
+}
+
+#[trace("FR-006-AC-31")]
+#[test]
+fn provider_malformed_proof_cannot_be_promoted_to_proved() {
+    assert_tool_failure(
+        "malformed-proof",
+        &[],
+        serde_json::json!({"kind":"tool-failure","defect":"malformed-body"}),
+    );
+}
+
+#[trace("FR-022-AC-9", "FR-006-AC-31")]
+#[test]
+fn provider_valid_undecided_result_is_not_a_transport_failure() {
+    let (document, record) = provider_transport_record("undecided", &[]);
+    assert_eq!(record["result"], "inconclusive", "{document}");
+}
+
+#[trace("FR-006-AC-31", "FR-006-AC-32")]
+#[test]
+fn provider_out_of_range_extra_index_rejects_the_whole_response() {
+    assert_tool_failure(
+        "out-of-range",
+        &[],
+        serde_json::json!({"kind":"tool-failure","defect":"malformed-body"}),
+    );
+}
+
+#[trace("FR-006-AC-32")]
+#[test]
+fn provider_maximum_wire_index_reaches_unrouted_result_admission() {
+    assert_tool_failure(
+        "maximum-unrouted",
+        &[],
+        serde_json::json!({"kind":"tool-failure","defect":"unrouted-item"}),
+    );
+}
+
+#[trace("FR-006-AC-31", "FSpec-FR-462-AC-4")]
+#[test]
+fn provider_received_batch_with_one_missing_result_preserves_other_items() {
+    let mut program = even_program();
+    program
+        .extend_from_slice(b"function Other using v(n: Integer): Boolean pure { n + n = n * 2 }\n");
+    let request = AnalyzeRequest::new(
+        "missing-result",
+        serde_json::json!([
+            {"claim":"Even","kind":"value-validity","backend":PROVIDER_BACKEND},
+            {"claim":"Other","kind":"value-validity","backend":PROVIDER_BACKEND},
+            {"claim":"Bounded"}
+        ]),
+        serde_json::json!({}),
+    )
+    .with_file("/request/program/source/file", "missing.fsl", &program);
+    for mode in ["missing-result", "supported-without-result"] {
+        let config = provider_config(&request, &[PROVIDER_BACKEND, "unbounded", mode]);
+        let output = analyze_with_config(&request, &config);
+        let document: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("outcome document");
+        assert_eq!(
+            document["items"][0]["record"]["result"], "proved",
+            "{document}"
+        );
+        assert_eq!(
+            document["items"][1]["record"]["result"], "failed",
+            "{document}"
+        );
+        assert_eq!(
+            document["items"][1]["record"]["cause"],
+            serde_json::json!({"kind":"tool-failure","defect":"missing-terminal-record"}),
+            "{document}"
+        );
+        let (without, _) = request.json();
+        assert_eq!(
+            document["items"][2], without["items"][2],
+            "an unrelated provider changed"
+        );
+    }
+}
+
 #[cfg(unix)]
 fn assert_provider_resource_breach(mode: &str, limit: &str, defect: &str) {
     let items = serde_json::json!([

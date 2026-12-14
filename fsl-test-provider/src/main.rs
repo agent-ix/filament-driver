@@ -20,6 +20,12 @@
 //! (a 1048577-byte frame), `noncanonical` (noncanonical JSON), `garbage`
 //! (an invalid result body), `wrong-kind`, `unrouted` and `wrong-backend`
 //! (a result whose capability, request index or backend differs from the request).
+//! General responses share one complete outcome fixture. `undecided` is a valid
+//! inconclusive response; `malformed-proof` removes its required proof basis;
+//! `out-of-range` and `maximum-unrouted` add an extra result at the two adjacent
+//! wire-count boundaries; `missing-result` answers only the first routed item.
+//! `supported-without-result` retains the final supported disposition without
+//! its terminal result.
 
 use std::io::{self, Read, Write};
 
@@ -209,8 +215,8 @@ fn main() -> io::Result<()> {
             }
             let mut outcome = json!({
                 "contract_version": CONTRACT, "capability_vocabulary": VOCABULARY,
-                "results": [entry], "dispositions": [], "counterexamples": [],
-                "artifacts": [], "accounting": [],
+                "results": [entry], "dispositions": [{"request_index":0,"disposition":"supported"}], "counterexamples": [],
+                "artifacts": [], "accounting": [{"request_index":0,"settled_by":"result"}],
             });
             if result == "unknown-member" {
                 outcome["unexpected"] = json!(true);
@@ -240,28 +246,10 @@ fn main() -> io::Result<()> {
             )?;
             continue;
         }
-        let results: Vec<Value> = body["request"]["items"]
+        let items = body["request"]["items"]
             .as_array()
-            .into_iter()
-            .flatten()
-            .map(|item| {
-                // `wrong-kind` answers another capability kind than the
-                // item's, `unrouted` an index the request never held, and
-                // `wrong-backend` names a backend the hello did not admit.
-                let (kind, index, answer) = match result.as_str() {
-                    "wrong-kind" => (json!("operation-contract"), item["request_index"].clone(), "proved"),
-                    "unrouted" => (item["kind"].clone(), json!(7), "proved"),
-                    "wrong-backend" => (item["kind"].clone(), item["request_index"].clone(), "proved"),
-                    _ => (item["kind"].clone(), item["request_index"].clone(), result.as_str()),
-                };
-                json!({
-                    "request_index": index,
-                    "backend": if result == "wrong-backend" { "other/backend" } else { backend.as_str() },
-                    "kind": kind,
-                    "result": answer,
-                })
-            })
-            .collect();
+            .ok_or_else(|| io::Error::other("fixture request has no items"))?;
+        let mut outcome = fsl_test_provider::outcome::outcome(backend, items, result);
         // `refuted` reports the integer 0 for the one parameter whose expanded
         // node identity the test passes in `FSL_TEST_PROVIDER_PARAMETER`.
         let parameter: Value = std::env::var("FSL_TEST_PROVIDER_PARAMETER")
@@ -286,17 +274,12 @@ fn main() -> io::Result<()> {
         } else {
             Vec::new()
         };
+        outcome["counterexamples"] = json!(counterexamples);
         write_frame(
             &mut output,
             &json!({
                 "protocol": PROTOCOL, "id": envelope["id"], "kind": "result",
-                "body": {
-                    "contract_version": CONTRACT,
-                    "capability_vocabulary": VOCABULARY,
-                    "results": results,
-                    "dispositions": [],
-                    "counterexamples": counterexamples,
-                },
+                "body": outcome,
             }),
         )?;
     }

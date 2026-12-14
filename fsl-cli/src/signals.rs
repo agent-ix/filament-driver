@@ -602,7 +602,9 @@ mod tests {
                     },
                     |_: ProcessProviderRequest<'_>| Ok(serde_json::json!({"items": []})),
                     |_: &Value, _: &Value| Ok::<(), String>(()),
-                    |_: Value| Ok(ProviderResults::<Value, String>::default()),
+                    |_: Value, _: &fsl_foundation::BackendId| {
+                        Ok(ProviderResults::<Value, String>::default())
+                    },
                 );
                 let limits = ProcessProviderLimits {
                     max_frame_bytes: 4096,

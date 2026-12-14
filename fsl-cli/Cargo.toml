@@ -26,6 +26,8 @@ tc018-test-adapter = []
 
 [dependencies]
 filament-semantic-value = { version = "0.1.6", git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
+filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "45b47fdca9d82dbd99530faaa734cca63ddb6e21" }
+jsonschema = { version = "=0.55.1", default-features = false }
 base64 = "=0.23.1"
 fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", rev = "4b9b23b4b3340afc1e008f055e76a88ffb55c865" }
 fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", rev = "4b9b23b4b3340afc1e008f055e76a88ffb55c865", features = ["filament-extraction"] }
@@ -64,6 +66,7 @@ serde_path_to_error = "=0.1.20"
 signal-hook = "=0.4.6"
 
 [dev-dependencies]
+fsl-test-provider = { path = "../fsl-test-provider" }
 xtask = { git = "https://github.com/agent-ix/filament-spec-language", rev = "4b9b23b4b3340afc1e008f055e76a88ffb55c865" }
 fsl-qualification = { git = "https://github.com/agent-ix/filament-spec-language", rev = "4b9b23b4b3340afc1e008f055e76a88ffb55c865" }
 tempfile = "=3.27.0"
