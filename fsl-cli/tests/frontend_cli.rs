@@ -1426,6 +1426,7 @@ fn prove_certification_override_changes_the_provider_settlement() {
 /// The checked finite-hyper clause reaches EN-1 with its original population
 /// context and bound; negotiation does not replace them with proof bounds.
 #[trace("TC-036", "FR-022-AC-8")]
+#[trace("TC-036", "FR-898-AC-8")]
 #[test]
 fn analyze_finite_hyper_preserves_population_results_and_declared_bound() {
     use serde_json::json;
@@ -1437,8 +1438,16 @@ fn analyze_finite_hyper_preserves_population_results_and_declared_bound() {
     ) + "\nrecord Obs { inp: Int[0, 3]; res: Int[0, 3]; }\n\
          hyper Det using ep over t in Obs bounded 3 \
          forall trace a forall trace b { (a.inp = b.inp) implies (a.res = b.res) }\n";
-    let trace =
-        |identity, result| json!({"identity": identity, "states": [{"inp": 0, "res": result}]});
+    let trace = |identity: &str, result: u64| {
+        json!({"identity": identity, "states": [{
+            "type": "record",
+            "name": r#"{"node":"Obs","package":"analyze-counter"}"#,
+            "fields": [
+                {"name": "inp", "value": {"type": "integer", "value": "0"}},
+                {"name": "res", "value": {"type": "integer", "value": result.to_string()}},
+            ],
+        }]})
+    };
     let fixtures = std::path::Path::new(ANALYZE_REQUEST)
         .parent()
         .expect("fixture directory");
@@ -1471,6 +1480,16 @@ fn analyze_finite_hyper_preserves_population_results_and_declared_bound() {
             "requires-bound",
             None,
         ),
+        (
+            "plain-record",
+            "closed",
+            json!([
+                {"identity": "a", "states": [{"inp": 0, "res": 0}]},
+                {"identity": "b", "states": [{"inp": 0, "res": 0}]},
+            ]),
+            "declined",
+            Some(20),
+        ),
     ] {
         let population = json!({
             "format": "filament.trace-population/1",
@@ -1497,7 +1516,38 @@ fn analyze_finite_hyper_preserves_population_results_and_declared_bound() {
         assert_eq!(items.len(), 1, "{name}: {document}");
         let item = &items[0];
         assert_eq!(item["claim_name"], "Det", "{name}: {document}");
-        if result == "requires-bound" {
+        if name == "plain-record" {
+            assert_eq!(exit, expected_exit, "{name}: {document}");
+            assert_eq!(item["record"]["result"], result, "{name}: {document}");
+            assert_eq!(
+                item["record"]["diagnostic"],
+                json!({
+                    "code": "invalid_runtime_input", "cause": "invalid-value",
+                    "detail": {"path": "/traces/0/states/0"},
+                }),
+                "{document}"
+            );
+            let diagnostics = item["diagnostics"].as_array().expect("item diagnostics");
+            assert_eq!(diagnostics.len(), 1, "{document}");
+            let diagnostic = &diagnostics[0];
+            assert_eq!(diagnostic["code"], "invalid_runtime_input", "{document}");
+            assert_eq!(diagnostic["cause"], "invalid-value", "{document}");
+            assert_eq!(
+                diagnostic["message"],
+                "finite trace record does not conform to the selected type: invalid_runtime_input/wrong-value-kind",
+                "{document}"
+            );
+            assert_eq!(
+                diagnostic["locus"],
+                json!({
+                    "kind": "document",
+                    "document": {"authority": "test", "identity": "population"},
+                    "path": request.directory.0.join("population.json"),
+                    "pointer": "/traces/0/states/0", "object": null, "member": "0",
+                }),
+                "{document}"
+            );
+        } else if result == "requires-bound" {
             assert_ne!(exit, Some(0), "{document}");
             assert_eq!(item["record"]["settled_by"], "disposition", "{document}");
             let diagnostic = &item["record"]["diagnostic"];
@@ -1525,6 +1575,7 @@ fn analyze_finite_hyper_preserves_population_results_and_declared_bound() {
                 );
             }
         }
+        eprintln!("finite-hyper {name}: asserted result={result}, exit={exit:?}");
     }
 }
 
