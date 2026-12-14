@@ -136,7 +136,7 @@ unit test `removing_a_table_option_removes_it_from_parser_and_help`.
   no `dot` in root help.
 - Step 17: each writes to stderr ``unknown verb `render`; verbs are parse,
   format, check, compile, run, export, analyze, monitor, prove, replay,
-  generate, inspect; run `fsl --help` for usage`` with no suggestion, stdout
+  generate, inspect, version; run `fsl --help` for usage`` with no suggestion, stdout
   empty, exit 20.
 - Step 18: documents and exits match the shared command for both outcomes.
   Invalid arguments refuse before any file read.
