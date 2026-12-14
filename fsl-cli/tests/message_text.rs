@@ -523,3 +523,91 @@ fn check_markdown_limit_message_carries_no_debug() {
         assert!(output.contains("extraction line limit"), "{output}");
     }
 }
+
+/// `fsl generate` for target `runtime-monitor` with the built-in registry:
+/// the temporal claim has no FR-290 candidate, so the item settles FSpec
+/// FR-834-AC-6's refusal naming kind and target and no backend, located at
+/// the claim's checked node, exit 21, with no artifact and an empty output
+/// directory; neither rendering names a requirement id.
+#[trace("FSpec-FR-834-AC-6", "FSpec-FR-834-AC-14")]
+#[test]
+fn generate_runtime_monitor_refusal_is_located_at_the_claim() {
+    let directory = counter_directory(include_str!("fixtures/analyze-counter.fsl"));
+    write_json(
+        directory.path(),
+        "generate.json",
+        &json!({"format": "native-generate/1", "request": {"models": counter_model(),
+            "program": {"source": source("unit.fsl")},
+            "items": [{"claim": "Bounded", "kind": "temporal-satisfaction",
+                "target": "runtime-monitor"}]}}),
+    );
+    let machine = fsl_in(
+        directory.path(),
+        &[
+            "generate",
+            "generate.json",
+            "--format",
+            "json",
+            "--output",
+            "out",
+        ],
+    );
+    assert_eq!(machine.status.code(), Some(21), "{machine:?}");
+    let document: Value = serde_json::from_slice(&machine.stdout).expect("generate document");
+    let item = &document["items"][0];
+    assert_eq!(item["result"], "unsupported", "{document}");
+    assert_eq!(item["target"], "runtime-monitor", "{document}");
+    assert_eq!(item["artifacts"], json!([]), "{document}");
+    assert_eq!(document["artifacts"], json!([]), "{document}");
+    let diagnostic = &item["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "unsupported_projection", "{document}");
+    assert_eq!(
+        diagnostic["cause"], "unsupported-requested-capability",
+        "{document}"
+    );
+    assert_eq!(
+        diagnostic["details"]["kind"], "temporal-satisfaction",
+        "{document}"
+    );
+    assert_eq!(diagnostic["details"]["backend"], Value::Null, "{document}");
+    let bounded = counter_claim_occurrence(directory.path(), "Bounded");
+    let below_three = counter_claim_occurrence(directory.path(), "BelowThree");
+    assert_ne!(bounded, below_three);
+    assert_eq!(
+        diagnostic["locus"],
+        json!({"kind": "occurrence", "occurrence": bounded}),
+        "{document}"
+    );
+    let output = directory.path().join("out");
+    assert!(output.is_dir(), "{document}");
+    assert_eq!(std::fs::read_dir(&output).expect("read output").count(), 0);
+    assert!(!names_requirement_id(&stdout(&machine)), "{machine:?}");
+    let text = fsl_in(directory.path(), &["generate", "generate.json"]);
+    assert_eq!(text.status.code(), Some(21), "{text:?}");
+    assert!(!names_requirement_id(&stdout(&text)), "{text:?}");
+}
+
+/// The checked-node occurrence of the counter's temporal claim `claim`,
+/// read from a checked package compiled from the same source and model.
+fn counter_claim_occurrence(directory: &Path, claim: &str) -> String {
+    let handoff = format!("handoff-{claim}");
+    write_json(
+        directory,
+        "compile.json",
+        &json!({"format": "native-compile/1", "request": {"models": counter_model(),
+            "program": {"source": source("unit.fsl")},
+            "handoff": {"directory": handoff, "package_name": "test:unit.fsl",
+                "native_join": {"work_units": 1_099_511_627_776_u64, "storage": 16_777_216_u64}}}}),
+    );
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+        &directory.join("compile.json"),
+    ))
+    .expect("the counter compiles to a checked package");
+    let admitted = fsl_command::checked_handoff::compile(&directory.join(&handoff))
+        .expect("the emitted handoff strictly reads back");
+    fsl_command::command::GeneratePackageRequirementRows::new(admitted.admitted())
+        .claim_context(claim)
+        .expect("the claim resolves in the package")
+        .occurrence()
+        .to_string()
+}

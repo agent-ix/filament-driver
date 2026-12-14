@@ -34,6 +34,7 @@ use fsl_package_read::export::ExportRefusal;
 use filament_exact::Cancel;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+use fsl_replay_base::outcome::OutcomeLocus;
 use fsl_replay_spine::spine::{AdmittedModels, BindOutcome, Call, CheckedUnit, ScalarOccurrence};
 use fsl_route::request::{ExtentClassification, RequirementItem, items_from_requirements};
 use fsl_route::routing::RouteDisposition;
@@ -79,21 +80,56 @@ fn generic_unsupported_diagnostic(
     )
 }
 
+/// The `unsupported-requested-capability` diagnostic for an item the selected
+/// backend `backend` cannot generate: it names that backend, which FR-290 may
+/// have chosen without the request naming one (FSpec FR-834-AC-6).
+#[implements("FSpec-FR-834-AC-6")]
+fn selected_unsupported_diagnostic(
+    index: usize,
+    item: &GenerateRequestItem,
+    claim: &GenerateClaimContext,
+    backend: &str,
+    message: &str,
+) -> OutcomeDiagnostic {
+    unsupported_diagnostic_naming(
+        index,
+        item,
+        Some(claim.occurrence()),
+        Some(backend),
+        message,
+    )
+}
+
 /// The `unsupported-requested-capability` diagnostic for an item whose claim
-/// occurrence, if any, is `occurrence`.
+/// occurrence, if any, is `occurrence`; the diagnostic is located there, at
+/// the claim's checked node (FSpec FR-834-AC-6).
+#[implements("FSpec-FR-834-AC-6")]
 fn unsupported_diagnostic_at(
     index: usize,
     item: &GenerateRequestItem,
     occurrence: Option<&OccurrenceKey>,
     message: &str,
 ) -> OutcomeDiagnostic {
+    unsupported_diagnostic_naming(index, item, occurrence, item.backend.as_deref(), message)
+}
+
+/// The located `unsupported-requested-capability` diagnostic naming `backend`.
+fn unsupported_diagnostic_naming(
+    index: usize,
+    item: &GenerateRequestItem,
+    occurrence: Option<&OccurrenceKey>,
+    backend: Option<&str>,
+    message: &str,
+) -> OutcomeDiagnostic {
+    let mut detail = item_detail(index, item, occurrence);
+    detail.insert("backend".to_owned(), serde_json::json!(backend));
     OutcomeDiagnostic::new(
         Some("unsupported-requested-capability"),
         "unsupported_projection",
-        None,
+        occurrence.map(claim_locus),
         message,
     )
-    .with_details(Some(item_detail(index, item, occurrence)))
+    .with_details(Some(detail))
 }
 
 /// The request index, claim, kind, target, requested backend and claim
@@ -120,6 +156,7 @@ fn item_detail(
 }
 
 #[implements("FR-002-AC-37")]
+#[implements("FSpec-FR-834-AC-6")]
 fn outcome_diagnostic(
     diagnostic: fsl_analyze::analyze::DispositionDiagnostic,
     claim: Option<&OccurrenceKey>,
@@ -140,10 +177,18 @@ fn outcome_diagnostic(
     OutcomeDiagnostic::new(
         Some(cause),
         diagnostic.code.code(),
-        None,
+        claim.map(claim_locus),
         format!("the code generator settled claim `{claim_name}` for target `{target}` as {cause}"),
     )
     .with_details(Some(detail))
+}
+
+/// The outcome locus of a generate item's claim: its checked-node occurrence,
+/// spelled as the item's source map names it.
+fn claim_locus(occurrence: &OccurrenceKey) -> OutcomeLocus {
+    OutcomeLocus::Occurrence {
+        occurrence: occurrence.to_string(),
+    }
 }
 
 fn occurrence_detail(occurrence: &OccurrenceKey) -> Value {
