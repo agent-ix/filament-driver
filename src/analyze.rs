@@ -62,6 +62,7 @@ impl AnalyzeNegotiation {
     /// # Errors
     ///
     /// The registry's refusal of an engine's own manifest.
+    #[implements("FR-002-AC-40")]
     pub fn fsl() -> Result<Self, DriverRefusal> {
         let linked = crate::linked_set()?;
         Ok(Self {
@@ -105,6 +106,7 @@ impl AnalyzeNegotiation {
 /// # Errors
 ///
 /// The registry's refusal of the hybrid engine's own manifest.
+#[implements("FR-002-AC-40")]
 pub fn run_engines(
     providers: Vec<fsl_analyze::analyze::Engine>,
 ) -> Result<Vec<fsl_analyze::analyze::Engine>, DriverRefusal> {

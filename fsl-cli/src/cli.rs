@@ -1914,14 +1914,24 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
 /// A refusal of `version`: one diagnostic line on stderr, empty stdout and
 /// exit 20 (FSpec FR-560-AC-3, FR-002-AC-39). `version` writes no outcome
 /// document, so the refusal keeps the configuration-preflight channel rule.
+#[implements("FR-002-AC-39")]
 fn version_refusal(message: impl Into<String>) -> CommandResult {
     let mut result = CommandResult::failure(Category::Refusal, message);
     result.output = CommandOutput::ConfigurationPreflight;
     result
 }
 
+/// An internal failure of `version`: the same channel as its refusals, with the
+/// internal-failure exit code, so the diagnostic reaches stderr.
+fn version_failure(message: impl Into<String>) -> CommandResult {
+    let mut result = CommandResult::failure(Category::InternalFailure, message);
+    result.output = CommandOutput::ConfigurationPreflight;
+    result
+}
+
 /// The refusal of `verb` for `message`: an outcome document for a verb that
 /// has an operation, the `version` channel for the one that has none.
+#[implements("FR-002-AC-39")]
 fn refusal_for(verb: Verb, message: impl Into<String>) -> CommandResult {
     match verb.operation() {
         Some(operation) => CommandResult::input_refusal(operation, message),
@@ -1954,22 +1964,24 @@ fn inventory(scanned: &Scanned, format: OutputFormat) -> CommandResult {
         Ok(request) => request,
         Err(refusal) => return version_refusal(refusal.to_string()),
     };
-    let registry = match filament_driver::linked_set().and_then(|linked| linked.registry()) {
+    let linked = match filament_driver::linked_set() {
+        Ok(linked) => linked,
+        Err(error) => {
+            return version_failure(format!(
+                "could not build the linked provider set: {error:?}"
+            ));
+        }
+    };
+    let registry = match linked.registry() {
         Ok(registry) => registry,
         Err(error) => {
-            return CommandResult::failure(
-                Category::InternalFailure,
-                format!("could not build the linked provider set: {error:?}"),
-            );
+            return version_failure(format!("could not build the linked registry: {error:?}"));
         }
     };
     match command::version(&request, &registry) {
         Ok(output) => match String::from_utf8(output.bytes) {
             Ok(text) => CommandResult::plain(text),
-            Err(error) => CommandResult::failure(
-                Category::InternalFailure,
-                format!("the build inventory is not UTF-8: {error}"),
-            ),
+            Err(error) => version_failure(format!("the build inventory is not UTF-8: {error}")),
         },
         Err(refusal) => version_refusal(refusal.to_string()),
     }
@@ -2212,7 +2224,6 @@ fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
 )]
 mod generate_registry_tests {
     use super::{generate_text, Category};
-    use filament_driver::kani_generation_manifest;
 
     /// `--format text` names each generate item's index, target and result,
     /// the artifact count and the item's diagnostics, not analyze's
@@ -2240,7 +2251,13 @@ mod generate_registry_tests {
     /// not this binary's. No acceptance criterion is asserted here.
     #[test]
     fn linked_kani_registry_wire_carries_the_driver_tool_record() {
-        let manifest = kani_generation_manifest();
+        let manifest = filament_driver::linked_set()
+            .expect("the linked set builds")
+            .into_generation()
+            .manifest_snapshot()
+            .into_iter()
+            .find(|manifest| manifest.identity == "kani")
+            .expect("kani is linked");
         let wire: serde_json::Value = serde_json::from_slice(
             manifest
                 .wire

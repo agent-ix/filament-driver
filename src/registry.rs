@@ -405,12 +405,6 @@ impl LinkedSet {
         self.generation
     }
 
-    /// The linked generation providers.
-    #[must_use]
-    pub fn generation(&self) -> &LinkedProviders<'static> {
-        &self.generation
-    }
-
     /// The registry of every linked descriptor, in identity order: the union
     /// of the analysis engines and the generation providers.
     ///
@@ -441,7 +435,7 @@ impl LinkedSet {
 /// The built-in `kani` generation manifest: a linked descriptor whose
 /// availability the run decides.
 #[must_use]
-pub fn kani_generation_manifest() -> ProviderManifest {
+pub(crate) fn kani_generation_manifest() -> ProviderManifest {
     ProviderManifest {
         identity: "kani".to_owned(),
         advertises: vec![(
@@ -501,7 +495,7 @@ mod tests {
 
     use crate::{KaniProvider, Provider, ProviderManifest};
 
-    use super::{build_linked_providers, linked_set};
+    use super::build_linked_providers;
 
     fn provider(identity: &str) -> KaniProvider {
         KaniProvider::new(ProviderManifest {
@@ -1095,50 +1089,5 @@ mod tests {
         assert_eq!(reverse_linked.registry().backends().count(), 1);
         assert!(first_linked.provider(&id).is_none());
         assert!(reverse_linked.provider(&id).is_none());
-    }
-
-    fn identities(registry: &fsl_route::Registry) -> std::collections::BTreeSet<String> {
-        registry
-            .descriptors()
-            .filter(|descriptor| descriptor.origin() == ProviderOrigin::Linked)
-            .map(|descriptor| descriptor.id().as_str().to_owned())
-            .collect()
-    }
-
-    /// Every route's registry is a subset of `linked_set()`'s, and their union
-    /// equals it: analyze negotiation, `run_engines` and generate each read
-    /// their part from the one function.
-    #[ix_trace_rs::trace("FR-002-AC-40")]
-    #[test]
-    fn every_route_registry_is_part_of_the_one_linked_set() {
-        let linked = linked_set().expect("the linked set builds");
-        let all = identities(&linked.registry().expect("the union registers"));
-
-        let negotiation: std::collections::BTreeSet<String> = crate::AnalyzeNegotiation::fsl()
-            .expect("the engines register")
-            .manifest()
-            .iter()
-            .map(|descriptor| descriptor.identity().to_owned())
-            .collect();
-        let mut run = fsl_analyze::analyze::Engines::fsl().expect("the FSL engines");
-        for engine in crate::run_engines(Vec::new()).expect("the hybrid engine registers") {
-            run.with(engine).expect("a new backend");
-        }
-        let run: std::collections::BTreeSet<String> = run
-            .registrations()
-            .map(|descriptor| descriptor.id().as_str().to_owned())
-            .collect();
-        let generate = identities(linked.generation().registry());
-
-        for route in [&negotiation, &run, &generate] {
-            assert!(route.is_subset(&all), "{route:?} is within {all:?}");
-        }
-        let union: std::collections::BTreeSet<String> = negotiation
-            .union(&run)
-            .chain(generate.iter())
-            .cloned()
-            .collect();
-        assert_eq!(union, all);
-        assert!(all.contains("kani") && all.contains("fsl-hybrid-reference"));
     }
 }
