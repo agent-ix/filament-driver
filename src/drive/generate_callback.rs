@@ -366,10 +366,11 @@ impl GenerateExecutor for GenerateDriver<'_> {
     ) -> GenerateExecution {
         if item.target != GenerateTarget::ProofHarness {
             return GenerateExecution {
-                settlement: GenerateSettlement::unsupported(generic_unsupported_diagnostic(
+                settlement: GenerateSettlement::unsupported(selected_unsupported_diagnostic(
                     request_index,
                     item,
-                    Some(claim),
+                    claim,
+                    backend,
                     "the selected backend has no generator arm for this target",
                 )),
                 artifacts: Vec::new(),
@@ -526,20 +527,22 @@ impl GenerateExecutor for GenerateDriver<'_> {
             } => {
                 let _ = record;
                 GenerateExecution {
-                    settlement: GenerateSettlement::unsupported(generic_unsupported_diagnostic(
+                    settlement: GenerateSettlement::unsupported(selected_unsupported_diagnostic(
                         request_index,
                         item,
-                        Some(claim),
+                        claim,
+                        backend,
                         "CG did not emit a harness for the selected item",
                     )),
                     artifacts: Vec::new(),
                 }
             }
             cg::KindOutput::Process => GenerateExecution {
-                settlement: GenerateSettlement::unsupported(generic_unsupported_diagnostic(
+                settlement: GenerateSettlement::unsupported(selected_unsupported_diagnostic(
                     request_index,
                     item,
-                    Some(claim),
+                    claim,
+                    backend,
                     "the selected backend has no generator arm for this target",
                 )),
                 artifacts: Vec::new(),
@@ -1005,6 +1008,7 @@ mod contract_model_refusal_tests {
         GenerateTerminal,
     };
     use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+    use fsl_replay_base::outcome::OutcomeLocus;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1076,7 +1080,9 @@ mod contract_model_refusal_tests {
             OutcomeDiagnostic::new(
                 Some("unsupported-requested-capability"),
                 "unsupported_projection",
-                None,
+                Some(OutcomeLocus::Occurrence {
+                    occurrence: occurrence().to_string(),
+                }),
                 "the code generator could not lower claim `Small` for target `aot-crate` \
                  into its contract model, so no backend was chosen",
             )

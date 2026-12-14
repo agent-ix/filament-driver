@@ -16,18 +16,27 @@ use filament_exact::Cancel;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-/// A linked Kani descriptor that advertises temporal satisfaction. FSL
-/// requires a `fairness_kinds` member for that kind, which the manifest-only
-/// registry constructor cannot carry, so the descriptor is built directly.
+/// A linked Kani descriptor that advertises temporal satisfaction.
 fn kani_registry() -> filament_driver::LinkedProviders<'static> {
+    temporal_registry("kani", fsl_route::ProviderOrigin::Linked)
+}
+
+/// A descriptor `identity` of `origin` that advertises bounded temporal
+/// satisfaction, the registry's only provider. FSL requires a
+/// `fairness_kinds` member for that kind, which the manifest-only registry
+/// constructor cannot carry, so the descriptor is built directly.
+fn temporal_registry(
+    identity: &str,
+    origin: fsl_route::ProviderOrigin,
+) -> filament_driver::LinkedProviders<'static> {
     let fairness = [
         fsl_route::FairnessLabel::Text("weak"),
         fsl_route::FairnessLabel::Text("strong"),
     ];
     let domains = ["integer"];
     let descriptor = fsl_route::descriptor_from_manifest(
-        fsl_route::Candidate::new(fsl_foundation::BackendId::new("kani")),
-        fsl_route::ProviderOrigin::Linked,
+        fsl_route::Candidate::new(fsl_foundation::BackendId::new(identity)),
+        origin,
         [(Some("temporal-satisfaction"), Some("bounded"))],
         fsl_route::ManifestMembers {
             domains: Some(&domains),
@@ -35,17 +44,17 @@ fn kani_registry() -> filament_driver::LinkedProviders<'static> {
             ..fsl_route::ManifestMembers::default()
         },
     )
-    .expect("FSL admits the linked Kani temporal descriptor");
+    .expect("FSL admits the linked temporal descriptor");
     let wire = serde_json::to_vec(&json!({
-        "backend":"kani",
+        "backend":identity,
         "advertises":[{"kind":"temporal-satisfaction","mode":"bounded"}],
         "domains":["integer"],
         "fairness_kinds":["weak","strong"],
         "tool":{"name":"filament-driver","version":env!("CARGO_PKG_VERSION")}
     }))
-    .expect("encode the linked Kani descriptor");
+    .expect("encode the linked temporal descriptor");
     let manifest = ProviderManifest {
-        identity: "kani".to_owned(),
+        identity: identity.to_owned(),
         advertises: vec![(
             Some("temporal-satisfaction".to_owned()),
             Some("bounded".to_owned()),
@@ -58,7 +67,7 @@ fn kani_registry() -> filament_driver::LinkedProviders<'static> {
     let mut linked = build_linked_providers(&[]).expect("empty linked provider set");
     linked
         .register_admitted([(descriptor, manifest)])
-        .expect("the linked Kani descriptor is admitted");
+        .expect("the linked temporal descriptor is admitted");
     linked
 }
 
@@ -591,4 +600,28 @@ fn runtime_monitor_on_a_selected_backend_settles_the_located_refusal() {
     let output = directory.path().join("out");
     let result = generate_to(&path, linked.registry(), Some(&output));
     assert_runtime_monitor_refusal(&result, &output, Some("kani"), &locus);
+}
+
+/// A request that names no backend, with one eligible non-Kani process
+/// provider: FR-290 selects that provider, its generator has no
+/// runtime-monitor arm, and the refusal names the backend FR-290 selected,
+/// not the request's absent one.
+#[trace("FSpec-FR-834-AC-6", "FSpec-FR-834-AC-14")]
+#[test]
+fn runtime_monitor_on_an_unnamed_selected_backend_names_that_backend() {
+    let directory = TestDirectory::new();
+    compile_handoff(directory.path());
+    let locus = unused_claim_locus(directory.path());
+    let path = request_path(
+        directory.path(),
+        "monitor-unnamed-backend.json",
+        package_request("runtime-monitor", None),
+    );
+    let linked = temporal_registry(
+        "agent-ix/provider/monitor",
+        fsl_route::ProviderOrigin::Process,
+    );
+    let output = directory.path().join("out");
+    let result = generate_to(&path, linked.registry(), Some(&output));
+    assert_runtime_monitor_refusal(&result, &output, Some("agent-ix/provider/monitor"), &locus);
 }

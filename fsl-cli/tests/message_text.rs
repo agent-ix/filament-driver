@@ -570,14 +570,14 @@ fn generate_runtime_monitor_refusal_is_located_at_the_claim() {
         "{document}"
     );
     assert_eq!(diagnostic["details"]["backend"], Value::Null, "{document}");
-    let node = diagnostic["details"]["claim_occurrence"]["node"]
-        .as_str()
-        .expect("the claim's checked node");
-    assert_eq!(diagnostic["locus"]["kind"], "occurrence", "{document}");
-    let locus = diagnostic["locus"]["occurrence"]
-        .as_str()
-        .expect("a located diagnostic");
-    assert!(locus.contains(node), "{locus} names {node}");
+    let bounded = counter_claim_occurrence(directory.path(), "Bounded");
+    let below_three = counter_claim_occurrence(directory.path(), "BelowThree");
+    assert_ne!(bounded, below_three);
+    assert_eq!(
+        diagnostic["locus"],
+        json!({"kind": "occurrence", "occurrence": bounded}),
+        "{document}"
+    );
     let output = directory.path().join("out");
     assert!(output.is_dir(), "{document}");
     assert_eq!(std::fs::read_dir(&output).expect("read output").count(), 0);
@@ -585,4 +585,29 @@ fn generate_runtime_monitor_refusal_is_located_at_the_claim() {
     let text = fsl_in(directory.path(), &["generate", "generate.json"]);
     assert_eq!(text.status.code(), Some(21), "{text:?}");
     assert!(!names_requirement_id(&stdout(&text)), "{text:?}");
+}
+
+/// The checked-node occurrence of the counter's temporal claim `claim`,
+/// read from a checked package compiled from the same source and model.
+fn counter_claim_occurrence(directory: &Path, claim: &str) -> String {
+    let handoff = format!("handoff-{claim}");
+    write_json(
+        directory,
+        "compile.json",
+        &json!({"format": "native-compile/1", "request": {"models": counter_model(),
+            "program": {"source": source("unit.fsl")},
+            "handoff": {"directory": handoff, "package_name": "test:unit.fsl",
+                "native_join": {"work_units": 1_099_511_627_776_u64, "storage": 16_777_216_u64}}}}),
+    );
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+        &directory.join("compile.json"),
+    ))
+    .expect("the counter compiles to a checked package");
+    let admitted = fsl_command::checked_handoff::compile(&directory.join(&handoff))
+        .expect("the emitted handoff strictly reads back");
+    fsl_command::command::GeneratePackageRequirementRows::new(admitted.admitted())
+        .claim_context(claim)
+        .expect("the claim resolves in the package")
+        .occurrence()
+        .to_string()
 }
