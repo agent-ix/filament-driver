@@ -21,6 +21,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-750
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-1044
+    type: depends_on
 ---
 # FR-022: Analyze a native-analyze/1 request from the command line
 
@@ -238,6 +240,34 @@ under QSL-2234.
   `parameter-value-kind-mismatch` → `assignment value has the wrong kind for
   its claim parameter`. The diagnostic line SHALL use the typed reason
   spelling and SHALL NOT include provider-supplied text.
+- For a `composition` item that FSL's native `fsl-composition` backend settled
+  (FSL FR-1044), the driver SHALL print, after the item line, indented lines
+  that name each slot by the names the document declares and hold no JSON
+  object:
+  - an `interface-mismatch` counterexample as
+    `  interface mismatch slot <s> <role> <dependent> on <peer>: component <C> <reason>`,
+    `s` its `premise`, and no other line;
+  - a `discharge` member as
+    `  discharge rule=<rule> run=<digest> order=<slots>`, followed by
+    ` fairness=<kind> <granularity> <Type>::<operation>` for each conclusion
+    fairness constraint and ` environment=<name>@<digest>` for each
+    environment record used, then one line per `discharges` entry: a
+    `component-guarantee` entry as
+    `  slot <s> <claim> (<package>): premise item <i> assumptions=<slots> used=<slots> certificate=<digest> documents=<identity>@<digest>,...`,
+    naming its premise item's claim and component package, and a `rely` or
+    `liveness-dependency` entry as
+    `  slot <s> <role> <dependent> on <peer> by slot <s'>`;
+  - each `conditional_on` entry as `  conditional on <name>@<digest>`;
+  - a `premise-unproved` cause as `  premise slot <s> <name>: <result>`,
+    naming the slot that did not prove;
+  - a `replay` member as `  counterexample prefix=<steps> loop=<steps>`,
+    each step the call it takes, then
+    `  replay <clause> reproduced=<bool>`.
+
+  An empty list is written `-`. Machine mode writes these members as FSL
+  writes them. An `assume-guarantee` composition is settled by FSL's native
+  backend and never sent to a configured provider (FSL FR-1044); the driver
+  adds no composition provider route of its own.
 - The driver SHALL settle each item FSL hands it through CG's `negotiate_item`
   over the manifest of that registry, and apply no candidate rule
   of its own. The settlement is a pure function of that manifest and the
@@ -291,6 +321,8 @@ with counter `a` at 0.
 
 | FR-022-AC-15 | Hosted composition settlement over source and genuine admitted-package requests uses the original FSL analyze execution with the configured negotiation, retained started providers and options. It forwards the actual request index, full settlement bytes, caller run/command limits and cancellation, read limits and planner budget; original certification policy and cumulative native allowances remain effective. Valid public premises settle, wrong-subject and unmet-assumption premises refuse, and typed command/planner refusals and original sources are returned unchanged. | Test and Inspection |
 | FR-022-AC-16 | In text mode an item whose record is `unsupported` with the EN-5 cause `{"kind": "not-markov", ...}` (a workload operation whose post state is not determined) prints `<index> <claim> unsupported not-markov post_state_count=<n> transition=<receiver>.<operation>()` on its item line, with the receiver identity `a` and the operation name `inc` for the counter fixture; the line holds no `post_states`, `state` or `key` member and no base64 state key, and the exit status is the `--format json` run's. A cause with a list of scalars, such as the `cross-model-state` refusal's `models`, writes `models=<a>,<b>`, and a cause with a nested object, such as `stale-dependency`'s `requested`, writes `requested.kind=<kind> requested.name=<name>`. | Test |
+| FR-022-AC-17 | Over the Counter domain package with the component packages `test/part-a` (`Bounded`), `test/part-b` (`Capped`, `always holds(c.value <= 3)`) and `test/part-g` (`Grows`, `eventually holds(c.value = 3)`), text mode prints, after each `assume-guarantee` item's line: for `SysAGRely` (`rely PB::Capped on PA::Bounded`) the `discharge` line with `order=0,1`, `  slot 0 Bounded (test/part-a): premise item 1 assumptions=- used=- ...`, `  slot 1 Capped (test/part-b): premise item 2 assumptions=0 used=- ...` and `  slot 2 rely PB::Capped on PA::Bounded by slot 0`, exit 0; for `SysAGFair`, which supplies `fair weak each M::Counter::inc`, the `discharge` line ending `fairness=weak each Counter::inc`, the slot 0 line and `  premise slot 1 Grows (test/part-g): refuted`, exit 22; for `SysAGLive` the `discharge` line, the slot 0 line, `  counterexample prefix=- loop=a.inc()` and `  replay Grows reproduced=true`, exit 10; for `SysAbsent`, whose `rely` names the undeclared `PA::Bounded`, only `  interface mismatch slot 1 rely PB::Capped on PA::Bounded: component PA absent`, exit 10. Each digest is the one the machine-mode document carries, and no such line holds a JSON object. | Test |
+| FR-022-AC-18 | In machine mode the same requests carry FSL's members unchanged: `SysAGRely` is `proved`, backend `fsl-composition`, certification `uncertified`, with `discharge` `rule` `assume-guarantee`, `order` `[0, 1]`, empty `fairness` and `environment`, a `sha256:` `run.digest`, and no `conditional_on`; `SysAGFair` is `inconclusive` with cause `{"kind": "premise-unproved", "premise": 1, "result": "refuted"}`; `SysAGLive` is `refuted` with `replay` `{"target": {"state_clause": "Grows"}, "reproduced": true}` and the `Grows` premise item's counterexample; `SysAbsent` is `refuted` with the `interface-mismatch` counterexample `{component: "PA", premise: 1, reason: "absent"}` and no `discharge` or `replay`. | Test |
 
 ## Dependencies
 
