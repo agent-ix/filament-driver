@@ -1326,6 +1326,7 @@ fn other_request_format(path: &Path) -> Option<String> {
 /// A run result FSL writes as its native document rather than an FR-286
 /// outcome: the document unchanged in machine mode and its text form
 /// otherwise, under the category FSL's exit code names (FR-285).
+#[implements("FR-002-AC-35", "FR-002-AC-42")]
 fn native_result(document: serde_json::Value, exit_code: u8) -> CommandResult {
     let Some(category) = Category::ALL
         .into_iter()
@@ -1655,6 +1656,7 @@ fn monitor_status(settled: &serde_json::Value) -> &'static str {
     }
 }
 
+#[implements("FR-025-AC-8", "FR-002-AC-42")]
 fn monitor_event_text(event: &serde_json::Value) -> String {
     format!(
         "{} {} {} {}",
@@ -1665,6 +1667,7 @@ fn monitor_event_text(event: &serde_json::Value) -> String {
     )
 }
 
+#[implements("FR-025-AC-8", "FR-002-AC-42")]
 fn monitor_summary_text(summary: &serde_json::Value) -> String {
     let mut lines: Vec<String> = summary["clauses"]
         .as_array()

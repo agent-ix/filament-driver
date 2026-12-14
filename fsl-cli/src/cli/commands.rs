@@ -117,6 +117,7 @@ fn run_selected(
 }
 
 /// Retain the coordinator's outcome, native value, exit category and sources.
+#[implements("FR-002-AC-3", "FR-002-AC-42")]
 fn run_result(result: Result<command::RunResult, Box<command::RunError>>) -> CommandResult {
     match result {
         Ok(result) => {
