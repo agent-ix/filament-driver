@@ -63,12 +63,17 @@ fn interface_mismatch(item: &Value) -> Option<&Value> {
 }
 
 /// `interface mismatch slot <s> <role> <dependent> on <peer>: component <C>
-/// <reason>`: the slot that needs the peer guarantee, which names it.
+/// interface <peer> <reason>`: the slot that needs the peer guarantee, and
+/// the interface it needs by the name the slot declares for it (FSpec
+/// FR-492: the mismatch's interface is the clause the slot names).
 fn mismatch_line(item: &Value, mismatch: &Value) -> String {
     let slot = mismatch["premise"].as_u64();
     let needed_by = slot.map_or_else(|| "-".to_owned(), |slot| relation_text(item, slot));
+    let interface = slot
+        .and_then(|slot| premise_at(item, slot))
+        .map_or_else(|| "-".to_owned(), |premise| member(premise, 1));
     format!(
-        "  interface mismatch slot {} {needed_by}: component {} {}",
+        "  interface mismatch slot {} {needed_by}: component {} interface {interface} {}",
         slot.map_or_else(|| "-".to_owned(), |slot| slot.to_string()),
         mismatch["component"].as_str().unwrap_or("-"),
         mismatch["reason"].as_str().unwrap_or("-")
@@ -93,17 +98,39 @@ fn discharge_line(discharge: &Value) -> String {
     line
 }
 
-/// One `discharges` entry: a component guarantee by its premise item, or a
-/// `rely` or `liveness-dependency` slot by the peer slot that discharged it.
+/// One `discharges` entry, by its role: a component guarantee by its premise
+/// item, a `rely` or `liveness-dependency` slot by the peer slot that
+/// discharged it, a `fairness` slot by the constraint the composition
+/// supplies, and an `environment` slot by the environment member.
 fn discharge_entry_line(item: &Value, items: &[Value], entry: &Value) -> String {
     let slot = entry["slot"].as_u64();
     let slot_text = slot.map_or_else(|| "-".to_owned(), |slot| slot.to_string());
-    if entry["role"] != "component-guarantee" {
-        let relation = slot.map_or_else(|| "-".to_owned(), |slot| relation_text(item, slot));
-        return format!(
-            "  slot {slot_text} {relation} by slot {}",
-            scalar(&entry["by"]["slot"])
-        );
+    let premise = slot.and_then(|slot| premise_at(item, slot));
+    let by = &entry["by"];
+    match entry["role"].as_str() {
+        Some("component-guarantee") => {}
+        Some(role @ ("rely" | "liveness-dependency")) => {
+            let relation = premise.map_or_else(|| role.to_owned(), relation_of);
+            return format!(
+                "  slot {slot_text} {relation} by slot {}",
+                scalar(&by["slot"])
+            );
+        }
+        Some("fairness") => {
+            let guarantee = premise.map_or_else(|| "-".to_owned(), |premise| member(premise, 0));
+            let supplied = by
+                .get("supplies")
+                .filter(|value| value.is_object())
+                .map_or_else(|| "-".to_owned(), fairness_text);
+            return format!("  slot {slot_text} fairness {guarantee} by supplies {supplied}");
+        }
+        Some("environment") => {
+            return format!(
+                "  slot {slot_text} environment by {}",
+                by["environment"].as_str().unwrap_or("-")
+            );
+        }
+        role => return format!("  slot {slot_text} {} by -", role.unwrap_or("-")),
     }
     let premise = &entry["premise"]["request_index"];
     let name = premise
@@ -151,21 +178,40 @@ fn slot_name(item: &Value, items: &[Value], slot: u64) -> String {
         .map_or_else(|| "-".to_owned(), premise_item_name)
 }
 
-/// `<role> <dependent> on <peer>` for a slot whose key names the two
-/// guarantees, as the declaration spells them.
+/// A derived slot by its key's members, as the declaration spells them.
 fn relation_text(item: &Value, slot: u64) -> String {
-    let Some(premise) = premise_at(item, slot) else {
-        return "-".to_owned();
-    };
-    let role = premise["role"].as_str().unwrap_or("-");
-    match premise["key"]["members"].as_array().map(Vec::as_slice) {
-        Some([dependent, peer]) => format!(
-            "{role} {} on {}",
-            dependent.as_str().unwrap_or("-"),
-            peer.as_str().unwrap_or("-")
-        ),
-        _ => role.to_owned(),
+    premise_at(item, slot).map_or_else(|| "-".to_owned(), relation_of)
+}
+
+/// `<role> <dependent> on <peer>` for a `rely` or `liveness-dependency`
+/// slot, `fairness <guarantee> on <kind> <granularity> <Type>::<operation>`
+/// for a `fairness` slot, whose second member is the needed constraint as
+/// JSON text, and `environment <member>` for an `environment` slot.
+fn relation_of(premise: &Value) -> String {
+    match premise["role"].as_str() {
+        Some(role @ ("rely" | "liveness-dependency")) => {
+            format!("{role} {} on {}", member(premise, 0), member(premise, 1))
+        }
+        Some("fairness") => {
+            let needed = premise["key"]["members"][1]
+                .as_str()
+                .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                .filter(Value::is_object)
+                .map_or_else(|| "-".to_owned(), |constraint| fairness_text(&constraint));
+            format!("fairness {} on {needed}", member(premise, 0))
+        }
+        Some("environment") => format!("environment {}", member(premise, 0)),
+        role => role.unwrap_or("-").to_owned(),
     }
+}
+
+/// The derived slot key's member at `index` as a declared name, `-` when it
+/// is missing.
+fn member(premise: &Value, index: usize) -> String {
+    premise["key"]["members"][index]
+        .as_str()
+        .unwrap_or("-")
+        .to_owned()
 }
 
 /// The composition request's `premises` entry for `slot`.
@@ -274,8 +320,11 @@ fn joined_or_dash(parts: &[String]) -> String {
     }
 }
 
+/// A string or number member as written, `-` for anything else.
 fn scalar(value: &Value) -> String {
-    value
-        .as_str()
-        .map_or_else(|| value.to_string(), str::to_owned)
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        _ => "-".to_owned(),
+    }
 }

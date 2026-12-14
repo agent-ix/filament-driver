@@ -6,3 +6,7 @@ model M = "test/counter";
 temporal Capped using t0 over (c: M::Counter) clock "model-steps" on origin {
   always holds(c.value <= 3)
 }
+temporal Done using t0 over (c: M::Counter) clock "model-steps" on origin {
+  fair weak each M::Counter::inc;
+  eventually holds(c.value = 3)
+}

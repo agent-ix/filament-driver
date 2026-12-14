@@ -6,3 +6,11 @@ model M = "test/counter";
 temporal Bounded using t0 over (c: M::Counter) clock "model-steps" on origin {
   always holds(c.value <= 3)
 }
+temporal Fenced using t0 over (c: M::Counter) clock "model-steps" on origin {
+  fair weak each M::Counter::inc;
+  always holds(c.value <= 3)
+}
+temporal Pings using t0 over (c: M::Counter) clock "model-steps" on origin {
+  fair weak each M::Counter::inc;
+  eventually holds(c.value = 3)
+}

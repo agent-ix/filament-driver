@@ -41,3 +41,30 @@ compose SysAbsent rule assume-guarantee {
   guarantee PB::Capped;
   rely PB::Capped on PA::Bounded;
 }
+
+// Proved: PA::Fenced needs weak fairness on inc, which the composition supplies.
+compose SysFenced rule assume-guarantee {
+  component PA from A using M;
+  component PB from B using M;
+  guarantee PA::Fenced;
+  guarantee PB::Capped;
+  rely PB::Capped on PA::Fenced;
+  supplies fair weak each M::Counter::inc;
+}
+
+// Inconclusive: PA::Fenced needs weak fairness on inc, which nothing supplies.
+compose SysUnfair rule assume-guarantee {
+  component PA from A using M;
+  component PB from B using M;
+  guarantee PA::Fenced;
+  guarantee PB::Capped;
+}
+
+// Interface mismatch: PB::Done depends on PA::Pings, which no guarantee declares.
+compose SysDepAbsent rule assume-guarantee {
+  component PA from A using M;
+  component PB from B using M;
+  guarantee PB::Done;
+  depends PB::Done on PA::Pings;
+  supplies fair weak each M::Counter::inc;
+}

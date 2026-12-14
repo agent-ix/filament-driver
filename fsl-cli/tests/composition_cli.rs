@@ -310,7 +310,83 @@ fn an_interface_mismatch_prints_the_slot_that_needs_the_peer() {
     );
     assert_eq!(
         lines[1..],
-        ["  interface mismatch slot 1 rely PB::Capped on PA::Bounded: component PA absent"],
+        ["  interface mismatch slot 1 rely PB::Capped on PA::Bounded: component PA interface PA::Bounded absent"],
+        "{}",
+        analysis.text
+    );
+    assert_declared_names(&lines);
+}
+
+/// A guarantee that needs fairness is discharged by the constraint the
+/// composition supplies, printed by its declared operation.
+#[trace("FR-022-AC-17", "FR-022-AC-18")]
+#[test]
+fn a_fairness_slot_prints_the_supplied_constraint_that_discharges_it() {
+    let analysis = analyze("SysFenced");
+    assert_eq!(analysis.exit, Some(0), "{}", analysis.text);
+    assert_native(&analysis, "proved");
+    let item = analysis.item(0);
+    let fairness = &item["discharge"]["discharges"][3];
+    assert_eq!(fairness["role"], "fairness", "{item}");
+    assert_eq!(fairness["slot"], 3, "{item}");
+    assert_eq!(
+        fairness["by"]["supplies"], item["discharge"]["fairness"][0],
+        "{item}"
+    );
+
+    let lines = analysis.item_lines(0);
+    assert_eq!(
+        lines[4..],
+        [
+            "  slot 2 rely PB::Capped on PA::Fenced by slot 0",
+            "  slot 3 fairness PA::Fenced by supplies weak each Counter::inc",
+        ],
+        "{}",
+        analysis.text
+    );
+    assert_declared_names(&lines);
+}
+
+/// A needed fairness constraint nothing supplies leaves its slot unproved,
+/// named by the guarantee and the constraint it needs.
+#[trace("FR-022-AC-17", "FR-022-AC-18")]
+#[test]
+fn an_unsupplied_fairness_slot_names_the_constraint_it_needs() {
+    let analysis = analyze("SysUnfair");
+    let lines = analysis.item_lines(0);
+    assert_eq!(lines.len(), 5, "{}", analysis.text);
+    assert_eq!(
+        lines[4..],
+        ["  premise slot 2 fairness PA::Fenced on weak each Counter::inc: absent"],
+        "{}",
+        analysis.text
+    );
+    assert_eq!(analysis.exit, Some(22), "{}", analysis.text);
+    assert_native(&analysis, "inconclusive");
+    assert_eq!(
+        analysis.item(0)["record"]["cause"],
+        json!({"kind": "premise-unproved", "premise": 2, "result": "absent"}),
+        "{}",
+        analysis.item(0)
+    );
+    assert_declared_names(&lines);
+}
+
+/// A `depends` on a guarantee no component declares names the
+/// `liveness-dependency` slot by the two guarantees it relates.
+#[trace("FR-022-AC-17", "FR-022-AC-18")]
+#[test]
+fn a_liveness_dependency_mismatch_prints_its_relation() {
+    let analysis = analyze("SysDepAbsent");
+    assert_eq!(analysis.exit, Some(10), "{}", analysis.text);
+    assert_native(&analysis, "refuted");
+    let mismatch = &analysis.item(0)["counterexample"]["counterexample"];
+    assert_eq!(mismatch["type"], "interface-mismatch", "{mismatch}");
+    assert_eq!(mismatch["premise"], 1, "{mismatch}");
+    let lines = analysis.item_lines(0);
+    assert_eq!(
+        lines[1..],
+        ["  interface mismatch slot 1 liveness-dependency PB::Done on PA::Pings: component PA interface PA::Pings absent"],
         "{}",
         analysis.text
     );
