@@ -21,10 +21,8 @@ pub(crate) fn run_text(document: &Value, category: Category) -> Option<String> {
         items_lines(document, &mut lines);
     } else if let Some(plan) = document.get("synthesis") {
         synthesis_lines(plan, &mut lines);
-    } else if let Some(plan) = document.get("verification_plan") {
-        verification_plan_lines(plan, &mut lines);
     } else {
-        return None;
+        verification_plan_lines(document.get("verification_plan")?, &mut lines);
     }
     let mut text = lines.join("\n");
     text.push('\n');
