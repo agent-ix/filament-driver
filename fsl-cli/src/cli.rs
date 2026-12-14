@@ -1400,10 +1400,12 @@ fn lifecycle_result_with(
 
 /// FSL FR-621's text rendering: one line per item,
 /// `<request_index> <claim_name> <record label>` and the record's cause or
-/// proof basis when it has one, then the document category.
+/// proof basis when it has one, the composition lines of a natively settled
+/// composition item, then the document category.
 fn analyze_text(document: &serde_json::Value, category: Category) -> String {
     let mut text = String::new();
-    for item in document["items"].as_array().into_iter().flatten() {
+    let items = document["items"].as_array().map_or(&[][..], Vec::as_slice);
+    for item in items {
         let index = item["request_index"].as_u64().map_or_else(
             || item["request_index"].to_string(),
             |index| index.to_string(),
@@ -1450,6 +1452,10 @@ fn analyze_text(document: &serde_json::Value, category: Category) -> String {
                 text.push_str(&line);
                 text.push('\n');
             }
+        }
+        for line in crate::composition_text::composition_lines(item, items) {
+            text.push_str(&line);
+            text.push('\n');
         }
     }
     text.push_str(category.as_str());

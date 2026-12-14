@@ -9,6 +9,7 @@ mod analyze_provider;
 mod backend_provider;
 mod cli;
 mod clocks;
+mod composition_text;
 mod extension_set;
 mod native_text;
 mod options;

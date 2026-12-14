@@ -418,7 +418,7 @@ fn is_scalar(value: &Value) -> bool {
 }
 
 /// An operation applied to its receiver, `<receiver>.<operation>(<arguments>)`.
-fn call_text(call: &Value) -> String {
+pub(crate) fn call_text(call: &Value) -> String {
     let operation = call["operation"].as_str().map_or("-", declared_name);
     let arguments = call["arguments"]
         .as_array()
