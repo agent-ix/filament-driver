@@ -73,6 +73,7 @@ fn option_value(spec: &options::OptionSpec) -> Option<String> {
         "<identity>=<file>" => "contracts/selected=unread-model.json".to_owned(),
         "name=value" if spec.name == options::PROVIDER_LIMIT => "deadline_ms=1000".to_owned(),
         "name=value" => "s1.nodes=50000".to_owned(),
+        form if form.starts_with("name=value (JIT ") => "s1.nodes=50000".to_owned(),
         form if form.starts_with('<') => "unread-selection".to_owned(),
         form => form
             .split('|')

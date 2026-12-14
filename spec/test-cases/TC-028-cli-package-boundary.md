@@ -30,7 +30,7 @@ failure cleanup and production signal coverage for the starting and
 shutdown-waiting states; the two-provider selection assertion is currently at
 the configured-run composition boundary rather than one binary-process test.
 
-Scope: FR-002-AC-3, FR-002-AC-7, FR-006-AC-1, FR-006-AC-3..FR-006-AC-4,
+Scope: FR-002-AC-3, FR-002-AC-7, FR-004-AC-13, FR-006-AC-1, FR-006-AC-3..FR-006-AC-4,
 FR-006-AC-8, FR-006-AC-28,
 FR-006-AC-24..FR-006-AC-27, FR-013-AC-11,
 FR-013-AC-14..FR-013-AC-15,
@@ -121,7 +121,7 @@ kill-on-close in this PR.
    confirm forced cleanup completes within one second. Windows forced cleanup
    uses the existing `terminate_tree`/`terminate_job` path, but this PR does not
    verify it on Windows. AC-14 kill-on-close is deferred to IR-674.
-13. On Linux and macOS only, for each plugin-session state, run one invocation
+13. On Linux and macOS, for each non-reporting plugin-session state, run one invocation
    that receives SIGINT and one that receives SIGTERM: wait for a `started`
    marker before hello is written, wait for a request-running marker, and wait
    for a shutdown-waiting marker after the shutdown frame. Confirm the CLI
@@ -132,10 +132,12 @@ kill-on-close in this PR.
    an integer exit code), stdout contains no `filament-outcome/1` document, and no
    FSL cause is claimed. With no active session, confirm the CLI retains the
    platform's default signal disposition. Windows console control events are
-   outside this signal guarantee. The production binary regression currently
-   exercises SIGTERM during a running request; SIGINT and the starting and
-   shutdown-waiting states remain covered by the signal-adapter tests, not by a
-   production-entrypoint subprocess test.
+   outside this signal guarantee. For the reporting command `fsl run`, have
+   the configured provider send each signal while the requirement request
+   is open. Check that cleanup reaps its descendant, the process exits 22
+   and the single outcome retains the completed function result with the
+   open item incomplete for `cancelled` and source `requested`. The adapter
+   tests exercise the starting and shutdown-waiting states.
 14. Windows forced plugin-tree cleanup is outside this PR's verification.
     AC-14 automatic kill-on-close is deferred to IR-674; that follow-up requires
     native Windows evidence for Job Object assignment before plugin execution
@@ -173,7 +175,7 @@ The package-boundary test currently asserts
 requirement, so its FR-014-AC-2 Trace tag is removed until the IR-607 code slice
 inverts that assertion, verifies the positive CLI-to-kit edge, and asserts the
 driver closure excludes the kit. `fsl-cli/tests/binary_process.rs` covers
-production duplicate-identity refusal and active-request SIGTERM cleanup;
+production duplicate-identity refusal and active-request SIGINT and SIGTERM cleanup;
 `fsl-cli/src/cli.rs` composition tests cover selected-provider dispatch and
 typed-result retention. Windows-specific evidence is planned for a native Windows runner; no
 Windows runtime coverage is claimed from the current Ubuntu-only CI. Native

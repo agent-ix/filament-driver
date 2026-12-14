@@ -63,6 +63,7 @@ fn sample(value: &str) -> &'static str {
     match value {
         "<bytes>" => "4096",
         "name=value" => "s1.input_bytes=1024",
+        form if form.starts_with("name=value (JIT ") => "s1.nodes=50000",
         "euclidean|floor|truncating" => "floor",
         "interpreter|aot|jit" => "interpreter",
         "editions|profiles|families|features|consumers" => "profiles",
@@ -352,6 +353,43 @@ fn color_is_refused_on_every_verb() {
                     "{arguments:?}: {message}"
                 );
             }
+        }
+    }
+}
+
+#[trace("FR-002-AC-31", "TC-049")]
+#[test]
+fn run_help_limits_for_selected_engine() {
+    for args in [&["--help"][..], &["run", "--help"]] {
+        let help = fsl(args);
+        assert_eq!(help.status.code(), Some(0));
+        let rendered = text(&help);
+        let section = rendered
+            .split_once("run options:\n")
+            .expect("run options")
+            .1;
+        let line = section
+            .lines()
+            .take_while(|line| line.starts_with("  "))
+            .find(|line| line.contains("JIT"))
+            .expect("JIT source call limits");
+        assert!(line.starts_with("  --limit name=value"), "{line}");
+        assert!(line.contains("prepare.compile_work_units"), "{line}");
+        assert!(line.contains("prepare.code_bytes"), "{line}");
+    }
+    for engine in [None, Some("interpreter"), Some("jit")] {
+        let mut args = vec!["run", "absent.json", "--limit", "foo=1"];
+        if let Some(name) = engine {
+            args.extend(["--engine", name]);
+        }
+        let output = fsl(&args);
+        assert_eq!(output.status.code(), Some(20), "{args:?}");
+        let message = text(&output);
+        assert!(message.contains("names no setting"), "{message}");
+        let expected = usize::from(engine == Some("jit"));
+        assert_eq!(message.matches("prepare (").count(), expected, "{message}");
+        for name in ["compile_work_units", "code_bytes"] {
+            assert_eq!(message.matches(name).count(), expected, "{message}");
         }
     }
 }

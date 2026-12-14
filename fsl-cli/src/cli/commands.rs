@@ -3,14 +3,23 @@
 use super::*;
 
 pub(super) fn run(options: RunOptions) -> CommandResult {
+    use fsl_replay::ExecutionBackendChoice;
+
+    let backend = match options.engine {
+        ExecutionEngine::Interpreter => ExecutionBackendChoice::Interpreter,
+        ExecutionEngine::Aot => ExecutionBackendChoice::Aot,
+        ExecutionEngine::Jit => ExecutionBackendChoice::Jit,
+    };
+    // Resolve the engine and admit its route before provider or clock I/O.
+    let selected = match command::preflight_execution(backend, &options.path, options.intake_limits)
+    {
+        Ok(selected) => selected,
+        Err(error) => return run_result(Err(error)),
+    };
     let config = match load_provider_config(&options.providers) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
-    if options.engine != ExecutionEngine::Interpreter {
-        let failure = ExecutionFailure::UnsupportedEngine(options.engine);
-        return CommandResult::document(failure.into_document());
-    }
     let clocks = match options
         .clocks
         .as_deref()
@@ -26,29 +35,9 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
         Ok(clocks) => clocks,
         Err(refusal) => return clocks_refusal(Operation::Execute, refusal),
     };
-    let mut limits = fsl_replay_base::limits::CallerLimits::default();
-    let mut accounting = fsl_replay_base::limits::AccountingLimits::default();
-    for (name, value) in options.limits.values() {
-        let accepted = match name {
-            SettingName::Stage(setting) => {
-                let exposed = limits
-                    .spine
-                    .bounds()
-                    .iter()
-                    .any(|(bound, _)| bound == setting)
-                    || limits
-                        .observation
-                        .bounds()
-                        .iter()
-                        .any(|(bound, _)| bound == setting);
-                exposed && limits.set_bound(*setting, *value)
-            }
-            SettingName::Accounting(setting) => {
-                accounting.set_bound(*setting, *value);
-                true
-            }
-        };
-        if !accepted {
+    let accepted = run_setting_names(options.engine);
+    for (name, _) in options.limits.values() {
+        if !accepted.contains(&name.name()) {
             let error = filament_driver::LimitError::OperationUnavailable {
                 setting: *name,
                 operation: "run",
@@ -57,7 +46,7 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
         }
     }
     if options.providers.given() {
-        return run_with_providers(options, config, clocks);
+        return run_with_providers(options, config, clocks, &selected);
     }
     let (request_limits, request_accounting) = request_override_maps(&options.limits);
     let overrides = command::RequestOverrides {
@@ -89,9 +78,34 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
     request.overrides = overrides;
     request.providers = engines;
     request.options = fsl_analyze::provider::ProviderOptions::default();
-    let cancel = Cancel::new();
-    request.cancel = Some(&cancel);
-    run_result(command::run(&request))
+    match crate::signals::run_local(|signals| {
+        let cancel = Cancel::new();
+        let _session = signals.activate_reporting(cancel.clone());
+        run_selected(request, &selected, &signals, &cancel)
+    }) {
+        Ok(result) => run_result(result),
+        Err(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("could not initialize process signal handling: {error}"),
+        ),
+    }
+}
+
+/// A verb signal reaches both handles. Item settlement can stop independently.
+fn run_selected(
+    request: command::RunRequest<'_>,
+    selected: &command::LinkedExecution,
+    signals: &crate::signals::SignalContext,
+    settlement: &Cancel,
+) -> Result<command::RunResult, Box<command::RunError>> {
+    let execution = crate::signals::execution_cancel(settlement);
+    let _session = signals.activate_execution(execution.as_ref().clone());
+    command::run(&command::RunRequest {
+        execution: Some(selected.execution()),
+        execution_cancel: Some(&execution),
+        cancel: Some(settlement),
+        ..request
+    })
 }
 
 /// Retain the coordinator's outcome, native value, exit category and sources.
@@ -1030,7 +1044,7 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
         config,
         &options.providers,
         true,
-        move |negotiation, engines, provider_options, cancel| {
+        move |negotiation, engines, provider_options, cancel, _signals| {
             filament_driver::analyze(
                 &path,
                 RunLimits::default(),
@@ -1083,7 +1097,7 @@ pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandRe
         config,
         &options.providers,
         true,
-        move |negotiation, engines, provider_options, cancel| {
+        move |negotiation, engines, provider_options, cancel, _signals| {
             command::prove_with_providers_and_limits_and_certification(
                 &path,
                 RunLimits::default(),
@@ -1129,6 +1143,7 @@ pub(super) fn with_started_providers<T>(
         Vec<fsl_analyze::analyze::Engine>,
         &fsl_analyze::provider::ProviderOptions,
         &Cancel,
+        &crate::signals::SignalContext,
     ) -> T,
 ) -> io::Result<Result<T, ProviderStartFailure>> {
     let limits = arguments.limits;
@@ -1161,7 +1176,7 @@ pub(super) fn with_started_providers<T>(
             provider_limits: limits,
             ..fsl_analyze::provider::ProviderOptions::default()
         };
-        let written = entry(&negotiation, engines, &options, &cancel);
+        let written = entry(&negotiation, engines, &options, &cancel, &signals);
         providers.close();
         Ok(written)
     })
@@ -1195,13 +1210,14 @@ fn run_with_providers(
     options: RunOptions,
     config: crate::provider_config::ProviderConfig,
     clocks: Option<Box<serde_json::value::RawValue>>,
+    selected: &command::LinkedExecution,
 ) -> CommandResult {
     let (request_limits, request_accounting) = request_override_maps(&options.limits);
     let ran = with_started_providers(
         config,
         &options.providers,
-        false,
-        move |negotiation, engines, provider_options, cancel| {
+        true,
+        move |negotiation, engines, provider_options, cancel, signals| {
             let overrides = command::RequestOverrides {
                 clocks: clocks.as_deref(),
                 limits: (!request_limits.is_empty()).then_some(&request_limits),
@@ -1213,8 +1229,7 @@ fn run_with_providers(
             request.overrides = overrides;
             request.providers = engines;
             request.options = *provider_options;
-            request.cancel = Some(cancel);
-            command::run(&request)
+            run_selected(request, selected, signals, cancel)
         },
     );
     match ran {
@@ -1270,7 +1285,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
         config,
         &options.providers,
         false,
-        move |_negotiation, _engines, _provider_options, _cancel| {
+        move |_negotiation, _engines, _provider_options, _cancel, _signals| {
             command::replay_with_limits(&path, RunLimits::default(), &caller)
         },
     );

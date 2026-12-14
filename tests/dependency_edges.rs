@@ -184,7 +184,12 @@ impl Graph {
         self.reachable_from(start)
             .into_iter()
             .map(|id| self.package(id).name.as_str())
-            .filter(|name| matches!(*name, "xtask" | "fsl-conformance" | "fsl-jit"))
+            .filter(|name| matches!(*name, "xtask" | "fsl-conformance"))
+            .chain(
+                self.deps_of(start)
+                    .filter(|package| package.name == "fsl-jit")
+                    .map(|package| package.name.as_str()),
+            )
             .collect()
     }
 }
@@ -218,7 +223,7 @@ fn consumer_manifest_guard_rejects_normal_test_support_and_allows_dev_only() {
 #[trace("FR-001-AC-26")]
 #[test]
 fn cli_tooling_edge_guard_detects_each_forbidden_package() {
-    for forbidden in ["xtask", "fsl-conformance", "fsl-jit"] {
+    for candidate in ["xtask", "fsl-conformance", "fsl-jit"] {
         let packages = [
             (
                 "cli",
@@ -228,16 +233,16 @@ fn cli_tooling_edge_guard_detects_each_forbidden_package() {
                 },
             ),
             (
-                "driver",
+                "command",
                 Package {
-                    name: "filament-driver".to_owned(),
+                    name: "fsl-command".to_owned(),
                     source: None,
                 },
             ),
             (
-                "forbidden",
+                "candidate",
                 Package {
-                    name: forbidden.to_owned(),
+                    name: candidate.to_owned(),
                     source: Some(FSL_SOURCE.to_owned()),
                 },
             ),
@@ -245,12 +250,12 @@ fn cli_tooling_edge_guard_detects_each_forbidden_package() {
         .into_iter()
         .map(|(id, package)| (id.to_owned(), package))
         .collect();
-        let graph = Graph {
+        let mut graph = Graph {
             packages,
             deps: BTreeMap::from([
-                ("cli".to_owned(), vec!["driver".to_owned()]),
-                ("driver".to_owned(), vec!["forbidden".to_owned()]),
-                ("forbidden".to_owned(), Vec::new()),
+                ("cli".to_owned(), vec!["command".to_owned()]),
+                ("command".to_owned(), vec!["candidate".to_owned()]),
+                ("candidate".to_owned(), Vec::new()),
             ]),
             root: "cli".to_owned(),
             driver_dev_dependencies: BTreeSet::new(),
@@ -259,8 +264,20 @@ fn cli_tooling_edge_guard_detects_each_forbidden_package() {
 
         assert_eq!(
             graph.forbidden_fsl_cli_packages("cli"),
-            [forbidden].into_iter().collect(),
-            "the CLI closure guard must detect {forbidden}"
+            if candidate == "fsl-jit" {
+                BTreeSet::new()
+            } else {
+                BTreeSet::from([candidate])
+            },
+            "transitive CLI edge to {candidate}"
+        );
+        graph
+            .deps
+            .insert("cli".to_owned(), vec!["candidate".to_owned()]);
+        assert_eq!(
+            graph.forbidden_fsl_cli_packages("cli"),
+            BTreeSet::from([candidate]),
+            "the direct CLI edge to {candidate} must fail"
         );
     }
 }
@@ -386,7 +403,7 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
     assert_eq!(cli.len(), 1, "one CLI package");
     assert!(
         graph.forbidden_fsl_cli_packages(cli[0]).is_empty(),
-        "fsl-cli's normal/build dependency closure reaches forbidden developer tooling: {:?}",
+        "fsl-cli's normal/build dependencies include forbidden packages: {:?}",
         graph.forbidden_fsl_cli_packages(cli[0])
     );
     let cli_direct: BTreeSet<&str> = graph.deps_of(cli[0]).map(|p| p.name.as_str()).collect();

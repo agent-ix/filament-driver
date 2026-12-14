@@ -72,7 +72,9 @@ FR-002-AC-30, FR-002-AC-31, FR-002-AC-32, FR-002-AC-33, FR-002-AC-34.
 14. Run `fsl bogus`, `fsl chek`, `fsl check --modle x`, `fsl run --engine
     fast` and `fsl check --limit foo=1`, `--limit foo=1` on `run`, `export`, `analyze`,
     `monitor` and `replay`, `fsl help --format json` and `fsl help run extra`;
-    check the exact messages of AC-31.
+    check the exact messages of AC-31. Repeat the unknown-setting probe on
+    `run --engine interpreter` and `run --engine jit`. Check `fsl run --help`
+    and the matching root section for both JIT preparation settings.
 15. Run `fsl help <verb>` and `fsl <verb> --help` for every verb that
     executes operations, and `fsl --help`; check the bytes agree and root
     help ends with the Operands and Exit codes sections (AC-32).
@@ -129,6 +131,9 @@ unit test `removing_a_table_option_removes_it_from_parser_and_help`.
   nothing to stderr; the first-argument form writes one stderr line, exit 20.
 - Step 14: every message equals the text AC-31 gives; `help --format json`
   suggests no verb; no `--limit` list names a setting the verb does not accept.
+  The run help identifies `prepare.compile_work_units` and `prepare.code_bytes`
+  as JIT source-call settings. The unknown-setting list includes both with
+  `--engine jit` and neither with the default or explicit interpreter.
 - Step 15: `help <verb>` and `<verb> --help` agree byte for byte, exit status
   included, for all thirteen verbs; root help ends with the two sections.
 - Step 16: the first refuses `invalid-request` naming `--handoff`, exit 20;

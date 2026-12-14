@@ -14,10 +14,10 @@ Verify the `--engine` default, closed set, unavailable-engine refusal and
 no-substitution behavior. Also verify that the selected interpreter receives
 the caller-owned `ObjectEnvironment` unchanged for public library requests,
 preserves FSL's actual outcome when object context is absent, including both
-FSL-defined `Undefined` and typed-refusal cases, and explicitly applies the
-current CLI's empty-environment caller policy.
+FSL-defined `Undefined` and typed-refusal cases. Verify the CLI's linked JIT
+selection on both the plain and provider-enabled run paths.
 
-Scope: FR-004-AC-1 through FR-004-AC-10.
+This case covers FR-004-AC-1 through FR-004-AC-13.
 
 ## Test Procedure
 
@@ -51,9 +51,9 @@ Scope: FR-004-AC-1 through FR-004-AC-10.
    `execute` calls the same private dispatch function with FSL
    `spine::run`, and neither the public API nor CLI, configuration, or
    environment can select the test callback.
-9. Inspect `fsl-cli/src/cli.rs`: confirm the CLI invocation exposes no
-   object-context input and its run handler explicitly supplies an empty
-   `ObjectEnvironment` to the public execution request.
+9. Inspect `fsl-cli/src/cli/commands.rs` and confirm the CLI passes the
+   run document to FSL with no separate object environment. Confirm the
+   interpreter-only Rust library request still requires its own environment.
 10. Through the public library execution request, run a function whose result
    depends on an object supplied in a nonempty caller-owned
    `ObjectEnvironment`; run the same call with an empty environment and
@@ -65,13 +65,38 @@ Scope: FR-004-AC-1 through FR-004-AC-10.
 12. Run a `lookup<T>(p, r) absent undefined` query whose bound population has
    no matching key; compare the driver's `Undefined` outcome with direct FSL,
    as specified by FSL FR-090.
+13. On ordinary and provider-enabled runs, compare a supported JIT call's
+    output bytes with the interpreter's. Run a JIT-unsupported entry that the
+    interpreter can evaluate. Check an unlinked AOT selection against missing
+    inputs and a linked JIT non-call against a provider startup marker.
+14. On each path, lower one of `prepare.compile_work_units` and
+    `prepare.code_bytes` while funding the other. Retry with the low bound
+    raised. Repeat the overrides with the interpreter.
+15. On Linux or macOS, use the debug-only meter observer to signal a running
+    recursive call on each engine and path. Check that the same source at
+    depth zero completes without reaching the observer threshold. Repeat
+    with an execution deadline set before SIGTERM.
+16. Send SIGINT and SIGTERM in separate runs while a process provider is
+    settling an open requirement after the function completed (TC-028).
 
-Test locations: `src/execute.rs`, `fsl-cli/src/cli.rs`, and
-`fsl-cli/tests/binary_process.rs`.
+The tests live in `src/execute.rs` and `fsl-cli/tests/binary_process.rs`,
+including the `common/jit_execution.rs` and `common/jit_signals.rs` modules.
 
 ## Expected Results
 
 - The omitted option selects the interpreter.
+- JIT success preserves the interpreter's semantic outcome bytes. An
+  unsupported entry gives `untranslatable-entry` (21). AOT and the non-call
+  give `backend-not-supplied` (21) without starting providers.
+- Each exhausted JIT preparation bound gives `stage_limit_exceeded` (22)
+  with its own setting, bound and attempted count. Funding it permits the
+  call. The interpreter refuses each setting (20).
+- SIGTERM produces one incomplete document (22) with `cancelled/requested`,
+  null last stage and no result. An earlier deadline gives `cancelled/deadline`.
+  Providers finish cleanup before the process exits.
+- A signal during settlement preserves the completed function result. The
+  open requirement is incomplete with `cancelled/requested` and the command
+  exits 22 after cleanup.
 - An unknown name is refused before any stage with FSL's refusal category.
 - A recognized but unavailable engine is refused before any stage with exit
   status selected by FSL's category exit function and category unsupported.

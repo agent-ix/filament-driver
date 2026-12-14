@@ -143,8 +143,20 @@ fsl compile compile.json
 fsl inspect --handoff handoff
 ```
 
-`run --engine` accepts `interpreter`, `aot` or `jit`. The interpreter is the
-linked engine; the others are refused before anything runs.
+`fsl run` defaults to the interpreter. Use `fsl run --engine jit request.json`
+for a `native-run/1` source function call, including a call with requirements.
+The same selection works with process providers. FSL checks the selected
+function and its callees. Unsupported JIT entries and non-call routes exit 21
+without retrying on the interpreter. This build also recognizes `--engine aot`
+and refuses it before reading the request (exit 21).
+
+JIT preparation accepts `--limit prepare.compile_work_units=N` and
+`--limit prepare.code_bytes=N`. Exhausting either limit stops before
+evaluation (exit 22). Interpreter calls refuse those settings (exit 20).
+On Linux and macOS, SIGINT or SIGTERM during function execution cancels the
+call and its requirement items. The CLI reports the FSL outcome after provider
+cleanup. The lower-level Rust `filament_driver::execute` API remains
+interpreter-only.
 
 Every command ends with FSL's own exit code, passed through unchanged:
 

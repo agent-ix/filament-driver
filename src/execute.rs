@@ -158,8 +158,9 @@ impl ExecutionFailure {
     }
 }
 
-/// Run only the selected engine. The current binary links FSL's interpreter;
-/// AOT and JIT selections return Unsupported before compiling the source.
+/// This lower-level library entry supplies only FSL's interpreter. It refuses
+/// AOT and JIT before compiling the source. The CLI uses FSL's separate
+/// command entry for linked JIT execution.
 pub fn execute(request: ExecutionRequest<'_>) -> Result<ExecutionResult, ExecutionFailure> {
     execute_using(request, |request, object_environment| {
         run(fsl_replay_spine::spine::RunRequest {

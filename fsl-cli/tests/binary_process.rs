@@ -35,6 +35,17 @@ use ix_trace_rs::trace;
 #[path = "common/test_provider_path.rs"]
 mod test_provider_path;
 
+#[path = "common/jit_execution.rs"]
+mod jit_execution;
+
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    feature = "tc018-test-adapter",
+    debug_assertions
+))]
+#[path = "common/jit_signals.rs"]
+mod jit_signals;
+
 #[cfg(all(unix, feature = "tc018-test-adapter"))]
 #[path = "../../tests/common/units.rs"]
 mod shared_units;
@@ -281,13 +292,15 @@ fn expected_overflow_check_document(path: &str, bytes: &[u8]) -> Vec<u8> {
     )
     .and_then(|parsed| {
         select(parsed.value(), &packages, limits.model, &cancel).and_then(|models| {
-            check(
+            check::<fsl_package_write::UseEmissionBudget>(
                 parsed.value(),
-                path.to_owned(),
-                models.value(),
-                &DependencyInput::default(),
-                limits,
-                &cancel,
+                fsl_replay_spine::spine::UnitCheckOptions::new(
+                    path.to_owned(),
+                    models.value(),
+                    &DependencyInput::default(),
+                    limits,
+                    &cancel,
+                ),
             )
         })
     });
@@ -984,29 +997,23 @@ fn duplicate_provider_identities_refuse_before_negotiation_and_close_sessions() 
     assert!(shutdown_markers.iter().all(|marker| marker.is_file()));
 }
 
-/// Trace: FR-006-AC-4; the production binary cancels and reaps a selected provider before re-raising SIGTERM.
+/// Once the function returned, a signal belongs to the open requirement.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+#[trace("FR-004-AC-13", "TC-028")]
 #[test]
-fn configured_process_sigterm_cleans_active_session_before_reraise() {
-    assert_configured_process_signal_cleans_active_session(
-        signal_hook::consts::signal::SIGTERM,
-        "term",
-    );
-}
-
-/// Trace: FR-006-AC-4; the production binary cancels and reaps a selected provider before re-raising SIGINT.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[test]
-fn configured_process_sigint_cleans_active_session_before_reraise() {
-    assert_configured_process_signal_cleans_active_session(
-        signal_hook::consts::signal::SIGINT,
-        "int",
-    );
+fn configured_process_sigterm_cleans_active_session_and_reports_cancellation() {
+    assert_configured_process_signal_cleans_active_session("term");
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn assert_configured_process_signal_cleans_active_session(signal_number: i32, mode: &str) {
-    use std::os::unix::process::ExitStatusExt;
+#[trace("FR-004-AC-13", "TC-028")]
+#[test]
+fn configured_process_sigint_cleans_active_session_and_reports_cancellation() {
+    assert_configured_process_signal_cleans_active_session("int");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn assert_configured_process_signal_cleans_active_session(mode: &str) {
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
@@ -1074,14 +1081,21 @@ fn assert_configured_process_signal_cleans_active_session(signal_number: i32, mo
         ready_marker.is_file(),
         "descendant reached its ready handshake"
     );
+    assert_eq!(output.status.code(), Some(22), "{mode}: {output:?}");
+    let document: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("one execute outcome after cleanup");
+    assert_eq!(document["category"], "incomplete", "{document}");
     assert_eq!(
-        output.status.signal(),
-        Some(signal_number),
-        "the production CLI restores the default action and re-raises the signal"
+        document["result"],
+        serde_json::json!({"kind": "completed", "value": {"type": "boolean", "value": true}}),
+        "{document}"
     );
-    assert!(
-        output.stdout.is_empty(),
-        "signal cleanup emits no outcome document"
+    let record = &document["items"][0]["record"];
+    assert_eq!(record["result"], "incomplete", "{document}");
+    assert_eq!(
+        record["cause"],
+        serde_json::json!({"kind": "cancelled", "source": "requested"}),
+        "{document}"
     );
     assert!(
         started.elapsed() < Duration::from_secs(5),
@@ -1090,7 +1104,7 @@ fn assert_configured_process_signal_cleans_active_session(signal_number: i32, mo
     std::thread::sleep(Duration::from_secs(4));
     assert!(
         !descendant_marker.exists(),
-        "the process-group descendant was reaped before the CLI re-raised the signal"
+        "the process-group descendant was reaped during cancellation"
     );
 }
 
@@ -1149,43 +1163,6 @@ fn unlisted_option_refuses_and_names_the_option() {
             serde_json::from_slice(&json.stdout).expect("one outcome document on stdout");
         assert_eq!(document["operation"], verb, "{document}");
         assert_eq!(document["diagnostics"][0]["message"], message, "{document}");
-    }
-}
-
-/// Trace: FR-004-AC-3, unavailable engines refuse before reading a source.
-#[test]
-fn unavailable_engines_are_not_substituted() {
-    for engine in ["aot", "jit"] {
-        let output = Command::new(FSL)
-            .args([
-                "run",
-                "missing-request.json",
-                "--engine",
-                engine,
-                "--format",
-                "json",
-            ])
-            .output()
-            .expect("run fsl");
-        assert_eq!(
-            output.status.code(),
-            Some(i32::from(Category::Unsupported.exit_code())),
-            "{engine}"
-        );
-        let document: serde_json::Value =
-            serde_json::from_slice(&output.stdout).expect("unsupported result is FSL JSON");
-        assert!(
-            document["diagnostics"][0]["message"]
-                .as_str()
-                .expect("a message")
-                .contains(engine),
-            "typed unsupported refusal names {engine}"
-        );
-        assert_eq!(document["category"], "unsupported");
-        assert_eq!(
-            document["diagnostics"][0]["code"],
-            "unimplemented_capability"
-        );
     }
 }
 
@@ -1402,6 +1379,7 @@ fn refusal_keeps_its_exit_code_when_stderr_is_unwritable() {
 
 /// Trace: FR-002-AC-14; a broken primary stdout pipe preserves the FSL category result.
 #[cfg(all(unix, feature = "tc018-test-adapter"))]
+#[trace("TC-018", "FR-002-AC-14")]
 #[test]
 fn fifo_broken_pipe_keeps_refusal_exit_without_output_failure_diagnostic() {
     let directory = TestDirectory::new("tc018-broken-pipe");
@@ -1441,6 +1419,11 @@ fn fifo_broken_pipe_keeps_refusal_exit_without_output_failure_diagnostic() {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut writer = open_fifo_writer_until(&source_path, &mut child, deadline);
     drop(child.child().stdout.take());
+    // The CLI has the FIFO open. FSL subsequently opens the same path for
+    // its own check, so make the identical bytes available on that second read.
+    let reread = directory.path().join("check-input");
+    std::fs::write(&reread, &bytes).expect("stage the FSL input");
+    std::fs::rename(&reread, &source_path).expect("publish the input for FSL");
     writer
         .write_all(&bytes)
         .expect("write the shared overflow fixture into the source FIFO");
@@ -1456,8 +1439,8 @@ fn fifo_broken_pipe_keeps_refusal_exit_without_output_failure_diagnostic() {
         "broken pipe preserves the independently computed FSL category exit"
     );
     assert!(
-        !stderr.contains("OutputFailure"),
-        "BrokenPipe must not emit OutputFailure: {stderr}"
+        stderr.is_empty(),
+        "BrokenPipe must preserve an empty diagnostic stream: {stderr}"
     );
 }
 
@@ -1511,6 +1494,7 @@ fn full_stdout_device_selects_internal_failure_and_output_failure_diagnostic() {
 /// Trace: FR-002-AC-6, the reserved FSL result falls back without stdout output.
 #[cfg(feature = "tc018-test-adapter")]
 #[test]
+#[trace("TC-018", "FR-002-AC-6")]
 fn reserved_exit_code_uses_internal_failure_fallback() {
     let version = Command::new(FSL)
         .arg("--version")
@@ -1533,26 +1517,11 @@ fn reserved_exit_code_uses_internal_failure_fallback() {
         assert_eq!(output.status.code(), Some(30), "{format}");
         assert!(output.stdout.is_empty(), "{format}");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("reserved code 5"), "{format}: {stderr}");
-        assert!(stderr.contains("fallback code 30"), "{format}: {stderr}");
-        assert!(
-            stderr.contains(
-                "driver exit mapping rejected result 5 (reserved code 5); using fallback code 30."
-            ),
-            "{format}: {stderr}"
+        assert_eq!(
+            stderr.as_ref(),
+            "driver exit mapping rejected result 5 (reserved code 5); using fallback code 30.\n",
+            "{format}"
         );
-        if format == "json" {
-            assert_eq!(
-                stderr.as_ref(),
-                "driver exit mapping rejected result 5 (reserved code 5); using fallback code 30.\n",
-                "{format}"
-            );
-        } else {
-            assert!(
-                stderr.contains("unimplemented_capability"),
-                "{format}: {stderr}"
-            );
-        }
     }
 
     #[cfg(unix)]

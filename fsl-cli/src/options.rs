@@ -315,7 +315,12 @@ fn build() -> Vec<VerbEntry> {
             options: vec![
                 bytes(REQUEST_BYTES),
                 bytes(DEPENDENT_BYTES),
-                limit(),
+                OptionSpec::valued(
+                    LIMIT,
+                    "name=value (JIT also accepts prepare.compile_work_units and prepare.code_bytes)",
+                    "name=value",
+                )
+                .repeated(),
                 OptionSpec::valued(ENGINE, "interpreter|aot|jit", "interpreter, aot, or jit"),
                 provider_config(),
                 provider_limit(),

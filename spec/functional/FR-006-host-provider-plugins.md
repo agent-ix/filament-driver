@@ -245,10 +245,11 @@ settlement path used for first-party providers.
   through the caller-owned FSL handle, allow the run limit set's `grace_ms` to
   expire or the session to settle, terminate any remaining
   plugin process tree, and await cleanup within the one-second bound in
-  FR-013 before exiting. The CLI SHALL restore the default signal disposition
-  and re-raise the received signal; this requirement makes no claim about a
-  FSL cancellation cause for the signal. If no plugin session is active, the
-  CLI SHALL retain the platform's default signal disposition. This guarantee
+  FR-013 before exiting. A reporting session SHALL remain active through
+  cleanup and consume the signal so the CLI can
+  report FSL's settled outcome. Other plugin sessions SHALL restore the
+  default signal disposition and re-raise the signal. With no active session,
+  the CLI SHALL retain the platform's default signal disposition. This guarantee
   does not cover an uncatchable host kill on Unix or a plugin descendant that
   deliberately leaves the host's process group.
 - Windows console control events, including Ctrl+C and console close, retain
@@ -263,7 +264,7 @@ settlement path used for first-party providers.
 | FR-006-AC-1 | When negotiation selects a process provider, the driver invokes its process-provider seam with the configuration entry associated with that provider's once-admitted hello identity, one `EmittedPackage` value, the run limit set's `deadline_ms` and transport limits, the registered-candidate manifest snapshot and exactly that provider's negotiated items; `fsl-cli` implements the seam with `filament-plugin-host` and passes the once-admitted hello descriptor to the driver's existing registry. | Partial (TC-013, TC-028; production dispatch and typed-result retention are tested; complete field projection and later-start failure cleanup remain partial) |
 | FR-006-AC-2 | Validated typed results returned through the process-provider seam enter the same driver proof settlement path as first-party provider results when FSL defines their terminal mapping; results without a current FSL mapping remain typed and unmapped, while unrelated routed items retain their own results. | Planned (TC-013; no end-to-end claim from an injected boundary; IR-672, IR-677, QSL-490 and QSL-655) |
 | FR-006-AC-3 | Before normal CLI command termination, the adapter requests graceful shutdown of every active plugin session; on Linux and macOS, if the run limit set's `grace_ms` expires first, the process tree terminates and cleanup completes within one second. The merged Windows host force-terminates the Job Object through `terminate_tree`/`terminate_job`; native Windows evidence remains planned. Kill-on-close is separately planned under IR-674. | Partial (TC-013, TC-028; normal host shutdown and production signal cleanup are covered, but the one-second forced-cleanup guarantee lacks a production binary assertion) |
-| FR-006-AC-4 | On Linux or macOS, handled SIGINT or SIGTERM while a plugin session is starting, running or shutting down requests cancellation through the caller-owned FSL handle, waits for settlement or the run limit set's `grace_ms` expiry, and cleans up the plugin process tree before the CLI restores the default disposition and re-raises the signal. No FSL cancellation cause is claimed; with no active session, the platform's default signal disposition is retained. | Test |
+| FR-006-AC-4 | On Linux or macOS, handled SIGINT or SIGTERM while a plugin session is starting, running or shutting down requests cancellation through the caller-owned FSL handle, waits for settlement or the run limit set's `grace_ms` expiry and cleans up the plugin process tree. Reporting sessions preserve FSL's settled outcome. Other sessions restore the default disposition and re-raise the signal without claiming an FSL cause. With no active session, the platform's default signal disposition is retained. | Test (TC-028) |
 | FR-006-AC-5 | The driver composes the request manifest snapshot from the lossless FR-331 DTO retained in each registered-candidate registry record, covering linked and process providers; the `fsl-cli` adapter serializes that snapshot without reconstructing or adding members. | Planned (TC-013) |
 | FR-006-AC-6 | The `fsl-cli` adapter serializes `package` as the unpadded base64url encoding of the emitted package's exact bytes. | Planned (TC-013) |
 | FR-006-AC-7 | Retired: the request carries no `package_id`; the `fsl-cli` adapter serializes the package bytes from the `EmittedPackage` value. | Not applicable |

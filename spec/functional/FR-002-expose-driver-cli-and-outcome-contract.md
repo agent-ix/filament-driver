@@ -136,12 +136,15 @@ the fallback when that function returns reserved value `5`.
   without adding, removing or changing outcome data, except in the two
   invocation cases specified by AC-6 and AC-7 and the text-mode export hint line of
   FR-028-AC-7; machine mode is unchanged.
-- When an invocation on Linux or macOS is terminated by SIGINT or SIGTERM
-  during an active plugin session, after the plugin cleanup specified by
-  FR-006 the CLI SHALL
-  restore the default signal disposition and re-raise the received signal.
-  That terminated invocation SHALL write no `filament-outcome/1` document, and
-  the CLI SHALL make no FSL cancellation-cause claim.
+- When SIGINT or SIGTERM arrives during a reporting session on Linux or macOS, the CLI SHALL consume the signal
+  and preserve the FSL outcome through provider cleanup. For `run`, FR-004-AC-13
+  applies both with and without configured providers. Cancellation during
+  evaluation yields an incomplete execution with no result. Once the function
+  has completed, cancellation during settlement preserves its result and
+  marks the open requirement incomplete.
+- For an active plugin session outside a signal-reporting command, after
+  FR-006 cleanup the CLI SHALL restore the default disposition and re-raise
+  SIGINT or SIGTERM. That invocation writes no outcome and claims no FSL cause.
 - The CLI SHALL pass FSL's `Category::exit_code` result to
   `ix_cli_kit::exit::caller_exit_code`; it SHALL NOT remap accepted values
   through the kit's typed `Outcome`.
@@ -342,6 +345,10 @@ the fallback when that function returns reserved value `5`.
   `analyze`, `monitor` and `replay`, the settings FSL FR-255 "Lifecycle
   caller-limit coverage" gives the verb; FR-003-AC-12), and for a verb that
   accepts no `--limit` setting saying so.
+- The `run` help section SHALL name `prepare.compile_work_units` and
+  `prepare.code_bytes` as JIT source-call limits. The unknown-setting
+  diagnostic SHALL include them in its preparation group only when
+  `--engine jit` is selected.
 - Root help SHALL end, after the verb option sections, with an `Operands:`
   section explaining `<authority> <identity>`, the `--model` identity and
   `<request-file>`, then an `Exit codes:` section listing 0, 10, 11, 20, 21,
@@ -469,7 +476,7 @@ the fallback when that function returns reserved value `5`.
 | FR-002-AC-4 | The CLI passes FSL's `Category::exit_code` result through `ix_cli_kit::exit::caller_exit_code` and preserves each accepted numeric value without mapping it through the kit's typed `Outcome`. | Test (TC-009, TC-018) |
 | FR-002-AC-5 | The CLI reads only input paths named by its arguments and reads no unnamed configuration file. | Test (TC-009) |
 | FR-002-AC-6 | If FSL's category exit function returns reserved value `5`, the CLI writes a plain-text stderr diagnostic naming reserved code `5` and fallback code `30`, writes no text result or `filament-outcome/1` document to stdout, and returns `Category::InternalFailure.exit_code()` (`30`) without attributing a FSL cause. | Test (TC-009, TC-018) |
-| FR-002-AC-7 | When a Linux or macOS invocation receives SIGINT or SIGTERM during an active plugin session, the CLI cleans up, restores the default disposition, and re-raises that signal without writing a result or outcome document or inventing a numeric exit value or FSL cause. | Test (TC-028) |
+| FR-002-AC-7 | When a Linux or macOS invocation receives SIGINT or SIGTERM during an active plugin session outside a signal-reporting command, the CLI cleans up, restores the default disposition and re-raises that signal without writing a result or outcome document or inventing a numeric exit value or FSL cause. Reporting sessions preserve FSL's outcome, including `run` under FR-004-AC-13. | Test (TC-028) |
 | FR-002-AC-8 | When the CLI writes results and diagnostics, it uses ix-cli-kit's `streams` module for stream discipline. | Test (TC-009, TC-018) |
 | FR-002-AC-9 | When the CLI writes machine-mode outcomes, it uses ix-cli-kit's `json` module for canonical JSON encoding. | Test (TC-009, TC-018) |
 | FR-002-AC-10 | When the CLI resolves configuration values, it uses ix-cli-kit's `config` module. | Test (TC-009) |
@@ -493,7 +500,7 @@ the fallback when that function returns reserved value `5`.
 | FR-002-AC-28 | `fsl prove R --integer-division floor --format json` and `fsl prove R --bogus --format json` refuse `invalid-request`, exit 20, as the only command result written to stdout: one `invalid-request` outcome document with operation `prove` naming the option, and no stderr output, before the verb answers unsupported; in text mode the same refusals write only their selected text outcome to stdout. While the build does not route `prove`, `fsl prove R --format json` and `fsl prove --version` answer unsupported, exit 21; once routed, the first reads FR-833's request and returns its admission or item outcome, and `--version` refuses as the root-only option, exit 20. `fsl generate R --integer-division floor --format json` and `fsl generate R --bogus --format json` refuse `invalid-request`, exit 20, naming the option in one generate outcome in the selected format before `operation-not-routed`, without reading `R`; the same refusals apply once `generate` is routed and precede provider preflight and request reading. While generate is unrouted, `fsl generate R --format json` answers unsupported, exit 21; once routed, it reads FR-834's `native-generate/1` request and returns its admission or item outcome, preserving target, artifact and source-map data, FR-301 exit ranking and FR-834's `--output` directory/no-partial-output behavior. After option and operand checks, a routed generate configuration preflight refusal follows FR-006's FR-561 exception: exit 20, empty stdout, and no provider start. `fsl prove --help` and `fsl generate --help` are AC-25's, with their routed usage and accepted options once routed. | Test (TC-049) |
 | FR-002-AC-29 | `fsl not-a-verb`, `fsl not-a-verb --format json` and a first argument that is not valid UTF-8 each write one diagnostic line to stderr, nothing to stdout, and exit 20; no outcome document is written. | Test (TC-049) |
 | FR-002-AC-30 | `fsl run <argument>` where `<argument>` is the single byte `0xFF` writes the text refusal `run: refusal (exit 20)` with the I/O diagnostic naming the argument to stdout, nothing to stderr, and exits 20; a first argument of that byte still writes only the AC-29 diagnostic line to stderr. | Test (TC-049) |
-| FR-002-AC-31 | ``fsl bogus`` writes to stderr ``unknown verb `bogus`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect, version; run `fsl --help` for usage``, ``fsl chek`` adds ``; did you mean `check` `` before ``; verbs are``, ``fsl help --format json`` names `--format` as the unknown verb with no suggestion, and ``fsl help run extra`` writes ``help takes at most one verb``, each exit 20. ``check --modle x`` refuses naming `--model` as the nearest option and listing the options `check` accepts, ``run --engine fast`` refuses with ``unknown engine `fast`; engines are interpreter, aot, jit``, and ``--limit foo=1`` refuses once, listing the stage-grouped settings of that verb: the spine settings for `check`, `compile` and `parse`, those plus `observation` and `accounting` for `run`, those plus `export` for `export`, and for `analyze`, `monitor` and `replay` the settings FSL FR-255 "Lifecycle caller-limit coverage" gives that verb (FR-003-AC-12). | Test (TC-049) |
+| FR-002-AC-31 | ``fsl bogus`` writes to stderr ``unknown verb `bogus`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect, version; run `fsl --help` for usage``, ``fsl chek`` adds ``; did you mean `check` `` before ``; verbs are``, ``fsl help --format json`` names `--format` as the unknown verb with no suggestion, and ``fsl help run extra`` writes ``help takes at most one verb``, each exit 20. ``check --modle x`` refuses naming `--model` as the nearest option and listing the options `check` accepts, ``run --engine fast`` refuses with ``unknown engine `fast`; engines are interpreter, aot, jit``, and ``--limit foo=1`` refuses once, listing the stage-grouped settings of that verb: the spine settings for `check`, `compile` and `parse`, the spine, `observation` and `accounting` settings for `run` with `prepare.compile_work_units` and `prepare.code_bytes` added only for `--engine jit`, the spine and `export` settings for `export`, and for `analyze`, `monitor` and `replay` the settings FSL FR-255 "Lifecycle caller-limit coverage" gives that verb (FR-003-AC-12). | Test (TC-049) |
 | FR-002-AC-32 | ``fsl help <verb>`` writes the same bytes and exit status as ``fsl <verb> --help`` for every verb root help lists, `prove` and `generate` included; root help describes `prove` and `generate` as unavailable only while each is unrouted and describes `native-prove/1` and `native-generate/1` respectively once routed; root help gives each verb its one-line description and ends with the `Operands:` and `Exit codes:` sections. | Test (TC-049) |
 | FR-002-AC-33 | ``fsl render``, ``fsl render --format json``, ``fsl render --help`` and ``fsl help render`` each write to stderr ``unknown verb `render`; verbs are parse, format, check, compile, run, export, analyze, monitor, prove, replay, generate, inspect, version; run `fsl --help` for usage`` with no `did you mean` suggestion, write nothing to stdout, read no file, start no lifecycle operation, and exit 20; root help names no `render` verb. | Test (TC-049) |
 | FR-002-AC-34 | For an entity with a valid invariant and again with an unknown member, `check --fences --root <directory> --alias <name> --module-root <directory> <artifact>... --format json` yields the same document and exit status as FSL's `check_fences` for that inventory. Module roots may repeat. Omitting a required operand, combining inventory options with source options, or supplying inventory options without `--fences` refuses as `invalid-request` before file I/O. | Test (TC-049) |

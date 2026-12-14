@@ -30,7 +30,11 @@ For an execution request, the driver SHALL select the engine named by
 before any lifecycle stage when the selected engine is not linked into the
 binary, and SHALL NOT substitute another engine.
 
-The public execution request SHALL carry a caller-owned FSL
+The CLI uses FSL's command entry for interpreter and JIT execution. AOT is
+unavailable. The separate Rust library entry `filament_driver::execute`
+supplies the interpreter alone and refuses AOT and JIT before compilation.
+
+The public library execution request SHALL carry a caller-owned FSL
 `ObjectEnvironment`. The selected interpreter SHALL pass that same environment
 unchanged to FSL `spine::run`. The driver SHALL return FSL's actual typed
 execution outcome unchanged when evaluation uses the supplied environment.
@@ -38,16 +42,14 @@ FSL outcomes for absent context depend on the operation: an absent lookup may
 produce `Undefined` under FSL FR-090, while an unresolved population identity
 produces FSL's typed refusal under FR-089. The driver SHALL NOT supply a
 missing value for the public library request or derive context from display
-text or package bytes. Since the current CLI invocation exposes no
-object-context input, its handler SHALL explicitly supply an empty
-`ObjectEnvironment` as that caller's policy.
+text or package bytes. The CLI delegates any `call.snapshot` in the run
+document to FSL's existing snapshot admission.
 
 ## Inputs
 
 - An execution request and optional `--engine` value.
-- The caller-owned typed FSL `ObjectEnvironment` for a public library request;
-  the current CLI supplies an empty environment under its explicit caller
-  policy because it exposes no object-context input.
+- The caller-owned typed FSL `ObjectEnvironment` for a public library request.
+- A CLI run document and any caller-supplied limits or provider configuration.
 - The execution engines linked into the binary.
 
 ## Outputs
@@ -79,10 +81,21 @@ object-context input, its handler SHALL explicitly supply an empty
 - The driver execution boundary SHALL require the caller-owned
   `ObjectEnvironment`; it SHALL pass the same value unchanged to FSL
   `spine::run` for the selected interpreter.
-- The public library request SHALL not synthesize or default its required
-  `ObjectEnvironment`. The current CLI handler SHALL explicitly pass an empty
-  `ObjectEnvironment` under its caller policy because the CLI exposes no
-  object-context input.
+- The CLI SHALL pass the request to FSL without supplying a separate object
+  environment. FSL starts with an empty environment and admits snapshot
+  bindings from the call.
+- The CLI SHALL resolve one execution selection through FSL before reading
+  provider configuration, clocks or dependent inputs. FSL checks supply
+  before reading the request. For JIT, FSL admits only a source function call
+  before provider startup. The CLI SHALL use that selection unchanged on
+  plain and provider-enabled runs, including calls carrying requirements.
+- The CLI SHALL accept `prepare.compile_work_units` and `prepare.code_bytes`
+  independently for JIT calls and pass their values to FSL. An interpreter
+  selection refuses these settings.
+- When Linux or macOS delivers SIGINT or SIGTERM during function execution,
+  the CLI SHALL cancel the execution and settlement handles separately,
+  preserve the first cancellation cause, finish provider cleanup and report
+  FSL's outcome once.
 - The driver SHALL preserve FSL's actual typed outcome when an object lookup
   is absent, including FSL's `Undefined` outcome where FR-090 specifies it.
 - If a population argument names an identity with no binding in the supplied
@@ -105,8 +118,11 @@ object-context input, its handler SHALL explicitly supply an empty
 | FR-004-AC-6 | Given a function whose result depends on object context, a nonempty caller environment produces the FSL result for that context and differs from the result with an empty environment; the public library request derives no context or default. | Test |
 | FR-004-AC-7 | Given a FSL-defined absent object lookup whose FSL result is `Undefined`, the driver returns that `Undefined` outcome unchanged and does not replace it with a refusal or another outcome. | Test |
 | FR-004-AC-8 | Given a population argument whose identity has no binding in the caller-supplied environment, the driver returns FSL's existing typed refusal unchanged, as required by FSL FR-089-AC-4. | Test |
-| FR-004-AC-9 | The current CLI handler explicitly supplies an empty `ObjectEnvironment` as its caller policy because its invocation surface has no object-context input; public library callers still must supply the required environment themselves. | Inspection (TC-011) |
+| FR-004-AC-9 | The CLI supplies no separate object environment. FSL owns the initially empty environment and any snapshot admission. Public library callers still supply their required environment. | Inspection (TC-011) |
 | FR-004-AC-10 | The engine-invocation callback is private to the driver implementation; public `execute` supplies FSL `spine::run`, and the public API, CLI, configuration, environment, and production default expose no callback selector. | Inspection |
+| FR-004-AC-11 | On ordinary and provider-enabled runs, a supported JIT source call gives the same semantic outcome bytes as the interpreter. An unsupported entry returns `untranslatable-entry` (21) even when the interpreter can complete it. AOT refuses before opening any input. A linked JIT non-call refuses before provider startup. Both return `backend-not-supplied` (21). | Test (TC-011) |
+| FR-004-AC-12 | On both run paths, independently exhausting either JIT preparation bound reports `stage_limit_exceeded` (22) with the setting, bound and attempted count. Raising that bound permits the call. Interpreter calls refuse either setting (20). | Test (TC-011) |
+| FR-004-AC-13 | During interpreter or JIT execution on either run path, SIGTERM gives one incomplete outcome (22) with `cancelled/requested`, null last stage and no result. A prior deadline retains `cancelled/deadline`. During settlement, SIGINT or SIGTERM preserves the completed function result, marks an open requirement incomplete with `cancelled/requested` and exits 22 after provider cleanup. | Test (TC-011, TC-028) |
 
 ## Dependencies
 
