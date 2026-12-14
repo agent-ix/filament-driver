@@ -518,6 +518,7 @@ fn tc_005_codegen_direct_fsl_edges_match_authorized_inventory() {
         "fsl-replay",
         "fsl-replay-base",
         "fsl-replay-certificate-check",
+        "fsl-replay-engine",
         "fsl-route",
         "fsl-semantics",
     ]
