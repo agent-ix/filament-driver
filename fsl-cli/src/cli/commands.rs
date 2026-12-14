@@ -710,9 +710,7 @@ impl ProviderStartFailure {
                 return Self::UnsupportedPlatform { limit, platform };
             }
         }
-        Self::Registration(format!(
-            "process provider `{name}` did not register: {error:?}"
-        ))
+        Self::Registration(start_failure_message(name, &error))
     }
 
     pub(super) fn into_result(self, operation: Operation) -> CommandResult {
@@ -725,6 +723,49 @@ impl ProviderStartFailure {
             ),
             Self::Registration(message) => CommandResult::input_refusal(operation, message),
         }
+    }
+}
+
+/// What a configured provider at path `name` did wrong while starting: the
+/// operating system's reason when it did not launch, the admission refusal
+/// when its hello was refused, otherwise what the host saw it do.
+fn start_failure_message(name: &str, error: &CliProviderError) -> String {
+    use crate::process_provider::{describe_host_failure, AdapterError};
+    use filament_plugin_host::PluginError;
+
+    let detail = match error {
+        AdapterError::Start(host) | AdapterError::Shutdown(host) => {
+            if let PluginError::Spawn { path, source } = host.primary_cause() {
+                let program = path.display().to_string();
+                return if program == name {
+                    format!("process provider `{name}` did not start: {source}")
+                } else {
+                    format!(
+                        "process provider `{name}` did not start: its launcher `{program}` \
+                         could not be started: {source}"
+                    )
+                };
+            }
+            describe_host_failure(host)
+        }
+        AdapterError::Request(host) => describe_host_failure(host),
+        AdapterError::Encode(detail) | AdapterError::Convert(detail) => detail.clone(),
+        AdapterError::MissingAdmittedDescriptor => {
+            "its hello was admitted without a descriptor".to_owned()
+        }
+    };
+    format!("process provider `{name}` did not register: {detail}")
+}
+
+/// A driver registration refusal with each FSL refusal it holds.
+fn driver_refusal_message(refusal: &filament_driver::DriverRefusal) -> String {
+    match refusal {
+        filament_driver::DriverRefusal::Registration(refusals) => refusals
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; "),
+        other => other.to_string(),
     }
 }
 
@@ -817,11 +858,11 @@ pub(super) fn start_providers(
         )
     });
     let registered = build_linked_providers(&[])
-        .map_err(|error| format!("{error:?}"))
+        .map_err(|error| driver_refusal_message(&error))
         .and_then(|mut linked| {
             linked
                 .register_admitted(admissions)
-                .map_err(|error| format!("{error:?}"))?;
+                .map_err(|error| driver_refusal_message(&error))?;
             Ok(linked.manifest_snapshot())
         });
     let manifest = match registered {
@@ -1106,14 +1147,14 @@ pub(super) fn with_started_providers<T>(
                 Ok(negotiation) => negotiation,
                 Err(error) => {
                     providers.close();
-                    return Err(ProviderStartFailure::Registration(format!("{error:?}")));
+                    return Err(ProviderStartFailure::Registration(error.to_string()));
                 }
             };
         let engines = match filament_driver::run_engines(std::mem::take(&mut providers.engines)) {
             Ok(engines) => engines,
             Err(error) => {
                 providers.close();
-                return Err(ProviderStartFailure::Registration(format!("{error:?}")));
+                return Err(ProviderStartFailure::Registration(error.to_string()));
             }
         };
         let options = fsl_analyze::provider::ProviderOptions {
@@ -1406,4 +1447,72 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
         ),
     };
     with_format(result, format)
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed assertion is the test failure report"
+)]
+mod provider_message_tests {
+    use ix_trace_rs::trace;
+
+    use super::{driver_refusal_message, start_failure_message, CliProviderError};
+    use crate::process_provider::{AdapterError, AdmissionFailure};
+    use filament_plugin_host::PluginError;
+
+    /// A start failure names the configured path and the operating system's
+    /// reason, also beneath captured diagnostics; a refused hello names the
+    /// admission refusal. None prints a `Debug` structure.
+    #[trace("TC-028", "FR-006-AC-27")]
+    #[test]
+    fn provider_start_messages_name_the_path_and_reason() {
+        let reason = std::io::Error::from_raw_os_error(2);
+        let launched: CliProviderError = AdapterError::Start(PluginError::WithDiagnostics {
+            cause: Box::new(PluginError::Spawn {
+                path: "/missing/provider".into(),
+                source: std::io::Error::from_raw_os_error(2),
+            }),
+            stderr: Vec::new(),
+            stderr_truncated: false,
+            capture_error: None,
+            process_tree_cleanup_failed: false,
+            reader_join_failed: false,
+            writer_join_failed: false,
+        });
+        assert_eq!(
+            start_failure_message("/missing/provider", &launched),
+            format!("process provider `/missing/provider` did not start: {reason}")
+        );
+        let refused: CliProviderError =
+            AdapterError::Start(PluginError::ManifestAdmission(AdmissionFailure::Caller(
+                crate::backend_provider::ManifestAdmissionError::ContractIdentity,
+            )));
+        assert_eq!(
+            start_failure_message("/provider", &refused),
+            "process provider `/provider` did not register: its hello was refused: \
+             the provider's hello does not name contract `filament.backend-provider/v1`"
+        );
+    }
+
+    /// A driver registration refusal lists FSL's refusals, not a count or
+    /// a `Debug` structure.
+    #[trace("TC-028", "FR-006-AC-27")]
+    #[test]
+    fn driver_registration_refusal_lists_each_refusal() {
+        let refusal = fsl_route::descriptor_from_manifest(
+            fsl_route::Candidate::new(
+                fsl_foundation::BackendId::from_wire("fsl.test").expect("backend identity"),
+            ),
+            fsl_route::ProviderOrigin::Process,
+            [(Some("value-validity"), Some("eventually"))],
+            fsl_route::ManifestMembers::default(),
+        )
+        .expect_err("an unknown mode is refused");
+        assert_eq!(
+            driver_refusal_message(&filament_driver::DriverRefusal::Registration(vec![refusal])),
+            "invalid_capability/unknown-mode: registration of fsl.test refused"
+        );
+    }
 }

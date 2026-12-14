@@ -5,6 +5,7 @@ use std::io;
 
 #[cfg(unix)]
 fn launch() -> io::Result<()> {
+    use std::io::Write;
     use std::os::unix::process::CommandExt;
 
     use rlimit::Resource;
@@ -62,9 +63,19 @@ fn launch() -> io::Result<()> {
     }
     // A failed provider must not leave an unbounded core file behind.
     Resource::CORE.set(0, 0)?;
-    Err(std::process::Command::new(executable)
+    let error = std::process::Command::new(executable)
         .args(arguments)
-        .exec())
+        .exec();
+    // The host reads this line and status as the provider's own spawn failure.
+    if let Some(code) = error.raw_os_error() {
+        let _ = writeln!(
+            io::stderr(),
+            "{}{code}",
+            filament_plugin_host::LAUNCH_EXEC_FAILURE_PREFIX
+        );
+        std::process::exit(filament_plugin_host::LAUNCH_EXEC_FAILURE_STATUS);
+    }
+    Err(error)
 }
 
 #[cfg(not(unix))]

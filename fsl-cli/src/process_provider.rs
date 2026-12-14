@@ -115,22 +115,29 @@ pub(crate) fn validate_fr331_response(
         .first()
         .and_then(|descriptor| descriptor.get("backend"))
         .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| "admitted FR-331 hello has no backend identity".to_owned())?;
+        .ok_or_else(|| "the provider's admitted hello names no backend".to_owned())?;
     let results = retain_fr331_response(response.clone())?;
-    if results
+    if let Some(item) = results
         .items
         .iter()
-        .any(|item| item.backend.id().as_str() != admitted_identity)
+        .find(|item| item.backend.id().as_str() != admitted_identity)
     {
-        return Err("FR-331 outcome backend differs from the admitted provider".to_owned());
+        return Err(format!(
+            "the provider's answer to request {} names backend `{}`, but the provider registered as `{admitted_identity}`",
+            item.request_index,
+            item.backend.id().as_str()
+        ));
     }
     let mut seen = std::collections::BTreeSet::new();
-    if results
+    if let Some(item) = results
         .items
         .iter()
-        .any(|item| !seen.insert(item.request_index))
+        .find(|item| !seen.insert(item.request_index))
     {
-        return Err("FR-331 outcome repeats a request index".to_owned());
+        return Err(format!(
+            "the provider answered request {} more than once",
+            item.request_index
+        ));
     }
     Ok(())
 }
@@ -181,7 +188,11 @@ fn retain_fr331_response(
     if contract != Some("filament.backend-provider/v1")
         || vocabulary != Some("filament.capability-kind/v1")
     {
-        return Err("plugin result has an unsupported FR-331 identity".to_owned());
+        return Err(
+            "the provider's result does not name contract `filament.backend-provider/v1` \
+             with vocabulary `filament.capability-kind/v1`"
+                .to_owned(),
+        );
     }
     let response = Arc::new(response);
     let mut items = Vec::new();
@@ -189,15 +200,29 @@ fn retain_fr331_response(
         let entries = response
             .get(member)
             .and_then(serde_json::Value::as_array)
-            .ok_or_else(|| format!("plugin result is missing the `{member}` array"))?;
-        for value in entries {
-            let parsed: Fr331ResponseItem = serde_json::from_value(value.clone())
-                .map_err(|error| format!("invalid FR-331 {member} item: {error}"))?;
+            .ok_or_else(|| format!("the provider's result has no `{member}` list"))?;
+        for (position, value) in entries.iter().enumerate() {
+            let parsed: Fr331ResponseItem =
+                serde_json::from_value(value.clone()).map_err(|error| {
+                    format!("the provider's `{member}` entry {position} is invalid: {error}")
+                })?;
             if parsed.result.is_some() != is_result || parsed.disposition.is_some() == is_result {
-                return Err(format!("FR-331 {member} item has the wrong state member"));
+                let (carries, lacks) = if is_result {
+                    ("result", "disposition")
+                } else {
+                    ("disposition", "result")
+                };
+                return Err(format!(
+                    "the provider's `{member}` entry for request {} must carry a `{carries}` and no `{lacks}`",
+                    parsed.request_index
+                ));
             }
-            let request_index = usize::try_from(parsed.request_index)
-                .map_err(|_| "FR-331 request index does not fit this platform".to_owned())?;
+            let request_index = usize::try_from(parsed.request_index).map_err(|_| {
+                format!(
+                    "the provider's `{member}` entry names request {}, which this platform cannot index",
+                    parsed.request_index
+                )
+            })?;
             let outcome = match parsed.result {
                 Some(kind) => ProcessProviderItemOutcome::Result {
                     capability_kind: parsed.kind,
@@ -226,10 +251,10 @@ type SessionWireTypes<Q, R, V, I, E> = fn() -> (Q, R, V, I, E);
 #[derive(Debug, thiserror::Error)]
 pub enum AdmissionFailure<E> {
     /// The caller's FSL admission boundary rejected the manifest.
-    #[error("caller rejected plugin hello: {0}")]
+    #[error("{0}")]
     Caller(E),
     /// The returned descriptor did not carry the caller-supplied Process origin.
-    #[error("caller-admitted descriptor does not have Process origin")]
+    #[error("the admitted descriptor does not have process origin")]
     WrongOrigin,
 }
 
@@ -480,6 +505,96 @@ fn hybrid_transport_failure<A, V, F>(error: &PluginError<A, V, F>) -> fsl_replay
         | PluginError::CaptureThread
         | PluginError::Stderr(_)
         | PluginError::Frame(_) => ToolFailure::MalformedFrame,
+    }
+}
+
+/// What a process provider did wrong, in user terms, for a host failure.
+///
+/// `PluginError`'s own `Display` cannot be used at concrete types (its
+/// recursive `WithDiagnostics` bound overflows), so each failure is named
+/// here; the match is exhaustive so a new host failure needs a message.
+pub(crate) fn describe_host_failure<A, V, F>(error: &PluginError<A, V, F>) -> String
+where
+    A: std::fmt::Display,
+    V: std::fmt::Display,
+{
+    match error {
+        PluginError::WithDiagnostics { cause, .. } => describe_host_failure(cause),
+        PluginError::UnsupportedPlatform { limit, platform } => {
+            format!("{limit} cannot be enforced on {platform}")
+        }
+        PluginError::BareExecutableName(path) => {
+            format!("its path `{}` has no directory component", path.display())
+        }
+        PluginError::ShellScriptExecutable(path) => format!(
+            "`{}` is a Windows batch script, which would run through a command shell",
+            path.display()
+        ),
+        PluginError::Spawn { source, .. } => format!("it could not be launched: {source}"),
+        PluginError::MissingManifest => "it sent no hello".to_owned(),
+        PluginError::MissingPipe(pipe) => format!("its {pipe} pipe was not available"),
+        PluginError::SessionClosed => "its session was already closed".to_owned(),
+        PluginError::Frame(frame) => frame.to_string(),
+        PluginError::Wait(source) => format!("waiting for it failed: {source}"),
+        PluginError::MissingFrame => {
+            "it closed its output before sending the expected message".to_owned()
+        }
+        PluginError::Exited(status) => format!("it stopped early with {status}"),
+        PluginError::UnexpectedKind { expected, actual } => format!(
+            "it sent a `{}` message where a `{}` message was expected",
+            kind_name(*actual),
+            kind_name(*expected)
+        ),
+        PluginError::UnexpectedId { expected, actual } => {
+            format!("it answered request id {actual} where {expected} was expected")
+        }
+        PluginError::RequestIdsExhausted => "its session ran out of request ids".to_owned(),
+        PluginError::UnexpectedFrame => "it sent another message after its result".to_owned(),
+        PluginError::GraceExpired => {
+            "it did not stop within the cancellation grace period".to_owned()
+        }
+        PluginError::ShutdownTimeout => {
+            "it did not exit within the shutdown grace period".to_owned()
+        }
+        PluginError::ProcessTreeCleanupTimeout => {
+            "its process group did not stop within the one-second cleanup limit".to_owned()
+        }
+        PluginError::Cancelled => "the run was cancelled".to_owned(),
+        PluginError::TimedOut => "it exceeded its deadline".to_owned(),
+        PluginError::Fault(_) => "it sent a fault".to_owned(),
+        PluginError::ManifestAdmission(refusal) => format!("its hello was refused: {refusal}"),
+        PluginError::ResultValidation(refusal) => format!("its result was refused: {refusal}"),
+        PluginError::Json(source) => format!("its message could not be read: {source}"),
+        PluginError::TimerThread => "the host's request timer stopped unexpectedly".to_owned(),
+        PluginError::ReaderThread => "the host's output reader stopped unexpectedly".to_owned(),
+        PluginError::WriterThread => "the host's input writer stopped unexpectedly".to_owned(),
+        PluginError::WriterUnresponsive => {
+            "writing to it did not complete within the grace period".to_owned()
+        }
+        PluginError::WorkerJoinTimeout(worker) => {
+            format!("the host's {worker} worker did not stop within the cleanup grace")
+        }
+        PluginError::WorkerSpawn { worker, source } => {
+            format!("the host's {worker} worker could not start: {source}")
+        }
+        PluginError::CaptureThread => {
+            "the host's error-output capture stopped unexpectedly".to_owned()
+        }
+        PluginError::Stderr(source) => format!("reading its error output failed: {source}"),
+    }
+}
+
+/// The wire name of a plugin message kind.
+fn kind_name(kind: filament_plugin_host::Kind) -> &'static str {
+    use filament_plugin_host::Kind;
+
+    match kind {
+        Kind::Hello => "hello",
+        Kind::Request => "request",
+        Kind::Result => "result",
+        Kind::Cancel => "cancel",
+        Kind::Shutdown => "shutdown",
+        Kind::Fault => "fault",
     }
 }
 
@@ -907,5 +1022,87 @@ mod tests {
             _ => false,
         };
         assert!(refused_for_origin, "linked-origin hello is rejected");
+    }
+
+    /// Each result the provider gets wrong is named in user terms: the
+    /// request index, the backend, the list and member at fault. No message
+    /// holds a requirement id.
+    #[test]
+    fn provider_result_messages_name_the_request_not_the_requirement() {
+        use serde_json::json;
+
+        use crate::backend_provider::ManifestStage;
+
+        let hello = |descriptor: serde_json::Value| ManifestStage {
+            contract_version: "filament.backend-provider/v1".to_owned(),
+            capability_vocabulary: Some("filament.capability-kind/v1".to_owned()),
+            manifest: vec![Arc::new(descriptor)],
+        };
+        let admitted = hello(json!({"backend": "fsl.test"}));
+        let item = |index: u64, backend: &str| {
+            json!({"request_index": index, "backend": backend,
+                "kind": "value-validity", "result": "proved"})
+        };
+        let outcome = |results: serde_json::Value, dispositions: serde_json::Value| {
+            json!({"contract_version": "filament.backend-provider/v1",
+                "capability_vocabulary": "filament.capability-kind/v1",
+                "results": results, "dispositions": dispositions})
+        };
+        let refused = |manifest: &ManifestStage, response: serde_json::Value| {
+            super::validate_fr331_response(manifest, &response)
+                .expect_err("the response is refused")
+        };
+        let cases = [
+            (
+                refused(&hello(json!({})), outcome(json!([]), json!([]))),
+                "the provider's admitted hello names no backend",
+            ),
+            (
+                refused(
+                    &admitted,
+                    outcome(
+                        json!([item(0, "fsl.test"), item(1, "fsl.other")]),
+                        json!([]),
+                    ),
+                ),
+                "the provider's answer to request 1 names backend `fsl.other`, \
+                 but the provider registered as `fsl.test`",
+            ),
+            (
+                refused(
+                    &admitted,
+                    outcome(json!([item(2, "fsl.test"), item(2, "fsl.test")]), json!([])),
+                ),
+                "the provider answered request 2 more than once",
+            ),
+            (
+                refused(&admitted, json!({"contract_version": "v0", "results": []})),
+                "the provider's result does not name contract \
+                 `filament.backend-provider/v1` with vocabulary \
+                 `filament.capability-kind/v1`",
+            ),
+            (
+                refused(
+                    &admitted,
+                    json!({"contract_version": "filament.backend-provider/v1",
+                        "capability_vocabulary": "filament.capability-kind/v1",
+                        "results": []}),
+                ),
+                "the provider's result has no `dispositions` list",
+            ),
+            (
+                refused(&admitted, outcome(json!([{"request_index": 0}]), json!([]))),
+                "the provider's `results` entry 0 is invalid: missing field `backend`",
+            ),
+            (
+                refused(&admitted, outcome(json!([]), json!([item(3, "fsl.test")]))),
+                "the provider's `dispositions` entry for request 3 must carry a \
+                 `disposition` and no `result`",
+            ),
+        ];
+        for (message, expected) in cases {
+            assert_eq!(message, expected);
+            assert!(!message.contains("FR-"), "{message}");
+        }
     }
 }

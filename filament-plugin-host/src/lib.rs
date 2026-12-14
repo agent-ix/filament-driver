@@ -28,6 +28,16 @@ use thiserror::Error;
 
 /// The sole protocol identity accepted by ADR-029 PL-4.
 pub const PROTOCOL: &str = "filament.plugin-wire/v1";
+
+/// The exit status of the Unix resource-limit launcher when replacing itself
+/// with the provider fails. Its stderr then starts with
+/// [`LAUNCH_EXEC_FAILURE_PREFIX`] and the operating-system error number.
+#[doc(hidden)]
+pub const LAUNCH_EXEC_FAILURE_STATUS: i32 = 127;
+
+/// The stderr line prefix of a launcher whose exec of the provider failed.
+#[doc(hidden)]
+pub const LAUNCH_EXEC_FAILURE_PREFIX: &str = "fsl-plugin-launch: exec failed: os error ";
 fn provider_command(executable: &Path, limits: RunLimits) -> io::Result<Command> {
     #[cfg(unix)]
     {
@@ -50,6 +60,36 @@ fn provider_command(executable: &Path, limits: RunLimits) -> io::Result<Command>
     {
         let _ = limits;
         Ok(Command::new(executable))
+    }
+}
+
+/// `error` with its primary cause replaced by the provider's spawn failure
+/// when the resource-limit launcher reported that its exec of `executable`
+/// failed: it exited with [`LAUNCH_EXEC_FAILURE_STATUS`] before the hello and
+/// its stderr starts with [`LAUNCH_EXEC_FAILURE_PREFIX`] and an error number.
+fn launcher_exec_failure<A, V, F>(
+    error: PluginError<A, V, F>,
+    executable: &Path,
+) -> PluginError<A, V, F> {
+    let PluginError::WithDiagnostics { cause, stderr, .. } = &error else {
+        return error;
+    };
+    let exited = match cause.as_ref() {
+        PluginError::Exited(status) => status.code() == Some(LAUNCH_EXEC_FAILURE_STATUS),
+        PluginError::MissingFrame => true,
+        _ => false,
+    };
+    let code = std::str::from_utf8(stderr)
+        .ok()
+        .and_then(|text| text.strip_prefix(LAUNCH_EXEC_FAILURE_PREFIX))
+        .and_then(|rest| rest.lines().next())
+        .and_then(|code| code.parse::<i32>().ok());
+    match code {
+        Some(code) if exited && cfg!(unix) => error.replace_primary_cause(PluginError::from_spawn(
+            executable,
+            io::Error::from_raw_os_error(code),
+        )),
+        _ => error,
     }
 }
 
@@ -472,6 +512,10 @@ where
                 platform: std::env::consts::OS,
             });
         }
+        // A provider path that cannot be read fails with the operating system's
+        // reason for that path, before any launcher starts.
+        std::fs::metadata(start.executable)
+            .map_err(|error| PluginError::from_spawn(start.executable, error))?;
         let mut command = provider_command(start.executable, start.limits)
             .map_err(|error| PluginError::from_spawn(start.executable, error))?;
         command
@@ -479,8 +523,11 @@ where
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // On Unix the program is the resource-limit launcher, not the provider:
+        // a launch failure names the file that could not be started.
+        let program = PathBuf::from(command.get_program());
         let mut child = spawn_process_group(command)
-            .map_err(|error| PluginError::from_spawn(start.executable, error))?;
+            .map_err(|error| PluginError::from_spawn(&program, error))?;
         let mut process_tree = ProcessTree::new(child.as_ref());
         let Some(stdin) = child.stdin().take() else {
             let _ = process_tree.terminate_tree(child.as_mut());
@@ -606,7 +653,10 @@ where
                 session.manifest = Some(manifest);
                 Ok(session)
             }
-            Err(cause) => Err(session.abort(cause)),
+            Err(cause) => Err(launcher_exec_failure(
+                session.abort(cause),
+                start.executable,
+            )),
         }
     }
 
@@ -1324,7 +1374,8 @@ pub enum PluginError<A, V, F> {
     /// Starting the caller-named executable failed.
     #[error("could not start plugin {path:?}: {source}")]
     Spawn {
-        /// The executable path selected by the caller.
+        /// The program the host could not start: the caller's executable, or
+        /// on Unix the resource-limit launcher that replaces itself with it.
         path: PathBuf,
         /// The operating-system error.
         #[source]
