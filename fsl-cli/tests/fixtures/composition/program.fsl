@@ -1,0 +1,70 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile m0 = "filament.model.complete/v1";
+profile t0 = "filament.temporal.infinite-trace/v1";
+import "test/part-a" as A;
+import "test/part-b" as B;
+import "test/part-g" as G;
+model M = "test/counter";
+
+// Proved: PB::Capped is checked under PA::Bounded, which both components prove.
+compose SysAGRely rule assume-guarantee {
+  component PA from A using M;
+  component PB from B using M;
+  guarantee PA::Bounded;
+  guarantee PB::Capped;
+  rely PB::Capped on PA::Bounded;
+}
+
+// Refuted: PG::Grows fails by a real lasso, which replays.
+compose SysAGLive rule assume-guarantee {
+  component PA from A using M;
+  component PG from G using M;
+  guarantee PA::Bounded;
+  guarantee PG::Grows;
+}
+
+// Inconclusive: the PG::Grows lasso misses the supplied fairness, so it is
+// not a real counterexample and leaves its slot unproved.
+compose SysAGFair rule assume-guarantee {
+  component PA from A using M;
+  component PG from G using M;
+  guarantee PA::Bounded;
+  guarantee PG::Grows;
+  supplies fair weak each M::Counter::inc;
+}
+
+// Interface mismatch: PB::Capped relies on PA::Bounded, which no guarantee declares.
+compose SysAbsent rule assume-guarantee {
+  component PA from A using M;
+  component PB from B using M;
+  guarantee PB::Capped;
+  rely PB::Capped on PA::Bounded;
+}
+
+// Proved: PA::Fenced needs weak fairness on inc, which the composition supplies.
+compose SysFenced rule assume-guarantee {
+  component PA from A using M;
+  component PB from B using M;
+  guarantee PA::Fenced;
+  guarantee PB::Capped;
+  rely PB::Capped on PA::Fenced;
+  supplies fair weak each M::Counter::inc;
+}
+
+// Inconclusive: PA::Fenced needs weak fairness on inc, which nothing supplies.
+compose SysUnfair rule assume-guarantee {
+  component PA from A using M;
+  component PB from B using M;
+  guarantee PA::Fenced;
+  guarantee PB::Capped;
+}
+
+// Interface mismatch: PB::Done depends on PA::Pings, which no guarantee declares.
+compose SysDepAbsent rule assume-guarantee {
+  component PA from A using M;
+  component PB from B using M;
+  guarantee PB::Done;
+  depends PB::Done on PA::Pings;
+  supplies fair weak each M::Counter::inc;
+}

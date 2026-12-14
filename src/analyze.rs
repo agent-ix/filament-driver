@@ -308,6 +308,7 @@ fn unbounded(
             kind,
             candidate: BackendId::new(backend),
             modes,
+            bound: None,
         },
     }
 }
@@ -705,6 +706,7 @@ mod tests {
                 kind: Capability::TemporalSatisfaction,
                 candidate: BackendId::new("bounded-only"),
                 modes: vec![fsl_route::Mode::Bounded],
+                bound: None,
             }
         );
     }
