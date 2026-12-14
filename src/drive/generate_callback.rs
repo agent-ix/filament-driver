@@ -273,12 +273,17 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 _ => item.backend.clone(),
             };
             let Some(cg_disposition) = cg_disposition else {
-                return Err(internal_generate_settlement(
-                    GenerateInvariant::StrictPackageRefusalBeforeNegotiation {
-                        claim: item.claim.clone(),
-                        target: item.target.as_str().to_owned(),
-                    },
-                ));
+                let claim = rows.claim_context(&item.claim).ok();
+                selections[index] = GenerateSelection::Settled(
+                    contract_model_refusal_settlement(
+                        index,
+                        item,
+                        claim.as_ref(),
+                        &settlement.admitted.record,
+                    )
+                    .map_err(internal_generate_settlement)?,
+                );
+                continue;
             };
             let diagnostic = crate::analyze::diagnostic_for_codegen_settlement(
                 &prepared_envelope.generation_descriptors,
@@ -743,6 +748,46 @@ fn invalid_kind_settlement(index: usize, item: &GenerateRequestItem) -> Generate
         ("target".to_owned(), serde_json::json!(item.target.as_str())),
     ])));
     GenerateSettlement::from_diagnostic(GenerateTerminal::InvalidRequest, diagnostic)
+}
+
+/// The settlement of an item the code generator's contract model did not
+/// lower, so no backend was negotiated for it.
+///
+/// A claim the model cannot represent (an unsupported construct, or a type
+/// with no bound) is a claim the generator cannot emit: it settles
+/// `unsupported` like any other. The model's other records are not a claim
+/// it cannot represent and stay internal failures.
+#[implements("FSpec-FR-834-AC-6")]
+#[implements("FR-002-AC-37")]
+fn contract_model_refusal_settlement(
+    index: usize,
+    item: &GenerateRequestItem,
+    claim: Option<&GenerateClaimContext>,
+    record: &filament_contract_model::ContractFeatureRecordV1,
+) -> Result<GenerateSettlement, GenerateInvariant> {
+    use filament_contract_model::ContractFeatureRecordV1 as Record;
+    let (name, target) = (&item.claim, item.target.as_str());
+    let message = match record {
+        Record::Unsupported { .. } => format!(
+            "the code generator could not lower claim `{name}` for target `{target}` into its contract model, so no backend was chosen"
+        ),
+        Record::RequiresBound { .. } => format!(
+            "the code generator could not lower claim `{name}` for target `{target}` into its contract model because one of its types has no bound, so no backend was chosen"
+        ),
+        Record::Lowered { .. }
+        | Record::InvalidInput { .. }
+        | Record::Failed { .. }
+        | Record::InvalidBody { .. }
+        | Record::BodyIncomplete { .. } => {
+            return Err(GenerateInvariant::StrictPackageRefusalBeforeNegotiation {
+                claim: name.clone(),
+                target: target.to_owned(),
+            });
+        }
+    };
+    Ok(GenerateSettlement::unsupported(
+        generic_unsupported_diagnostic(index, item, claim, &message),
+    ))
 }
 
 fn route_candidates(
