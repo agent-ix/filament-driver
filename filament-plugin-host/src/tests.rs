@@ -1193,3 +1193,69 @@ fn a_non_cargo_build_out_directory_keeps_the_sibling_launcher() {
     );
     assert_eq!(fingerprint_only.launcher(host), sibling);
 }
+
+/// A provider path that cannot be read is the provider's spawn failure,
+/// with the operating system's reason, before any launcher starts.
+#[ix_trace_rs::trace("TC-023", "FR-013-AC-1")]
+#[test]
+fn session_reports_an_unreadable_provider_path_as_its_spawn_failure() {
+    let cancel = Cancel::new();
+    let missing = std::env::temp_dir().join(format!("missing-provider-{}", std::process::id()));
+    let error = match PluginSession::<TestManifest, serde_json::Value, String>::start(
+        SessionStart {
+            executable: &missing,
+            arguments: &[],
+            limits: session_limits(),
+            cancel: &cancel,
+        },
+        |_manifest| Ok::<(), String>(()),
+    ) {
+        Ok(_) => panic!("a missing provider does not start"),
+        Err(error) => error,
+    };
+    let PluginError::Spawn { path, source } = error.primary_cause() else {
+        panic!("a missing provider is a spawn failure: {error:?}");
+    };
+    assert_eq!(path, &missing);
+    assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+}
+
+/// The launcher's exec failure, reported by its reserved status and stderr
+/// line, becomes the provider's spawn failure with that OS error.
+#[cfg(unix)]
+#[ix_trace_rs::trace("TC-023", "FR-013-AC-1")]
+#[test]
+fn launcher_exec_failure_becomes_the_provider_spawn_failure() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let failed = |status: i32, stderr: &str| -> PluginError<String, String, String> {
+        super::launcher_exec_failure(
+            PluginError::WithDiagnostics {
+                cause: Box::new(PluginError::Exited(std::process::ExitStatus::from_raw(
+                    status << 8,
+                ))),
+                stderr: stderr.as_bytes().to_vec(),
+                stderr_truncated: false,
+                capture_error: None,
+                process_tree_cleanup_failed: false,
+                reader_join_failed: false,
+                writer_join_failed: false,
+            },
+            Path::new("/providers/plugin"),
+        )
+    };
+    let line = format!("{}13\n", super::LAUNCH_EXEC_FAILURE_PREFIX);
+    let error = failed(super::LAUNCH_EXEC_FAILURE_STATUS, &line);
+    let PluginError::Spawn { path, source } = error.primary_cause() else {
+        panic!("the exec failure is the provider's spawn failure: {error:?}");
+    };
+    assert_eq!(path, Path::new("/providers/plugin"));
+    assert_eq!(source.raw_os_error(), Some(13));
+    // Another status, or the status without the line, stays an early exit.
+    for (status, stderr) in [(1, line.as_str()), (super::LAUNCH_EXEC_FAILURE_STATUS, "")] {
+        assert!(matches!(
+            failed(status, stderr).primary_cause(),
+            PluginError::Exited(_)
+        ));
+    }
+}

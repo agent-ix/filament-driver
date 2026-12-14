@@ -848,18 +848,23 @@ mod tests {
         ));
     }
 
-    /// The hello and request-framing refusals say what is wrong in user
-    /// terms and name no requirement id.
+    /// A hello naming another contract is refused in user terms.
+    #[test]
+    fn hello_contract_refusal_is_prose() {
+        assert_eq!(
+            super::ManifestAdmissionError::ContractIdentity.to_string(),
+            "the provider's hello does not name contract `filament.backend-provider/v1`"
+        );
+    }
+
+    /// The request-framing refusals say what is wrong in user terms and name
+    /// no requirement id.
     #[trace("TC-013", "FR-006-AC-5")]
     #[test]
-    fn hello_and_request_refusals_are_prose() {
-        use super::{ManifestAdmissionError, RequestStageError};
+    fn request_stage_refusals_are_prose() {
+        use super::RequestStageError;
 
         for (message, expected) in [
-            (
-                ManifestAdmissionError::ContractIdentity.to_string(),
-                "the provider's hello does not name contract `filament.backend-provider/v1`",
-            ),
             (
                 RequestStageError::ManifestDescriptor.to_string(),
                 "a registered provider's retained manifest could not be read back",

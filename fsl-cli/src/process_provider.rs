@@ -1027,7 +1027,6 @@ mod tests {
     /// Each result the provider gets wrong is named in user terms: the
     /// request index, the backend, the list and member at fault. No message
     /// holds a requirement id.
-    #[ix_trace_rs::trace("TC-013", "FR-006-AC-2")]
     #[test]
     fn provider_result_messages_name_the_request_not_the_requirement() {
         use serde_json::json;

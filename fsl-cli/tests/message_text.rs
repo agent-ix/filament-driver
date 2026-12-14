@@ -691,8 +691,8 @@ fn analyze_with_providers(program: &Path, directory: &Path, providers: &Value) -
 /// A configured process provider that does not start, or whose hello is
 /// refused, is refused before negotiation with a message naming the
 /// provider path and what went wrong: the file that could not be started
-/// and the operating system's reason, the provider's early exit, or FSL's
-/// registration refusal of its hello. No message holds a requirement id or
+/// and the operating system's reason, or FSL's registration refusal of its
+/// hello. No message holds a requirement id or
 /// a Rust `Debug` structure.
 #[trace("TC-028", "FR-006-AC-27")]
 #[test]
@@ -741,7 +741,7 @@ fn provider_messages_carry_no_requirement_id_or_debug() {
     }
 
     // The launcher starts, but the configured file is no program: the
-    // provider stops before its hello.
+    // launcher's exec fails, and the message gives the OS reason.
     #[cfg(unix)]
     {
         let unlaunchable = directory.path().join("not-executable");
@@ -750,8 +750,9 @@ fn provider_messages_carry_no_requirement_id_or_debug() {
             fsl,
             &json!([{"path": unlaunchable}]),
             &format!(
-                "process provider `{}` did not register: it stopped early with exit status: 1",
-                unlaunchable.display()
+                "process provider `{}` did not start: {}",
+                unlaunchable.display(),
+                std::io::Error::from_raw_os_error(13)
             ),
         );
     }
