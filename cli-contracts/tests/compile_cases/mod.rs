@@ -93,7 +93,7 @@ fn argument_refusal(output: &Captured, context: &str) -> Result<(), ContractErro
         assert!(
             output
                 .stdout_text()?
-                .starts_with("package: refusal (exit 20)"),
+                .starts_with("compile: refusal (exit 20)"),
             "default-format argument refusal: {message}"
         );
     }
@@ -300,7 +300,7 @@ fn default_and_explicit_text_describe_the_same_success_as_machine_mode() -> Test
     assert_eq!(default.stderr_text()?, "");
     assert!(default
         .stdout_text()?
-        .starts_with("package: success (exit 0) at stage packaging"));
+        .starts_with("compile: success (exit 0) at stage packaging"));
     Ok(())
 }
 
@@ -418,7 +418,7 @@ fn absent_or_directory_requests_keep_the_io_refusal_in_json_and_text() -> TestRe
         assert!(doc.to_string().contains(path));
         let text = case.run(&["compile", path])?;
         assert_eq!(text.0.status.code(), Some(20));
-        assert!(text.stdout_text()?.contains("package: refusal (exit 20)"));
+        assert!(text.stdout_text()?.contains("compile: refusal (exit 20)"));
         assert!(text.stdout_text()?.contains("io-error"));
     }
     Ok(())

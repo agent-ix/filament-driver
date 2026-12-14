@@ -3156,14 +3156,14 @@ fn default_text_carries_the_fr_865_header_items_and_result() {
     let (code, compile) = text(&["compile", COMPILE_REFUSED]);
     assert_eq!(code, Some(20), "{compile}");
     assert!(
-        compile.starts_with("package: refusal (exit 20) at stage syntax\n"),
+        compile.starts_with("compile: refusal (exit 20) at stage syntax\n"),
         "{compile}"
     );
     assert!(compile.contains("  cause: unexpected-token"), "{compile}");
     let (code, compile) = text(&["compile", COMPILE_REQUEST]);
     assert_eq!(code, Some(0));
     let (header, rest) = compile.split_once('\n').expect("a header line");
-    assert_eq!(header, "package: success (exit 0) at stage packaging");
+    assert_eq!(header, "compile: success (exit 0) at stage packaging");
     let (produced, rest) = rest.split_once('\n').expect("a produced line");
     assert!(
         produced.starts_with("produced: checked package (") && produced.ends_with(" bytes)"),
