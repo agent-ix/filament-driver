@@ -325,6 +325,30 @@ fn run_function_and_clause_keep_their_lifecycle_outcome() {
     }
 }
 
+#[trace("FR-002-AC-3", "FR-002-AC-42")]
+#[test]
+fn run_monitor_request_error_before_a_batch_document_keeps_the_outcome() {
+    let folder = Folder::new("run-batch-request-error");
+    let request = folder.request("missing-records.json", &["Reaches"]);
+    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &request,
+        &negotiation,
+    ))
+    .expect_err("the batch records member is required");
+    let outcome = error.outcome_document(fsl_replay::Operation::Execute);
+    let mut expected = fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap();
+    expected.push(b'\n');
+    let output = run_binary(&request, Some("json"));
+    assert_eq!(output.status.code(), Some(20), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(output.stdout, expected);
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["format"], "filament-outcome/1");
+    assert_eq!(document["category"], "refusal");
+    assert!(document.get("events").is_none());
+}
+
 fn stdout_lines(output: &Output) -> Vec<String> {
     String::from_utf8_lossy(&output.stdout)
         .lines()
