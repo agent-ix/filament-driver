@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use ix_trace_rs::implements;
 
+use filament_checked::model::capability::Capability;
 use filament_driver::{ProcessProviderRequest, ProcessProviderSession as _, ProviderManifest};
+use filament_exact::Cancel;
 use filament_exact::{Integer, NodeKey, Value};
 use fsl_analyze::provider::{
     ExternalProvider, ProviderAnswer, ProviderRequest, ProviderTarget, ProviderVerdict,
@@ -18,16 +20,18 @@ use fsl_analyze::provider::{
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package_base::wire_id::WireGraph;
-use fsl_replay_engine::value_check::{ParameterDomain, ValueTarget};
-use filament_exact::Cancel;
+use fsl_replay_base::proof_result::ToolFailure;
 use fsl_replay_base::witness::WitnessValue;
+use fsl_replay_engine::value_check::{ParameterDomain, ValueTarget};
+use fsl_semantics_check::check::capability_from_wire;
 
 use crate::process_provider::{
-    Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome,
+    adapter_outcome, Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome,
+    TransportOutcome,
 };
 
-/// The one capability kind an external provider decides (FSL FR-281).
-const VALUE_VALIDITY: &str = "value-validity";
+#[cfg(test)]
+mod response_tests;
 
 /// One started session, shared between FSL's engine and the driver, which
 /// shuts it down once the run ends.
@@ -49,52 +53,61 @@ impl std::fmt::Debug for SessionProvider {
     }
 }
 
+/// One provider answer before FSL admits it: the provider-local index and
+/// the capability kind it answers, with its verdict.
+pub(crate) struct Answered {
+    pub(crate) index: RequestIndex,
+    pub(crate) kind: Capability,
+    pub(crate) verdict: ProviderVerdict,
+}
+
 impl ExternalProvider for SessionProvider {
+    #[implements("FR-006-AC-30", "FR-006-AC-31", "FR-006-AC-32")]
     fn settle(
         &self,
         request: &ProviderRequest<'_>,
         cancel: &Cancel,
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
-        // An unreadable response leaves every item undecided, while an
-        // observed process death is retained as a typed tool failure.
-        // An exchange the run's cancellation
-        // ended is charged to the handle, so FSL settles the items
-        // `incomplete` with the cancellation's cause (FSL FR-635 "Budgets and
-        // cancellation").
-        let verdicts = self.exchange(request, cancel).unwrap_or_else(|| {
-            let _ = cancel.poll();
-            vec![ProviderVerdict::Unknown; request.items().len()]
-        });
+        let answered = self.exchange(request, cancel);
         output_admission.admit_output_materialization(
-            verdicts
+            answered
                 .len()
-                .checked_mul(std::mem::size_of::<ProviderAnswer>())
-                .unwrap_or(usize::MAX),
+                .saturating_mul(std::mem::size_of::<ProviderAnswer>()),
         )?;
-        for verdict in &verdicts {
-            if let ProviderVerdict::Refuted { counterexample } = verdict {
+        for answer in &answered {
+            if let ProviderVerdict::Refuted { counterexample } = &answer.verdict {
                 output_admission.admit_output_materialization(
                     counterexample
                         .len()
-                        .checked_mul(std::mem::size_of::<Value>())
-                        .unwrap_or(usize::MAX),
+                        .saturating_mul(std::mem::size_of::<Value>()),
                 )?;
             }
         }
-        Ok(answers(verdicts))
+        Ok(admitted_answers(request, answered))
     }
 }
 
 impl SessionProvider {
-    #[implements("FR-022-AC-15")]
-    fn exchange(
-        &self,
-        request: &ProviderRequest<'_>,
-        cancel: &Cancel,
-    ) -> Option<Vec<ProviderVerdict>> {
-        let mut guard = self.session.lock().ok()?;
-        let session = guard.as_mut()?;
+    /// The answers of one exchange. A transport failure settles every routed
+    /// item through the one `transport_outcome` mapping. Results are handed
+    /// to FSL as the provider gave them, wrong-kind and unrouted ones
+    /// included: FSL's result admission refuses them (FSpec FR-462-AC-4).
+    #[implements(
+        "FR-022-AC-15",
+        "FR-006-AC-30",
+        "FR-006-AC-31",
+        "FR-006-AC-32",
+        "FSpec-FR-305-AC-3",
+        "FSpec-FR-462-AC-4"
+    )]
+    fn exchange(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<Answered> {
+        let Ok(mut guard) = self.session.lock() else {
+            return every_item(request, tool_failed(ToolFailure::Crash));
+        };
+        let Some(session) = guard.as_mut() else {
+            return every_item(request, tool_failed(ToolFailure::Crash));
+        };
         let results = match session.invoke(ProcessProviderRequest {
             request,
             manifest: &self.manifest,
@@ -102,112 +115,176 @@ impl SessionProvider {
         }) {
             Ok(results) => results,
             Err(error) => {
-                return process_failure(&error).map(|failure| vec![failure; request.items().len()])
+                return match adapter_outcome(&error, cancel) {
+                    // The run's cancellation is charged to the handle, and
+                    // FSL settles each item `incomplete` with its cause.
+                    TransportOutcome::Cancelled { .. } => {
+                        let _ = cancel.poll();
+                        Vec::new()
+                    }
+                    TransportOutcome::TimedOut => every_item(request, ProviderVerdict::TimedOut),
+                    TransportOutcome::ToolFailure(cause) => every_item(request, tool_failed(cause)),
+                };
             }
         };
-        let backend = request.backend();
-        let package = &PackageGraph::new(request.package().bytes());
-        Some(
-            request
-                .items()
+        answered_results(request, &results)
+    }
+}
+
+/// Preserve the provider's answer identities before FSL semantic admission.
+#[implements("FR-006-AC-31", "FR-006-AC-32")]
+fn answered_results(
+    request: &ProviderRequest<'_>,
+    results: &filament_driver::ProviderResults<ProcessProviderOutcome, String>,
+) -> Vec<Answered> {
+    let backend = request.backend();
+    let package = &PackageGraph::new(request.package().bytes());
+    let mut answered: Vec<Answered> = request
+        .items()
+        .iter()
+        .zip(request.targets())
+        .map(|(item, target)| {
+            let found = results
+                .items
                 .iter()
-                .zip(request.targets())
-                .map(|(item, target)| match target {
-                    ProviderTarget::Value(target) => {
-                        verdict(&results.items, item.index(), backend, target, package)
-                            .unwrap_or(ProviderVerdict::Unknown)
-                    }
-                    // This adapter admits only value-validity verdicts; a
-                    // contract target has no value-parameter assignment here.
-                    ProviderTarget::Contract(_) => ProviderVerdict::Unknown,
-                    ProviderTarget::Composition(_) => {
-                        composition_verdict(&results.items, item.index())
-                            .unwrap_or(ProviderVerdict::Unknown)
-                    }
-                })
-                .collect(),
-        )
+                .find(|result| result.request_index == item.index().get());
+            let (kind, verdict) = match found {
+                Some(result) => result_answer(item.kind(), result, target, backend, package),
+                None => (item.kind(), tool_failed(ToolFailure::MissingTerminalRecord)),
+            };
+            Answered {
+                index: item.index(),
+                kind,
+                verdict,
+            }
+        })
+        .collect();
+    // A result naming no routed item follows the routed answers, so FSL's
+    // admission cannot align the list and refuses it as unrouted.
+    for result in results.items.iter().filter(|result| {
+        !request
+            .items()
+            .iter()
+            .any(|item| item.index().get() == result.request_index)
+    }) {
+        let kind = match &result.result {
+            Ok(ProcessProviderOutcome {
+                item:
+                    ProcessProviderItemOutcome::Result {
+                        capability_kind, ..
+                    },
+                ..
+            }) => match capability_from_wire(capability_kind) {
+                Ok(kind) => kind,
+                Err(_) => return every_item(request, tool_failed(ToolFailure::MalformedBody)),
+            },
+            _ => return every_item(request, tool_failed(ToolFailure::MalformedBody)),
+        };
+        answered.push(Answered {
+            index: RequestIndex::new(result.request_index),
+            kind,
+            verdict: ProviderVerdict::Unknown,
+        });
     }
+    answered
 }
 
-fn process_failure<A, V, F>(
-    error: &crate::process_provider::AdapterError<A, V, F>,
-) -> Option<ProviderVerdict> {
-    let crate::process_provider::AdapterError::Request(error) = error else {
-        return None;
-    };
-    let filament_plugin_host::PluginError::Exited(status) = error.primary_cause() else {
-        return None;
-    };
-    if status.success() {
-        return None;
-    }
-    // A signal or an ENOMEM exit observes the process failure, but does not
-    // establish which resource limit caused it. Preserve only that evidence.
-    Some(ProviderVerdict::ProcessFailed {
-        cause: if status.code().is_some() {
-            fsl_replay_base::proof_result::ToolFailure::NonzeroExit
-        } else {
-            fsl_replay_base::proof_result::ToolFailure::Crash
-        },
-    })
+#[implements("FR-006-AC-31")]
+fn tool_failed(cause: ToolFailure) -> ProviderVerdict {
+    ProviderVerdict::ToolFailed { cause }
 }
 
-/// The verdict the response gives the item at `index`: `proved`, a
-/// `refuted` with a readable assignment, or nothing.
-fn verdict(
-    results: &[filament_driver::ProviderItemResult<ProcessProviderOutcome, String>],
-    index: RequestIndex,
+#[implements("FR-006-AC-30", "FR-006-AC-31")]
+fn every_item(request: &ProviderRequest<'_>, verdict: ProviderVerdict) -> Vec<Answered> {
+    request
+        .items()
+        .iter()
+        .map(|item| Answered {
+            index: item.index(),
+            kind: item.kind(),
+            verdict: verdict.clone(),
+        })
+        .collect()
+}
+
+/// The kind a result answers and the verdict it gives the routed item.
+///
+/// A result of another capability kind than the item's keeps the kind it
+/// names, so FSL refuses it as unadvertised. A reader refusal, an unknown
+/// kind label or an unreadable refutation is a malformed body.
+#[implements("FR-006-AC-31", "FR-006-AC-32")]
+fn result_answer(
+    item_kind: Capability,
+    result: &filament_driver::ProviderItemResult<ProcessProviderOutcome, String>,
+    target: &ProviderTarget<'_>,
     backend: &BackendId,
-    target: &ValueTarget<'_>,
     package: &PackageGraph<'_>,
-) -> Option<ProviderVerdict> {
-    let outcome = results
-        .iter()
-        .find(|item| item.request_index == index.get())?
-        .result
-        .as_ref()
-        .ok()?;
-    // A result for another capability kind than the item's answers nothing
-    // (FSpec FR-462-AC-4).
-    match &outcome.item {
-        ProcessProviderItemOutcome::Result {
-            capability_kind,
-            kind: Fr331ResultKind::Proved,
-        } if capability_kind == VALUE_VALIDITY => Some(ProviderVerdict::Proved),
-        ProcessProviderItemOutcome::Result {
-            capability_kind,
-            kind: Fr331ResultKind::Refuted,
-        } if capability_kind == VALUE_VALIDITY => {
-            counterexample(index, backend, target, &outcome.response, package)
-        }
-        _ => None,
-    }
-}
-
-fn composition_verdict(
-    results: &[filament_driver::ProviderItemResult<ProcessProviderOutcome, String>],
-    index: RequestIndex,
-) -> Option<ProviderVerdict> {
-    let outcome = results
-        .iter()
-        .find(|item| item.request_index == index.get())?
-        .result
-        .as_ref()
-        .ok()?;
-    match &outcome.item {
+) -> (Capability, ProviderVerdict) {
+    let malformed = || (item_kind, tool_failed(ToolFailure::MalformedBody));
+    let Ok(outcome) = &result.result else {
+        return malformed();
+    };
+    let (capability_kind, kind) = match &outcome.item {
         ProcessProviderItemOutcome::Result {
             capability_kind,
             kind,
-        } if capability_kind == "composition" => match kind {
-            Fr331ResultKind::Proved => Some(ProviderVerdict::Proved),
-            // FSL owns the explicit no-replay settlement for composition.
-            Fr331ResultKind::Refuted => Some(ProviderVerdict::Refuted {
+        } => (capability_kind, *kind),
+        // A disposition settles no claim.
+        ProcessProviderItemOutcome::Disposition => return (item_kind, ProviderVerdict::Unknown),
+        ProcessProviderItemOutcome::SupportedWithoutResult => {
+            return (item_kind, tool_failed(ToolFailure::MissingTerminalRecord))
+        }
+    };
+    let Ok(answered) = capability_from_wire(capability_kind) else {
+        return malformed();
+    };
+    if answered != item_kind {
+        return (answered, ProviderVerdict::Unknown);
+    }
+    if kind == Fr331ResultKind::Proved {
+        let entry = outcome.response["results"].as_array().and_then(|entries| {
+            entries.iter().find(|entry| {
+                entry["request_index"]
+                    .as_u64()
+                    .and_then(|index| usize::try_from(index).ok())
+                    == Some(result.request_index)
+            })
+        });
+        let Some(entry) = entry else {
+            return malformed();
+        };
+        if entry
+            .get("basis")
+            .is_none_or(|basis| fsl_replay::read_plugin_basis(basis).is_err())
+            || fsl_replay::read_plugin_certification(
+                entry.get("certification"),
+                fsl_route::ProviderParty::ThirdParty,
+            )
+            .is_err()
+        {
+            return malformed();
+        }
+    }
+    let index = RequestIndex::new(result.request_index);
+    let verdict = match (target, kind) {
+        (ProviderTarget::Value(_), Fr331ResultKind::Proved) => Some(ProviderVerdict::Proved),
+        (ProviderTarget::Value(target), Fr331ResultKind::Refuted) => {
+            counterexample(index, backend, target, &outcome.response, package)
+        }
+        (ProviderTarget::Composition(_), Fr331ResultKind::Proved) => Some(ProviderVerdict::Proved),
+        // FSL owns the explicit no-replay settlement for composition.
+        (ProviderTarget::Composition(_), Fr331ResultKind::Refuted) => {
+            Some(ProviderVerdict::Refuted {
                 counterexample: Vec::new(),
-            }),
-            _ => None,
-        },
-        _ => None,
+            })
+        }
+        // This adapter reads no assignment for a contract target, and a
+        // result of another kind decides nothing.
+        _ => return (answered, ProviderVerdict::Unknown),
+    };
+    match verdict {
+        Some(verdict) => (answered, verdict),
+        None => malformed(),
     }
 }
 
@@ -348,7 +425,8 @@ fn assignment_values(
 ) -> Result<Vec<Value>, Unreadable> {
     let entry = structural_entry(entry, package)?;
     let assignments =
-        fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_assignments(&entry).map_err(|_| Unreadable::Malformed)?;
+        fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_assignments(&entry)
+            .map_err(|_| Unreadable::Malformed)?;
     if assignments.iter().any(|assignment| {
         !parameters
             .iter()
@@ -403,7 +481,9 @@ impl fsl_analyze::analyze::HybridProcessExchange for HybridSessionProvider {
         cancel: &Cancel,
     ) -> Result<Vec<u8>, fsl_analyze::analyze::HybridExchangeError> {
         let crash = || {
-            fsl_analyze::analyze::HybridExchangeError::ToolFailure(fsl_replay_base::proof_result::ToolFailure::Crash)
+            fsl_analyze::analyze::HybridExchangeError::ToolFailure(
+                fsl_replay_base::proof_result::ToolFailure::Crash,
+            )
         };
         let mut guard = self.session.lock().map_err(|_| crash())?;
         let session = guard.as_mut().ok_or_else(crash)?;
@@ -444,17 +524,29 @@ fn structural_entry(
     Ok(entry)
 }
 
-/// Wrap `verdicts`, one per item in request order, as FSL's provider answers
-/// keyed by provider-local request position. A verdict FSL cannot account
-/// leaves the list short, which FSL settles as `Unknown` for every item.
-pub(crate) fn answers(verdicts: Vec<ProviderVerdict>) -> Vec<ProviderAnswer> {
-    verdicts
+/// Wrap `answered` as FSL's provider answers, in the order given. An answer
+/// whose index FSL cannot account aborts the whole conversion.
+#[implements("FR-006-AC-32")]
+pub(crate) fn answers(
+    answered: Vec<Answered>,
+) -> Result<Vec<ProviderAnswer>, fsl_replay::outcome::accounting::AccountingError> {
+    answered
         .into_iter()
-        .enumerate()
-        .filter_map(|(position, verdict)| {
-            ProviderAnswer::new(RequestIndex::new(position), verdict).ok()
-        })
+        .map(|answer| ProviderAnswer::new(answer.index, answer.kind, answer.verdict))
         .collect()
+}
+
+#[implements("FR-006-AC-31", "FR-006-AC-32")]
+fn admitted_answers(request: &ProviderRequest<'_>, answered: Vec<Answered>) -> Vec<ProviderAnswer> {
+    match answers(answered) {
+        Ok(answers) => answers,
+        Err(_) => {
+            // Reject every received answer. If even the owner's routed indices
+            // cannot account failure records, FSL fails the whole missing batch.
+            answers(every_item(request, tool_failed(ToolFailure::MalformedBody)))
+                .unwrap_or_default()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -468,11 +560,11 @@ mod tests {
         assignment_values, ClaimParameter, PackageGraph, ParameterKind, Unreadable,
         UnusableCounterexample,
     };
+    use filament_exact::Cancel;
     use filament_exact::{Integer, NodeKey, Value};
     use fsl_foundation::SourceIdentity;
     use fsl_replay_base::limits::spine_limits::SpineLimits;
     use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
-    use filament_exact::Cancel;
     use ix_trace_rs::trace;
 
     /// The emitted package of one function over two `Integer` parameters, with
@@ -511,7 +603,8 @@ mod tests {
         )
         .expect("check")
         .into_value();
-        let emission = fsl_replay_engine::spine::package(&checked, limits.package, &cancel).expect("emit");
+        let emission =
+            fsl_replay_engine::spine::package(&checked, limits.package, &cancel).expect("emit");
         let bytes = emission.value().package().bytes().to_vec();
         let wire: serde_json::Value = serde_json::from_slice(&bytes).expect("package JSON");
         let parameters: Vec<serde_json::Value> = wire["semantic_graph"]["nodes"]

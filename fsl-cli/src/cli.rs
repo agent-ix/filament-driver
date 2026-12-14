@@ -564,6 +564,7 @@ pub(crate) type CliProviderValidate =
 pub(crate) type CliProviderConvert =
     fn(
         serde_json::Value,
+        &fsl_foundation::BackendId,
     )
         -> Result<ProviderResults<crate::process_provider::ProcessProviderOutcome, String>, String>;
 pub(crate) type CliProviderSession = crate::process_provider::HostProcessSession<

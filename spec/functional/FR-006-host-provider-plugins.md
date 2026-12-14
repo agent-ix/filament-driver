@@ -213,6 +213,25 @@ settlement path used for first-party providers.
 - The driver SHALL synthesize provider failures only for host/protocol failures
   defined by ADR-029 PL-7; it SHALL NOT attribute a request-body refusal to
   FSL, which has no process request-body reader.
+- The general and hybrid process-provider paths SHALL use one typed host
+  failure mapping.
+- A request deadline overrun SHALL settle each open item `incomplete` with
+  cause `timed-out`.
+- Frame and session byte-limit failures, noncanonical frames, malformed
+  bodies and result-validation failures SHALL
+  settle each affected item `failed` with the corresponding FSpec FR-462 tool
+  failure.
+- The caller-owned cancellation cause SHALL take precedence over a host
+  failure reported while the request ends.
+- The general process-provider path SHALL preserve a returned item's request
+  index and capability kind for FSL result admission.
+- A wrong-kind or unrouted result SHALL settle `failed` under FSpec FR-462-AC-4.
+- A missing result SHALL produce the missing-terminal-record tool failure.
+- The adapter SHALL NOT replace these failures with an unknown answer.
+- At registration the composition SHALL identify a configured process provider
+  as `ThirdParty` and a built-in linked provider as `FirstParty`, independently
+  of the descriptor's process or linked origin. FSL owns certification admission
+  based on that party.
 - The `fsl-cli` adapter SHALL request graceful shutdown of every active
   plugin session before normal command termination. On Linux and macOS, if
   graceful shutdown exceeds the run limit set's `grace_ms`, it SHALL terminate
@@ -270,6 +289,10 @@ settlement path used for first-party providers.
 | FR-006-AC-27 | If a configured provider fails to start or admit its hello, the composition begins no negotiation, closes all earlier active sessions, and preserves the original typed host failure. | Planned (TC-028) |
 | FR-006-AC-28 | `fsl run --provider-config providers.json` with no `--provider-limit` sends the fixture plugin a request whose `deadline_ms` is 600000 and holds it to a 67108864-byte frame limit; with `--provider-limit deadline_ms=250 --provider-limit max_frame_bytes=1048576` the request carries `deadline_ms` 250 and a 1048577-byte result frame settles the item `failed` with the frame-length tool failure naming limit 1048576; `--provider-limit` is accepted without `--provider-config`. | Test (TC-041) |
 | FR-006-AC-29 | `fsl run` with `--provider-limit max_frames=4`, `deadline_ms`, `deadline_ms=0`, `deadline_ms=10s`, `deadline_ms=010`, `max_total_bytes=9007199254740992`, or `deadline_ms=5` given twice each refuses `invalid-request` naming `--provider-limit` and the argument, exits 20, writes its refusal outcome to stdout in the selected format and nothing to stderr, and starts no plugin; `fsl parse --provider-limit deadline_ms=5` and `fsl parse --provider-config providers.json` refuse the option as unknown, exit 20, with the same selected-format routing. | Test (TC-041) |
+| FR-006-AC-30 | A configured process provider that exceeds the run's `deadline_ms` while answering an open general or hybrid request settles the open items `incomplete` with cause `timed-out`, using the same host-failure mapping; caller-owned cancellation takes precedence. | Test (TC-028) |
+| FR-006-AC-31 | A process provider's frame-length overflow, session-byte overflow, noncanonical frame, malformed result body or result-validation failure settles the affected items `failed` with the corresponding FSpec FR-462 tool failure, through the same mapping in the general and hybrid paths. A missing terminal result produces the missing-terminal-record tool failure. | Test (TC-028) |
+| FR-006-AC-32 | A process provider's result naming a capability kind other than the routed item's kind, or a request index that was not routed to that provider, reaches FSL's result admission unchanged in those fields and settles `failed` under FSpec FR-462-AC-4. | Test (TC-028) |
+| FR-006-AC-33 | Configured process providers register with `ProviderParty::ThirdParty`; built-in linked providers register with `ProviderParty::FirstParty`. Origin remains a separate descriptor property and FSL owns certification admission. | Inspection (hello admission and linked registry construction) |
 
 ## Dependencies
 

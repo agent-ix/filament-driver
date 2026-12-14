@@ -36,7 +36,7 @@ impl ExternalProvider for UndecidedProvider {
         Ok(request
             .items()
             .iter()
-            .map(|item| ProviderAnswer::new(item.index(), ProviderVerdict::Unknown).unwrap())
+            .map(|item| ProviderAnswer::new(item.index(), item.kind(), ProviderVerdict::Unknown).unwrap())
             .collect())
     }
 }
@@ -88,6 +88,7 @@ fn configured() -> (
     let descriptor = BackendDescriptor::new(
         Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         [Mode::Unbounded, Mode::Bounded]
             .map(|mode| (filament_checked::model::capability::Capability::ValueValidity, mode)),
         Some(BTreeSet::from([fsl_foundation::bound::DomainKind::Integer])),

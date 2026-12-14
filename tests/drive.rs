@@ -1342,6 +1342,7 @@ fn routed_generation_item(
     let descriptor = descriptor_from_manifest(
         backend.clone(),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some("value-validity"), Some("bounded"))],
         ManifestMembers {
             domains: Some(&["integer"]),

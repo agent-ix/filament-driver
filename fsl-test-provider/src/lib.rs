@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Resource workloads shared by the Rust process-provider fixtures.
 
+pub mod outcome;
+
 /// The resource a test provider consumes after admitting its request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourceWorkload {

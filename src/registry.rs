@@ -219,7 +219,7 @@ impl Deref for AdmittedRegistry {
 /// the loop, then reads every duplicate-backend conflict once, after the
 /// loop, from `Registry::refusals` -- the registry's own stable, deduped
 /// account of every identity conflict it currently holds.
-#[implements("FR-005-AC-4", "FR-005-AC-23")]
+#[implements("FR-005-AC-4", "FR-005-AC-23", "FR-006-AC-33")]
 pub fn build_registry(manifests: &[ProviderManifest]) -> Result<AdmittedRegistry, DriverRefusal> {
     let mut registry = Registry::new();
     let mut refusals = Vec::new();
@@ -251,6 +251,7 @@ pub fn build_registry(manifests: &[ProviderManifest]) -> Result<AdmittedRegistry
         let admitted = descriptor_from_manifest(
             backend,
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             manifest
                 .advertises
                 .iter()
@@ -857,6 +858,7 @@ mod tests {
                 BackendId::from_wire("agent-ix/plugin/test").expect("nonempty identity"),
             ),
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             [(Some("operation-contract"), Some("bounded"))],
             fsl_route::ManifestMembers {
                 domains: Some(&["integer"]),
@@ -908,6 +910,7 @@ mod tests {
         let process = descriptor_from_manifest(
             Candidate::new(BackendId::from_wire(identity).expect("nonempty identity")),
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             [(Some("operation-contract"), Some("bounded"))],
             fsl_route::ManifestMembers {
                 domains: Some(&["integer"]),
@@ -939,6 +942,7 @@ mod tests {
                                 .expect("nonempty identity"),
                         ),
                         ProviderOrigin::Process,
+                        fsl_route::ProviderParty::ThirdParty,
                         [(Some("operation-contract"), Some("bounded"))],
                         fsl_route::ManifestMembers {
                             domains: Some(&["integer"]),
@@ -998,6 +1002,7 @@ mod tests {
                 BackendId::from_wire("agent-ix/provider/process").expect("nonempty identity"),
             ),
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             [(Some("operation-contract"), Some("bounded"))],
             fsl_route::ManifestMembers {
                 domains: Some(&["integer"]),

@@ -16,6 +16,16 @@
 //! the request is open (Linux and macOS), first starting a descendant that
 //! writes `<descendant-ready>` and, if it survives three seconds,
 //! `<descendant-leaked>`.
+//! Transport-failure results are `timeout` (no response), `frame-overflow`
+//! (a 1048577-byte frame), `noncanonical` (noncanonical JSON), `garbage`
+//! (an invalid result body), `wrong-kind`, `unrouted` and `wrong-backend`
+//! (a result whose capability, request index or backend differs from the request).
+//! General responses share one complete outcome fixture. `undecided` is a valid
+//! inconclusive response; `malformed-proof` removes its required proof basis;
+//! `out-of-range` and `maximum-unrouted` add an extra result at the two adjacent
+//! wire-count boundaries; `missing-result` answers only the first routed item.
+//! `supported-without-result` retains the final supported disposition without
+//! its terminal result.
 
 use std::io::{self, Read, Write};
 
@@ -129,6 +139,35 @@ fn main() -> io::Result<()> {
             output.write_all(b"{\"")?;
             output.flush()?;
         }
+        // The transport failures the driver must settle: an answer that never
+        // comes (the host ends the process at the deadline), a length prefix
+        // one byte over a 1048576-byte frame limit, and a frame that is not
+        // RFC 8785 canonical.
+        match result.as_str() {
+            "timeout" => {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                return Ok(());
+            }
+            "frame-overflow" => {
+                output.write_all(&1_048_577_u64.to_be_bytes())?;
+                output.flush()?;
+                let _ = read_frame(&mut input);
+                return Ok(());
+            }
+            "noncanonical" => {
+                let payload = serde_json::to_vec_pretty(&json!({
+                    "protocol": PROTOCOL, "id": envelope["id"], "kind": "result",
+                    "body": {},
+                }))?;
+                let length = u64::try_from(payload.len()).map_err(io::Error::other)?;
+                output.write_all(&length.to_be_bytes())?;
+                output.write_all(&payload)?;
+                output.flush()?;
+                let _ = read_frame(&mut input);
+                return Ok(());
+            }
+            _ => {}
+        }
         match result.as_str() {
             "memory-breach" | "memory-breach-partial" => {
                 fsl_test_provider::consume_resource(fsl_test_provider::ResourceWorkload::Memory)
@@ -176,8 +215,8 @@ fn main() -> io::Result<()> {
             }
             let mut outcome = json!({
                 "contract_version": CONTRACT, "capability_vocabulary": VOCABULARY,
-                "results": [entry], "dispositions": [], "counterexamples": [],
-                "artifacts": [], "accounting": [],
+                "results": [entry], "dispositions": [{"request_index":0,"disposition":"supported"}], "counterexamples": [],
+                "artifacts": [], "accounting": [{"request_index":0,"settled_by":"result"}],
             });
             if result == "unknown-member" {
                 outcome["unexpected"] = json!(true);
@@ -207,19 +246,10 @@ fn main() -> io::Result<()> {
             )?;
             continue;
         }
-        let results: Vec<Value> = body["request"]["items"]
+        let items = body["request"]["items"]
             .as_array()
-            .into_iter()
-            .flatten()
-            .map(|item| {
-                json!({
-                    "request_index": item["request_index"],
-                    "backend": backend,
-                    "kind": item["kind"],
-                    "result": result,
-                })
-            })
-            .collect();
+            .ok_or_else(|| io::Error::other("fixture request has no items"))?;
+        let mut outcome = fsl_test_provider::outcome::outcome(backend, items, result);
         // `refuted` reports the integer 0 for the one parameter whose expanded
         // node identity the test passes in `FSL_TEST_PROVIDER_PARAMETER`.
         let parameter: Value = std::env::var("FSL_TEST_PROVIDER_PARAMETER")
@@ -244,17 +274,12 @@ fn main() -> io::Result<()> {
         } else {
             Vec::new()
         };
+        outcome["counterexamples"] = json!(counterexamples);
         write_frame(
             &mut output,
             &json!({
                 "protocol": PROTOCOL, "id": envelope["id"], "kind": "result",
-                "body": {
-                    "contract_version": CONTRACT,
-                    "capability_vocabulary": VOCABULARY,
-                    "results": results,
-                    "dispositions": [],
-                    "counterexamples": counterexamples,
-                },
+                "body": outcome,
             }),
         )?;
     }

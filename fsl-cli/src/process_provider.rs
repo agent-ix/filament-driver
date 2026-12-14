@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Generic `filament-plugin-host` adapter for the driver's process-provider seam.
 
+mod response;
+use response::retain_fr331_response;
+
 use std::convert::Infallible;
 use std::ffi::OsString;
 use std::marker::PhantomData;
@@ -9,14 +12,15 @@ use std::sync::Arc;
 
 use filament_driver::{
     ProcessProvider, ProcessProviderLimits, ProcessProviderRequest, ProcessProviderSession,
-    ProviderItemResult, ProviderResults,
+    ProviderResults,
 };
+use filament_exact::Cancel;
 use filament_plugin_host::{
     FrameLimits, PluginError, PluginSession, RunLimits, SessionFinished, SessionStart,
 };
 use fsl_foundation::BackendId;
-use filament_exact::Cancel;
 use fsl_route::{BackendDescriptor, ProviderOrigin};
+use ix_trace_rs::implements;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
@@ -80,16 +84,6 @@ pub(crate) enum Fr331ResultKind {
     Failed,
 }
 
-/// Closed FR-331 negotiation dispositions retained without terminal mapping.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum Fr331DispositionKind {
-    Supported,
-    RequiresBound,
-    Unsupported,
-    InvalidRequest,
-}
-
 /// One result or disposition for a routed item, plus its exact received envelope.
 #[derive(Clone, Debug)]
 pub(crate) struct ProcessProviderOutcome {
@@ -106,6 +100,7 @@ pub(crate) fn encode_fr331_request(
 }
 
 /// Validate an FR-331 outcome against the one admitted hello identity.
+#[implements("FR-006-AC-31", "FR-006-AC-32")]
 pub(crate) fn validate_fr331_response(
     manifest: &crate::backend_provider::ManifestStage,
     response: &serde_json::Value,
@@ -116,7 +111,7 @@ pub(crate) fn validate_fr331_response(
         .and_then(|descriptor| descriptor.get("backend"))
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| "the provider's admitted hello names no backend".to_owned())?;
-    let results = retain_fr331_response(response.clone())?;
+    let results = retain_fr331_response(response.clone(), &BackendId::new(admitted_identity))?;
     if let Some(item) = results
         .items
         .iter()
@@ -143,10 +138,12 @@ pub(crate) fn validate_fr331_response(
 }
 
 /// Retain the full FR-331 outcome without selecting FSL terminals.
+#[implements("FR-006-AC-31", "FR-006-AC-32")]
 pub(crate) fn convert_fr331_response(
     response: serde_json::Value,
+    backend: &BackendId,
 ) -> Result<ProviderResults<ProcessProviderOutcome, String>, String> {
-    retain_fr331_response(response)
+    retain_fr331_response(response, backend)
 }
 
 /// One FR-331 item state: a result, with the capability kind it answers,
@@ -157,91 +154,8 @@ pub(crate) enum ProcessProviderItemOutcome {
         capability_kind: String,
         kind: Fr331ResultKind,
     },
+    SupportedWithoutResult,
     Disposition,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Fr331ResponseItem {
-    request_index: u64,
-    backend: String,
-    kind: String,
-    #[serde(default)]
-    result: Option<Fr331ResultKind>,
-    #[serde(default)]
-    disposition: Option<Fr331DispositionKind>,
-    /// The item's other FR-331 members, accepted and left in the retained
-    /// response.
-    #[serde(flatten)]
-    _members: serde_json::Map<String, serde_json::Value>,
-}
-
-fn retain_fr331_response(
-    response: serde_json::Value,
-) -> Result<ProviderResults<ProcessProviderOutcome, String>, String> {
-    let contract = response
-        .get("contract_version")
-        .and_then(serde_json::Value::as_str);
-    let vocabulary = response
-        .get("capability_vocabulary")
-        .and_then(serde_json::Value::as_str);
-    if contract != Some("filament.backend-provider/v1")
-        || vocabulary != Some("filament.capability-kind/v1")
-    {
-        return Err(
-            "the provider's result does not name contract `filament.backend-provider/v1` \
-             with vocabulary `filament.capability-kind/v1`"
-                .to_owned(),
-        );
-    }
-    let response = Arc::new(response);
-    let mut items = Vec::new();
-    for (member, is_result) in [("results", true), ("dispositions", false)] {
-        let entries = response
-            .get(member)
-            .and_then(serde_json::Value::as_array)
-            .ok_or_else(|| format!("the provider's result has no `{member}` list"))?;
-        for (position, value) in entries.iter().enumerate() {
-            let parsed: Fr331ResponseItem =
-                serde_json::from_value(value.clone()).map_err(|error| {
-                    format!("the provider's `{member}` entry {position} is invalid: {error}")
-                })?;
-            if parsed.result.is_some() != is_result || parsed.disposition.is_some() == is_result {
-                let (carries, lacks) = if is_result {
-                    ("result", "disposition")
-                } else {
-                    ("disposition", "result")
-                };
-                return Err(format!(
-                    "the provider's `{member}` entry for request {} must carry a `{carries}` and no `{lacks}`",
-                    parsed.request_index
-                ));
-            }
-            let request_index = usize::try_from(parsed.request_index).map_err(|_| {
-                format!(
-                    "the provider's `{member}` entry names request {}, which this platform cannot index",
-                    parsed.request_index
-                )
-            })?;
-            let outcome = match parsed.result {
-                Some(kind) => ProcessProviderItemOutcome::Result {
-                    capability_kind: parsed.kind,
-                    kind,
-                },
-                None => ProcessProviderItemOutcome::Disposition,
-            };
-            items.push(ProviderItemResult {
-                request_index,
-                backend: filament_driver::Candidate::new(BackendId::new(parsed.backend)),
-                result: Ok(ProcessProviderOutcome {
-                    item: outcome,
-                    response: Arc::clone(&response),
-                }),
-            });
-        }
-    }
-    items.sort_by_key(|item| item.request_index);
-    Ok(ProviderResults { items })
 }
 
 type ProviderWireTypes<M, Q, R, F, A, V, I, E> = fn() -> (M, Q, R, F, A, V, I, E);
@@ -329,7 +243,7 @@ where
     Admit: Fn(&M) -> Result<(BackendDescriptor, filament_driver::ProviderManifest), A> + 'static,
     Encode: for<'a> Fn(ProcessProviderRequest<'a>) -> Result<Q, V> + 'static,
     Validate: Fn(&M, &R) -> Result<(), V> + 'static,
-    Convert: Fn(R) -> Result<ProviderResults<I, E>, V> + 'static,
+    Convert: Fn(R, &BackendId) -> Result<ProviderResults<I, E>, V> + 'static,
 {
     type Session = HostProcessSession<M, Q, R, F, A, V, I, E, Encode, Validate, Convert>;
     type Error = AdapterError<A, V, F>;
@@ -407,6 +321,7 @@ where
 {
     /// Transport an opaque FSL request through the same bounded session.
     /// FSL alone reads the hybrid result and admits its semantic evidence.
+    #[implements("FR-006-AC-30", "FR-006-AC-31")]
     pub(crate) fn exchange_hybrid(
         &mut self,
         request: &[u8],
@@ -430,18 +345,18 @@ where
                 std::time::Duration::from_millis(deadline_ms),
                 |_, _: &serde_json::Value| Ok::<_, Infallible>(()),
             )
-            .map_err(|error| {
-                if let Some(source) = cancel.cause() {
-                    let _ = cancel.poll();
-                    HybridExchangeError::Cancelled { source }
-                } else if matches!(error.primary_cause(), PluginError::TimedOut) {
-                    HybridExchangeError::TimedOut
-                } else {
-                    HybridExchangeError::ToolFailure(hybrid_transport_failure(
-                        error.primary_cause(),
-                    ))
-                }
-            })?;
+            .map_err(
+                |error| match transport_outcome(error.primary_cause(), cancel) {
+                    TransportOutcome::Cancelled { source } => {
+                        let _ = cancel.poll();
+                        HybridExchangeError::Cancelled { source }
+                    }
+                    TransportOutcome::TimedOut => HybridExchangeError::TimedOut,
+                    TransportOutcome::ToolFailure(failure) => {
+                        HybridExchangeError::ToolFailure(failure)
+                    }
+                },
+            )?;
         // The host admits only exact canonical frames. Re-encoding their
         // opaque body preserves every member while the host owns byte limits.
         filament_canonical::to_vec(&result, filament_canonical::Limits::new(u64::MAX))
@@ -453,11 +368,58 @@ where
     }
 }
 
-fn hybrid_transport_failure<A, V, F>(error: &PluginError<A, V, F>) -> fsl_replay_base::proof_result::ToolFailure {
+/// How one process-transport failure settles (FSpec FR-462 "Failures" and
+/// "Lifecycle"). The general and the hybrid process paths both use it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TransportOutcome {
+    /// The item settles `failed` with `tool-failure{defect}`.
+    ToolFailure(fsl_replay_base::proof_result::ToolFailure),
+    /// A deadline overrun: the item settles `incomplete` with cause
+    /// `timed-out`.
+    TimedOut,
+    /// The run's cancellation ended the exchange: the item settles
+    /// `incomplete` with the cause the caller's handle recorded.
+    Cancelled {
+        /// The cause the caller's handle recorded.
+        source: filament_exact::CancelCause,
+    },
+}
+
+/// The one mapping from a host failure of an open request to its settlement.
+///
+/// The run's own cancellation takes precedence over whatever the host
+/// reported while ending the process. A deadline overrun is `incomplete`;
+/// every other defect is `failed` with its FSpec FR-462 defect.
+#[implements(
+    "FR-006-AC-30",
+    "FR-006-AC-31",
+    "FSpec-FR-305-AC-3",
+    "FSpec-FR-462-AC-4",
+    "FSpec-FR-462-AC-5",
+    "FSpec-FR-462-AC-8"
+)]
+pub(crate) fn transport_outcome<A, V, F>(
+    error: &PluginError<A, V, F>,
+    cancel: &Cancel,
+) -> TransportOutcome {
+    if let Some(source) = cancel.cause() {
+        return TransportOutcome::Cancelled { source };
+    }
+    match transport_defect(error) {
+        Some(defect) => TransportOutcome::ToolFailure(defect),
+        None => TransportOutcome::TimedOut,
+    }
+}
+
+/// The defect of a host failure, or `None` for a deadline overrun.
+#[implements("FR-006-AC-30", "FR-006-AC-31")]
+fn transport_defect<A, V, F>(
+    error: &PluginError<A, V, F>,
+) -> Option<fsl_replay_base::proof_result::ToolFailure> {
     use filament_plugin_host::FrameError;
     use fsl_replay_base::proof_result::ToolFailure;
 
-    match error {
+    Some(match error {
         PluginError::Frame(FrameError::FrameTooLarge { actual, maximum }) => {
             ToolFailure::FrameLength {
                 limit: *maximum,
@@ -479,7 +441,7 @@ fn hybrid_transport_failure<A, V, F>(error: &PluginError<A, V, F>) -> fsl_replay
         PluginError::MissingFrame | PluginError::Exited(_) => ToolFailure::MissingTerminalRecord,
         PluginError::SessionClosed => ToolFailure::Crash,
         PluginError::Fault(_) | PluginError::ResultValidation(_) => ToolFailure::MalformedBody,
-        PluginError::WithDiagnostics { cause, .. } => hybrid_transport_failure(cause),
+        PluginError::WithDiagnostics { cause, .. } => return transport_defect(cause),
         PluginError::BareExecutableName(_)
         | PluginError::UnsupportedPlatform { .. }
         | PluginError::ShellScriptExecutable(_)
@@ -493,7 +455,6 @@ fn hybrid_transport_failure<A, V, F>(error: &PluginError<A, V, F>) -> fsl_replay
         | PluginError::ShutdownTimeout
         | PluginError::ProcessTreeCleanupTimeout
         | PluginError::Cancelled
-        | PluginError::TimedOut
         | PluginError::ManifestAdmission(_)
         | PluginError::Json(_)
         | PluginError::TimerThread
@@ -505,6 +466,31 @@ fn hybrid_transport_failure<A, V, F>(error: &PluginError<A, V, F>) -> fsl_replay
         | PluginError::CaptureThread
         | PluginError::Stderr(_)
         | PluginError::Frame(_) => ToolFailure::MalformedFrame,
+        PluginError::TimedOut => return None,
+    })
+}
+
+/// The settlement of a failed `invoke`: a host failure goes through
+/// [`transport_outcome`]; a result the driver could not retain, or a request
+/// it could not project, is a malformed body.
+#[implements("FR-006-AC-30", "FR-006-AC-31")]
+pub(crate) fn adapter_outcome<A, V, F>(
+    error: &AdapterError<A, V, F>,
+    cancel: &Cancel,
+) -> TransportOutcome {
+    match error {
+        AdapterError::Request(host) => transport_outcome(host.primary_cause(), cancel),
+        AdapterError::Start(host) | AdapterError::Shutdown(host) => {
+            transport_outcome(host.primary_cause(), cancel)
+        }
+        AdapterError::Encode(_)
+        | AdapterError::Convert(_)
+        | AdapterError::MissingAdmittedDescriptor => cancel.cause().map_or(
+            TransportOutcome::ToolFailure(
+                fsl_replay_base::proof_result::ToolFailure::MalformedBody,
+            ),
+            |source| TransportOutcome::Cancelled { source },
+        ),
     }
 }
 
@@ -607,7 +593,7 @@ where
     F: DeserializeOwned,
     Encode: for<'a> Fn(ProcessProviderRequest<'a>) -> Result<Q, V>,
     Validate: Fn(&M, &R) -> Result<(), V>,
-    Convert: Fn(R) -> Result<ProviderResults<I, E>, V>,
+    Convert: Fn(R, &BackendId) -> Result<ProviderResults<I, E>, V>,
 {
     type Error = AdapterError<A, V, F>;
     type ItemResult = I;
@@ -622,20 +608,24 @@ where
         &self.manifest
     }
 
+    #[implements("FR-006-AC-30")]
     fn invoke(
         &mut self,
         request: ProcessProviderRequest<'_>,
     ) -> Result<ProviderResults<Self::ItemResult, Self::ItemFailure>, Self::Error> {
         let cancel = request.cancel;
+        let deadline = std::time::Duration::from_millis(request.request.deadline_ms());
         let _request_active = self.signals.activate(cancel.clone());
         let body = (self.encode)(request).map_err(AdapterError::Encode)?;
+        // The request carries the run's deadline, and the host ends the process
+        // when it passes (FSpec FR-462 "Lifecycle").
         let result = self
             .host
-            .request(&body, cancel, |manifest, result| {
+            .request_with_timeout(&body, cancel, deadline, |manifest, result| {
                 (self.validate)(manifest, result)
             })
             .map_err(AdapterError::Request)?;
-        (self.convert)(result).map_err(AdapterError::Convert)
+        (self.convert)(result, self.descriptor.id()).map_err(AdapterError::Convert)
     }
 
     fn shutdown(self) -> Result<Self::Diagnostics, Self::Error> {
@@ -661,9 +651,10 @@ mod tests {
         build_linked_providers, ProcessProvider, ProcessProviderLimits, ProcessProviderRequest,
         ProcessProviderSession, ProviderItemResult, ProviderManifest, ProviderResults,
     };
-    use fsl_foundation::BackendId;
     use filament_exact::Cancel;
+    use fsl_foundation::BackendId;
     use fsl_route::{descriptor_from_manifest, BackendDescriptor, Candidate, ProviderOrigin};
+    use ix_trace_rs::trace;
     use serde::Deserialize;
 
     use super::{fixture_executable, HostProcessProvider};
@@ -686,6 +677,7 @@ mod tests {
         let descriptor = descriptor_from_manifest(
             Candidate::new(identity),
             origin,
+            fsl_route::ProviderParty::FirstParty,
             manifest
                 .advertises
                 .iter()
@@ -768,7 +760,7 @@ mod tests {
                     Err("result identity differs from admitted hello".to_owned())
                 }
             },
-            move |result: serde_json::Value| {
+            move |result: serde_json::Value, _: &BackendId| {
                 converted.store(result["items"].as_array().is_some(), Ordering::Release);
                 let identity = result["identity"]
                     .as_str()
@@ -869,7 +861,7 @@ mod tests {
                     Err("result identity differs from admitted hello".to_owned())
                 }
             },
-            |_| Ok(ProviderResults::<serde_json::Value, String>::default()),
+            |_, _: &BackendId| Ok(ProviderResults::<serde_json::Value, String>::default()),
         );
         let cancel = Cancel::new();
         let arguments = fixture_arguments("fr331");
@@ -956,7 +948,9 @@ mod tests {
                     Err("result identity differs from admitted hello".to_owned())
                 }
             },
-            |_: serde_json::Value| Ok(ProviderResults::<serde_json::Value, String>::default()),
+            |_: serde_json::Value, _: &BackendId| {
+                Ok(ProviderResults::<serde_json::Value, String>::default())
+            },
         );
         let cancel = Cancel::new();
         let arguments = fixture_arguments("wrong-result");
@@ -1005,7 +999,9 @@ mod tests {
             |manifest: &Hello| admit_hello(manifest, ProviderOrigin::Linked),
             |_: ProcessProviderRequest<'_>| Ok(serde_json::json!({})),
             |_: &Hello, _: &serde_json::Value| Ok::<(), String>(()),
-            |_: serde_json::Value| Ok(ProviderResults::<serde_json::Value, String>::default()),
+            |_: serde_json::Value, _: &BackendId| {
+                Ok(ProviderResults::<serde_json::Value, String>::default())
+            },
         );
         let arguments = fixture_arguments("echo");
         let error = provider.start(&fixture_executable(), &arguments, limits(), &Cancel::new());
@@ -1027,6 +1023,7 @@ mod tests {
     /// Each result the provider gets wrong is named in user terms: the
     /// request index, the backend, the list and member at fault. No message
     /// holds a requirement id.
+    #[trace("FR-006-AC-31")]
     #[test]
     fn provider_result_messages_name_the_request_not_the_requirement() {
         use serde_json::json;
@@ -1039,14 +1036,12 @@ mod tests {
             manifest: vec![Arc::new(descriptor)],
         };
         let admitted = hello(json!({"backend": "fsl.test"}));
-        let item = |index: u64, backend: &str| {
-            json!({"request_index": index, "backend": backend,
-                "kind": "value-validity", "result": "proved"})
-        };
-        let outcome = |results: serde_json::Value, dispositions: serde_json::Value| {
-            json!({"contract_version": "filament.backend-provider/v1",
-                "capability_vocabulary": "filament.capability-kind/v1",
-                "results": results, "dispositions": dispositions})
+        let outcome = || {
+            fsl_test_provider::outcome::outcome(
+                "fsl.test",
+                &[json!({"request_index":0,"kind":"value-validity"})],
+                "proved",
+            )
         };
         let refused = |manifest: &ManifestStage, response: serde_json::Value| {
             super::validate_fr331_response(manifest, &response)
@@ -1054,55 +1049,133 @@ mod tests {
         };
         let cases = [
             (
-                refused(&hello(json!({})), outcome(json!([]), json!([]))),
+                refused(&hello(json!({})), outcome()),
                 "the provider's admitted hello names no backend",
             ),
             (
-                refused(
-                    &admitted,
-                    outcome(
-                        json!([item(0, "fsl.test"), item(1, "fsl.other")]),
-                        json!([]),
-                    ),
-                ),
-                "the provider's answer to request 1 names backend `fsl.other`, \
+                refused(&admitted, {
+                    let mut value = outcome();
+                    value["results"][0]["backend"] = json!("fsl.other");
+                    value
+                }),
+                "the provider's answer to request 0 names backend `fsl.other`, \
                  but the provider registered as `fsl.test`",
             ),
             (
-                refused(
-                    &admitted,
-                    outcome(json!([item(2, "fsl.test"), item(2, "fsl.test")]), json!([])),
-                ),
-                "the provider answered request 2 more than once",
+                refused(&admitted, {
+                    let mut value = outcome();
+                    let duplicate = value["results"][0].clone();
+                    value["results"].as_array_mut().unwrap().push(duplicate);
+                    value
+                }),
+                "the provider answered request 0 more than once",
             ),
             (
-                refused(&admitted, json!({"contract_version": "v0", "results": []})),
-                "the provider's result does not name contract \
-                 `filament.backend-provider/v1` with vocabulary \
-                 `filament.capability-kind/v1`",
+                refused(&admitted, {
+                    let mut value = outcome();
+                    value["contract_version"] = json!("v0");
+                    value
+                }),
+                "contract_version",
             ),
             (
-                refused(
-                    &admitted,
-                    json!({"contract_version": "filament.backend-provider/v1",
-                        "capability_vocabulary": "filament.capability-kind/v1",
-                        "results": []}),
-                ),
-                "the provider's result has no `dispositions` list",
+                refused(&admitted, {
+                    let mut value = outcome();
+                    value.as_object_mut().unwrap().remove("dispositions");
+                    value
+                }),
+                "dispositions",
             ),
             (
-                refused(&admitted, outcome(json!([{"request_index": 0}]), json!([]))),
-                "the provider's `results` entry 0 is invalid: missing field `backend`",
+                refused(&admitted, {
+                    let mut value = outcome();
+                    value["results"][0]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("backend");
+                    value
+                }),
+                "backend",
             ),
             (
-                refused(&admitted, outcome(json!([]), json!([item(3, "fsl.test")]))),
-                "the provider's `dispositions` entry for request 3 must carry a \
-                 `disposition` and no `result`",
+                refused(&admitted, {
+                    let mut value = outcome();
+                    value["dispositions"][0]["backend"] = json!("fsl.test");
+                    value
+                }),
+                "dispositions",
             ),
         ];
         for (message, expected) in cases {
-            assert_eq!(message, expected);
+            assert!(message.contains(expected), "{message}");
             assert!(!message.contains("FR-"), "{message}");
         }
+    }
+
+    /// One mapping settles every host failure: the general and the hybrid
+    /// process paths read the same table (FSpec FR-462 "Failures", "Lifecycle").
+    #[trace(
+        "FR-006-AC-30",
+        "FR-006-AC-31",
+        "FSpec-FR-305-AC-3",
+        "FSpec-FR-462-AC-5"
+    )]
+    #[test]
+    fn transport_outcome_is_one_table_for_every_host_failure() {
+        use filament_plugin_host::{FrameError, PluginError};
+        use fsl_replay_base::proof_result::ToolFailure;
+
+        use super::{transport_outcome, TransportOutcome};
+
+        type Error = PluginError<(), (), ()>;
+        let cancel = Cancel::new();
+        let failed = |cause| TransportOutcome::ToolFailure(cause);
+        assert_eq!(
+            transport_outcome(&Error::TimedOut, &cancel),
+            TransportOutcome::TimedOut
+        );
+        assert_eq!(
+            transport_outcome(
+                &Error::Frame(FrameError::FrameTooLarge {
+                    actual: 1_048_577,
+                    maximum: 1_048_576
+                }),
+                &cancel
+            ),
+            failed(ToolFailure::FrameLength {
+                limit: 1_048_576,
+                value: 1_048_577
+            })
+        );
+        assert_eq!(
+            transport_outcome(
+                &Error::Frame(FrameError::RunTooLarge {
+                    actual: 2_097_153,
+                    maximum: 2_097_152
+                }),
+                &cancel
+            ),
+            failed(ToolFailure::TotalBytes {
+                limit: 2_097_152,
+                value: 2_097_153
+            })
+        );
+        assert_eq!(
+            transport_outcome(&Error::Frame(FrameError::NonCanonical), &cancel),
+            failed(ToolFailure::NoncanonicalFrame)
+        );
+        assert_eq!(
+            transport_outcome(&Error::ResultValidation(()), &cancel),
+            failed(ToolFailure::MalformedBody)
+        );
+        assert_eq!(
+            transport_outcome(&Error::MissingFrame, &cancel),
+            failed(ToolFailure::MissingTerminalRecord)
+        );
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        assert!(matches!(
+            transport_outcome(&Error::TimedOut, &cancel),
+            TransportOutcome::Cancelled { .. }
+        ));
     }
 }

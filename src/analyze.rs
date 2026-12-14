@@ -384,6 +384,7 @@ mod tests {
         BackendDescriptor::new(
             Candidate::new(BackendId::new(id)),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             modes.iter().map(|mode| (KIND, *mode)),
             modes
                 .contains(&Mode::Bounded)
@@ -649,6 +650,7 @@ mod tests {
                 fsl_route::BackendDescriptor::new(
                     Candidate::new(BackendId::new("bounded-only")),
                     fsl_route::ProviderOrigin::Linked,
+                    fsl_route::ProviderParty::FirstParty,
                     [(kind, fsl_route::Mode::Bounded)],
                     Some(BTreeSet::from([fsl_foundation::bound::DomainKind::Integer])),
                     None,
