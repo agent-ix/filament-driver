@@ -8,7 +8,7 @@ use std::process::Command;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use super::{provider_run, FSL, PROVIDER_BACKEND};
+use super::{provider_run, test_provider_path, FSL, PROVIDER_BACKEND};
 
 /// The provider writes this marker before hello, even if no request is sent.
 fn fixture(root: &Path, requirements: bool) -> Value {
@@ -36,6 +36,27 @@ fn fixture(root: &Path, requirements: bool) -> Value {
 }
 
 fn run(root: &Path, configured: bool, args: &[&str], exit: i32) -> (Value, Vec<u8>) {
+    run_with_provider_start(root, configured, args, exit, configured)
+}
+
+fn run_before_providers(
+    root: &Path,
+    configured: bool,
+    args: &[&str],
+    exit: i32,
+) -> (Value, Vec<u8>) {
+    let output = run_with_provider_start(root, configured, args, exit, false);
+    assert!(!root.join("started").exists());
+    output
+}
+
+fn run_with_provider_start(
+    root: &Path,
+    configured: bool,
+    args: &[&str],
+    exit: i32,
+    provider_started: bool,
+) -> (Value, Vec<u8>) {
     let mut command = Command::new(FSL);
     command
         .current_dir(root)
@@ -46,7 +67,15 @@ fn run(root: &Path, configured: bool, args: &[&str], exit: i32) -> (Value, Vec<u
     }
     let output = command.output().unwrap();
     assert_eq!(output.status.code(), Some(exit), "{command:?} {output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
+    let expected_stderr = if provider_started && !cfg!(target_os = "linux") {
+        format!(
+            "process provider `{}`: max_memory_bytes is not enforced on this platform\n",
+            test_provider_path::executable().display()
+        )
+    } else {
+        String::new()
+    };
+    assert_eq!(output.stderr, expected_stderr.as_bytes(), "{output:?}");
     let document: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(document["format"], "filament-outcome/1", "{document}");
     assert_eq!(document["operation"], "execute", "{document}");
@@ -141,14 +170,14 @@ fn engine_preflight_order() {
     for configured in [false, true] {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        let (unknown, _) = run(root, configured, &["--engine", "gpu"], 20);
+        let (unknown, _) = run_before_providers(root, configured, &["--engine", "gpu"], 20);
         assert_eq!(unknown["category"], "refusal");
         assert_eq!(unknown["diagnostics"][0]["code"], "invalid-request");
         assert!(unknown["diagnostics"][0]["message"]
             .as_str()
             .unwrap()
             .contains("gpu"));
-        let (absent, _) = run(
+        let (absent, _) = run_before_providers(
             root,
             configured,
             &["--engine", "aot", "--clocks", "missing.json"],
@@ -157,10 +186,10 @@ fn engine_preflight_order() {
         unsupported(&absent, "backend-not-supplied", "aot");
         assert_eq!(absent.get("last_stage"), Some(&Value::Null));
         let mut input = fixture(root, configured);
-        let (aot, _) = run(root, configured, &["--engine", "aot"], 21);
+        let (aot, _) = run_before_providers(root, configured, &["--engine", "aot"], 21);
         unsupported(&aot, "backend-not-supplied", "aot");
         write_input(root, &json!({"format":"native-run/1","request":{}}));
-        let (malformed, _) = run(root, configured, &["--engine", "jit"], 20);
+        let (malformed, _) = run_before_providers(root, configured, &["--engine", "jit"], 20);
         assert_eq!(
             malformed["diagnostics"][0]["code"], "invalid-request",
             "{malformed}"
@@ -168,7 +197,7 @@ fn engine_preflight_order() {
         input["request"].as_object_mut().unwrap().remove("call");
         input["request"]["model_based_test"] = json!({"clause":"Small","seed":7,"max_cases":20});
         write_input(root, &input);
-        let (other, _) = run(root, configured, &["--engine", "jit"], 21);
+        let (other, _) = run_before_providers(root, configured, &["--engine", "jit"], 21);
         unsupported(&other, "backend-not-supplied", "jit");
         assert!(!root.join("started").exists());
         assert!(!root.join("sent").exists());
@@ -199,7 +228,7 @@ fn run_jit_limit_overrides() {
             let root = directory.path();
             write_input(root, &fixture(root, configured));
             let limited = format!("{setting}={bound}");
-            let (refusal, _) = run(
+            let (refusal, _) = run_before_providers(
                 root,
                 configured,
                 &["--engine", "interpreter", "--limit", &limited],
