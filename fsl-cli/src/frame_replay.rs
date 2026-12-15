@@ -364,6 +364,43 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-026-AC-6")]
+    fn provision_paths_stay_within_the_request_directory() {
+        let directory = tempfile::tempdir().expect("request directory");
+        let root = directory.path().canonicalize().expect("canonical root");
+        std::fs::create_dir(root.join("inputs")).expect("provision directory");
+        let provision = root.join("inputs/model.json");
+        std::fs::write(&provision, b"original provision").expect("original bytes");
+        assert_eq!(
+            provision_path(&root, "./inputs/model.json").expect("request-relative provision"),
+            provision
+        );
+        for rejected in ["", "../model.json", "inputs/../model.json"] {
+            assert!(matches!(
+                provision_path(&root, rejected),
+                Err(IntakeError::Path(path)) if path == rejected
+            ));
+        }
+        let absolute = provision.to_str().expect("test path is UTF-8");
+        assert!(matches!(
+            provision_path(&root, absolute),
+            Err(IntakeError::Path(path)) if path == absolute
+        ));
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().expect("outside request directory");
+            let external = outside.path().join("model.json");
+            std::fs::write(&external, b"outside provision").expect("outside bytes");
+            std::os::unix::fs::symlink(external, root.join("external.json"))
+                .expect("escaped provision symlink");
+            assert!(matches!(
+                provision_path(&root, "external.json"),
+                Err(IntakeError::Path(path)) if path == "external.json"
+            ));
+        }
+    }
+
+    #[test]
     #[trace("FR-026-AC-5", "FSpec-FR-336-AC-24")]
     fn admitted_transport_keeps_original_package_and_request_lexemes() {
         let bytes = br#"{
