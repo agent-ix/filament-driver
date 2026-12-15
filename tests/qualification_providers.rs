@@ -36,7 +36,9 @@ impl ExternalProvider for UndecidedProvider {
         Ok(request
             .items()
             .iter()
-            .map(|item| ProviderAnswer::new(item.index(), item.kind(), ProviderVerdict::Unknown).unwrap())
+            .map(|item| {
+                ProviderAnswer::new(item.index(), item.kind(), ProviderVerdict::Unknown).unwrap()
+            })
             .collect())
     }
 }
@@ -89,8 +91,12 @@ fn configured() -> (
         Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
         ProviderOrigin::Process,
         fsl_route::ProviderParty::ThirdParty,
-        [Mode::Unbounded, Mode::Bounded]
-            .map(|mode| (filament_checked::model::capability::Capability::ValueValidity, mode)),
+        [Mode::Unbounded, Mode::Bounded].map(|mode| {
+            (
+                filament_checked::model::capability::Capability::ValueValidity,
+                mode,
+            )
+        }),
         Some(BTreeSet::from([fsl_foundation::bound::DomainKind::Integer])),
         None,
     )
@@ -187,12 +193,13 @@ fn configured_provider_reaches_the_provider_aware_run_port() {
 }
 
 const COMPOSITION_ROOT: &str = "proposals/conformance-corpus-v1/drafts/protocol-residuals/";
+const COMPOSITION_INPUT_ROOT: &str = "proposals/conformance-corpus-v1/fixtures/";
 
 fn composition_fixture(
     certified: bool,
 ) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
-    let directory = xtask::published_fspec::directory(COMPOSITION_ROOT);
-    let root = directory.path().join(COMPOSITION_ROOT);
+    let directory = xtask::published_fspec::directory("proposals/conformance-corpus-v1/");
+    let root = directory.path().join(COMPOSITION_INPUT_ROOT);
     let path = root.join("inputs/composition-context-analyze.json");
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     if certified {

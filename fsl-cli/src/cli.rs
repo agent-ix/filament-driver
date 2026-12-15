@@ -12,6 +12,7 @@ use filament_driver::{
     build_linked_providers, ExecutionEngine, LimitOverrides, ProcessProvider,
     ProcessProviderLimits, ProcessProviderRequest, ProviderResults,
 };
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::provider::UnusableCounterexample;
 use fsl_command::command::{
@@ -27,15 +28,14 @@ use fsl_foundation::{
     AccountingSetting, Setting, SettingLimits, SettingName, Source, SourceIdentity, UsageCause,
     UsageRefusal,
 };
+use fsl_replay::OutcomeDocument;
+use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_spine::spine::{
     check_native_fences, parse, parse_selecting_extensions, CheckLimits, CompileRefusal,
     DependencyInput, NativeFenceRequest, ParseRequest, ProfileCatalogInput,
 };
-use filament_exact::Cancel;
-use fsl_replay::OutcomeDocument;
-use fsl_replay_base::outcome::label::Operation;
-use fsl_replay_base::limits::spine_limits::SpineLimits;
-use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_semantics_library::library::bundle::ResolvedPackageLimits;
 use ix_cli_kit::exit::{caller_exit_code, RESERVED_COMMAND_NOT_FOUND};
 use ix_cli_kit::streams::{self, Diagnostics};
@@ -635,12 +635,14 @@ fn admit_integer_division_law(
             ));
         }
     };
-    fsl_semantics_check::check::admit_integer_division(&[role.reference()], None).map_err(|refusal| {
-        Box::new(CommandResult::failure(
-            Category::InternalFailure,
-            format!("FSL did not admit its own `{value}` integer-division law: {refusal:?}"),
-        ))
-    })
+    fsl_semantics_check::check::admit_integer_division(&[role.reference()], None).map_err(
+        |refusal| {
+            Box::new(CommandResult::failure(
+                Category::InternalFailure,
+                format!("FSL did not admit its own `{value}` integer-division law: {refusal:?}"),
+            ))
+        },
+    )
 }
 
 struct SourceOptions {
@@ -758,8 +760,12 @@ fn check_fence_inventory(scanned: &Scanned) -> CommandResult {
             }
         }
         Err(cause) => CommandResult::document(
-            command::RunError::new(cause, fsl_command::Sources::default())
-                .outcome_document(Operation::CheckFences),
+            command::RunError::new(
+                Operation::CheckFences,
+                cause,
+                fsl_command::Sources::default(),
+            )
+            .outcome_document(),
         ),
     }
 }
@@ -1749,18 +1755,19 @@ impl CancellableRecords {
             });
         Self { records, cancel }
     }
-}
 
-impl Iterator for CancellableRecords {
-    type Item = io::Result<Vec<u8>>;
-
-    fn next(&mut self) -> Option<Self::Item> {
+    #[implements("FR-025-AC-9")]
+    fn next_with(
+        &self,
+        mut receive: impl FnMut() -> Result<io::Result<Vec<u8>>, std::sync::mpsc::RecvTimeoutError>,
+    ) -> Option<io::Result<Vec<u8>>> {
         loop {
             if self.cancel.cause().is_some() {
                 return None;
             }
-            match self.records.recv_timeout(Self::POLL) {
-                Ok(record) => return Some(record),
+            match receive() {
+                Ok(record) if self.cancel.cause().is_none() => return Some(record),
+                Ok(_) => return None,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
             }
@@ -1768,10 +1775,20 @@ impl Iterator for CancellableRecords {
     }
 }
 
+impl Iterator for CancellableRecords {
+    type Item = io::Result<Vec<u8>>;
+
+    #[implements("FR-025-AC-9")]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_with(|| self.records.recv_timeout(Self::POLL))
+    }
+}
+
 /// Run the `native-monitor/1` request over its record stream, writing each
 /// event to standard output before the next record is read, then the summary.
 /// The exit code is FSL's. A refusal before any record is read is the
 /// command-error envelope.
+#[implements("FR-025-AC-1", "FR-025-AC-2", "FR-025-AC-9")]
 fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Monitor)) {
         Ok(limits) => limits,
@@ -1796,7 +1813,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
     let path = options.path.clone();
     // The run is one signal-reporting session: SIGINT or SIGTERM cancels the
     // handle with cause `requested`, the record stream ends at once even
-    // while a read blocks, and FSL settles the cancelled session (exit 22).
+    // while a read blocks, and FSL retains the cancelled prefix's summary and exit.
     // The configured providers start inside it and FSL routes the request's
     // `items` to them before the first record (FSL FR-644, FR-635).
     let ran = with_started_providers(
@@ -1823,15 +1840,6 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
                 &caller,
                 cancel,
             );
-            // A stream the cancellation ended is not the complete stream, so its
-            // summary does not stand: the run is FSL's cancelled monitor run.
-            let summary = match summary {
-                Ok(_) if cancel.cause().is_some() => Err(Box::new(command::RunError::new(
-                    command::RunCause::MonitorCancelled,
-                    Default::default(),
-                ))),
-                summary => summary,
-            };
             (summary, output)
         },
     );
@@ -1848,7 +1856,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
     let summary = match summary {
         Ok(summary) => summary,
         Err(error) => {
-            return CommandResult::document(error.outcome_document(Operation::Monitor));
+            return CommandResult::document(error.outcome_document());
         }
     };
     output.line(summary.as_value(), || {
@@ -1958,10 +1966,12 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
             Err(error) => CommandResult::input_refusal(operation, error),
         },
         Verb::Format => match SourceOptions::from_scanned(verb, &scanned) {
-            Ok(options) => {
-                source_preflight(&options, operation, fsl_cst::SyntaxLimits::default().source_bytes)
-                    .unwrap_or_else(|| format_source(options))
-            }
+            Ok(options) => source_preflight(
+                &options,
+                operation,
+                fsl_cst::SyntaxLimits::default().source_bytes,
+            )
+            .unwrap_or_else(|| format_source(options)),
             Err(error) => CommandResult::input_refusal(operation, error),
         },
         Verb::Inspect => match InspectOptions::from_scanned(&scanned) {
@@ -2447,7 +2457,10 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
         && result.document_bytes.is_none()
         && result.analyze_document.is_none();
     let primary = if plain {
-        result.text_output.as_ref().map(|text| text.as_bytes().to_vec())
+        result
+            .text_output
+            .as_ref()
+            .map(|text| text.as_bytes().to_vec())
     } else if format == OutputFormat::Json {
         let encoded: Result<Option<Vec<u8>>, String> = if let Some(bytes) = &result.document_bytes {
             Ok(Some(bytes.as_bytes().to_vec()))
@@ -2479,7 +2492,10 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
             }
         }
     } else {
-        result.text_output.as_ref().map(|text| text.as_bytes().to_vec())
+        result
+            .text_output
+            .as_ref()
+            .map(|text| text.as_bytes().to_vec())
     };
     let mut category = result.category;
     if let Some(primary) = primary {
@@ -2562,8 +2578,8 @@ mod outcome_tests {
 
     use filament_semantic_value::catalog::Category;
     use fsl_replay::OutcomeDocument;
-    use fsl_replay_base::outcome::label::Operation;
     use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+    use fsl_replay_base::outcome::label::Operation;
 
     use super::{
         process_exit_code, write_diagnostic, write_result_diagnostics, CliProviderError,
@@ -2835,9 +2851,7 @@ mod outcome_tests {
             }]});
             assert_eq!(
                 analyze_text(&document, Category::Inconclusive),
-                format!(
-                    "0 Three inconclusive replay-parity\n{expected}\ninconclusive\n"
-                )
+                format!("0 Three inconclusive replay-parity\n{expected}\ninconclusive\n")
             );
         }
         let unknown = serde_json::json!({
