@@ -1398,11 +1398,10 @@ fn frame_intake_refusal(
         | IntakeError::Leaf(ReplayLeafReadError::Cancelled { cause, .. }) => {
             fsl_replay::ReplayRefusal::Cancelled(cause)
         }
-        IntakeError::Leaf(ReplayLeafReadError::Bound { bound, .. }) => {
-            fsl_replay::ReplayRefusal::Request(
-                fsl_replay_base::request::ReplayRequestRefusal::BoundExceeded(bound),
-            )
-        }
+        IntakeError::Leaf(ReplayLeafReadError::Bound { bound, .. })
+        | IntakeError::EnvelopeBound(bound) => fsl_replay::ReplayRefusal::Request(
+            fsl_replay_base::request::ReplayRequestRefusal::BoundExceeded(bound),
+        ),
         other => {
             return with_format(
                 CommandResult::input_refusal(Operation::Replay, other.to_string()),

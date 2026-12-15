@@ -49,6 +49,8 @@ pub(crate) enum IntakeError {
     Transcript(#[from] fsl_replay_base::witness::MalformedTranscript),
     #[error(transparent)]
     Graph(#[from] fsl_package_base::wire_id::WireGraphError),
+    #[error("{0} at /envelope")]
+    EnvelopeBound(fsl_replay::BoundExceeded),
 }
 
 /// One duplicate-admitted document and its original lexical bytes.
@@ -141,6 +143,8 @@ impl FrameTransport<'_> {
         use fsl_replay_base::witness::WitnessPacket;
 
         poll(cancel)?;
+        fsl_replay::BoundExceeded::check(self.envelope.get().len(), limits)
+            .map_err(IntakeError::EnvelopeBound)?;
         let fields = self.packet_fields()?;
         let context = decode::ReadContext { graph, cancel };
         let value = |raw: &serde_json::value::RawValue, pointer: &str| {
