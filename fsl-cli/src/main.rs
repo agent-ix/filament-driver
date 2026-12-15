@@ -11,6 +11,7 @@ mod cli;
 mod clocks;
 mod composition_text;
 mod extension_set;
+mod frame_replay;
 mod native_text;
 mod options;
 #[allow(
