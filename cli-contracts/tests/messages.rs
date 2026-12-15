@@ -130,10 +130,14 @@ fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
 }
 
 // The settings FSL FR-255 "Lifecycle caller-limit coverage" gives `analyze`
-// and `monitor`, written out by hand from that section (checked against FSL PR
-// #4251 at a40e67f2f0, QSL-3716), one stage per row. The section gives no
+// and `monitor`, written out by hand from that section at the selected cohort,
+// one stage per row. The section gives no
 // listing order, so the listing is compared as a set. `smt.*` is left out: the
 // section says neither verb accepts it yet.
+// The cohort also lacks the declared spill-memory caller setting (QSL-4752).
+// These exact listings cover the implemented surface, not all FR-255 coverage.
+// `projection_bytes` is the eleventh shared accounting counter (FR-100-AC-13),
+// resolved through the same accounting interface as the other ten.
 //
 // One rule for both verbs: the listing names every setting the section gives the
 // request ("The listing of the settings `analyze` and `monitor` accept names
@@ -154,8 +158,8 @@ const SHARED_BY_ANALYZE_AND_MONITOR: &[(&str, &str)] = &[
     ("admission", "population_members work_units ancestor_steps"),
     ("observation", "input_bytes objects values"),
     ("identity", "input_bytes"),
-    ("i2", "input_bytes nodes edges occurrences diagnostics work_units native_join_storage"),
-    ("accounting", "integer_bits decimal_digits scale_expansion text_input_bytes text_scalars normalized_scalars unit_edges value_occurrences work_units result_units"),
+    ("i2", "input_bytes nodes edges occurrences diagnostics work_units native_join_storage read_storage_bytes"),
+    ("accounting", "integer_bits decimal_digits scale_expansion text_input_bytes text_scalars normalized_scalars unit_edges value_occurrences work_units result_units projection_bytes"),
     ("dependency", "libraries import_edges source_bytes"),
     ("library", "definitions dependency_edges artifact_bytes single_artifact_bytes"),
     ("intake", "input_bytes"),
@@ -163,7 +167,7 @@ const SHARED_BY_ANALYZE_AND_MONITOR: &[(&str, &str)] = &[
 
 /// The settings analysis items consume.
 const ANALYSIS_ITEM_SETTINGS: &[(&str, &str)] = &[
-    ("emit", "output_bytes"),
+    ("emit", "output_bytes use_location_work_units use_location_storage"),
     ("expansion", "max_candidates"),
     ("simulation", "max_steps"),
     ("model_check", "max_states max_transitions max_automaton_states witness_samples max_walk_steps max_witness_set max_relation_tuples max_live_instances max_store_buffer max_messages"),
@@ -179,10 +183,13 @@ const ANALYSIS_ITEM_SETTINGS: &[(&str, &str)] = &[
 
 const ANALYZE_OWN_SETTINGS: &[(&str, &str)] = &[("replay", "input_bytes")];
 
-const MONITOR_OWN_SETTINGS: &[(&str, &str)] = &[(
-    "monitor",
-    "max_window_values retained_positions retained_identities preparation_work_units preparation_storage",
-)];
+const MONITOR_OWN_SETTINGS: &[(&str, &str)] = &[
+    (
+        "monitor",
+        "max_window_values retained_positions retained_identities preparation_work_units preparation_storage",
+    ),
+    ("progress", "covered_positions"),
+];
 
 /// Check that `verb`'s unknown-setting refusal over `request` lists exactly the
 /// settings of `required`.
@@ -222,10 +229,9 @@ fn lists_exactly(
     Ok(())
 }
 
-/// Red until QSL-3716 is fixed in FSL.
 #[trace("TC-049", "FR-002-AC-31", "FR-003-AC-12", "FSL-FR-255-AC-24")]
 #[test]
-fn analyze_lists_every_limit_setting_fsl_fr_255_gives_it() -> Result<(), Box<dyn std::error::Error>>
+fn analyze_lists_every_supported_lifecycle_limit_setting() -> Result<(), Box<dyn std::error::Error>>
 {
     lists_exactly(
         "analyze",
@@ -244,10 +250,9 @@ const MONITOR_REQUEST_WITH_ITEMS: &str = r#"{"format":"native-monitor/1","reques
 "document":"Load","formal_revision":1}},"clauses":[{"name":"StaysLow"}],"trace":{"kind":"finite"},
 "items":[{"claim":"Nonnegative","kind":"value-validity"}]}}"#;
 
-/// Red until QSL-3716 is fixed in FSL.
 #[trace("TC-049", "FR-002-AC-31", "FR-003-AC-12", "FSL-FR-255-AC-24")]
 #[test]
-fn monitor_lists_every_limit_setting_fsl_fr_255_gives_it() -> Result<(), Box<dyn std::error::Error>>
+fn monitor_lists_every_supported_lifecycle_limit_setting() -> Result<(), Box<dyn std::error::Error>>
 {
     lists_exactly(
         "monitor",
@@ -378,18 +383,24 @@ fn a_non_utf8_argument_after_a_verb_is_refused_on_stdout_a_non_utf8_verb_on_stde
     Ok(())
 }
 
-const NOT_AVAILABLE: &str =
-    "is not available in this build; running it exits 21 (unsupported_operation).\n\n";
-
-/// Trace: FR-002-AC-25
 /// Provenance: QSL-2931
+#[trace("FR-002-AC-25", "FR-002-AC-32")]
 #[test]
-fn help_for_a_verb_this_build_does_not_route_says_so_first_and_exits_zero(
+fn help_for_routed_prove_and_generate_names_the_request_and_accepted_options(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = CliCase::from_environment()?;
-    for (verb, usage) in [("generate", "generate [options]")] {
+    for (verb, options) in [
+        (
+            "prove",
+            "  --limit name=value (repeatable)\n  --provider-config <path>\n  --provider-limit name=value (repeatable)\n  --require-certified\n  --format text|json\n",
+        ),
+        (
+            "generate",
+            "  --output <directory>\n  --limit name=value (repeatable)\n  --provider-config <path>\n  --provider-limit name=value (repeatable)\n  --format text|json\n",
+        ),
+    ] {
         let expected = format!(
-            "fsl {verb} {NOT_AVAILABLE}Usage: fsl {usage}\n\n{verb} options:\n  --format text|json\n"
+            "Usage: fsl {verb} [options] <request-file>\n\n{verb} options:\n{options}"
         );
         for args in [vec![verb, "--help"], vec![verb, "-h"], vec!["help", verb]] {
             let output = case.run(&args)?;
@@ -397,14 +408,6 @@ fn help_for_a_verb_this_build_does_not_route_says_so_first_and_exits_zero(
             assert!(output.0.stderr.is_empty(), "{args:?} {output:?}");
             assert_eq!(output.stdout_text()?, expected, "{args:?}");
         }
-        let run = case.run(&[verb])?;
-        assert_eq!(run.0.status.code(), Some(21), "{run:?}");
-        assert_eq!(
-            run.stdout_text()?,
-            format!(
-                "{verb}: unsupported (exit 21)\n<no-source>: unsupported_operation: fsl {verb}: this build does not route the {verb} operation (unsupported_operation)\n  cause: operation-not-routed\n"
-            )
-        );
     }
     Ok(())
 }
