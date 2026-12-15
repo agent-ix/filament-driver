@@ -17,6 +17,9 @@ use fsl_replay_spine::spine::{call_site::call_site, DependencyInput, SuppliedLib
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+#[path = "common/test_provider_path.rs"]
+mod test_provider_path;
+
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
 const AUTHORITY: &str = "agent-ix";
 const PROGRAM_ID: &str = "test:replay-program";
@@ -447,5 +450,95 @@ fn a_claim_free_source_with_an_observation_refuses_source_unavailable() {
             .expect("original native refusal")
             .contains("/replay/observation"),
         "{document}"
+    );
+}
+
+#[trace("FR-006-AC-34", "FR-026-AC-6")]
+#[test]
+fn retained_frame_validates_configuration_without_starting_a_provider_session() {
+    let directory = tempfile::tempdir().expect("request directory");
+    let started = directory.path().join("provider-started");
+    let config = write(
+        directory.path(),
+        "providers.json",
+        &json!({
+            "format": "filament.provider-config/v1",
+            "providers": [{"path": test_provider_path::executable(), "arguments": [
+                "agent-ix/provider/test", "unbounded", "proved", "-", "-", "-", "-",
+                started.to_str().expect("UTF-8 marker")
+            ]}]
+        }),
+    );
+    let request = write(
+        directory.path(),
+        "frame.json",
+        &json!({
+            "format": "native-frame-replay/1", "request": {}, "envelope": {}
+        }),
+    );
+    let output = Command::new(FSL)
+        .arg("replay")
+        .arg(&request)
+        .arg("--provider-config")
+        .arg(&config)
+        .args(["--format", "json"])
+        .output()
+        .expect("fresh retained-frame process");
+    assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
+    assert_eq!(
+        document(&output)["diagnostics"][0]["code"],
+        "invalid-request"
+    );
+    assert!(
+        !started.exists(),
+        "retained frame admission must not start a provider"
+    );
+
+    let malformed = write(
+        directory.path(),
+        "malformed-providers.json",
+        &json!({
+            "format": "filament.provider-config/v1", "providers": [ {} ]
+        }),
+    );
+    let missing = directory.path().join("request-must-not-be-read.json");
+    let output = Command::new(FSL)
+        .arg("replay")
+        .arg(&missing)
+        .arg("--provider-config")
+        .arg(&malformed)
+        .args(["--format", "json"])
+        .output()
+        .expect("configuration refusal process");
+    assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
+    let refusal = document(&output);
+    assert!(
+        refusal["diagnostics"][0]["message"]
+            .as_str()
+            .expect("configuration diagnostic")
+            .contains("provider"),
+        "{refusal}"
+    );
+    assert!(!started.exists());
+
+    let generic = write(
+        directory.path(),
+        "generic.json",
+        &json!({
+            "format": "native-replay/1", "request": {}
+        }),
+    );
+    let output = Command::new(FSL)
+        .arg("replay")
+        .arg(&generic)
+        .arg("--provider-config")
+        .arg(&config)
+        .args(["--format", "json"])
+        .output()
+        .expect("unchanged generic replay provider lifecycle");
+    assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
+    assert_eq!(
+        std::fs::read(&started).expect("generic replay starts its configured provider"),
+        b"started"
     );
 }
