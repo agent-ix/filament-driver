@@ -143,8 +143,7 @@ fn run_result(result: Result<command::RunResult, Box<command::RunError>>) -> Com
         }
         Err(error) => {
             let sources = fsl_command::render_sources(error.sources());
-            CommandResult::document(error.outcome_document(Operation::Execute))
-                .with_sources(sources)
+            CommandResult::document(error.outcome_document()).with_sources(sources)
         }
     }
 }
@@ -180,8 +179,7 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
         Err(error) => {
             let hint = export_example_hint(&error.cause);
             let sources = fsl_command::render_sources(error.sources());
-            let refusal = CommandResult::document(error.outcome_document(Operation::Export))
-                .with_sources(sources);
+            let refusal = CommandResult::document(error.outcome_document()).with_sources(sources);
             let refusal = with_format(refusal, format);
             return match hint {
                 Some(hint) if format == OutputFormat::Text => with_hint_line(refusal, hint),
@@ -275,7 +273,7 @@ pub(super) fn compile(options: CompileOptions, format: OutputFormat) -> CommandR
                 ),
             )
         }
-        Err(error) => CommandResult::document(error.outcome_document(Operation::Package)),
+        Err(error) => CommandResult::document(error.outcome_document()),
     }
 }
 
@@ -1090,7 +1088,7 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
     };
     match written {
         Ok(result) => analyze_result(result.value.as_value().clone(), result.exit_code, format),
-        Err(error) => CommandResult::document(error.outcome_document(Operation::Analyze)),
+        Err(error) => CommandResult::document(error.outcome_document()),
     }
 }
 
@@ -1146,7 +1144,7 @@ pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandRe
     };
     match written {
         Ok(result) => lifecycle_result(result.outcome.as_json(), result.exit_code, format, "prove"),
-        Err(error) => CommandResult::document(error.outcome_document(Operation::Prove)),
+        Err(error) => CommandResult::document(error.outcome_document()),
     }
 }
 
@@ -1328,10 +1326,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
             Some(document) => with_format(CommandResult::document(document), format),
             None => native_result(result.value.as_value().clone(), result.exit_code),
         },
-        Err(error) => with_format(
-            CommandResult::document(error.outcome_document(Operation::Replay)),
-            format,
-        ),
+        Err(error) => with_format(CommandResult::document(error.outcome_document()), format),
     }
 }
 
@@ -1461,8 +1456,8 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
         // The typed read cause renders through FSL's native outcome path,
         // never through a message string.
         command::GenerateRunFailure::InputAdmission(cause) => {
-            let error = command::RunError::new(*cause, Default::default());
-            CommandResult::document(error.outcome_document(Operation::Generate))
+            let error = command::RunError::new(Operation::Generate, *cause, Default::default());
+            CommandResult::document(error.outcome_document())
         }
         command::GenerateRunFailure::OutputExists { path } => CommandResult::input_refusal(
             Operation::Generate,

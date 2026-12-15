@@ -18,18 +18,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use filament_driver::{execute, ExecutionEngine, ExecutionRequest, ObjectEnvironment};
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
-#[cfg(all(unix, feature = "tc018-test-adapter"))]
-use fsl_replay_spine::spine::{check, parse, select, ParseRequest};
+use fsl_replay::OutcomeDocument;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
-use fsl_replay_spine::spine::{default_accounting, Call, DependencyInput, DEFAULT_WORK_UNITS};
-use filament_exact::Cancel;
-use fsl_replay::OutcomeDocument;
 use fsl_replay_base::outcome::label::Operation;
+#[cfg(all(unix, feature = "tc018-test-adapter"))]
+use fsl_replay_spine::spine::{check, parse, select, ParseRequest};
+use fsl_replay_spine::spine::{default_accounting, Call, DependencyInput, DEFAULT_WORK_UNITS};
 use ix_trace_rs::trace;
 
 #[path = "common/test_provider_path.rs"]
@@ -611,10 +611,8 @@ fn missing_source_emits_fsl_io_error_document_and_diagnostic() {
     let error = fsl_command::command::prepare_run(&request)
         .err()
         .expect("owner refuses missing request");
-    let expected = fsl_command::outcome_format::outcome_document_bytes(
-        &error.outcome_document(Operation::Execute),
-    )
-    .expect("encode owner refusal");
+    let expected = fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+        .expect("encode owner refusal");
     // OS error wording is owned by the same intake operation.
     let mut expected = expected;
     expected.push(b'\n');

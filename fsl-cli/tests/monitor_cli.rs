@@ -346,7 +346,7 @@ fn run_monitor_request_error_before_a_batch_document_keeps_the_outcome() {
         &negotiation,
     ))
     .expect_err("the batch records member is required");
-    let outcome = error.outcome_document(fsl_replay::Operation::Execute);
+    let outcome = error.outcome_document();
     let mut expected = fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap();
     expected.push(b'\n');
     let output = run_binary(&request, Some("json"));
@@ -718,7 +718,7 @@ fn text_mode_writes_event_lines_then_clause_lines_and_the_counts() {
 
 /// FR-025, FSL FR-624: SIGTERM or SIGINT while the record stream is still
 /// open ends the run at once, with no further record read, as FSL's
-/// cancelled monitor run: its outcome document is the last line and the
+/// cancelled monitor run: its original summary is the last line and the
 /// process exits 22 rather than by the signal. QSL-2284.
 #[trace("TC-039", "FR-025-AC-9")]
 #[test]
@@ -734,36 +734,52 @@ fn a_signal_ends_an_open_stream_as_a_cancelled_run() {
         }
         let document: Value =
             serde_json::from_str(lines.last().expect("a last line")).expect("json");
-        assert_eq!(document["category"], "incomplete", "{signal}: {document}");
-        assert_eq!(document["operation"], "monitor", "{signal}: {document}");
+        assert_eq!(
+            document["format"], "filament.monitor-summary/1",
+            "{signal}: {document}"
+        );
+        assert_eq!(document["cancelled"], "requested", "{signal}: {document}");
+        let count = document["records"].as_u64().expect("admitted record count");
+        assert!((1..=2).contains(&count), "{signal}: {document}");
+        assert_eq!(document["refused"], 0, "{signal}: {document}");
+        for event in &lines[..lines.len() - 1] {
+            let event: Value = serde_json::from_str(event).expect("event JSON");
+            assert_eq!(event["format"], "filament.monitor-event/1");
+            assert!(event["record"].as_u64().expect("record index") < count);
+        }
         assert!(
             lines.len() >= 2,
-            "{signal}: events precede the refusal outcome: {lines:?}"
+            "{signal}: events precede the admitted-prefix summary: {lines:?}"
         );
     }
 }
 
 /// The text-mode twin: the events already written stay, the cancelled run's
-/// text outcome follows on stdout, and stderr stays empty.
+/// original text summary follows on stdout, and stderr stays empty.
 #[trace("TC-039", "FR-025-AC-9")]
 #[test]
-fn a_signal_in_text_mode_appends_the_text_outcome_after_the_events() {
+fn a_signal_in_text_mode_appends_the_original_summary_after_the_events() {
     for signal in ["-TERM", "-INT"] {
         let (status, lines, stderr) = signalled_stream(signal, "text");
         assert_eq!(status, Some(22), "{signal}");
         assert!(stderr.is_empty(), "{signal}: {stderr:?}");
-        let header = lines
+        let summary = lines
             .iter()
-            .position(|line| line.starts_with("monitor: incomplete (exit 22)"))
-            .unwrap_or_else(|| panic!("{signal}: the text outcome: {lines:?}"));
+            .position(|line| line.starts_with("Never "))
+            .unwrap_or_else(|| panic!("{signal}: the text summary: {lines:?}"));
         assert!(
-            header > 0,
-            "{signal}: an event precedes the outcome: {lines:?}"
+            summary > 0,
+            "{signal}: an event precedes the summary: {lines:?}"
         );
         assert!(
-            lines[..header]
-                .iter()
-                .all(|line| !line.starts_with("monitor: ")),
+            lines.iter().all(|line| !line.starts_with("monitor: ")),
+            "{signal}: {lines:?}"
+        );
+        assert!(
+            matches!(
+                lines.last().map(String::as_str),
+                Some("records 1 refused 0" | "records 2 refused 0")
+            ),
             "{signal}: {lines:?}"
         );
     }

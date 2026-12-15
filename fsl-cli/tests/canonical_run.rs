@@ -53,10 +53,8 @@ fn assert_owner_parity(path: &Path, overrides: &RequestOverrides<'_>, actual: &O
         }
         Err(error) => (
             serde_json::from_slice(
-                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document(
-                    fsl_replay_base::outcome::label::Operation::Execute,
-                ))
-                .expect("refusal bytes"),
+                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                    .expect("refusal bytes"),
             )
             .expect("refusal JSON"),
             error.category().exit_code(),

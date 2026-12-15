@@ -599,7 +599,7 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
         }
         other => panic!("the native transfer selection must run: {other:?}"),
     }
-    let expected = error.outcome_document(Operation::Execute);
+    let expected = error.outcome_document();
     let output = Command::new(FSL)
         .arg("run")
         .arg(&path)
@@ -641,7 +641,7 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                     outcome.document().category().exit_code(),
                 ),
                 Err(error) => {
-                    let document = error.outcome_document(Operation::Package);
+                    let document = error.outcome_document();
                     let exit_code = document.category().exit_code();
                     (outcome_value(&document), exit_code)
                 }
@@ -1727,9 +1727,7 @@ fn timed_event_profile_cause_removed() {
         &filament_exact::Cancel::new(),
     )
     .expect_err("the frontend refuses model time over an untimed model");
-    let frontend_document = outcome_value(
-        &frontend_error.outcome_document(fsl_replay_base::outcome::label::Operation::Analyze),
-    );
+    let frontend_document = outcome_value(&frontend_error.outcome_document());
     let (document, exit) = request.json();
     assert_eq!(exit, Some(20), "{document}");
     assert_eq!(document["operation"], "analyze");
@@ -2833,7 +2831,7 @@ fn run_refuses_a_bare_integer_argument_with_the_owner_refusal() {
     let error = fsl_command::command::prepare_run(&request)
         .err()
         .expect("the owner refuses a bare argument before preparing a call");
-    let expected = error.outcome_document(fsl_replay_base::outcome::label::Operation::Execute);
+    let expected = error.outcome_document();
     let mut expected_bytes = fsl_command::outcome_format::outcome_document_bytes(&expected)
         .expect("the owner refusal document");
     expected_bytes.push(b'\n');

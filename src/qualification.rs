@@ -51,6 +51,7 @@ impl DriverAnalysis {
     #[implements("FR-022-AC-14")]
     fn prepare(
         &self,
+        operation: fsl_replay::Operation,
     ) -> Result<
         (
             Cow<'_, crate::AnalyzeNegotiation>,
@@ -60,6 +61,7 @@ impl DriverAnalysis {
     > {
         let registration_fault = |_| {
             Box::new(RunError::new(
+                operation,
                 RunCause::AnalyzeFault,
                 fsl_command::Sources::default(),
             ))
@@ -96,7 +98,7 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
         caller: &CommandLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<RunResult, Box<RunError>> {
-        let (negotiation, engines) = self.prepare()?;
+        let (negotiation, engines) = self.prepare(fsl_replay::Operation::Analyze)?;
         crate::analyze(
             path,
             limits,
@@ -120,7 +122,7 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
         read_limits: &fsl_replay_planner::planner::ReadLimits,
         budget: fsl_replay_planner::planner::Budget,
     ) -> Result<fsl_replay_planner::planner::PlannerResult, Box<RunError>> {
-        let (negotiation, engines) = self.prepare()?;
+        let (negotiation, engines) = self.prepare(fsl_replay::Operation::Analyze)?;
         fsl_command::command::with_analyze_execution(
             path,
             limits,
@@ -143,7 +145,7 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
         overrides: &fsl_command::command::RequestOverrides<'_>,
         cancel: &filament_exact::Cancel,
     ) -> Result<RunResult, Box<RunError>> {
-        let (negotiation, engines) = self.prepare()?;
+        let (negotiation, engines) = self.prepare(fsl_replay::Operation::Execute)?;
         let mut request = fsl_command::command::RunRequest::new(path, negotiation.as_ref());
         request.limits = limits;
         request.overrides = *overrides;
