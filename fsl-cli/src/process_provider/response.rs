@@ -8,7 +8,7 @@ use filament_driver::{Candidate, ProviderItemResult, ProviderResults};
 use fsl_foundation::BackendId;
 use ix_trace_rs::implements;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome};
 
@@ -120,7 +120,9 @@ pub(super) fn retain_fr331_response(
             ));
         }
         if results.contains(&request_index) && value["disposition"] != "supported" {
-            return Err(format!("the provider returned a result for request {request_index} without a supported disposition"));
+            return Err(format!(
+                "the provider returned a result for request {request_index} without a supported disposition"
+            ));
         }
         // A supported disposition and its result are one item, not two answers.
         if !results.contains(&request_index) {
@@ -149,7 +151,9 @@ pub(super) fn retain_fr331_response(
             || !dispositions.contains(&request_index)
             || (value["settled_by"] == "result") != results.contains(&request_index)
         {
-            return Err(format!("the provider's accounting does not join request {request_index}'s disposition and result"));
+            return Err(format!(
+                "the provider's accounting does not join request {request_index}'s disposition and result"
+            ));
         }
     }
     if results.iter().any(|index| !dispositions.contains(index)) || dispositions != accounting {
@@ -165,7 +169,7 @@ pub(super) fn retain_fr331_response(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay::planner::{read_result_entry, EntryOrigin};
+    use fsl_replay::planner::{ProviderParty, read_result_entry};
     use fsl_replay::{DeclineCode, TerminalValue};
     use ix_trace_rs::trace;
 
@@ -247,22 +251,10 @@ mod tests {
                 "code":"invalid_runtime_input", "cause":"invalid-value",
                 "detail":{"node":"vv.narrow", "kind":"value-validity"}
             });
-            let mut entry = json!({
-                "request_index":7, "backend":"agent-ix/provider/refusal",
-                "kind":"value-validity", "result":result,
-                "diagnostic":diagnostic
-            });
-            if result == "declined" {
-                entry["cause"] = json!({"type":"invalid-input"});
-            }
-            let response = json!({
-                "contract_version":"filament.backend-provider/v1",
-                "capability_vocabulary":"filament.capability-kind/v1",
-                "results":[entry], "dispositions":[], "counterexamples":[],
-                "accounting":[{"request_index":7,"settled_by":"result"}],
-                "artifacts":[], "basis":{}, "certification":{}
-            });
-            let owner = read_result_entry(&response["results"][0], 7, EntryOrigin::Plugin)
+            let items = [json!({"request_index":7,"kind":"value-validity"})];
+            let mut response = fsl_test_provider::outcome::outcome("fsl.test", &items, result);
+            response["results"][0]["backend"] = json!("agent-ix/provider/refusal");
+            let owner = read_result_entry(&response["results"][0], 7, ProviderParty::ThirdParty)
                 .expect("the refusal fixture is valid at the owning FSL boundary");
             assert_eq!(owner.diagnostic, Some(diagnostic));
             let retained = retain_fr331_response(response.clone(), &BackendId::new("fsl.test"))
@@ -271,8 +263,11 @@ mod tests {
                 panic!("one routed item");
             };
             assert_eq!(item.request_index, 7);
-            assert_eq!(item.backend.identity, "agent-ix/provider/refusal");
-            let outcome = item.result.as_ref().expect("not a synthesized host failure");
+            assert_eq!(item.backend.id().as_str(), "agent-ix/provider/refusal");
+            let outcome = item
+                .result
+                .as_ref()
+                .expect("not a synthesized host failure");
             assert_eq!(*outcome.response, response);
             if result == "declined" {
                 assert!(matches!(
@@ -283,7 +278,7 @@ mod tests {
                     }
                 ));
             } else {
-                assert_eq!(owner.record.value(), &TerminalValue::Failed);
+                assert!(matches!(owner.record.value(), TerminalValue::Failed));
             }
         }
     }

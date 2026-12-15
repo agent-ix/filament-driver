@@ -26,8 +26,8 @@ use fsl_replay_engine::value_check::{ParameterDomain, ValueTarget};
 use fsl_semantics_check::check::capability_from_wire;
 
 use crate::process_provider::{
-    adapter_outcome, Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome,
-    TransportOutcome,
+    Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome, TransportOutcome,
+    adapter_outcome,
 };
 
 #[cfg(test)]
@@ -153,7 +153,8 @@ fn answered_results(
                 Some(result) => result_answer(item.kind(), result, target, backend, package),
                 None => (item.kind(), tool_failed(ToolFailure::MissingTerminalRecord)),
             };
-            let plugin_input = found.and_then(|_| owner_input(&results.items, item.index(), backend));
+            let plugin_input =
+                found.and_then(|_| owner_input(&results.items, item.index(), backend));
             Answered {
                 index: item.index(),
                 kind,
@@ -214,7 +215,15 @@ fn every_item(request: &ProviderRequest<'_>, verdict: ProviderVerdict) -> Vec<An
 
 /// Pass FSL's owner-validated refusal terminal through its existing provider
 /// input. The FR-331 routing projection owns dispatch; FSL owns terminal meaning.
-#[implements("FR-005-AC-11", "FR-006-AC-14", "FR-006-AC-16", "FR-006-AC-19", "FR-006-AC-21", "FR-006-AC-22", "FR-006-AC-23")]
+#[implements(
+    "FR-005-AC-11",
+    "FR-006-AC-14",
+    "FR-006-AC-16",
+    "FR-006-AC-19",
+    "FR-006-AC-21",
+    "FR-006-AC-22",
+    "FR-006-AC-23"
+)]
 fn owner_input(
     results: &[filament_driver::ProviderItemResult<ProcessProviderOutcome, String>],
     index: RequestIndex,
@@ -244,12 +253,13 @@ fn owner_input(
     }
 
     let received_index = u64::try_from(index.get()).ok()?;
-    let entry = outcome
+    let (result_index, entry) = outcome
         .response
         .get("results")?
         .as_array()?
         .iter()
-        .find(|entry| {
+        .enumerate()
+        .find(|(_, entry)| {
             entry
                 .get("request_index")
                 .and_then(serde_json::Value::as_u64)
@@ -262,28 +272,41 @@ fn owner_input(
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    if entry.get("result").and_then(serde_json::Value::as_str) == Some("inconclusive") {
+        if let Some(kind) = entry
+            .get("cause")
+            .and_then(|cause| cause.get("type"))
+            .and_then(serde_json::Value::as_str)
+        {
+            if let Err(refusal) = fsl_replay::read_plugin_cause_kind(kind) {
+                return Some(ProviderPluginInput::ResultRefusal {
+                    refusal,
+                    result_index,
+                    received: kind.to_owned(),
+                });
+            }
+        }
+    }
     let owner_entry = match fsl_replay::planner::read_result_entry(
         entry,
         index.get(),
-        fsl_replay::planner::EntryOrigin::Plugin,
+        fsl_replay::planner::ProviderParty::ThirdParty,
     ) {
         Ok(entry) => entry,
         Err(refusal) => return Some(ProviderPluginInput::EntryRefusal { refusal, received }),
     };
 
-    let value = owner_entry.record.value().clone();
+    let diagnostic = owner_entry.diagnostic.as_ref().and_then(fr272_diagnostic);
+    let value = owner_entry.record.into_value();
     match value {
         value @ (fsl_replay::TerminalValue::Declined { .. }
         | fsl_replay::TerminalValue::Failed
         | fsl_replay::TerminalValue::Incomplete(_)
         | fsl_replay::TerminalValue::Unsupported(_)
-        | fsl_replay::TerminalValue::ToolFailed(_)) => {
-            let diagnostic = owner_entry.diagnostic.as_ref().and_then(fr272_diagnostic);
-            Some(ProviderPluginInput::Terminal {
-                value: Box::new(value),
-                diagnostic: diagnostic.map(Box::new),
-            })
-        }
+        | fsl_replay::TerminalValue::ToolFailed(_)) => Some(ProviderPluginInput::Terminal {
+            value: Box::new(value),
+            diagnostic: diagnostic.map(Box::new),
+        }),
         _ => None,
     }
 }
@@ -325,7 +348,7 @@ fn result_answer(
         // A disposition settles no claim.
         ProcessProviderItemOutcome::Disposition => return (item_kind, ProviderVerdict::Unknown),
         ProcessProviderItemOutcome::SupportedWithoutResult => {
-            return (item_kind, tool_failed(ToolFailure::MissingTerminalRecord))
+            return (item_kind, tool_failed(ToolFailure::MissingTerminalRecord));
         }
     };
     let Ok(answered) = capability_from_wire(capability_kind) else {
@@ -626,7 +649,8 @@ pub(crate) fn answers(
     answered
         .into_iter()
         .map(|answer| {
-            let mut provider_answer = ProviderAnswer::new(answer.index, answer.kind, answer.verdict)?;
+            let mut provider_answer =
+                ProviderAnswer::new(answer.index, answer.kind, answer.verdict)?;
             if let Some(input) = answer.plugin_input {
                 provider_answer = provider_answer.with_plugin_input(input);
             }
@@ -656,14 +680,14 @@ fn admitted_answers(request: &ProviderRequest<'_>, answered: Vec<Answered>) -> V
 )]
 mod tests {
     use super::{
-        assignment_values, ClaimParameter, PackageGraph, ParameterKind, Unreadable,
-        UnusableCounterexample,
+        ClaimParameter, PackageGraph, ParameterKind, Unreadable, UnusableCounterexample,
+        assignment_values,
     };
     use filament_exact::Cancel;
     use filament_exact::{Integer, NodeKey, Value};
     use fsl_foundation::SourceIdentity;
     use fsl_replay_base::limits::spine_limits::SpineLimits;
-    use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
+    use fsl_replay_spine::spine::{DependencyInput, ParseRequest, check, parse, select};
     use ix_trace_rs::trace;
 
     /// The emitted package of one function over two `Integer` parameters, with

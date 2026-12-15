@@ -13,6 +13,7 @@ pub fn outcome(backend: &str, items: &[Value], mode: &str) -> Value {
     let mut results: Vec<Value> = items.iter().enumerate().map(|(position, item)| {
         let result = match mode {
             "wrong-kind" | "wrong-backend" | "unrouted" | "out-of-range" | "maximum-unrouted" | "missing-result" | "malformed-proof" | "supported-without-result" => "proved",
+            "failed-body" => "failed",
             "unknown" | "undecided" => "inconclusive",
             other if other.starts_with("cause-") => "inconclusive",
             other => other,
@@ -36,14 +37,18 @@ pub fn outcome(backend: &str, items: &[Value], mode: &str) -> Value {
                 "detail":{"node":"vv.narrow", "kind":"value-validity"}
             });
         }
-        if mode == "failed" {
+        if mode == "failed" || mode == "failed-body" {
             entry["diagnostic"] = json!({
                 "code":"invalid_runtime_input", "cause":"invalid-value",
                 "detail":{"node":"vv.narrow", "kind":"value-validity"}
             });
         }
         if let Some(cause) = mode.strip_prefix("cause-") {
-            entry["cause"] = json!({"type":cause});
+            entry["cause"] = if cause == "certificate-rejected" {
+                json!({"type":cause, "rule":"malformed", "at":"base"})
+            } else {
+                json!({"type":cause})
+            };
         }
         entry
     }).collect();

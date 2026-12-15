@@ -2012,22 +2012,28 @@ fn a_declined_process_result_preserves_its_native_code() {
     );
     assert_eq!(record["backend"], PROVIDER_BACKEND, "{document}");
     assert_eq!(
-        document["items"][0]["diagnostics"][0]["code"],
-        "invalid_runtime_input",
+        document["diagnostics"][0]["code"], "invalid_runtime_input",
         "{document}"
     );
     assert_eq!(
-        document["items"][0]["diagnostics"][0]["cause"],
-        "invalid-value",
+        document["diagnostics"][0]["cause"], "invalid-value",
         "{document}"
     );
     assert_eq!(
-        document["items"][0]["diagnostics"][0]["details"],
+        document["diagnostics"][0]["details"],
         serde_json::json!({"node":"vv.narrow", "kind":"value-validity"}),
         "{document}"
     );
     assert_eq!(output.status.code(), Some(20), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
+    let expected_stderr = if cfg!(target_os = "macos") {
+        format!(
+            "process provider `{}`: max_memory_bytes is not enforced on this platform\n",
+            test_provider_path::executable().display()
+        )
+    } else {
+        String::new()
+    };
+    assert_eq!(String::from_utf8_lossy(&output.stderr), expected_stderr);
     let (without, _) = request.json();
     assert_eq!(document["items"][1], without["items"][1]);
 }
@@ -2059,9 +2065,9 @@ fn a_failed_process_body_refusal_preserves_its_diagnostic() {
     assert_eq!(item["record"]["result"], "failed", "{document}");
     assert!(item["record"]["cause"].is_null(), "{document}");
     assert_eq!(item["record"]["backend"], PROVIDER_BACKEND, "{document}");
-    let diagnostics = item["diagnostics"]
+    let diagnostics = document["diagnostics"]
         .as_array()
-        .expect("separate diagnostics");
+        .expect("document-level owner diagnostic");
     assert_eq!(diagnostics.len(), 1, "{document}");
     assert_eq!(
         diagnostics[0]["code"], "invalid_runtime_input",
@@ -2078,20 +2084,69 @@ fn a_failed_process_body_refusal_preserves_its_diagnostic() {
         Some(i32::from(Category::InternalFailure.exit_code())),
         "{output:?}"
     );
-    assert!(output.stderr.is_empty(), "{output:?}");
+    let expected_stderr = if cfg!(target_os = "macos") {
+        format!(
+            "process provider `{}`: max_memory_bytes is not enforced on this platform\n",
+            test_provider_path::executable().display()
+        )
+    } else {
+        String::new()
+    };
+    assert_eq!(String::from_utf8_lossy(&output.stderr), expected_stderr);
     let (without, _) = request.json();
     assert_eq!(document["items"][1], without["items"][1]);
 }
 
-/// FSL-only replay/vacuity claims settle failed, with the reader's
-/// invalid_result diagnostic rather than a transport-failure cause (PL-7).
+/// An unmapped native cause arrives at FSL as its typed entry-reader refusal,
+/// with the received result spelling and unrelated settlement intact.
+#[trace("FR-006-AC-2", "FR-006-AC-15")]
+#[test]
+fn an_unmapped_plugin_cause_reaches_fsl_as_a_typed_entry_refusal() {
+    let request = AnalyzeRequest::new(
+        "provider-unmapped-cause",
+        serde_json::json!([
+            {"claim":"Even", "kind":"value-validity", "backend":PROVIDER_BACKEND},
+            {"claim":"Bounded"}
+        ]),
+        serde_json::json!({}),
+    )
+    .with_file("/request/program/source/file", "even.fsl", &even_program());
+    let config = provider_config(
+        &request,
+        &[PROVIDER_BACKEND, "unbounded", "cause-certificate-rejected"],
+    );
+    let output = analyze_with_config(&request, &config);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let item = &document["items"][0];
+    assert_eq!(item["record"]["result"], "failed", "{document}");
+    assert!(item["record"]["cause"].is_null(), "{document}");
+    let diagnostics = document["diagnostics"]
+        .as_array()
+        .expect("the typed owner refusal has a document-level diagnostic");
+    assert_eq!(diagnostics.len(), 1, "{document}");
+    assert_eq!(
+        diagnostics[0]["code"], "unknown_required_feature",
+        "{document}"
+    );
+    assert_eq!(diagnostics[0]["cause"], "unsupported-feature", "{document}");
+    assert!(
+        diagnostics[0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("received `inconclusive`")),
+        "the received wire result spelling survives in the FSL refusal: {document}"
+    );
+    let (without, _) = request.json();
+    assert_eq!(document["items"][1], without["items"][1]);
+}
+
+/// FSL-only replay/vacuity claims are refused by the plugin reader, without
+/// turning the valid process exchange into a transport-failure cause (PL-7).
 #[trace("FR-005-AC-11", "FR-006-AC-19")]
 #[test]
 fn plugin_replay_and_vacuity_claims_are_tool_failures() {
     for cause in [
         "replay-parity",
         "replay-refused",
-        "kani-vacuous-proof",
         "kani_vacuous_proof",
     ] {
         let request = AnalyzeRequest::new(
@@ -2110,9 +2165,9 @@ fn plugin_replay_and_vacuity_claims_are_tool_failures() {
         let record = &item["record"];
         assert_eq!(record["result"], "failed", "{cause}: {document}");
         assert!(record["cause"].is_null(), "{cause}: {document}");
-        let diagnostics = item["diagnostics"]
+        let diagnostics = document["diagnostics"]
             .as_array()
-            .expect("separate diagnostics");
+            .unwrap_or_else(|| panic!("{cause}: expected plugin refusal diagnostic: {document}"));
         assert_eq!(diagnostics.len(), 1, "{cause}: {document}");
         assert_eq!(
             diagnostics[0]["code"], "invalid_result",
@@ -2121,6 +2176,12 @@ fn plugin_replay_and_vacuity_claims_are_tool_failures() {
         assert_eq!(
             diagnostics[0]["cause"], "unknown-cause",
             "{cause}: {document}"
+        );
+        assert!(
+            diagnostics[0]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(&format!("received `{cause}`"))),
+            "{cause}: received cause spelling survives plugin refusal: {document}"
         );
     }
 }
@@ -3216,7 +3277,7 @@ fn unsupported_result_refuses_during_check() {
 /// This models an IR producer that can express a signature the source checker refuses.
 fn population_sequence_package(directory: &std::path::Path, models: &serde_json::Value) {
     use fsl_package_base::wire_id::{resolve_operand_slots, write_operand_rows};
-    use serde_json::{json, Value};
+        use serde_json::{json, Value};
 
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";

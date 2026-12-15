@@ -21,9 +21,9 @@ use filament_plugin_host::{
 use fsl_foundation::BackendId;
 use fsl_route::{BackendDescriptor, ProviderOrigin};
 use ix_trace_rs::implements;
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 /// Locates the Cargo-built process fixture test target. The classic layout puts
 /// it beside the unit-test executable in `target/<profile>/deps`; the
@@ -644,21 +644,20 @@ where
 )]
 mod tests {
     use ix_trace_rs::trace;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     use filament_driver::{
-        build_linked_providers, ProcessProvider, ProcessProviderLimits, ProcessProviderRequest,
-        ProcessProviderSession, ProviderItemResult, ProviderManifest, ProviderResults,
+        ProcessProvider, ProcessProviderLimits, ProcessProviderRequest, ProcessProviderSession,
+        ProviderItemResult, ProviderManifest, ProviderResults, build_linked_providers,
     };
     use filament_exact::Cancel;
     use fsl_foundation::BackendId;
-    use fsl_route::{descriptor_from_manifest, BackendDescriptor, Candidate, ProviderOrigin};
-    use ix_trace_rs::trace;
+    use fsl_route::{BackendDescriptor, Candidate, ProviderOrigin, descriptor_from_manifest};
     use serde::Deserialize;
 
-    use super::{fixture_executable, HostProcessProvider};
+    use super::{HostProcessProvider, fixture_executable};
     use crate::test_support::with_provider_request;
 
     #[derive(Debug, Deserialize)]
@@ -979,60 +978,6 @@ mod tests {
         );
     }
 
-    /// Valid request-body refusals remain provider data, including their
-    /// diagnostics; FSL's reader supplies the typed terminal value.
-    #[trace("FR-006-AC-18", "FR-006-AC-19")]
-    #[test]
-    fn request_body_refusals_retain_the_owner_result_and_diagnostic() {
-        use fsl_replay::planner::{read_result_entry, EntryOrigin};
-        use fsl_replay::{DeclineCode, TerminalValue};
-
-        for result in ["declined", "failed"] {
-            let diagnostic = serde_json::json!({
-                "code":"invalid_runtime_input", "cause":"invalid-value",
-                "detail":{"node":"vv.narrow", "kind":"value-validity"}
-            });
-            let mut entry = serde_json::json!({
-                "request_index":7, "backend":"agent-ix/provider/refusal",
-                "kind":"value-validity", "result":result,
-                "diagnostic":diagnostic
-            });
-            if result == "declined" {
-                entry["cause"] = serde_json::json!({"type":"invalid-input"});
-            }
-            let response = serde_json::json!({
-                "contract_version":"filament.backend-provider/v1",
-                "capability_vocabulary":"filament.capability-kind/v1",
-                "results":[entry], "dispositions":[], "counterexamples":[]
-            });
-            let retained = super::convert_fr331_response(response.clone()).unwrap();
-            let [item] = retained.items.as_slice() else {
-                panic!("one routed item");
-            };
-            assert_eq!(item.request_index, 7);
-            assert_eq!(item.backend.identity, "agent-ix/provider/refusal");
-            let outcome = item
-                .result
-                .as_ref()
-                .expect("not a synthesized host failure");
-            assert_eq!(*outcome.response, response);
-            let owner = read_result_entry(&outcome.response["results"][0], 7, EntryOrigin::Plugin)
-                .expect("the refusal fixture is valid at the owning FSL boundary");
-            assert_eq!(owner.diagnostic, Some(diagnostic));
-            if result == "declined" {
-                assert!(matches!(
-                    owner.record.value(),
-                    TerminalValue::Declined {
-                        code: DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-                        ..
-                    }
-                ));
-            } else {
-                assert_eq!(owner.record.value(), &TerminalValue::Failed);
-            }
-        }
-    }
-
     /// FSL recognizes this wire cause but has no plugin terminal mapping
     /// for it; retaining the provider carrier must not replace its data.
     #[trace("FR-006-AC-15")]
@@ -1052,12 +997,13 @@ mod tests {
             }],
             "dispositions":[], "counterexamples":[]
         });
-        let retained = super::convert_fr331_response(response.clone()).unwrap();
+        let backend = BackendId::new("agent-ix/provider/unmapped");
+        let retained = super::convert_fr331_response(response.clone(), &backend).unwrap();
         let [item] = retained.items.as_slice() else {
             panic!("one routed item");
         };
         assert_eq!(item.request_index, 7);
-        assert_eq!(item.backend.identity, "agent-ix/provider/unmapped");
+        assert_eq!(item.backend.id().as_str(), "agent-ix/provider/unmapped");
         let outcome = item.result.as_ref().expect("a typed provider result");
         assert!(matches!(
             &outcome.item,
@@ -1217,7 +1163,7 @@ mod tests {
         use filament_plugin_host::{FrameError, PluginError};
         use fsl_replay_base::proof_result::ToolFailure;
 
-        use super::{transport_outcome, TransportOutcome};
+        use super::{TransportOutcome, transport_outcome};
 
         type Error = PluginError<(), (), ()>;
         let cancel = Cancel::new();
