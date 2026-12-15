@@ -257,6 +257,62 @@ fn capture_real_native_frame_pair_for_fresh_cli_replay() {
     ));
     assert_eq!(fs::read(&blocked).unwrap(), b"original blocking file");
     let result = pair.replay().expect("original producer replay");
+    capture_cli_projection(&root, &retained.request, &result, &cancel);
+    let (healthy, healthy_pre, healthy_post) = fixture::permitted_pair(
+        &harness.identity,
+        counterexample,
+        WitnessDecodeLimits {
+            bytes: 1_048_576,
+            values: 1_024,
+        },
+    )
+    .expect("actual permitted native invocation with original playback");
+    assert_eq!(healthy_pre, pre);
+    assert_eq!(healthy_pre.1, healthy_post.1);
+    let healthy_root = root.join("healthy-native-invocation");
+    fs::create_dir(&healthy_root).unwrap();
+    fs::write(
+        healthy_root.join("native-state.json"),
+        serde_json::to_vec(&json!({
+            "pre":healthy_pre,"post":healthy_post,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut healthy_output = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: caller.accounting.0.work_units,
+        output_bytes: caller.spine.package.output_bytes,
+    });
+    let healthy_retained = frame_replay::persist::persist_producer_pair(
+        &healthy_root,
+        &healthy.wire,
+        &healthy.packet,
+        &caller,
+        &mut healthy_output,
+        &cancel,
+    )
+    .expect("retain original healthy native invocation");
+    let healthy_result = healthy
+        .replay()
+        .expect("Verdicts is a settlement, not an association refusal");
+    assert!(
+        matches!(healthy_result.result(), fsl_replay::ReplayResult::Witness(arm)
+        if matches!(arm.disagreement(), Some(fsl_replay::DisagreementCause::Verdicts { .. })))
+    );
+    capture_cli_projection(
+        &healthy_root,
+        &healthy_retained.request,
+        &healthy_result,
+        &cancel,
+    );
+}
+
+fn capture_cli_projection(
+    root: &std::path::Path,
+    request: &std::path::Path,
+    result: &fsl_replay::FrameReplayResult,
+    cancel: &Cancel,
+) {
     fs::write(
         root.join("typed-producer-result.txt"),
         format!("{result:?}"),
@@ -277,14 +333,14 @@ fn capture_real_native_frame_pair_for_fresh_cli_replay() {
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
         fsl_replay_base::limits::RenderLimits::default(),
-        &cancel,
+        cancel,
     )
     .unwrap()
     .into_value();
     for format in ["json", "text"] {
         let output = Command::new(env!("CARGO_BIN_EXE_fsl"))
             .arg("replay")
-            .arg(&retained.request)
+            .arg(request)
             .args(["--format", format])
             .output()
             .expect("fresh CLI without provider/backend setup");
