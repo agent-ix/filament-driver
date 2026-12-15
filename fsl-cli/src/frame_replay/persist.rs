@@ -907,3 +907,149 @@ impl Serialize for Change<'_> {
         object.end()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use fsl_replay::{DomainKey, DomainKind, FiniteBound, ProofBound};
+    use fsl_semantics_model::model::key::PopulationKey;
+    use fsl_semantics_model::model::observation::{LinkDifference, SelectedObject};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    use super::*;
+
+    fn object(key: &str) -> SelectedObject {
+        SelectedObject {
+            population: PopulationKey::decode("ix://test/bank/accounts".to_owned()),
+            key: key.to_owned(),
+        }
+    }
+
+    fn declaration(node: &str) -> filament_checked::key::DeclarationKey {
+        filament_checked::key::DeclarationKey {
+            package: "test/bank".to_owned(),
+            node: node.to_owned(),
+        }
+    }
+
+    // Structural wire controls only; these do not run a backend or frame replay.
+    #[test]
+    #[trace("FR-026-AC-8", "FSpec-FR-336-AC-24")]
+    fn every_change_arm_keeps_complete_independent_wire_values() {
+        let selected = json!({"population":"ix://test/bank/accounts","key":"account"});
+        let peer = json!({"population":"ix://test/bank/accounts","key":"peer"});
+        let account_type = json!({"package":"test/bank","node":"Account"});
+        let cases = [
+            (
+                ClaimedChange::FieldWrite {
+                    object: object("account"),
+                    field: "audit".to_owned(),
+                },
+                json!({"kind":"field_write","object":selected,"field":"audit"}),
+            ),
+            (
+                ClaimedChange::Created {
+                    object: object("account"),
+                    type_name: declaration("Account"),
+                },
+                json!({"kind":"created","object":selected,"type_name":account_type}),
+            ),
+            (
+                ClaimedChange::Deleted {
+                    object: object("account"),
+                    type_name: declaration("Account"),
+                },
+                json!({"kind":"deleted","object":selected,"type_name":account_type}),
+            ),
+            (
+                ClaimedChange::Retyped {
+                    object: object("account"),
+                    pre_type: declaration("Account"),
+                    post_type: declaration("Archived"),
+                },
+                json!({"kind":"retyped","object":selected,"pre_type":account_type,"post_type":{"package":"test/bank","node":"Archived"}}),
+            ),
+            (
+                ClaimedChange::Link {
+                    relationship: declaration("Owns"),
+                    difference: LinkDifference::Added,
+                    source: object("account"),
+                    target: object("peer"),
+                },
+                json!({"kind":"link","relationship":{"package":"test/bank","node":"Owns"},"difference":{"kind":"added"},"source":selected,"target":peer}),
+            ),
+            (
+                ClaimedChange::Link {
+                    relationship: declaration("Owns"),
+                    difference: LinkDifference::Removed,
+                    source: object("account"),
+                    target: object("peer"),
+                },
+                json!({"kind":"link","relationship":{"package":"test/bank","node":"Owns"},"difference":{"kind":"removed"},"source":selected,"target":peer}),
+            ),
+        ];
+        let schema =
+            super::super::schema_for("ClaimedFrameChange").expect("published change schema");
+        for (change, expected) in cases {
+            let written = serde_json::to_value(Change(&change)).expect("typed change encodes");
+            assert_eq!(written, expected);
+            assert!(schema.is_valid(&written));
+        }
+    }
+
+    #[test]
+    #[trace("FR-026-AC-8", "FSpec-FR-336-AC-24")]
+    fn profile_and_domain_projection_preserves_original_order_and_full_keys() {
+        let node = NodeKey::new(
+            "codec",
+            vec![filament_exact::PathSegment::Text("parameter".to_owned())],
+            0,
+        )
+        .unwrap();
+        let id = fsl_package_base::wire_id::structural_id(&node);
+        let graph = WireGraph::new([&id]).unwrap();
+        let context = Context {
+            graph: &graph,
+            node_failure: RefCell::new(None),
+        };
+        let profiles = [
+            ProfileSelection::new("zeta".to_owned(), "value-z".to_owned()),
+            ProfileSelection::new("alpha".to_owned(), "value-a".to_owned()),
+        ];
+        assert_eq!(
+            serde_json::to_value(Profiles(&profiles)).unwrap(),
+            json!([{"profile":"zeta","value":"value-z"},{"profile":"alpha","value":"value-a"}])
+        );
+        let domains = [
+            DeclaredDomain::new(
+                ProofBound::new(
+                    DomainKey::Node {
+                        node: node.clone(),
+                        path: vec![2, 0],
+                    },
+                    Some(DomainKind::Integer),
+                    FiniteBound::integer_range((-3).into(), 9.into()).unwrap(),
+                )
+                .unwrap(),
+            ),
+            DeclaredDomain::new(
+                ProofBound::new(
+                    DomainKey::Population {
+                        member_type: node.clone(),
+                        ordinal: 1,
+                    },
+                    Some(DomainKind::Population),
+                    FiniteBound::cardinality(17),
+                )
+                .unwrap(),
+            ),
+        ];
+        assert_eq!(
+            serde_json::to_value(Domains(&domains, &context)).unwrap(),
+            json!([
+                {"domain":{"kind":"node","node":{"package":"codec","path":["parameter"],"ordinal":0},"path":["2","0"]},"kind":{"kind":"integer"},"bound":{"kind":"integer_range","lower":"-3","upper":"9"}},
+                {"domain":{"kind":"population","member_type":{"package":"codec","path":["parameter"],"ordinal":0},"ordinal":"1"},"kind":{"kind":"population"},"bound":{"kind":"cardinality","maximum":"17"}}
+            ])
+        );
+    }
+}
