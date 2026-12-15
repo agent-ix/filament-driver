@@ -489,4 +489,50 @@ mod tests {
         assert_eq!(target.object.render_double_colon(), "Config::ConfigVersion");
         assert_eq!(target.operation.as_str(), "attemptUpdate");
     }
+
+    #[test]
+    #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
+    fn scalar_counter_lexemes_refuse_without_defaulting_and_keep_the_exact_path() {
+        let at = "/envelope/run_limits/work_units";
+        for value in [
+            serde_json::json!("00"),
+            serde_json::json!("+1"),
+            serde_json::json!("18446744073709551616"),
+            serde_json::json!(1),
+        ] {
+            assert!(
+                matches!(unsigned(&value, at), Err(IntakeError::Shape { pointer, .. }) if pointer == at)
+            );
+        }
+        assert_eq!(unsigned(&serde_json::json!("0"), at).unwrap(), 0);
+        assert_eq!(
+            unsigned(&serde_json::json!("18446744073709551615"), at).unwrap(),
+            u64::MAX
+        );
+    }
+
+    #[test]
+    #[trace("FR-026-AC-7", "FSpec-FR-336-AC-27")]
+    fn the_original_deadline_cause_stops_before_invalid_node_lookup() {
+        let node = NodeKey::new(
+            "codec",
+            vec![filament_exact::PathSegment::Text("node".to_owned())],
+            0,
+        )
+        .unwrap();
+        let id = fsl_package_base::wire_id::structural_id(&node);
+        let graph = WireGraph::new([&id]).unwrap();
+        let cancel = Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let read = ReadContext {
+            graph: &graph,
+            cancel: &cancel,
+        };
+        assert!(matches!(
+            read.key(&Value::Null, "/envelope/frame"),
+            Err(IntakeError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ));
+    }
 }
