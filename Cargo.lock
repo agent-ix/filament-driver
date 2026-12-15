@@ -1433,6 +1433,7 @@ dependencies = [
  "fsl-route",
  "fsl-semantics-check",
  "fsl-semantics-library",
+ "fsl-semantics-model",
  "fsl-semantics-value",
  "fsl-test-provider",
  "ix-cli-kit",
