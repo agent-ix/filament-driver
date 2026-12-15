@@ -98,9 +98,15 @@ from the JSON, and a change to the result's text is made once, in FSL.
 - The driver SHALL refuse a request file whose `format` is neither
   `native-replay/1` nor `native-frame-replay/1` before FSL runs, with an outcome
   document written the same way.
-- The driver SHALL apply each accepted `--limit` override to the matching
+- For `native-replay/1`, the driver SHALL apply each accepted `--limit` override to the matching
   exposed replay bound before calling FSL. A caller value overrides the
   request value for that bound; other request values remain unchanged.
+- For `native-frame-replay/1`, the driver SHALL use accepted `--limit` values
+  as the caller's grants for intake, native preparation and execution, without
+  rewriting either retained request or envelope accounting. Codegen compares
+  the original pair before admitting the request's effective budgets against
+  those grants; the native owner applies request stage replacements/defaults
+  only after that comparison.
 - Every `fsl replay` invocation SHALL write either a document to stdout in
   JSON mode or the selected text rendering of its outcome to stdout in text
   mode; it SHALL write nothing to stderr for an outcome refusal.
