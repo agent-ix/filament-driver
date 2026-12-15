@@ -126,6 +126,16 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
             budget,
         } = request;
         let (negotiation, engines) = self.prepare(fsl_replay::Operation::Analyze)?;
+        let fsl_qualification::qualify::NativeCompositionRequest {
+            path,
+            limits,
+            caller,
+            cancel,
+            request_index,
+            settlement,
+            read_limits,
+            budget,
+        } = request;
         fsl_command::command::with_analyze_execution(
             path,
             limits,
