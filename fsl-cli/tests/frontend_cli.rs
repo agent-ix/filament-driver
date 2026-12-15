@@ -2207,10 +2207,16 @@ fn sparse_plugin_result_refusal_uses_its_provider_array_offset() {
     assert_eq!(diagnostics[0]["code"], "invalid_result", "{document}");
     assert_eq!(diagnostics[0]["cause"], "unknown-cause", "{document}");
     let message = diagnostics[0]["message"].as_str().expect("refusal message");
-    assert!(message.contains("/results/0"), "{document}");
-    assert!(!message.contains("/results/1"), "{document}");
-    let (without, _) = request.json();
-    assert_eq!(document["items"][0], without["items"][0]);
+    assert!(message.contains("result item 0"), "{document}");
+    assert!(!message.contains("result item 1"), "{document}");
+    assert_eq!(
+        document["items"][0]["record"]["result"], "inconclusive",
+        "{document}"
+    );
+    assert_eq!(
+        document["items"][0]["record"]["cause"]["kind"], "solver-inconclusive",
+        "{document}"
+    );
 }
 
 /// FSL-only replay/vacuity claims are refused by the plugin reader, without

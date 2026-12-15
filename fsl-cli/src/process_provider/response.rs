@@ -181,6 +181,35 @@ mod tests {
         )
     }
 
+    #[trace("FR-006-AC-15")]
+    #[test]
+    fn sparse_result_array_retains_its_request_identity() {
+        let items = [
+            json!({"request_index":0,"kind":"value-validity"}),
+            json!({"request_index":1,"kind":"value-validity"}),
+        ];
+        let response = fsl_test_provider::outcome::outcome(
+            "fsl.test",
+            &items,
+            "sparse-cause-replay-parity",
+        );
+        let results = response["results"].as_array().expect("one sparse result");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["request_index"], 1);
+
+        let retained = retain_fr331_response(response, &BackendId::new("fsl.test"))
+            .unwrap_or_else(|error| panic!("the sparse fixture is valid FR-331: {error}"));
+        assert_eq!(retained.items.len(), 2);
+        assert!(matches!(
+            retained.items[0].result.as_ref().unwrap().item,
+            ProcessProviderItemOutcome::Disposition
+        ));
+        assert!(matches!(
+            retained.items[1].result.as_ref().unwrap().item,
+            ProcessProviderItemOutcome::Result { .. }
+        ));
+    }
+
     #[trace("FR-006-AC-31")]
     #[test]
     fn closed_outcome_roles_reject_malformed_proofs_before_retention() {
