@@ -78,6 +78,7 @@ pub use drive::{
 };
 pub use execute::{execute, ExecutionEngine, ExecutionFailure, ExecutionRequest, ExecutionResult};
 pub use filament_contract_codegen::RoutedItemOutput;
+pub use filament_contract_codegen::{replay_retained_frame, RetainedFrameReplayError};
 pub use filament_contract_codegen::{Candidate, ProofCeilings};
 pub use frame_replay::{FrameReplayFailure, FrameReplayFailureCode};
 pub use fsl_semantics_model::model::object_environment::ObjectEnvironment;

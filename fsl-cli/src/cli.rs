@@ -260,7 +260,7 @@ impl Verb {
                 "Executes a native-monitor/1 request over a record stream; --format json or text."
             }
             Self::Export => "Executes an export request; --output names its target file.",
-            Self::Replay => "Executes a native-replay/1 request; --format json or text.",
+            Self::Replay => "Executes a native-replay/1 or retained native-frame-replay/1 request; --format json or text.",
             Self::Generate => {
                 "Executes a native-generate/1 request and returns typed per-item generation results; --output names the artifact directory."
             }
@@ -1338,22 +1338,6 @@ fn clocks_refusal(operation: Operation, refusal: crate::clocks::ClocksRefusal) -
         ]),
     )
     .with_diagnostic(message)
-}
-
-/// Run the public coordinator with the caller's effective limits and providers.
-fn other_request_format(path: &Path) -> Option<String> {
-    let limit = RunLimits::default().request_bytes;
-    let file = File::open(path).ok()?;
-    let mut bytes = Vec::new();
-    file.take(u64::try_from(limit).ok()?.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() > limit {
-        return None;
-    }
-    let document: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let format = document.get("format")?.as_str()?;
-    (format != WireFormat::ReplayRequest.as_str()).then(|| format.to_owned())
 }
 
 /// A run result FSL writes as its native document rather than an FR-286

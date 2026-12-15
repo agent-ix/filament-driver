@@ -47,6 +47,8 @@ pub(crate) enum IntakeError {
     Leaf(#[from] fsl_command::replay_request::ReplayLeafReadError),
     #[error("invalid retained witness transcript: {0}")]
     Transcript(#[from] fsl_replay_base::witness::MalformedTranscript),
+    #[error(transparent)]
+    Graph(#[from] fsl_package_base::wire_id::WireGraphError),
 }
 
 /// One duplicate-admitted document and its original lexical bytes.

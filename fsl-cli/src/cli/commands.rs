@@ -1284,9 +1284,10 @@ fn run_with_providers(
 /// outcome otherwise, with FSL's exit code. The request is read only by FSL's
 /// one replay reader, which refuses a `clocks` member at stage `request`
 /// because a replay takes its clocks from the proving package (FSL FR-640).
-/// A request file of another format is refused before FSL runs, so `replay`
-/// never runs or analyzes it. `--provider-config` and `--provider-limit` are
-/// read and the providers started and shut down as for `run` (FR-006).
+/// Raw duplicate admission precedes format selection. Retained frame transport
+/// uses the bounded packet codec and Codegen's independent native selection;
+/// provider options/configuration are validated without starting sessions.
+/// Generic replay retains its existing provider lifecycle (FR-006).
 #[implements("FR-026-AC-1")]
 #[implements("FR-026-AC-2")]
 pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandResult {
@@ -1303,19 +1304,56 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
-    if let Some(other) = other_request_format(&options.path) {
-        return with_format(
-            CommandResult::input_refusal(
-                Operation::Replay,
-                format!(
-                    "`replay` reads a `{}` request; `{}` has format `{other}`",
-                    WireFormat::ReplayRequest.as_str(),
-                    options.path.display()
+    match crate::signals::run_local(|signals| {
+        let cancel = Cancel::new();
+        let session = signals.activate_reporting(cancel.clone());
+        let raw = match crate::frame_replay::read(
+            &options.path,
+            RunLimits::default().request_bytes,
+            &cancel,
+        ) {
+            Ok(raw) => raw,
+            Err(error) => return frame_intake_refusal(error, &options.path, format),
+        };
+        let selected = raw
+            .value()
+            .get("format")
+            .and_then(serde_json::Value::as_str);
+        if selected == Some("native-frame-replay/1") {
+            return replay_frame(options, &caller, &raw, &cancel, format);
+        }
+        if let Some(other) =
+            selected.filter(|selected| *selected != WireFormat::ReplayRequest.as_str())
+        {
+            return with_format(
+                CommandResult::input_refusal(
+                    Operation::Replay,
+                    format!(
+                        "`replay` reads a `{}` or `native-frame-replay/1` request; `{}` has format `{other}`",
+                        WireFormat::ReplayRequest.as_str(),
+                        options.path.display()
+                    ),
                 ),
-            ),
-            format,
-        );
+                format,
+            );
+        }
+        drop(session);
+        replay_generic(options, caller, config, format)
+    }) {
+        Ok(result) => result,
+        Err(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("could not initialize process signal handling: {error}"),
+        ),
     }
+}
+
+fn replay_generic(
+    options: &RequestOptions,
+    caller: CommandLimits,
+    config: crate::provider_config::ProviderConfig,
+    format: OutputFormat,
+) -> CommandResult {
     let path = options.path.clone();
     let ran = with_started_providers(
         config,
@@ -1342,6 +1380,162 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
         },
         Err(error) => with_format(CommandResult::document(error.outcome_document()), format),
     }
+}
+
+fn frame_intake_refusal(
+    error: crate::frame_replay::IntakeError,
+    path: &Path,
+    format: OutputFormat,
+) -> CommandResult {
+    use crate::frame_replay::IntakeError;
+    use fsl_command::replay_request::ReplayLeafReadError;
+
+    let native = match error {
+        IntakeError::Cancelled(cause)
+        | IntakeError::Leaf(ReplayLeafReadError::Cancelled { cause, .. }) => {
+            fsl_replay::ReplayRefusal::Cancelled(cause)
+        }
+        IntakeError::Leaf(ReplayLeafReadError::Bound { bound, .. }) => {
+            fsl_replay::ReplayRefusal::Request(
+                fsl_replay_base::request::ReplayRequestRefusal::BoundExceeded(bound),
+            )
+        }
+        other => {
+            return with_format(
+                CommandResult::input_refusal(Operation::Replay, other.to_string()),
+                format,
+            )
+        }
+    };
+    frame_native_refusal(&native, path, format)
+}
+
+fn frame_native_refusal(
+    refusal: &fsl_replay::ReplayRefusal,
+    path: &Path,
+    format: OutputFormat,
+) -> CommandResult {
+    with_format(
+        CommandResult::document(OutcomeDocument::from_replay_refusal_at(
+            refusal,
+            path.to_str(),
+        )),
+        format,
+    )
+}
+
+fn replay_frame(
+    options: &RequestOptions,
+    command_limits: &CommandLimits,
+    raw: &crate::frame_replay::RawDocument,
+    cancel: &Cancel,
+    format: OutputFormat,
+) -> CommandResult {
+    let mut caller = fsl_replay::CallerLimits::default();
+    for (name, value) in options.limits.values() {
+        match name {
+            SettingName::Stage(setting) => {
+                if !caller.set_bound(*setting, *value) {
+                    return with_format(
+                        CommandResult::input_refusal(
+                            Operation::Replay,
+                            format!("retained replay has no caller grant for {}", setting.name()),
+                        ),
+                        format,
+                    );
+                }
+            }
+            SettingName::Accounting(setting) => caller.accounting.set_bound(*setting, *value),
+        }
+    }
+    let intake = || {
+        let transport = raw.frame(cancel)?;
+        let limits = RunLimits::default();
+        let directory = options
+            .path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let wire = transport.request(
+            directory,
+            command_limits.replay_input_bytes(),
+            limits.dependent_bytes,
+            cancel,
+        )?;
+        let mut budget = caller.spine.imports.native_join_budget();
+        let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
+            wire.package.bytes(),
+            &mut budget,
+            caller.engines.model_check.identity,
+            cancel,
+        )?;
+        let packet = transport.packet(&graph, caller.replay, cancel)?;
+        Ok::<_, crate::frame_replay::IntakeError>((wire, packet))
+    };
+    let (wire, packet) = match intake() {
+        Ok(pair) => pair,
+        Err(error) => return frame_intake_refusal(error, &options.path, format),
+    };
+    let result = match filament_driver::replay_retained_frame(wire, packet, &caller, cancel) {
+        Ok(result) => result,
+        Err(error) => return frame_codegen_refusal(error, &options.path, format),
+    };
+    let mut output = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: caller.accounting.0.work_units,
+            output_bytes: command_limits.emit_output_bytes(),
+        },
+    );
+    let row =
+        match fsl_replay::settle::replay_result_function_json(result.result(), Some(&mut output)) {
+            Ok(row) => row,
+            Err(error) => {
+                let error = command::RunError::new(
+                    Operation::Replay,
+                    command::RunCause::ReplayOutput {
+                        row_position: 0,
+                        error: Box::pin(error),
+                    },
+                    fsl_command::Sources::default(),
+                );
+                return with_format(CommandResult::document(error.outcome_document()), format);
+            }
+        };
+    match serde_json::from_str(&row) {
+        Ok(row) => with_format(
+            CommandResult::document(OutcomeDocument::from_replay_with_row(result.result(), row)),
+            format,
+        ),
+        Err(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("native replay row is invalid JSON: {error}"),
+        ),
+    }
+}
+
+fn frame_codegen_refusal(
+    error: filament_driver::RetainedFrameReplayError,
+    path: &Path,
+    format: OutputFormat,
+) -> CommandResult {
+    if let Some(native) = error.native_refusal() {
+        return frame_native_refusal(native, path, format);
+    }
+    let cancelled = match &error {
+        filament_driver::RetainedFrameReplayError::Cancelled(cause) => Some(*cause),
+        filament_driver::RetainedFrameReplayError::Preparation(refusal) => match refusal.as_ref() {
+            fsl_replay::FrameReplayPreparationRefusal::Cancelled(cause) => Some(*cause),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(cause) = cancelled {
+        return frame_native_refusal(&fsl_replay::ReplayRefusal::Cancelled(cause), path, format);
+    }
+    with_format(
+        CommandResult::input_refusal(Operation::Replay, error.to_string()),
+        format,
+    )
 }
 
 /// Run FSL's ordered native-generate lifecycle with a driver-owned executor.
