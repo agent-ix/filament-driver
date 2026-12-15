@@ -161,6 +161,7 @@ fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_ref
             true,
             0,
             vec![0_usize, 2],
+            "run: success (exit 0)\n",
         ),
         (
             "violation",
@@ -171,6 +172,7 @@ fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_ref
             true,
             0,
             vec![0, 2],
+            "run: violation (exit 10)\n",
         ),
         (
             "pending",
@@ -181,6 +183,7 @@ fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_ref
             false,
             0,
             vec![0],
+            "run: success (exit 0)\n",
         ),
         (
             "refusal",
@@ -196,9 +199,10 @@ fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_ref
             true,
             1,
             vec![0, 1, 2],
+            "run: success (exit 0)\n",
         ),
     ];
-    for (name, clause, lines, exit, category, settled, refused, record_order) in cases {
+    for (name, clause, lines, exit, category, settled, refused, record_order, header) in cases {
         let folder = Folder::new(&format!("run-batch-{name}"));
         let live = folder.request("live.json", &[clause]);
         let input = folder.path("records.jsonl");
@@ -261,8 +265,7 @@ fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_ref
         );
         assert!(monitor.stderr.is_empty(), "{name}: {monitor:?}");
         let expected_text = format!(
-            "run: {} (exit {exit})\n{}",
-            owner.outcome.as_ref().unwrap().category().as_str(),
+            "{header}{}",
             String::from_utf8(monitor.stdout).expect("monitor text")
         );
         for format in [None, Some("text")] {
