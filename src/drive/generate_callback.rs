@@ -27,6 +27,12 @@ pub struct GeneratePreparedState {
     request_indexes: Vec<usize>,
 }
 
+struct PreparedPackageItems {
+    checked: Arc<CheckedPackageV2>,
+    items: Vec<Option<RequirementItem>>,
+    selections: Vec<GenerateSelection>,
+}
+
 impl GeneratePrepared for GeneratePreparedState {
     fn checked_package(&self) -> &CheckedPackageV2 {
         &self.checked
@@ -60,9 +66,14 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     )
                 }
                 GenerateAdmittedInputs::Package(package) => {
-                    let (checked, items, selections) =
-                        self.prepare_package_items(package, requested, cancel)?;
-                    (checked, None, Some(package), items, selections)
+                    let prepared = self.prepare_package_items(package, requested, cancel)?;
+                    (
+                        prepared.checked,
+                        None,
+                        Some(package),
+                        prepared.items,
+                        prepared.selections,
+                    )
                 }
             };
 
@@ -72,88 +83,15 @@ impl GenerateExecutor for GenerateDriver<'_> {
 
         let rows = GeneratePackageRequirementRows::new(&checked);
         if let Some(requirement_map) = requirement_map.as_ref() {
-            for (request_index, item) in requested.iter().enumerate() {
-                if cancel.poll() {
-                    return Err(incomplete_settlement(
-                        cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
-                    ));
-                }
-                let claim = match rows.claim_context(&item.claim) {
-                    Ok(claim) => claim,
-                    Err(error) => {
-                        selected_items[request_index] = None;
-                        selections.push(GenerateSelection::Settled(error.settlement_for_item(
-                            request_index,
-                            item,
-                            None,
-                        )));
-                        continue;
-                    }
-                };
-                let kind = match fsl_semantics_check::check::capability_from_wire(&item.kind) {
-                    Ok(kind) => kind,
-                    Err(_) => {
-                        selected_items[request_index] = None;
-                        selections.push(GenerateSelection::Settled(invalid_kind_settlement(
-                            request_index,
-                            item,
-                        )));
-                        continue;
-                    }
-                };
-                let named = match item.backend.as_deref() {
-                    Some(name) => match BackendId::from_wire(name) {
-                        Ok(backend) => Some(backend),
-                        Err(_) => {
-                            selected_items[request_index] = None;
-                            selections.push(GenerateSelection::Settled(
-                                invalid_backend_settlement(request_index, item),
-                            ));
-                            continue;
-                        }
-                    },
-                    None => None,
-                };
-                let all_for_name =
-                    items_from_requirements(requirement_map, self.registry, named.as_ref());
-                let matches = all_for_name
-                    .into_iter()
-                    .filter(|candidate| {
-                        candidate.occurrence() == claim.occurrence() && candidate.kind() == kind
-                    })
-                    .collect::<Vec<_>>();
-                let [matched] = matches.as_slice() else {
-                    selected_items[request_index] = None;
-                    selections.push(GenerateSelection::Settled(
-                        GeneratePackageItemError::ClaimKindUnresolved {
-                            claim: item.claim.clone(),
-                            kind: item.kind.clone(),
-                        }
-                        .settlement_for_item(
-                            request_index,
-                            item,
-                            Some(&claim),
-                        ),
-                    ));
-                    continue;
-                };
-                selected_items[request_index] = Some(RequirementItem::from_parts(
-                    {
-                        let mut parts = matched.parts();
-                        parts.index = fsl_foundation::RequestIndex::new(request_index);
-                        parts
-                    },
-                    matched.candidates().clone(),
-                ));
-                selections.push(GenerateSelection::Settled(GenerateSettlement::unsupported(
-                    generic_unsupported_diagnostic(
-                        request_index,
-                        item,
-                        Some(&claim),
-                        "selected backend generation adapter is not available for this target",
-                    ),
-                )));
-            }
+            select_source_generate_items(
+                self.registry,
+                &rows,
+                requirement_map,
+                requested,
+                cancel,
+                &mut selected_items,
+                &mut selections,
+            )?;
         }
 
         let request_indexes = selected_items
@@ -554,6 +492,98 @@ impl GenerateExecutor for GenerateDriver<'_> {
     }
 }
 
+#[implements("FSpec-FR-834-AC-1")]
+#[implements("FSpec-FR-834-AC-6")]
+fn select_source_generate_items(
+    registry: &AdmittedRegistry,
+    rows: &GeneratePackageRequirementRows<'_>,
+    requirement_map: &RequirementMap,
+    requested: &[GenerateRequestItem],
+    cancel: &Cancel,
+    selected_items: &mut [Option<RequirementItem>],
+    selections: &mut Vec<GenerateSelection>,
+) -> Result<(), GenerateSettlement> {
+    for (request_index, item) in requested.iter().enumerate() {
+        if cancel.poll() {
+            return Err(incomplete_settlement(
+                cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
+            ));
+        }
+        let claim = match rows.claim_context(&item.claim) {
+            Ok(claim) => claim,
+            Err(error) => {
+                selected_items[request_index] = None;
+                selections.push(GenerateSelection::Settled(error.settlement_for_item(
+                    request_index,
+                    item,
+                    None,
+                )));
+                continue;
+            }
+        };
+        let kind = match fsl_semantics_check::check::capability_from_wire(&item.kind) {
+            Ok(kind) => kind,
+            Err(_) => {
+                selected_items[request_index] = None;
+                selections.push(GenerateSelection::Settled(invalid_kind_settlement(
+                    request_index,
+                    item,
+                )));
+                continue;
+            }
+        };
+        let named = match item.backend.as_deref() {
+            Some(name) => match BackendId::from_wire(name) {
+                Ok(backend) => Some(backend),
+                Err(_) => {
+                    selected_items[request_index] = None;
+                    selections.push(GenerateSelection::Settled(invalid_backend_settlement(
+                        request_index,
+                        item,
+                    )));
+                    continue;
+                }
+            },
+            None => None,
+        };
+        let all_for_name = items_from_requirements(requirement_map, registry, named.as_ref());
+        let matches = all_for_name
+            .into_iter()
+            .filter(|candidate| {
+                candidate.occurrence() == claim.occurrence() && candidate.kind() == kind
+            })
+            .collect::<Vec<_>>();
+        let [matched] = matches.as_slice() else {
+            selected_items[request_index] = None;
+            selections.push(GenerateSelection::Settled(
+                GeneratePackageItemError::ClaimKindUnresolved {
+                    claim: item.claim.clone(),
+                    kind: item.kind.clone(),
+                }
+                .settlement_for_item(request_index, item, Some(&claim)),
+            ));
+            continue;
+        };
+        selected_items[request_index] = Some(RequirementItem::from_parts(
+            {
+                let mut parts = matched.parts();
+                parts.index = fsl_foundation::RequestIndex::new(request_index);
+                parts
+            },
+            matched.candidates().clone(),
+        ));
+        selections.push(GenerateSelection::Settled(GenerateSettlement::unsupported(
+            generic_unsupported_diagnostic(
+                request_index,
+                item,
+                Some(&claim),
+                "selected backend generation adapter is not available for this target",
+            ),
+        )));
+    }
+    Ok(())
+}
+
 impl GenerateDriver<'_> {
     #[implements("FSpec-FR-834-AC-1")]
     #[implements("FSpec-FR-834-AC-6")]
@@ -562,14 +592,7 @@ impl GenerateDriver<'_> {
         package: &mut fsl_command::command::GeneratePackageInputs,
         requested: &[GenerateRequestItem],
         cancel: &Cancel,
-    ) -> Result<
-        (
-            Arc<CheckedPackageV2>,
-            Vec<Option<RequirementItem>>,
-            Vec<GenerateSelection>,
-        ),
-        GenerateSettlement,
-    > {
+    ) -> Result<PreparedPackageItems, GenerateSettlement> {
         let checked = Arc::new(package.package().clone());
         let mut items = Vec::with_capacity(requested.len());
         let mut selections = Vec::with_capacity(requested.len());
@@ -653,7 +676,11 @@ impl GenerateDriver<'_> {
                 ),
             )));
         }
-        Ok((checked, items, selections))
+        Ok(PreparedPackageItems {
+            checked,
+            items,
+            selections,
+        })
     }
 
     #[implements("FSpec-FR-834-AC-1")]

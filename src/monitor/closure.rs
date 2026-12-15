@@ -84,10 +84,10 @@ pub fn collect_monitor_closure_rows(
     poll(cancel)?;
     let package = authority.admitted_package();
     let emission = authority.root().emission();
-    let identities = fsl_package_read::source_read::identity_rows(&emission, package, &mut budget)
+    let identities = fsl_package_read::source_read::identity_rows(emission, package, &mut budget)
         .map_err(|error| Error::IdentityRows(Box::new(error)))?;
     poll(cancel)?;
-    let equality = fsl_package_read::source_read::equality_witness(&emission, package, &mut budget)?;
+    let equality = fsl_package_read::source_read::equality_witness(emission, package, &mut budget)?;
     poll(cancel)?;
     let mut source_collections = Vec::new();
     for (index, row) in emission
