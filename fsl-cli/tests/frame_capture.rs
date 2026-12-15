@@ -257,12 +257,30 @@ fn capture_real_native_frame_pair_for_fresh_cli_replay() {
     ));
     assert_eq!(fs::read(&blocked).unwrap(), b"original blocking file");
     let result = pair.replay().expect("original producer replay");
+    fs::write(
+        root.join("typed-producer-result.txt"),
+        format!("{result:?}"),
+    )
+    .unwrap();
     let row = fsl_replay::settle::replay_result_function_json(result.result(), None).unwrap();
     fs::write(root.join("producer-row.json"), &row).unwrap();
     let expected = fsl_replay::OutcomeDocument::from_replay_with_row(
         result.result(),
         serde_json::from_str(&row).unwrap(),
     );
+    let expected_json: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&expected).unwrap(),
+    )
+    .unwrap();
+    let expected_text = fsl_inspect::render_outcome(
+        &expected,
+        fsl_inspect::RenderForm::Text,
+        &fsl_inspect::RenderSources::from_sources([]),
+        fsl_replay_base::limits::RenderLimits::default(),
+        &cancel,
+    )
+    .unwrap()
+    .into_value();
     for format in ["json", "text"] {
         let output = Command::new(env!("CARGO_BIN_EXE_fsl"))
             .arg("replay")
@@ -282,5 +300,24 @@ fn capture_real_native_frame_pair_for_fresh_cli_replay() {
             Some(i32::from(expected.category().exit_code())),
             "{output:?}"
         );
+        if format == "json" {
+            let actual: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(
+                actual, expected_json,
+                "complete original FR072/FR286 projection"
+            );
+            assert_eq!(
+                output.stdout.iter().filter(|byte| **byte == b'\n').count(),
+                1
+            );
+        } else {
+            assert_eq!(
+                String::from_utf8(output.stdout)
+                    .unwrap()
+                    .trim_end_matches('\n'),
+                expected_text.as_str().trim_end_matches('\n'),
+                "complete original text projection"
+            );
+        }
     }
 }
