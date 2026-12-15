@@ -4,7 +4,7 @@ use ix_trace_rs::trace;
 
 /// Trace: FR-022-AC-1; FR-022-AC-2; FR-022-AC-8
 /// FSL FR-621-AC-8: a refuted required item leaves an aggregate proof gap.
-#[trace("FSL-FR-120-AC-40")]
+#[trace("FSL-FR-120-AC-40", "FSpec-FR-181-AC-21")]
 #[test]
 fn a_reachable_full_queue_refutes_never_full_but_proves_capacity() -> Result<(), ContractError> {
     let (case, _) = setup()?;
