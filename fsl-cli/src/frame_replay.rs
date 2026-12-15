@@ -43,6 +43,10 @@ pub(crate) enum IntakeError {
         #[source]
         source: fsl_package_base::wire_id::WireGraphError,
     },
+    #[error(transparent)]
+    Leaf(#[from] fsl_command::replay_request::ReplayLeafReadError),
+    #[error("invalid retained witness transcript: {0}")]
+    Transcript(#[from] fsl_replay_base::witness::MalformedTranscript),
 }
 
 /// One duplicate-admitted document and its original lexical bytes.
@@ -116,6 +120,93 @@ pub(crate) struct PacketFields<'a> {
 }
 
 impl FrameTransport<'_> {
+    /// Bind E's original corpus leaves against R's proved graph, never R's values.
+    pub(crate) fn packet(
+        &self,
+        graph: &fsl_package_base::wire_id::WireGraph,
+        limits: fsl_replay::ReplayLimits,
+        cancel: &Cancel,
+    ) -> Result<
+        fsl_replay_base::witness::WitnessPacket<fsl_replay_base::witness::FrameCounterexample>,
+        IntakeError,
+    > {
+        use fsl_replay_base::witness::WitnessPacket;
+
+        poll(cancel)?;
+        let fields = self.packet_fields()?;
+        let context = decode::ReadContext { graph, cancel };
+        let value = |raw: &serde_json::value::RawValue, pointer: &str| {
+            serde_json::from_str::<serde_json::Value>(raw.get()).map_err(|error| {
+                IntakeError::Shape {
+                    pointer: pointer.to_owned(),
+                    message: error.to_string(),
+                }
+            })
+        };
+        let domains: Vec<&serde_json::value::RawValue> =
+            serde_json::from_str(fields.declared_domains.get()).map_err(|error| {
+                IntakeError::Shape {
+                    pointer: "/envelope/declared_domains".to_owned(),
+                    message: error.to_string(),
+                }
+            })?;
+        let mut declared_domains = Vec::with_capacity(domains.len());
+        for (index, raw) in domains.iter().enumerate() {
+            poll(cancel)?;
+            declared_domains.push(fsl_command::replay_request::read_corpus_declared_domain(
+                raw.get().as_bytes(),
+                &format!("/envelope/declared_domains/{index}"),
+                graph,
+                limits,
+                cancel,
+            )?);
+        }
+        let trace = value(fields.trace_position, "/envelope/trace_position")?;
+        if !trace.is_null() {
+            return Err(IntakeError::Shape {
+                pointer: "/envelope/trace_position".to_owned(),
+                message: "frame trace position must be explicit null".to_owned(),
+            });
+        }
+        let packet = WitnessPacket {
+            obligation_identity: Some(context.identity(
+                &value(fields.obligation_identity, "/envelope/obligation_identity")?,
+                "/envelope/obligation_identity",
+            )?),
+            occurrence_key: Some(context.occurrence(
+                &value(fields.occurrence_key, "/envelope/occurrence_key")?,
+                "/envelope/occurrence_key",
+            )?),
+            clause_node: Some(context.key(
+                &value(fields.clause_node, "/envelope/clause_node")?,
+                "/envelope/clause_node",
+            )?),
+            replay_target: decode::target(
+                &value(fields.replay_target, "/envelope/replay_target")?,
+                "/envelope/replay_target",
+            )?,
+            profile_selections: Some(decode::profiles(
+                &value(fields.profile_selections, "/envelope/profile_selections")?,
+                "/envelope/profile_selections",
+                cancel,
+            )?),
+            run_limits: Some(decode::scalars(
+                &value(fields.run_limits, "/envelope/run_limits")?,
+                "/envelope/run_limits",
+            )?),
+            declared_domains: Some(declared_domains),
+            backend: Some(fields.backend.to_owned()),
+            trace_position: Some(None),
+            source: Some(packet_source(fields.source, &context, limits)?),
+            family_payload: Some(context.payload(
+                &value(fields.family_payload, "/envelope/family_payload")?,
+                "/envelope/family_payload",
+            )?),
+        };
+        poll(cancel)?;
+        Ok(packet)
+    }
+
     /// Borrow all required E members without supplying omission defaults.
     #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
     pub(crate) fn packet_fields(&self) -> Result<PacketFields<'_>, IntakeError> {
@@ -162,6 +253,75 @@ impl FrameTransport<'_> {
         poll(cancel)?;
         Ok(wire)
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum PacketSource<'a> {
+    Witness {
+        transcript: &'a str,
+    },
+    Input {
+        #[serde(borrow)]
+        assignments: Vec<PacketAssignment<'a>>,
+    },
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PacketAssignment<'a> {
+    #[serde(borrow)]
+    parameter: &'a serde_json::value::RawValue,
+    #[serde(borrow)]
+    value: &'a serde_json::value::RawValue,
+}
+
+fn packet_source(
+    raw: &serde_json::value::RawValue,
+    context: &decode::ReadContext<'_>,
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay_base::witness::EnvelopeSource, IntakeError> {
+    use fsl_replay::{CanonicalAssignment, Witness};
+    use fsl_replay_base::witness::EnvelopeSource;
+
+    poll(context.cancel)?;
+    let source: PacketSource<'_> =
+        serde_json::from_str(raw.get()).map_err(|error| IntakeError::Shape {
+            pointer: "/envelope/source".to_owned(),
+            message: error.to_string(),
+        })?;
+    let source = match source {
+        PacketSource::Witness { transcript } => {
+            EnvelopeSource::Witness(Witness::parse(transcript)?)
+        }
+        PacketSource::Input { assignments } => {
+            let mut admitted = Vec::with_capacity(assignments.len());
+            for (index, assignment) in assignments.into_iter().enumerate() {
+                poll(context.cancel)?;
+                let pointer = format!("/envelope/source/assignments/{index}");
+                let parameter =
+                    serde_json::from_str(assignment.parameter.get()).map_err(|error| {
+                        IntakeError::Shape {
+                            pointer: format!("{pointer}/parameter"),
+                            message: error.to_string(),
+                        }
+                    })?;
+                admitted.push(CanonicalAssignment {
+                    parameter: context.key(&parameter, &format!("{pointer}/parameter"))?,
+                    value: fsl_command::replay_request::read_corpus_witness_value(
+                        assignment.value.get().as_bytes(),
+                        &format!("{pointer}/value"),
+                        context.graph,
+                        limits,
+                        context.cancel,
+                    )?,
+                });
+            }
+            EnvelopeSource::Input(admitted)
+        }
+    };
+    poll(context.cancel)?;
+    Ok(source)
 }
 
 #[implements("FR-026-AC-5", "FSpec-FR-336-AC-26")]
