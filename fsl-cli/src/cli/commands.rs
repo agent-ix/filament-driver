@@ -1290,6 +1290,7 @@ fn run_with_providers(
 /// Generic replay retains its existing provider lifecycle (FR-006).
 #[implements("FR-026-AC-1")]
 #[implements("FR-026-AC-2")]
+#[implements("FR-006-AC-34", "FR-026-AC-5", "FR-026-AC-6", "FR-026-AC-7")]
 pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Replay)) {
         Ok(limits) => limits,
@@ -1348,6 +1349,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
     }
 }
 
+#[implements("FR-026-AC-1", "FR-026-AC-2")]
 fn replay_generic(
     options: &RequestOptions,
     caller: CommandLimits,
@@ -1382,6 +1384,7 @@ fn replay_generic(
     }
 }
 
+#[implements("FR-026-AC-6", "FR-026-AC-7")]
 fn frame_intake_refusal(
     error: crate::frame_replay::IntakeError,
     path: &Path,
@@ -1410,6 +1413,7 @@ fn frame_intake_refusal(
     frame_native_refusal(&native, path, format)
 }
 
+#[implements("FR-026-AC-3", "FR-026-AC-5")]
 fn frame_native_refusal(
     refusal: &fsl_replay::ReplayRefusal,
     path: &Path,
@@ -1424,6 +1428,7 @@ fn frame_native_refusal(
     )
 }
 
+#[implements("FR-006-AC-34", "FR-026-AC-5", "FR-026-AC-6", "FR-026-AC-7")]
 fn replay_frame(
     options: &RequestOptions,
     command_limits: &CommandLimits,
@@ -1513,6 +1518,7 @@ fn replay_frame(
     }
 }
 
+#[implements("FR-026-AC-6", "FR-026-AC-7")]
 fn frame_codegen_refusal(
     error: filament_driver::RetainedFrameReplayError,
     path: &Path,
