@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use filament_semantic_value::catalog::Category;
-use fsl_foundation::QualifiedName;
-use fsl_foundation::SourceIdentity;
+use fsl_foundation::{BackendId, QualifiedName, SourceIdentity};
 use fsl_package_base::wire_id::WireGraph;
+use fsl_replay::{ReplayContextRun, ReplayRequestWire};
 use fsl_replay_spine::spine::{call_site::call_site, DependencyInput, SuppliedLibrary};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -292,9 +292,83 @@ fn claim_free_request(package: &Value) -> Value {
     }})
 }
 
-/// Supplied invocation/pre documents, not captured execution provenance.
-/// The request and its item binding come from the same run that evaluates false.
-fn replay_request(directory: &Path, package: &Value) -> Value {
+enum FunctionClaim {
+    Declaration,
+    Application,
+}
+
+/// The declaration occurrence comes from the same checked unit that supplies
+/// the package and context. The context derives its replay obligation.
+fn declaration_request(run: &ReplayContextRun<'_>) -> ReplayRequestWire {
+    use fsl_replay::spine::{self, ParseRequest, UnitCheckOptions};
+    use fsl_replay::{OccurrenceKey, Origin, PluginReplayContext, PluginReplayInvocation, Role};
+
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &run.unit.source,
+            path: run.unit.path,
+            bytes: run.unit.bytes,
+        },
+        run.limits.spine.source,
+        run.cancel,
+    )
+    .expect("the replay source parses")
+    .into_value();
+    let models = spine::select(&parsed, run.packages, run.limits.spine.model, run.cancel)
+        .expect("the replay model selections are admitted")
+        .into_value();
+    let checked = spine::check(
+        &parsed,
+        UnitCheckOptions::new(
+            run.unit.package_name.clone(),
+            &models,
+            run.dependencies,
+            run.limits.spine,
+            run.cancel,
+        ),
+    )
+    .expect("the replay program checks")
+    .into_value();
+    let emitted = spine::package(
+        &checked,
+        spine::PackageEmissionLimits::default(),
+        run.cancel,
+    )
+    .expect("the checked replay program packages")
+    .into_value();
+    let graph = checked.package().checker_record();
+    let callable = graph
+        .checked()
+        .functions()
+        .callable(&run.call.function)
+        .expect("the program declares the function");
+    let declaration = OccurrenceKey::new(
+        callable.identity().clone(),
+        Origin::new(Role::new("declaration"), 0),
+    );
+    PluginReplayContext::new(
+        &checked,
+        &emitted,
+        &models,
+        run.limits,
+        PluginReplayInvocation::new(
+            run.source_invocation.clone(),
+            run.invocation.clone(),
+            run.observation.clone(),
+            run.source_documents.clone(),
+        ),
+    )
+    .request(
+        &declaration,
+        &[],
+        &BackendId::new("fsl-replay-cli"),
+        Vec::new(),
+    )
+    .expect("the function declaration issues its own Input request")
+}
+
+/// Bind the selected claim using supplied invocation and pre-snapshot documents.
+fn function_request(package: &Value, claim: FunctionClaim) -> ReplayRequestWire {
     use filament_exact::Cancel;
     use filament_semantic_value::value_path::ObservationIdentity;
     use fsl_replay::{Call, CallOutcome, CallValue, InvocationDocumentRef};
@@ -311,8 +385,7 @@ fn replay_request(directory: &Path, package: &Value) -> Value {
     };
     let supplied_invocation = json!({
         "format": "filament.state.invocation/v1",
-        "identity": {"authority":invocation.authority,"identity":invocation.identity,
-            "revision_namespace":invocation.revision_namespace,"revision":invocation.revision},
+        "identity": {"authority":invocation.authority,"identity":invocation.identity},
         "context": PROGRAM_ID, "operation": "test:entry",
         "self": {"population":"test:objects","key":"replay"},
         "pre": {"identity":{"authority":observation.authority,"identity":observation.identity}},
@@ -322,6 +395,7 @@ fn replay_request(directory: &Path, package: &Value) -> Value {
     let supplied_pre = json!({
         "format":"filament.state.snapshot/v1",
         "identity":{"authority":observation.authority,"identity":observation.identity},
+        "invocation":{"authority":invocation.authority,"identity":invocation.identity},
         "observation":"pre", "populations":[],
     });
     let source_documents = [supplied_invocation, supplied_pre]
@@ -348,7 +422,7 @@ fn replay_request(directory: &Path, package: &Value) -> Value {
         backend: fsl_replay::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
     };
-    let run = fsl_replay::run_with_replay_context(fsl_replay::ReplayContextRun {
+    let request = ReplayContextRun {
         unit: fsl_replay::CompileUnit {
             source: SourceIdentity::new(AUTHORITY, PROGRAM_ID),
             package_name: package["name"].as_str().unwrap().to_owned(),
@@ -365,8 +439,13 @@ fn replay_request(directory: &Path, package: &Value) -> Value {
         call: &call,
         objects: &fsl_replay::ObjectEnvironment::default(),
         cancel: &Cancel::new(),
-    })
-    .expect("supplied documents and the actual false call produce a replay context");
+    };
+    let declaration = match claim {
+        FunctionClaim::Declaration => Some(declaration_request(&request)),
+        FunctionClaim::Application => None,
+    };
+    let run = fsl_replay::run_with_replay_context(request)
+        .expect("supplied documents and the actual false call produce a replay context");
     assert!(
         matches!(
             run.outcome(),
@@ -375,26 +454,41 @@ fn replay_request(directory: &Path, package: &Value) -> Value {
         "the function actually evaluates false: {:?}",
         run.outcome()
     );
+    if let Some(wire) = declaration {
+        return wire;
+    }
     let member = run
         .requirements()
         .members()
         .first()
         .expect("the comparison has a bound call item");
-    let wire = run
-        .context()
+    run.context()
         .request(
             run.context().run_token(),
             member.request_index(),
             &[],
-            &fsl_foundation::BackendId::new("fsl-replay-cli"),
+            &BackendId::new("fsl-replay-cli"),
             Vec::new(),
         )
-        .expect("the Input request is bound to the actual run's item");
+        .expect("the Input request is bound to the actual application member")
+}
+
+fn assert_cli_package(wire: &ReplayRequestWire, package: &Value) -> Value {
     let run_package: Value = serde_json::from_slice(wire.package.bytes()).unwrap();
     assert_eq!(
         &run_package, package,
-        "the run and CLI compile retain the same proved package"
+        "the replay context and CLI compile retain the same proved package"
     );
+    run_package
+}
+
+fn replay_request(directory: &Path, package: &Value) -> Value {
+    let wire = function_request(package, FunctionClaim::Declaration);
+    replay_transport(directory, package, &wire)
+}
+
+fn replay_transport(directory: &Path, package: &Value, wire: &ReplayRequestWire) -> Value {
+    let run_package = assert_cli_package(wire, package);
     let graph = WireGraph::of_package_value(&run_package).unwrap();
     assert!(wire.profile_selections.is_empty() && wire.declared_domains.is_empty());
     assert!(wire.state_environment.entries().is_empty());
@@ -473,6 +567,97 @@ fn replay_request(directory: &Path, package: &Value) -> Value {
     }
     request["byte_provision"] = provisions.into();
     transport
+}
+
+fn replay_input(wire: ReplayRequestWire) -> fsl_replay::InputArmResult {
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use fsl_replay::{ReplayJob, ReplayResult};
+
+    let caller = fsl_replay::CallerLimits::default();
+    let mut output = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: wire.accounting_limits.work_units,
+        output_bytes: caller.spine.package.output_bytes,
+    });
+    let result = fsl_replay::replay(ReplayJob::new(
+        fsl_replay::decode_replay_request(wire, caller.replay),
+        &fsl_model_intake::ModelPackageInput::new(),
+        caller.replay,
+        &mut output,
+    ))
+    .expect("the owner accepts the original Input request");
+    let ReplayResult::Input(input) = result else {
+        panic!("expected the original Input result: {result:?}");
+    };
+    input
+}
+
+/// The declaration's row and text result line survive the public request transport.
+#[test]
+fn function_declaration_reproduces_as_input() {
+    use fsl_replay::{EvaluatedValue, InputSettlement};
+
+    let directory = tempfile::tempdir().expect("a test folder");
+    let package = compile_package(directory.path());
+    let wire = function_request(&package, FunctionClaim::Declaration);
+    let transport = replay_transport(directory.path(), &package, &wire);
+    let input = replay_input(wire);
+    assert_eq!(
+        input.settlement(),
+        InputSettlement::ReproducedWithoutWitness
+    );
+    assert_eq!(input.category(), Category::Violation);
+    assert_eq!(input.value(), Some(EvaluatedValue::Boolean(false)));
+    assert!(input.disagreement().is_none(), "{input:?}");
+
+    let path = write(directory.path(), "declaration.json", &transport);
+    let machine = replay(&path, "json");
+    let text = String::from_utf8(machine.stdout.clone()).expect("UTF-8");
+    assert!(
+        text.ends_with('\n') && text.matches('\n').count() == 1,
+        "{text}"
+    );
+    let document = document(&machine);
+    assert_eq!(document["operation"], "replay", "{document}");
+    assert_eq!(document["last_stage"], "replay", "{document}");
+    assert_eq!(document["result"]["kind"], "replayed", "{document}");
+    let results = document["result"]["results"].as_array().expect("results");
+    assert_eq!(results.len(), 1, "{document}");
+    assert_eq!(results[0]["arm"], "input", "{document}");
+    assert_eq!(
+        results[0]["settlement"], "reproduced-without-witness",
+        "{document}"
+    );
+    assert_eq!(results[0]["category"], "violation", "{document}");
+
+    let output = fsl(&["replay", path.to_str().expect("a UTF-8 path")]);
+    let text = String::from_utf8(output.stdout).expect("UTF-8");
+    let mut lines = text.lines();
+    assert!(lines.next().unwrap().starts_with("replay: "), "{text}");
+    assert_eq!(
+        lines.next(),
+        Some("result 0: input reproduced-without-witness"),
+        "{text}"
+    );
+    assert_eq!(lines.next(), None, "{text}");
+}
+
+/// The comparison is a completed application even when the function returns false.
+#[test]
+fn completed_application_replay_is_inconclusive_with_verdicts() {
+    use fsl_replay::{DisagreementCause, EvaluatedValue, InputSettlement};
+
+    let directory = tempfile::tempdir().expect("a test folder");
+    let package = compile_package(directory.path());
+    let wire = function_request(&package, FunctionClaim::Application);
+    assert_cli_package(&wire, &package);
+    let input = replay_input(wire);
+    assert_eq!(input.settlement(), InputSettlement::Inconclusive);
+    assert_eq!(input.value(), Some(EvaluatedValue::Boolean(true)));
+    let Some(DisagreementCause::Verdicts { proved, replayed }) = input.disagreement() else {
+        panic!("expected disagreement between original and replayed verdicts: {input:?}");
+    };
+    assert_eq!(proved.category(), Category::Violation);
+    assert_eq!(replayed.category(), Category::Success);
 }
 
 /// FSL FR-862, FSpec FR-715: a complete replay request over the package
