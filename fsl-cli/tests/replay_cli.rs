@@ -619,7 +619,7 @@ fn function_declaration_reproduces_as_input() {
     );
     let document = document(&machine);
     assert_eq!(document["operation"], "replay", "{document}");
-    assert_eq!(document["last_stage"], "replay", "{document}");
+    assert_eq!(document["last_stage"], "S8", "{document}");
     assert_eq!(document["result"]["kind"], "replayed", "{document}");
     let results = document["result"]["results"].as_array().expect("results");
     assert_eq!(results.len(), 1, "{document}");
@@ -629,6 +629,8 @@ fn function_declaration_reproduces_as_input() {
         "{document}"
     );
     assert_eq!(results[0]["category"], "violation", "{document}");
+    assert_eq!(results[0]["value"], false, "{document}");
+    assert_eq!(results[0]["record"], Value::Null, "{document}");
 
     let output = fsl(&["replay", path.to_str().expect("a UTF-8 path")]);
     let text = String::from_utf8(output.stdout).expect("UTF-8");
