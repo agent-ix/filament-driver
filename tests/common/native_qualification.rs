@@ -352,6 +352,33 @@ fn native_analysis_host_keeps_full_assembly_and_same_build_subject_version() {
 }
 
 #[test]
+#[trace("FR-022-AC-14", "FSL-FR-350-AC-85", "FSL-FR-350-AC-86")]
+fn native_qualification_preserves_original_cancellation_without_a_partial_report() {
+    let fixture = native_analysis_fixture(false);
+    fixture.write();
+    for cause in [
+        filament_exact::CancelCause::Requested,
+        filament_exact::CancelCause::Deadline,
+    ] {
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(cause);
+        let mut inputs = fsl_qualification::qualify::QualifyInputs::new(
+            fixture.fspec.clone(),
+            vec!["--corpus".into(), fixture.corpus.clone().into_os_string()],
+        );
+        inputs.cancel = Some(&cancel);
+        let error = filament_driver::qualification::qualify(&inputs)
+            .expect_err("cancelled qualification yields no execution or partial report");
+        assert!(
+            matches!(&error, fsl_qualification::error::Error::Cancelled(actual) if *actual == cause),
+            "the original cancellation cause must survive: {error:?}"
+        );
+        assert_eq!(error.exit_code(), 2);
+        assert_eq!(cancel.cause(), Some(cause));
+    }
+}
+
+#[test]
 #[ignore = "requires FSL_ANALYZE_CONFORMANCE_FSPEC pointing to a materialized FSpec checkout"]
 #[trace("FSL-FR-350-AC-27")]
 fn native_analysis_external_protocol_oracles_and_item_mutations() {

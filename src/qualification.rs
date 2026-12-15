@@ -165,6 +165,7 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
         request.providers = engines;
         request.options = self.options;
         request.cancel = Some(cancel);
+        request.execution_cancel = Some(cancel);
         fsl_command::command::run(&request)
     }
 }
