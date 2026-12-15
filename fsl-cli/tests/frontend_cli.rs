@@ -2374,7 +2374,7 @@ fn provider_resource_limits_partial_response_breach_settles_failed() {
     );
 }
 
-#[trace("FR-013-AC-18")]
+#[trace("FR-013-AC-18", "FR-002-AC-3")]
 #[cfg(target_os = "macos")]
 #[test]
 fn provider_resource_limits_explicit_memory_refuses_before_launch_on_macos() {
@@ -2408,20 +2408,34 @@ fn provider_resource_limits_explicit_memory_refuses_before_launch_on_macos() {
                 Some(i32::from(Category::Unsupported.exit_code())),
                 "{output:?}"
             );
+            assert!(output.stderr.is_empty(), "{output:?}");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if format == "json" {
+                let document: serde_json::Value =
+                    serde_json::from_slice(&output.stdout).expect("the refusal outcome");
+                assert_eq!(document["format"], "filament-outcome/1", "{document}");
+                assert_eq!(document["operation"], "analyze", "{document}");
+                assert_eq!(document["category"], "unsupported", "{document}");
+                assert_eq!(document["diagnostics"][0]["code"], "unsupported_operation");
+                assert_eq!(
+                    document["diagnostics"][0]["cause"],
+                    "unsupported-on-platform"
+                );
+            } else {
+                assert!(
+                    stdout.starts_with("analyze: unsupported (exit 21)\n"),
+                    "{stdout}"
+                );
+            }
             assert!(
-                output.stdout.is_empty(),
-                "the pre-launch host refusal must not invent a FSL document"
+                stdout.contains("unsupported-on-platform")
+                    && stdout.contains("max_memory_bytes")
+                    && stdout.contains("macos"),
+                "{stdout}"
             );
-            let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(
-                stderr.contains("unsupported-on-platform")
-                    && stderr.contains("max_memory_bytes")
-                    && stderr.contains("macos"),
-                "{stderr}"
-            );
-            assert!(
-                !stderr.contains("invalid-request"),
-                "a platform limit is not an invalid value: {stderr}"
+                !stdout.contains("invalid-request"),
+                "a platform limit is not an invalid value: {stdout}"
             );
             assert!(
                 !marker.exists(),
@@ -3999,10 +4013,9 @@ fn analyze_external_provider_refutes_with_evidence() {
 /// FSL FR-281, FR-635: a refutation the driver cannot map to the claim's
 /// parameters (here a claim over two parameters with an assignment to one)
 /// is no verdict: FSL settles the item `inconclusive` with cause
-/// `replay-parity` in the result document, and in machine mode nothing is
-/// written to stderr (FR-002: a document result carries its diagnostics in
-/// the document).
-#[trace("TC-036", "FR-022-AC-9")]
+/// `replay-parity` in the result document. Provider-result diagnostics stay in
+/// that document; FR-013's macOS memory-enforcement notice stays on stderr.
+#[trace("TC-036", "FR-022-AC-9", "FR-022-AC-13", "FR-013-AC-18")]
 #[test]
 fn analyze_unusable_provider_counterexample_is_reported_in_the_document() {
     let mut program = even_program();
@@ -4044,8 +4057,20 @@ fn analyze_unusable_provider_counterexample_is_reported_in_the_document() {
         .output()
         .expect("run fsl analyze --provider-config");
     assert_eq!(output.status.code(), Some(22), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
+    let expected_stderr = if cfg!(target_os = "macos") {
+        format!(
+            "process provider `{}`: max_memory_bytes is not enforced on this platform\n",
+            test_provider_path::executable().display()
+        )
+    } else {
+        String::new()
+    };
+    assert_eq!(String::from_utf8_lossy(&output.stderr), expected_stderr);
     let document: serde_json::Value = serde_json::from_slice(&output.stdout).expect("a document");
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("max_memory_bytes"),
+        "the host notice must stay outside the machine document: {document}"
+    );
     let record = &document["items"][0]["record"];
     assert_eq!(record["result"], "inconclusive", "{document}");
     assert_eq!(record["cause"]["kind"], "replay-parity", "{document}");
@@ -4074,7 +4099,7 @@ fn analyze_unusable_provider_counterexample_is_reported_in_the_document() {
         .output()
         .expect("run fsl analyze --provider-config in text mode");
     assert_eq!(text.status.code(), Some(22), "{text:?}");
-    assert!(text.stderr.is_empty(), "{text:?}");
+    assert_eq!(String::from_utf8_lossy(&text.stderr), expected_stderr);
     let shown = String::from_utf8(text.stdout).expect("UTF-8 text");
     let lines: Vec<&str> = shown.lines().collect();
     let at = lines
