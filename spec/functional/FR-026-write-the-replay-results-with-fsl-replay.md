@@ -45,6 +45,15 @@ or construct a producer harness, Playback or request index to read retained data
 FR-006-AC-34 supplies this family's provider-option/configuration validation
 without starting a provider session; the generic replay lifecycle is unchanged.
 
+The same transport codec SHALL persist an original typed producer request and
+packet for capture before producer replay consumes them. It SHALL preserve
+original source entries, document bytes, native model identities and ordered
+packet metadata, without deriving producer context from the envelope. It SHALL
+publish a complete transport and its request-relative files atomically under
+the capture caller's existing output bound and Cancel, or return the original
+typed denial/I/O failure without a completed partial artifact. This persistence
+entry supplies no new CLI verb, request member or backend invocation.
+
 ### Decision: one document in both modes, rendered by FSL
 
 The replay's outcome document carries its result: FSL FR-286 gives a replay
@@ -128,6 +137,7 @@ its input arm.
 | FR-026-AC-5 | A genuine retained backend frame request/envelope supplied as `native-frame-replay/1` through a fresh CLI process, using original source inputs or the original proved-package inputs, reaches Codegen's retained reader and writes its existing FR-072/FR-286 projection in canonical JSON or FSL-rendered text with the category's exit code; neither route invokes a backend or reconstructs producer-local state. | Test (TC-042) |
 | FR-026-AC-6 | Duplicate members at any retained-frame transport depth, including both lexical orders of duplicate `format`, unknown members, malformed scalars and unavailable independently selected inputs refuse before frame dispatch; machine/text outcomes retain the existing stream and exit discipline. | Test (TC-042) |
 | FR-026-AC-7 | Unequal raw request/envelope accounting values refuse correspondence before a stage replacement can hide the mismatch; equal raw values with an above-grant effective replacement refuse bounds. Both perform zero frame dispatches. Cancellation observed at the final pre-dispatch poll likewise performs zero dispatches. | Test (TC-042) |
+| FR-026-AC-8 | The codec persists the actual typed producer wire/packet before replay consumes it, retaining original sources/documents and complete ordered identities. A fresh reader recovers the same native selection and packet semantics. Exact configured output admission succeeds; one-short admission, cancellation or I/O failure leaves no completed partial artifact. The capture records actual output size and grant without substituting a backend stream bound. | Test (TC-042) |
 
 ## Dependencies
 
