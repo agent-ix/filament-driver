@@ -10,12 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use filament_semantic_value::catalog::Category;
+use fsl_foundation::QualifiedName;
 use fsl_foundation::SourceIdentity;
 use fsl_package_base::wire_id::WireGraph;
-use fsl_foundation::QualifiedName;
-use fsl_replay_spine::spine::{
-    call_site::call_site, DependencyInput, SuppliedLibrary,
-};
+use fsl_replay_spine::spine::{call_site::call_site, DependencyInput, SuppliedLibrary};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -402,4 +400,54 @@ fn text_mode_refusals_write_no_result_line() {
             "{text}"
         );
     }
+}
+
+/// A selected observation does not give ClaimFree a source observation.
+#[trace("FR-026-AC-3", "FR-071-AC-33", "FSpec-FR-323-AC-51")]
+#[test]
+fn a_claim_free_source_with_an_observation_refuses_source_unavailable() {
+    use fsl_replay_base::request::{InvocationIdentityCause, ReplayRequestRefusal};
+
+    let directory = tempfile::tempdir().expect("a test folder");
+    let package = compile_package(directory.path());
+    let mut request = replay_request(&package);
+    request["request"]["observation"] =
+        json!({"authority": AUTHORITY, "identity": "unavailable:claim-free-observation"});
+    let wire = fsl_command::replay_request::read(
+        &serde_json::to_vec(&request["request"]).expect("request bytes"),
+        fsl_replay::ReplayLimits::default().input_bytes,
+        |path, _pointer| std::fs::read(directory.path().join(path)),
+        Vec::new(),
+    )
+    .expect("a structurally complete claim-free request");
+    let refusal = fsl_replay::replay(wire, fsl_replay::ReplayLimits::default())
+        .expect_err("ClaimFree supplies no owner-authored source observation");
+    assert!(matches!(
+        refusal,
+        fsl_replay::ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
+            pointer: "/replay/observation",
+            cause: InvocationIdentityCause::SourceUnavailable,
+        })
+    ));
+
+    let output = replay(
+        &write(directory.path(), "claim-free.json", &request),
+        "json",
+    );
+    assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
+    let document = document(&output);
+    assert_eq!(document["operation"], "replay", "{document}");
+    assert_eq!(document["category"], "refusal", "{document}");
+    assert!(document.get("result").is_none(), "{document}");
+    assert_eq!(
+        document["diagnostics"][0]["code"], "invalid_runtime_input",
+        "{document}"
+    );
+    assert!(
+        document["diagnostics"][0]["message"]
+            .as_str()
+            .expect("original native refusal")
+            .contains("/replay/observation"),
+        "{document}"
+    );
 }
