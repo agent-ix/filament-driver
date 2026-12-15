@@ -28,7 +28,7 @@ const LIBRARY: &str = "test/plant";
 const PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.value.complete/v1\";\n\
      import \"test/plant\" as P;\n\
-     function entry using v(): Boolean pure { true }\n";
+     function entry using v(): Boolean pure { 1 = 2 }\n";
 const LIBRARY_SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.value.complete/v1\";\n\
      function flag using v(): Boolean pure { true }\n";
@@ -231,7 +231,7 @@ fn compile_package(directory: &Path) -> Value {
 
 /// The `native-replay/1` request replaying `entry` over `package`, with the
 /// sources supplied as `byte_provision` files.
-fn replay_request(package: &Value) -> Value {
+fn claim_free_request(package: &Value) -> Value {
     let dependencies = DependencyInput::new([SuppliedLibrary {
         identity: LIBRARY.to_owned(),
         source: SourceIdentity::new(AUTHORITY, LIBRARY_ID),
@@ -256,9 +256,8 @@ fn replay_request(package: &Value) -> Value {
     let graph = WireGraph::of_package_value(package).expect("the package graph");
     let occurrence = &site.site.declaration;
     let obligation = site.site.obligation_identity();
-    // FSL FR-071-AC-33: a function request carries the product invocation. The
-    // plain call is claim-free: an Input source asserts a violation (FR-072), so
-    // a successful call over it would settle inconclusive.
+    // The negative fixture deliberately supplies no source observation.
+    // Adding a selection cannot give ClaimFree the documents FR-071 requires.
     let invocation = json!({"authority": AUTHORITY, "identity": "replay-run",
         "revision_namespace": "fixture", "revision": "replay-1"});
     json!({"format": "native-replay/1", "request": {
@@ -293,17 +292,201 @@ fn replay_request(package: &Value) -> Value {
     }})
 }
 
+/// Supplied invocation/pre documents, not captured execution provenance.
+/// The request and its item binding come from the same run that evaluates false.
+fn replay_request(directory: &Path, package: &Value) -> Value {
+    use filament_exact::Cancel;
+    use filament_semantic_value::value_path::ObservationIdentity;
+    use fsl_replay::{Call, CallOutcome, CallValue, InvocationDocumentRef};
+
+    let invocation = InvocationDocumentRef {
+        authority: AUTHORITY.to_owned(),
+        identity: "replay-run".to_owned(),
+        revision_namespace: "fixture".to_owned(),
+        revision: "replay-1".to_owned(),
+    };
+    let observation = ObservationIdentity {
+        authority: AUTHORITY.to_owned(),
+        identity: "replay-supplied-pre".to_owned(),
+    };
+    let supplied_invocation = json!({
+        "format": "filament.state.invocation/v1",
+        "identity": {"authority":invocation.authority,"identity":invocation.identity,
+            "revision_namespace":invocation.revision_namespace,"revision":invocation.revision},
+        "context": PROGRAM_ID, "operation": "test:entry",
+        "self": {"population":"test:objects","key":"replay"},
+        "pre": {"identity":{"authority":observation.authority,"identity":observation.identity}},
+        "post": {"identity":{"authority":AUTHORITY,"identity":"replay-supplied-post"}},
+        "parameters":{}, "result":false, "created":[], "deleted":[],
+    });
+    let supplied_pre = json!({
+        "format":"filament.state.snapshot/v1",
+        "identity":{"authority":observation.authority,"identity":observation.identity},
+        "observation":"pre", "populations":[],
+    });
+    let source_documents = [supplied_invocation, supplied_pre]
+        .iter()
+        .map(|document| serde_json::to_vec(document).unwrap())
+        .collect();
+    let dependencies = DependencyInput::new([SuppliedLibrary {
+        identity: LIBRARY.to_owned(),
+        source: SourceIdentity::new(AUTHORITY, LIBRARY_ID),
+        path: "plant.native".to_owned(),
+        bytes: LIBRARY_SOURCE.as_bytes().to_vec(),
+    }])
+    .unwrap();
+    let caller = fsl_replay::CallerLimits::default();
+    let call = Call {
+        clocks: Default::default(),
+        wire_arguments: Vec::new(),
+        canonical_values: false,
+        snapshot: None,
+        function: "entry".to_owned(),
+        arguments: Vec::new(),
+        accounting: caller.accounting.0,
+        supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        backend: fsl_replay::ExecutionBackendChoice::Interpreter,
+        live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
+    };
+    let run = fsl_replay::run_with_replay_context(fsl_replay::ReplayContextRun {
+        unit: fsl_replay::CompileUnit {
+            source: SourceIdentity::new(AUTHORITY, PROGRAM_ID),
+            package_name: package["name"].as_str().unwrap().to_owned(),
+            path: "unit.native",
+            bytes: PROGRAM.as_bytes(),
+        },
+        packages: &fsl_model_intake::ModelPackageInput::new(),
+        dependencies: &dependencies,
+        limits: caller,
+        invocation: invocation.clone(),
+        source_invocation: invocation,
+        observation,
+        source_documents,
+        call: &call,
+        objects: &fsl_replay::ObjectEnvironment::default(),
+        cancel: &Cancel::new(),
+    })
+    .expect("supplied documents and the actual false call produce a replay context");
+    assert!(
+        matches!(
+            run.outcome(),
+            CallOutcome::Completed(CallValue::Boolean(false))
+        ),
+        "the function actually evaluates false: {:?}",
+        run.outcome()
+    );
+    let member = run
+        .requirements()
+        .members()
+        .first()
+        .expect("the comparison has a bound call item");
+    let wire = run
+        .context()
+        .request(
+            run.context().run_token(),
+            member.request_index(),
+            &[],
+            &fsl_foundation::BackendId::new("fsl-replay-cli"),
+            Vec::new(),
+        )
+        .expect("the Input request is bound to the actual run's item");
+    let run_package: Value = serde_json::from_slice(wire.package.bytes()).unwrap();
+    assert_eq!(
+        &run_package, package,
+        "the run and CLI compile retain the same proved package"
+    );
+    let graph = WireGraph::of_package_value(&run_package).unwrap();
+    assert!(wire.profile_selections.is_empty() && wire.declared_domains.is_empty());
+    assert!(wire.state_environment.entries().is_empty());
+    assert!(
+        wire.supplied_limits.is_none()
+            && wire.object_environment.is_none()
+            && wire.certificate.is_none()
+    );
+    assert!(wire.replay_target.over.is_none() && !wire.replay_target.arguments);
+    let dependencies = wire.dependencies.iter().map(|dependency| {
+        assert!(dependency.refinement_internals.is_none());
+        json!({"identity":dependency.identity,"sources":dependency.sources.iter()
+            .map(|(authority,identity)| json!({"authority":authority,"identity":identity})).collect::<Vec<_>>()})
+    }).collect::<Vec<_>>();
+    let mut transport = json!({"format":"native-replay/1","request":{
+        "package":run_package,"profile_selections":[],"dependencies":dependencies,
+        "replay_target":{"members":{"function":wire.replay_target.members.function.as_ref().unwrap().render_dotted()},
+            "arguments":wire.replay_target.arguments,"over":null},
+        "backend":wire.backend,"state_environment":[],"supplied_limits":null,
+        "object_environment":null,"declared_domains":[],
+    }});
+    let request = &mut transport["request"];
+    let selected = wire.source_invocation.as_ref().unwrap();
+    request["source"] = json!({"kind":"input","assignments":[],"invocation":{
+        "authority":selected.authority,"identity":selected.identity,
+        "revision_namespace":selected.revision_namespace,"revision":selected.revision,
+    }});
+    let selected = wire.invocation.as_ref().unwrap();
+    request["invocation"] = json!({"authority":selected.authority,"identity":selected.identity,
+        "revision_namespace":selected.revision_namespace,"revision":selected.revision});
+    let selected = wire.observation.as_ref().unwrap();
+    request["observation"] = json!({"authority":selected.authority,"identity":selected.identity});
+    let occurrence = wire.replay_target.occurrence_key.as_ref().unwrap();
+    request["replay_target"]["occurrence_key"] = json!({
+        "node_id":graph.wire_value(occurrence.node()).unwrap(),
+        "role":occurrence.origin().role().as_str(),"ordinal":occurrence.origin().ordinal().to_string(),
+    });
+    request["obligation_identity"] = json!({
+        "node_id":graph.wire_value(wire.obligation_identity.node()).unwrap(),
+        "model":wire.obligation_identity.model().map(|model| model.as_str()),
+        "ordinal":wire.obligation_identity.ordinal(),
+    });
+    request["stage_limits"] = wire
+        .stage_limits
+        .iter()
+        .map(|(name, bound)| (name.clone(), Value::String(bound.to_string())))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    let limits = wire.accounting_limits;
+    request["accounting_limits"] = json!({
+        "integer_bits":limits.integer_bits.to_string(), "decimal_digits":limits.decimal_digits.to_string(),
+        "scale_expansion":limits.scale_expansion.to_string(), "text_input_bytes":limits.text_input_bytes.to_string(),
+        "text_scalars":limits.text_scalars.to_string(), "normalized_scalars":limits.normalized_scalars.to_string(),
+        "unit_edges":limits.unit_edges.to_string(), "value_occurrences":limits.value_occurrences.to_string(),
+        "work_units":limits.work_units.to_string(), "result_units":limits.result_units.to_string(),
+        "projection_bytes":limits.projection_bytes.to_string(),
+    });
+    assert!(wire.declared_domains.is_empty() && wire.profile_selections.is_empty());
+    assert!(
+        matches!(wire.source, fsl_replay::ReplaySource::Input(ref assignments) if assignments.is_empty())
+    );
+    let mut provisions = Vec::new();
+    for (index, (authority, identity, bytes)) in wire.byte_provision.iter().enumerate() {
+        let path = format!("supplied-source-{index}.native");
+        std::fs::write(directory.join(&path), bytes).unwrap();
+        provisions.push(json!({"authority":authority,"identity":identity,"bytes_path":path}));
+    }
+    for (index, bytes) in wire.documents.iter().enumerate() {
+        let identity = fsl_semantics_model::model::observation::document_reference(bytes)
+            .expect("supplied source document identity");
+        let path = format!("supplied-observation-{index}.json");
+        std::fs::write(directory.join(&path), bytes).unwrap();
+        provisions.push(
+            json!({"authority":identity.authority,"identity":identity.identity,"bytes_path":path}),
+        );
+    }
+    request["byte_provision"] = provisions.into();
+    transport
+}
+
 /// FSL FR-862, FSpec FR-715: a complete replay request over the package
 /// `fsl compile` wrote replays, writes the FR-323 `results` document with the
 /// input arm's settlement and exits 0; the same request with `clocks` added
 /// writes no result.
 #[trace("TC-037", "FR-862-AC-1", "FSpec-FR-715-AC-1")]
 #[trace("TC-042", "FR-026-AC-1")]
+#[trace("FR-404-AC-2", "FR-071-AC-33", "FR-072-AC-1", "FSpec-FR-323-AC-51")]
 #[test]
 fn a_replay_request_over_a_compiled_package_replays() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
-    let mut request = replay_request(&package);
+    let mut request = replay_request(directory.path(), &package);
     let output = replay(&write(directory.path(), "replay.json", &request), "json");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let document = document(&output);
@@ -315,6 +498,7 @@ fn a_replay_request_over_a_compiled_package_replays() {
         .expect("a results array");
     assert_eq!(results.len(), 1, "{document}");
     assert_eq!(results[0]["arm"], "input", "{document}");
+    assert_eq!(results[0]["category"], "violation", "{document}");
     assert_eq!(
         results[0]["settlement"], "reproduced-without-witness",
         "{document}"
@@ -330,11 +514,16 @@ fn a_replay_request_over_a_compiled_package_replays() {
 /// FR-026-AC-1: machine mode writes the replay outcome document, carrying the
 /// `replayed` result, as one canonical line.
 #[trace("TC-042", "FR-026-AC-1")]
+#[trace("FR-404-AC-2", "FR-071-AC-33", "FR-072-AC-1", "FSpec-FR-323-AC-51")]
 #[test]
 fn machine_mode_writes_the_results_document_as_one_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
-    let request = write(directory.path(), "replay.json", &replay_request(&package));
+    let request = write(
+        directory.path(),
+        "replay.json",
+        &replay_request(directory.path(), &package),
+    );
     let output = replay(&request, "json");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let text = String::from_utf8(output.stdout.clone()).expect("UTF-8");
@@ -344,6 +533,7 @@ fn machine_mode_writes_the_results_document_as_one_line() {
     );
     let document = document(&output);
     assert_eq!(document["operation"], "replay", "{document}");
+    assert_eq!(document["category"], "success", "{document}");
     assert_eq!(document["result"]["kind"], "replayed", "{document}");
     assert_eq!(
         document["result"]["results"][0]["arm"], "input",
@@ -353,16 +543,25 @@ fn machine_mode_writes_the_results_document_as_one_line() {
         document["result"]["results"][0]["settlement"], "reproduced-without-witness",
         "{document}"
     );
+    assert_eq!(
+        document["result"]["results"][0]["category"], "violation",
+        "{document}"
+    );
 }
 
 /// FR-026-AC-2: text mode writes the outcome header and one result line per
 /// row.
 #[trace("TC-042", "FR-026-AC-2")]
+#[trace("FR-404-AC-2", "FR-071-AC-33", "FR-072-AC-1", "FSpec-FR-323-AC-51")]
 #[test]
 fn text_mode_writes_the_header_and_one_result_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
-    let request = write(directory.path(), "replay.json", &replay_request(&package));
+    let request = write(
+        directory.path(),
+        "replay.json",
+        &replay_request(directory.path(), &package),
+    );
     let output = fsl(&["replay", request.to_str().expect("a UTF-8 path")]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let text = String::from_utf8(output.stdout).expect("UTF-8");
@@ -385,7 +584,7 @@ fn text_mode_writes_the_header_and_one_result_line() {
 fn text_mode_refusals_write_no_result_line() {
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
-    let mut request = replay_request(&package);
+    let mut request = replay_request(directory.path(), &package);
     request["request"]["clocks"] = json!({"plant": {"kind": "timed", "unit": "ms"}});
     let clocks = write(directory.path(), "clocks.json", &request);
     let run = write(
@@ -413,7 +612,7 @@ fn a_claim_free_source_with_an_observation_refuses_source_unavailable() {
 
     let directory = tempfile::tempdir().expect("a test folder");
     let package = compile_package(directory.path());
-    let mut request = replay_request(&package);
+    let mut request = claim_free_request(&package);
     request["request"]["observation"] =
         json!({"authority": AUTHORITY, "identity": "unavailable:claim-free-observation"});
     let path = write(directory.path(), "claim-free.json", &request);
