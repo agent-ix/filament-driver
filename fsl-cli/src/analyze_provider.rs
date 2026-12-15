@@ -222,7 +222,9 @@ fn every_item(request: &ProviderRequest<'_>, verdict: ProviderVerdict) -> Vec<An
     "FR-006-AC-19",
     "FR-006-AC-21",
     "FR-006-AC-22",
-    "FR-006-AC-23"
+    "FR-006-AC-23",
+    "FR-006-AC-2",
+    "FR-006-AC-15"
 )]
 fn owner_input(
     results: &[filament_driver::ProviderItemResult<ProcessProviderOutcome, String>],
@@ -253,20 +255,14 @@ fn owner_input(
     }
 
     let received_index = u64::try_from(index.get()).ok()?;
-    let (result_index, entry) = outcome
-        .response
-        .get("results")?
-        .as_array()?
-        .iter()
-        .enumerate()
-        .find(|(_, entry)| {
-            entry
-                .get("request_index")
-                .and_then(serde_json::Value::as_u64)
-                == Some(received_index)
-                && entry.get("backend").and_then(serde_json::Value::as_str)
-                    == Some(backend.as_str())
-        })?;
+    let response_results = outcome.response.get("results")?.as_array()?;
+    let (result_index, entry) = response_results.iter().enumerate().find(|(_, entry)| {
+        entry
+            .get("request_index")
+            .and_then(serde_json::Value::as_u64)
+            == Some(received_index)
+            && entry.get("backend").and_then(serde_json::Value::as_str) == Some(backend.as_str())
+    })?;
     let received = entry
         .get("result")
         .and_then(serde_json::Value::as_str)
@@ -279,6 +275,10 @@ fn owner_input(
             .and_then(serde_json::Value::as_str)
         {
             if let Err(refusal) = fsl_replay::read_plugin_cause_kind(kind) {
+                let result_index = fsl_analyze::provider::ProviderResultArrayOffset::new(
+                    response_results,
+                    result_index,
+                )?;
                 return Some(ProviderPluginInput::ResultRefusal {
                     refusal,
                     result_index,
@@ -302,6 +302,7 @@ fn owner_input(
         value @ (fsl_replay::TerminalValue::Declined { .. }
         | fsl_replay::TerminalValue::Failed
         | fsl_replay::TerminalValue::Incomplete(_)
+        | fsl_replay::TerminalValue::Inconclusive(_)
         | fsl_replay::TerminalValue::Unsupported(_)
         | fsl_replay::TerminalValue::ToolFailed(_)) => Some(ProviderPluginInput::Terminal {
             value: Box::new(value),

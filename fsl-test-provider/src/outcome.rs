@@ -13,6 +13,7 @@ pub fn outcome(backend: &str, items: &[Value], mode: &str) -> Value {
     let mut results: Vec<Value> = items.iter().enumerate().map(|(position, item)| {
         let result = match mode {
             "wrong-kind" | "wrong-backend" | "unrouted" | "out-of-range" | "maximum-unrouted" | "missing-result" | "malformed-proof" | "supported-without-result" => "proved",
+            "sparse-cause-replay-parity" => "inconclusive",
             "failed-body" => "failed",
             "unknown" | "undecided" => "inconclusive",
             other if other.starts_with("cause-") => "inconclusive",
@@ -25,7 +26,7 @@ pub fn outcome(backend: &str, items: &[Value], mode: &str) -> Value {
                 entry["certification"] = json!("trusted");
             }
             "refuted" => entry["counterexample"] = json!(position),
-            "inconclusive" if !mode.starts_with("cause-") => {
+            "inconclusive" if !mode.starts_with("cause-") && mode != "sparse-cause-replay-parity" => {
                 entry["cause"] = json!({"type":"solver-inconclusive"});
             }
             _ => {}
@@ -43,6 +44,9 @@ pub fn outcome(backend: &str, items: &[Value], mode: &str) -> Value {
                 "detail":{"node":"vv.narrow", "kind":"value-validity"}
             });
         }
+        if mode == "sparse-cause-replay-parity" {
+            entry["cause"] = json!({"type":"replay-parity"});
+        }
         if let Some(cause) = mode.strip_prefix("cause-") {
             entry["cause"] = if cause == "certificate-rejected" {
                 json!({"type":cause, "rule":"malformed", "at":"base"})
@@ -52,6 +56,9 @@ pub fn outcome(backend: &str, items: &[Value], mode: &str) -> Value {
         }
         entry
     }).collect();
+    if mode == "sparse-cause-replay-parity" {
+        results.remove(0);
+    }
     if let Some(first) = results.first_mut() {
         match mode {
             "wrong-kind" => first["kind"] = json!("operation-contract"),
@@ -73,13 +80,29 @@ pub fn outcome(backend: &str, items: &[Value], mode: &str) -> Value {
         };
         results.push(json!({"request_index":index,"backend":backend,"kind":"operation-contract","result":"proved","basis":{"type":"exhaustive"},"certification":"trusted"}));
     }
-    let dispositions: Vec<_> = results
+    let dispositions: Vec<_> = if mode == "sparse-cause-replay-parity" {
+        items
+            .iter()
+            .enumerate()
+            .map(|(position, item)| {
+                json!({
+                    "request_index":item["request_index"],
+                    "disposition":if position == 0 {"requires-bound"} else {"supported"}
+                })
+            })
+            .collect()
+    } else {
+        results
+            .iter()
+            .map(|entry| json!({"request_index":entry["request_index"],"disposition":"supported"}))
+            .collect()
+    };
+    let accounting: Vec<_> = dispositions
         .iter()
-        .map(|entry| json!({"request_index":entry["request_index"],"disposition":"supported"}))
-        .collect();
-    let accounting: Vec<_> = results
-        .iter()
-        .map(|entry| json!({"request_index":entry["request_index"],"settled_by":"result"}))
+        .map(|entry| json!({
+            "request_index":entry["request_index"],
+            "settled_by":if results.iter().any(|result| result["request_index"] == entry["request_index"]) {"result"} else {"disposition"}
+        }))
         .collect();
     let mut response = json!({"contract_version":"filament.backend-provider/v1", "capability_vocabulary":"filament.capability-kind/v1", "results":results,"dispositions":dispositions,"accounting":accounting,"artifacts":[],"counterexamples":[]});
     if mode == "supported-without-result" {

@@ -2139,6 +2139,68 @@ fn an_unmapped_plugin_cause_reaches_fsl_as_a_typed_entry_refusal() {
     assert_eq!(document["items"][1], without["items"][1]);
 }
 
+/// The owner's mapped no-instance terminal remains typed through Driver settlement.
+#[trace("FR-006-AC-2", "FR-006-AC-15")]
+#[test]
+fn a_no_instance_plugin_cause_reaches_settlement_as_inconclusive() {
+    let request = AnalyzeRequest::new(
+        "provider-no-instance-cause",
+        serde_json::json!([
+            {"claim":"Even", "kind":"value-validity", "backend":PROVIDER_BACKEND},
+            {"claim":"Bounded"}
+        ]),
+        serde_json::json!({}),
+    )
+    .with_file("/request/program/source/file", "even.fsl", &even_program());
+    let config = provider_config(
+        &request,
+        &[PROVIDER_BACKEND, "unbounded", "cause-no-instance"],
+    );
+    let output = analyze_with_config(&request, &config);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let record = &document["items"][0]["record"];
+    assert_eq!(record["result"], "inconclusive", "{document}");
+    assert_eq!(record["cause"]["kind"], "no-instance", "{document}");
+    let (without, _) = request.json();
+    assert_eq!(document["items"][1], without["items"][1]);
+}
+
+/// Result pointers use the provider result array offset, separate from request positions.
+#[trace("FR-006-AC-2", "FR-006-AC-15")]
+#[test]
+fn sparse_plugin_result_refusal_uses_its_provider_array_offset() {
+    let request = AnalyzeRequest::new(
+        "provider-sparse-result-refusal",
+        serde_json::json!([
+            {"claim":"Even", "kind":"value-validity", "backend":PROVIDER_BACKEND},
+            {"claim":"Even", "kind":"value-validity", "backend":PROVIDER_BACKEND}
+        ]),
+        serde_json::json!({}),
+    )
+    .with_file("/request/program/source/file", "even.fsl", &even_program());
+    let config = provider_config(
+        &request,
+        &[PROVIDER_BACKEND, "unbounded", "sparse-cause-replay-parity"],
+    );
+    let output = analyze_with_config(&request, &config);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        document["items"][1]["record"]["result"], "failed",
+        "{document}"
+    );
+    let diagnostics = document["diagnostics"]
+        .as_array()
+        .expect("the typed refusal has a document-level diagnostic");
+    assert_eq!(diagnostics.len(), 1, "{document}");
+    assert_eq!(diagnostics[0]["code"], "invalid_result", "{document}");
+    assert_eq!(diagnostics[0]["cause"], "unknown-cause", "{document}");
+    let message = diagnostics[0]["message"].as_str().expect("refusal message");
+    assert!(message.contains("/results/0"), "{document}");
+    assert!(!message.contains("/results/1"), "{document}");
+    let (without, _) = request.json();
+    assert_eq!(document["items"][0], without["items"][0]);
+}
+
 /// FSL-only replay/vacuity claims are refused by the plugin reader, without
 /// turning the valid process exchange into a transport-failure cause (PL-7).
 #[trace("FR-005-AC-11", "FR-006-AC-19")]
