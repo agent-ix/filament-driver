@@ -5,7 +5,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::unique_json::{self, Deep, UniqueJsonError};
 
 /// A refusal before any retained-frame dispatch or native format classification.
@@ -15,8 +15,10 @@ pub(crate) enum IntakeError {
     Read(#[from] io::Error),
     #[error("replay request exceeds its {limit} byte ceiling")]
     Bytes { limit: usize },
-    #[error("replay request intake was cancelled")]
-    Cancelled,
+    #[error("replay request intake was cancelled: {0:?}")]
+    Cancelled(CancelCause),
+    #[error("the replay cancellation handle reported no cancellation cause")]
+    CancellationCauseMissing,
     #[error("invalid replay request JSON: {0}")]
     Json(#[from] UniqueJsonError),
     #[error("invalid retained frame replay at {pointer}: {message}")]
@@ -162,7 +164,10 @@ pub(crate) fn read(path: &Path, limit: usize, cancel: &Cancel) -> Result<RawDocu
 
 fn poll(cancel: &Cancel) -> Result<(), IntakeError> {
     if cancel.poll() {
-        Err(IntakeError::Cancelled)
+        Err(match cancel.cause() {
+            Some(cause) => IntakeError::Cancelled(cause),
+            None => IntakeError::CancellationCauseMissing,
+        })
     } else {
         Ok(())
     }
@@ -276,7 +281,7 @@ mod tests {
         let cancel = Cancel::new();
         assert!(matches!(
             read_from(CancellingReader(&cancel), 1, &cancel),
-            Err(IntakeError::Cancelled)
+            Err(IntakeError::Cancelled(CancelCause::Requested))
         ));
     }
 }
