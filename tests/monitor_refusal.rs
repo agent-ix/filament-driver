@@ -11,6 +11,7 @@ use filament_contract_model::{
 use filament_driver::monitor_refusal::{
     target_mismatch_at, unsupported_at, MonitorLocusErrorCode, TargetPremise,
 };
+use filament_exact::Cancel;
 use filament_exact::{Integer, Rational};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
@@ -18,7 +19,6 @@ use fsl_package_base::{Emission, V2ReadLimits};
 use fsl_package_write::{emit_monitor_plan_over, MonitorPlanWire};
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
-use filament_exact::Cancel;
 use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 
@@ -181,7 +181,7 @@ fn fixture() -> Fixture {
         LibraryName::new("agent-ix/monitor-diagnostic").unwrap(),
         &evidence,
         &MonitorPlanWire {
-            clause: &clause.identity(),
+            clause: clause.identity(),
             formula: clause.clause().formula(),
             counter: "diagnostic-counter",
             counter_width_bits: 16,
