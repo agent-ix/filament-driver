@@ -25,6 +25,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-960
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-644
+    type: depends_on
   - target: ix://agent-ix/filament-specification/FR-718
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-301
@@ -53,11 +55,18 @@ The CLI SHALL not make semantic decisions based on diagnostic text.
 
 In machine mode, each verb SHALL write exactly one FSL-defined
 `filament-outcome/1` JSON value to stdout and preserve the typed library outcome
-without changing its schema or values, except when the CLI reports a reserved
+without changing its schema or values, except for the native result routes
+listed under Outputs and when the CLI reports a reserved
 exit-code mapping invariant failure or SIGINT/SIGTERM terminates an active
 plugin session as specified below. The driver SHALL use FSL's single total
 `Category::exit_code` function as the category-to-exit mapping; AC-6 specifies
 the fallback when that function returns reserved value `5`.
+
+The generic outcome-preservation and FR-298/FR-865 text-rendering rules in
+Outputs, Behavior and AC-13 apply only to routes that write a
+`filament-outcome/1` document; the listed native result routes use their
+specified machine and text forms, while an error before a native result
+document exists remains on the existing outcome path.
 
 ## Inputs
 
@@ -81,13 +90,19 @@ the fallback when that function returns reserved value `5`.
   (`execute` for `fsl run`); the JSON `operation` is unchanged.
 - `fsl run` over a request whose `items` (FSL FR-651), `synthesis` (FSL
   FR-1010), `verification_plan` (FSL FR-1038), `model_based_test` (FSL
-  FR-752) or `tl_lowering` (FSL FR-931) member makes FSL write a
+  FR-752) or `tl_lowering` (FSL FR-931) member, or a `native-monitor/1`
+  request with `records` (FSL FR-644), makes FSL write a
   native result document in place of an outcome document writes that
   document unchanged in machine mode. In text mode it writes the header
   `run: <category> (exit <code>)` and then lines that name what ran and how
   it settled (AC-35). Values are written in source form, a declared type by
   its declared name, and the text holds no JSON document and ends with a
   newline.
+- For that `native-monitor/1` batch route, text after the `run:` header
+  SHALL reuse the event and summary lines of `fsl monitor` (FR-025), in
+  the document's order. Machine mode SHALL preserve the complete
+  `filament.monitor-run/1` document, including every event and the summary,
+  and the process exit SHALL be the summary's exit code (AC-42).
 - The messages `fsl generate` writes for an item (its invariant failures,
   the code generator's settled dispositions and its contract-model refusal)
   name the claim and target the user wrote, never a requirement id (AC-37),
@@ -472,7 +487,7 @@ the fallback when that function returns reserved value `5`.
 | --- | --- | --- |
 | FR-002-AC-1 | The driver binary exposes the command and output surface defined by FSL ADR-029 LC-1, CB-1 and CB-5, and dispatches each command to its typed operation. | Test (TC-009) |
 | FR-002-AC-2 | For each FSL category whose exit result is not reserved code `5`, the process status equals the value returned by FSL's `Category::exit_code`; no second category-to-exit mapping is applied. Reserved result `5` is governed by AC-6. | Test (TC-009, TC-018) |
-| FR-002-AC-3 | In machine mode, each command writes one parseable `filament-outcome/1` value equal to the library outcome under FSL's schema; the CLI adds, removes or changes no outcome data. The mapping-invariant and signal exceptions are specified in AC-6 and AC-7; the one further exception is the text-mode export hint line of FR-028-AC-7 (machine mode is unchanged), on a missing-`export` or missing-`export_evidence` refusal of `fsl export` only. | Test (TC-009, TC-018, TC-028) |
+| FR-002-AC-3 | In machine mode, each command writes one parseable `filament-outcome/1` value equal to the library outcome under FSL's schema; the CLI adds, removes or changes no outcome data. The native result routes listed under Outputs instead write their FSL result document unchanged. The mapping-invariant and signal exceptions are specified in AC-6 and AC-7; the one further exception is the text-mode export hint line of FR-028-AC-7 (machine mode is unchanged), on a missing-`export` or missing-`export_evidence` refusal of `fsl export` only. | Test (TC-009, TC-018, TC-028) |
 | FR-002-AC-4 | The CLI passes FSL's `Category::exit_code` result through `ix_cli_kit::exit::caller_exit_code` and preserves each accepted numeric value without mapping it through the kit's typed `Outcome`. | Test (TC-009, TC-018) |
 | FR-002-AC-5 | The CLI reads only input paths named by its arguments and reads no unnamed configuration file. | Test (TC-009) |
 | FR-002-AC-6 | If FSL's category exit function returns reserved value `5`, the CLI writes a plain-text stderr diagnostic naming reserved code `5` and fallback code `30`, writes no text result or `filament-outcome/1` document to stdout, and returns `Category::InternalFailure.exit_code()` (`30`) without attributing a FSL cause. | Test (TC-009, TC-018) |
@@ -511,6 +526,7 @@ the fallback when that function returns reserved value `5`.
 | FR-002-AC-39 | `fsl version --kind widgets` and `fsl version --format yaml` each write one diagnostic line to stderr naming the given value, nothing to stdout, no `filament-outcome/1` document, and exit 20; the `--kind` diagnostic names the five list names. | Test |
 | FR-002-AC-40 | The manifest identities of `AnalyzeNegotiation::fsl()`, the identities of the engines `run_engines(vec![])` hands to FSL, and the identities of the registry `generate` routes over are each a subset of the `Linked` descriptor identities of `linked_set()`'s registry, and their union equals it, so no route registers a linked provider outside `linked_set()`. | Test |
 | FR-002-AC-41 | With `cargo-kani` absent, `fsl version --kind consumers` still lists `kani`: a listing is a descriptor, not an availability claim, and `version` starts no process and reads no file or environment variable to decide it. | Test |
+| FR-002-AC-42 | Through the built binary, `fsl run R --format json`, for a `native-monitor/1` request `R` with `records`, writes the canonical encoding of the `filament.monitor-run/1` document FSL returns plus a newline, with every event in order and the complete summary. Success, violation, pending and record-refusal streams retain their events and summary, and each process status equals the summary's exit code. Without `--format`, and with `--format text`, the output is the `run: <category> (exit <code>)` header followed by the same event and summary text lines `fsl monitor` writes for those records. Ordinary function and clause `native-run/1` requests still write their unchanged lifecycle outcome in machine mode; native result routes that return no outcome are unchanged. | Test |
 
 ## Dependencies
 

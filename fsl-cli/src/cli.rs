@@ -1326,6 +1326,7 @@ fn other_request_format(path: &Path) -> Option<String> {
 /// A run result FSL writes as its native document rather than an FR-286
 /// outcome: the document unchanged in machine mode and its text form
 /// otherwise, under the category FSL's exit code names (FR-285).
+#[implements("FR-002-AC-35", "FR-002-AC-42")]
 fn native_result(document: serde_json::Value, exit_code: u8) -> CommandResult {
     let Some(category) = Category::ALL
         .into_iter()
@@ -1336,6 +1337,13 @@ fn native_result(document: serde_json::Value, exit_code: u8) -> CommandResult {
             format!("FSL's run exit code {exit_code} names no category"),
         );
     };
+    native_result_with_category(document, category)
+}
+
+/// Retain the category supplied by the native operation when constructing its
+/// document and text output, without reversing the category's exit code.
+#[implements("FR-002-AC-35", "FR-002-AC-42")]
+fn native_result_with_category(document: serde_json::Value, category: Category) -> CommandResult {
     CommandResult {
         category,
         document: None,
@@ -1343,11 +1351,30 @@ fn native_result(document: serde_json::Value, exit_code: u8) -> CommandResult {
         diagnostic: None,
         diagnostic_on_stderr: false,
         output: CommandOutput::Primary,
-        text_output: Some(native_text::run_text(&document, category).unwrap_or_else(|| {
-            let mut text = document.to_string();
+        text_output: Some(if document["format"] == WireFormat::MonitorRun.as_str() {
+            let mut lines = vec![format!(
+                "run: {} (exit {})",
+                category.as_str(),
+                category.exit_code()
+            )];
+            lines.extend(
+                document["events"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(monitor_event_text),
+            );
+            lines.push(monitor_summary_text(&document["summary"]));
+            let mut text = lines.join("\n");
             text.push('\n');
             text
-        })),
+        } else {
+            native_text::run_text(&document, category).unwrap_or_else(|| {
+                let mut text = document.to_string();
+                text.push('\n');
+                text
+            })
+        }),
         analyze_document: Some(document),
         render_sources: None,
         streamed: false,
@@ -1636,6 +1663,7 @@ fn monitor_status(settled: &serde_json::Value) -> &'static str {
     }
 }
 
+#[implements("FR-025-AC-8", "FR-002-AC-42")]
 fn monitor_event_text(event: &serde_json::Value) -> String {
     format!(
         "{} {} {} {}",
@@ -1646,6 +1674,7 @@ fn monitor_event_text(event: &serde_json::Value) -> String {
     )
 }
 
+#[implements("FR-025-AC-8", "FR-002-AC-42")]
 fn monitor_summary_text(summary: &serde_json::Value) -> String {
     let mut lines: Vec<String> = summary["clauses"]
         .as_array()
