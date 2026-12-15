@@ -8,6 +8,10 @@ use std::sync::OnceLock;
 use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::unique_json::{self, Deep, UniqueJsonError};
 
+#[cfg(test)]
+#[path = "frame_replay/persist.rs"]
+pub(crate) mod persist;
+
 /// A refusal before any retained-frame dispatch or native format classification.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum IntakeError {
@@ -61,12 +65,14 @@ impl RawDocument {
 /// The single transport owner used by both persistence and strict intake.
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct FrameTransport<'a> {
+pub(crate) struct FrameTransport<
+    'a,
+    R = &'a serde_json::value::RawValue,
+    E = &'a serde_json::value::RawValue,
+> {
     pub(crate) format: &'a str,
-    #[serde(borrow)]
-    pub(crate) request: &'a serde_json::value::RawValue,
-    #[serde(borrow)]
-    pub(crate) envelope: &'a serde_json::value::RawValue,
+    pub(crate) request: R,
+    pub(crate) envelope: E,
 }
 
 /// Borrowed packet fields after the complete closed schema has admitted them.
