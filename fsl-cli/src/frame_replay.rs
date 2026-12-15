@@ -579,6 +579,39 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-026-AC-6", "FR-026-AC-7", "FSpec-FR-336-AC-27")]
+    fn packet_original_byte_bound_and_cancel_precede_structural_decoding() {
+        let admitted = read_from(
+            Cursor::new(br#"{"format":"native-frame-replay/1","request":{},"envelope":{}}"#),
+            256,
+            &Cancel::new(),
+        )
+        .unwrap();
+        let transport: FrameTransport<'_> = admitted.decode().unwrap();
+        let node = filament_exact::NodeKey::new(
+            "codec",
+            vec![filament_exact::PathSegment::Text("node".to_owned())],
+            0,
+        )
+        .unwrap();
+        let id = fsl_package_base::wire_id::structural_id(&node);
+        let graph = fsl_package_base::wire_id::WireGraph::new([&id]).unwrap();
+        let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1);
+        assert!(matches!(transport.packet(&graph, limits, &Cancel::new()),
+            Err(IntakeError::EnvelopeBound(bound)) if bound.bound == 1 && bound.actual == 2));
+        assert!(
+            matches!(transport.packet(&graph, limits.with_input_bytes(2), &Cancel::new()),
+            Err(IntakeError::Shape { pointer, .. }) if pointer == "/envelope")
+        );
+        let stopped = Cancel::new();
+        stopped.cancel(CancelCause::Deadline);
+        assert!(matches!(
+            transport.packet(&graph, limits, &stopped),
+            Err(IntakeError::Cancelled(CancelCause::Deadline))
+        ));
+    }
+
+    #[test]
     #[trace("FR-026-AC-5", "FSpec-FR-336-AC-24")]
     fn admitted_transport_keeps_original_package_and_request_lexemes() {
         let bytes = br#"{
