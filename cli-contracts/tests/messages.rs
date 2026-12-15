@@ -392,11 +392,11 @@ fn help_for_routed_prove_and_generate_names_the_request_and_accepted_options(
     for (verb, options) in [
         (
             "prove",
-            "  --limit name=value (repeatable)\n  --provider-config <file>\n  --provider-limit name=value (repeatable)\n  --require-certified\n  --format text|json\n",
+            "  --limit name=value (repeatable)\n  --provider-config <path>\n  --provider-limit name=value (repeatable)\n  --require-certified\n  --format text|json\n",
         ),
         (
             "generate",
-            "  --output <directory>\n  --limit name=value (repeatable)\n  --provider-config <file>\n  --provider-limit name=value (repeatable)\n  --format text|json\n",
+            "  --output <directory>\n  --limit name=value (repeatable)\n  --provider-config <path>\n  --provider-limit name=value (repeatable)\n  --format text|json\n",
         ),
     ] {
         let expected = format!(
