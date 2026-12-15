@@ -303,3 +303,174 @@ pub(crate) fn change(value: &Value, pointer: &str) -> Result<ClaimedChange, Inta
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use fsl_foundation::unique_json;
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    fn selected(key: &str) -> SelectedObject {
+        SelectedObject {
+            population: PopulationKey::decode(
+                "ix://example/config-version/config_history".to_owned(),
+            ),
+            key: key.to_owned(),
+        }
+    }
+
+    fn key(name: &str) -> filament_checked::key::DeclarationKey {
+        filament_checked::key::DeclarationKey {
+            package: "example/config-version".to_owned(),
+            node: format!("ix://example/config-version/{name}"),
+        }
+    }
+
+    // Published structural controls, not backend or semantic replay receipts.
+    #[test]
+    #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
+    fn all_published_changes_keep_their_complete_native_values() {
+        let bytes = filament_specification::published_file(
+            "proposals/conformance-corpus-v1/fixtures/frame-replay-structural/changes.json",
+        )
+        .unwrap();
+        let values = unique_json::read(bytes).unwrap();
+        let expected = [
+            ClaimedChange::FieldWrite {
+                object: selected("version-1"),
+                field: "audit".to_owned(),
+            },
+            ClaimedChange::Created {
+                object: selected("version-2"),
+                type_name: key("ConfigVersion"),
+            },
+            ClaimedChange::Deleted {
+                object: selected("version-1"),
+                type_name: key("ConfigVersion"),
+            },
+            ClaimedChange::Retyped {
+                object: selected("version-1"),
+                pre_type: key("ConfigVersion"),
+                post_type: key("SpecialVersion"),
+            },
+            ClaimedChange::Link {
+                relationship: key("parent"),
+                difference: LinkDifference::Added,
+                source: selected("version-2"),
+                target: selected("version-1"),
+            },
+            ClaimedChange::Link {
+                relationship: key("parent"),
+                difference: LinkDifference::Removed,
+                source: selected("version-2"),
+                target: selected("version-1"),
+            },
+        ];
+        let actual = values
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| change(value, "/envelope/family_payload/change").unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
+    fn fixed_packet_members_keep_model_full_ordinals_profiles_and_zero_limits() {
+        let bytes = filament_specification::published_file(
+            "proposals/conformance-corpus-v1/fixtures/frame-replay-structural/packet.json",
+        )
+        .unwrap();
+        let packet = unique_json::read(bytes).unwrap();
+        let node = NodeKey::new(
+            "example",
+            vec![
+                filament_exact::PathSegment::Text("App".to_owned()),
+                filament_exact::PathSegment::Text("check".to_owned()),
+            ],
+            0,
+        )
+        .unwrap();
+        let id = fsl_package_base::wire_id::structural_id(&node);
+        let graph = WireGraph::new([&id]).unwrap();
+        let cancel = Cancel::new();
+        let read = ReadContext {
+            graph: &graph,
+            cancel: &cancel,
+        };
+        let identity = read
+            .identity(
+                &packet["obligation_identity"],
+                "/envelope/obligation_identity",
+            )
+            .unwrap();
+        assert_eq!(identity.node(), &node);
+        assert_eq!(identity.model().unwrap().as_str(), "example/config-version");
+        assert_eq!(identity.ordinal(), 0);
+        let mut occurrence = unique_json::Deep::copy(&packet["occurrence_key"]);
+        occurrence["ordinal"] = serde_json::json!("18446744073709551615");
+        let parsed = read
+            .occurrence(&occurrence, "/envelope/occurrence_key")
+            .unwrap();
+        assert_eq!(parsed.node(), &node);
+        assert_eq!(parsed.origin().role().as_str(), "generated");
+        assert_eq!(parsed.origin().ordinal(), u64::MAX);
+        let selections = profiles(
+            &packet["profile_selections"],
+            "/envelope/profile_selections",
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            selections
+                .iter()
+                .map(|row| (row.profile(), row.value()))
+                .collect::<Vec<_>>(),
+            [
+                ("zeta", "filament.model.complete/v1"),
+                ("alpha", "filament.value.complete/v1")
+            ]
+        );
+        let limits = scalars(&packet["run_limits"], "/envelope/run_limits").unwrap();
+        assert_eq!(
+            limits,
+            ScalarLimits {
+                integer_bits: 0,
+                decimal_digits: 0,
+                scale_expansion: 0,
+                text_input_bytes: 0,
+                text_scalars: 0,
+                normalized_scalars: 0,
+                unit_edges: 0,
+                value_occurrences: 0,
+                work_units: 0,
+                result_units: 0,
+                projection_bytes: 0
+            }
+        );
+        let payload = read
+            .payload(&packet["family_payload"], "/envelope/family_payload")
+            .unwrap();
+        assert_eq!(payload.anchor, node);
+        assert_eq!(
+            payload.invocation,
+            DocumentRef {
+                authority: "frame-structural".to_owned(),
+                identity: "attemptUpdate".to_owned()
+            }
+        );
+        assert_eq!(
+            payload.change,
+            ClaimedChange::FieldWrite {
+                object: selected("version-1"),
+                field: "audit".to_owned()
+            }
+        );
+        let decoded_target = target(&packet["replay_target"], "/envelope/replay_target").unwrap();
+        let target = decoded_target.frame_operation.unwrap();
+        assert_eq!(target.object.render_double_colon(), "Config::ConfigVersion");
+        assert_eq!(target.operation.as_str(), "attemptUpdate");
+    }
+}
