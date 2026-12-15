@@ -117,7 +117,7 @@ impl FrameTransport<'_> {
         poll(cancel)?;
         let root = directory.canonicalize()?;
         let mut remaining = dependent_bytes;
-        let wire = fsl_command::replay_request::read(
+        let mut wire = fsl_command::replay_request::read(
             self.request.get().as_bytes(),
             package_bytes,
             |path, _pointer| {
@@ -130,9 +130,37 @@ impl FrameTransport<'_> {
             },
             Vec::new(),
         )?;
+        // Frame sources and observation documents have different native channels.
+        // Keep original bytes in both channels where the wire carrier requires
+        // it; the FSL preparation owner admits identities and selected models.
+        for (_, _, bytes) in &wire.byte_provision {
+            poll(cancel)?;
+            if document_row(bytes, cancel)? {
+                wire.documents.push(bytes.clone());
+            }
+        }
         poll(cancel)?;
         Ok(wire)
     }
+}
+
+fn document_row(bytes: &[u8], cancel: &Cancel) -> Result<bool, IntakeError> {
+    use fsl_semantics_model::model::observation::{document_format, document_reference};
+
+    poll(cancel)?;
+    if document_format(bytes).is_some() || document_reference(bytes).is_some() {
+        poll(cancel)?;
+        return Ok(true);
+    }
+    // Recognize the neutral FCD document envelope only. Do not construct a
+    // ModelPackageInput or validate an unselected model's semantic body here.
+    let recognized = unique_json::read(bytes).is_ok_and(|document| {
+        document.get("contractVersion").is_some()
+            && document.get("package").is_some()
+            && document.get("constructs").is_some()
+    });
+    poll(cancel)?;
+    Ok(recognized)
 }
 
 fn provision_path(root: &Path, path: &str) -> Result<PathBuf, IntakeError> {
@@ -338,6 +366,36 @@ mod tests {
         let mut wrong_null = packet.clone();
         wrong_null["trace_position"] = serde_json::json!(0);
         assert!(!schema.is_valid(&wrong_null), "trace is explicitly null");
+    }
+
+    #[test]
+    #[trace("FR-026-AC-5", "FSpec-FR-336-AC-26", "FSpec-FR-323-AC-26")]
+    fn provision_recognition_retains_documents_without_admitting_model_bodies() {
+        for path in [
+            "model.semantic-ir.json",
+            "invocation.json",
+            "pre.json",
+            "post.json",
+        ] {
+            let bytes = filament_specification::published_file(&format!(
+                "proposals/conformance-corpus-v1/fixtures/frame-replay-structural/{path}"
+            ))
+            .expect("published structural document");
+            assert!(document_row(bytes, &Cancel::new()).expect("read header"));
+        }
+        let not_admitted_model =
+            br#"{"contractVersion":"2.0.0","package":null,"constructs":false}"#;
+        assert!(document_row(not_admitted_model, &Cancel::new()).expect("retain for owner refusal"));
+        assert!(document_row(
+            br#"{"format":"filament.state.invocation/v1","identity":null}"#,
+            &Cancel::new()
+        )
+        .expect("retain malformed recognized state for native admission"));
+        assert!(!document_row(
+            b"language \"ix:native\" edition \"1-draft\";",
+            &Cancel::new()
+        )
+        .expect("native source remains in its source channel"));
     }
 
     #[test]
