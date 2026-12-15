@@ -11,6 +11,60 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 #[test]
+#[trace("FR-002-AC-31", "FSL-FR-255-AC-59")]
+fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
+    let interpreter = super::run_setting_names(ExecutionEngine::Interpreter);
+    let jit = super::run_setting_names(ExecutionEngine::Jit);
+    for names in [&interpreter, &jit] {
+        let unique: std::collections::BTreeSet<_> = names.iter().copied().collect();
+        assert_eq!(names.len(), unique.len(), "each setting is listed once");
+        for name in [
+            "export_evidence.max_wall_time",
+            "export_evidence.max_memory",
+            "export_evidence.max_output",
+            "export_evidence.max_artifact",
+            "s1.nodes",
+            "admission.work_units",
+            "observation.input_bytes",
+            "accounting.work_units",
+            "monitor.max_window_values",
+            "replay.input_bytes",
+        ] {
+            assert!(names.contains(&name), "missing {name}: {names:?}");
+        }
+    }
+    assert_eq!(super::run_setting_names(ExecutionEngine::Aot), interpreter,);
+    for setting in [Setting::PrepareCompileWorkUnits, Setting::PrepareCodeBytes] {
+        assert!(!interpreter.contains(&setting.name()));
+        assert!(jit.contains(&setting.name()));
+    }
+    assert!(interpreter.iter().all(|name| jit.contains(name)));
+    assert_eq!(jit.len(), interpreter.len() + 2);
+    for setting in fsl_command::command::accepted_settings(fsl_command::command::RunRoute::Call) {
+        assert!(
+            jit.contains(&setting.name()),
+            "source-call setting {setting:?}"
+        );
+    }
+    for setting in [
+        Setting::ExportEvidenceMaxWallTime,
+        Setting::ExportEvidenceMaxMemory,
+        Setting::ExportEvidenceMaxOutput,
+        Setting::ExportEvidenceMaxArtifact,
+    ] {
+        let options = parse_run(&[
+            OsString::from("evidence.json"),
+            OsString::from("--limit"),
+            OsString::from(format!("{}=17", setting.name())),
+        ])
+        .expect("a run accepts an evidence setting");
+        let (limits, accounting) = super::request_override_maps(&options.limits);
+        assert_eq!(limits, std::collections::BTreeMap::from([(setting, 17)]));
+        assert!(accounting.is_empty());
+    }
+}
+
+#[test]
 #[trace("FR-022-AC-14", "FR-022-AC-15", "FR-006-AC-19")]
 fn configured_unbounded_temporal_process_exit_reaches_the_qualification_host() {
     use fsl_qualification::qualify::NativeAnalysis;
