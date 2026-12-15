@@ -96,7 +96,7 @@ fn success(document: &Value, expected: bool) {
     );
 }
 
-#[trace("FR-004-AC-11")]
+#[trace("FR-004-AC-11", "FR-013-AC-18")]
 #[test]
 fn linked_jit_matches_explicit_and_default_interpreter() {
     for configured in [false, true] {
@@ -130,7 +130,7 @@ fn unsupported(document: &Value, cause: &str, backend: &str) {
     assert_eq!(diagnostic["details"]["backend"], backend, "{document}");
 }
 
-#[trace("FR-004-AC-1", "FR-004-AC-11")]
+#[trace("FR-004-AC-1", "FR-004-AC-11", "FR-013-AC-18")]
 #[test]
 fn linked_jit_refuses_an_untranslatable_entry_without_fallback() {
     for configured in [false, true] {
