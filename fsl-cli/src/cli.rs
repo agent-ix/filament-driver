@@ -1756,6 +1756,7 @@ impl CancellableRecords {
         Self { records, cancel }
     }
 
+    #[implements("FR-025-AC-9")]
     fn next_with(
         &self,
         mut receive: impl FnMut() -> Result<io::Result<Vec<u8>>, std::sync::mpsc::RecvTimeoutError>,
@@ -1777,6 +1778,7 @@ impl CancellableRecords {
 impl Iterator for CancellableRecords {
     type Item = io::Result<Vec<u8>>;
 
+    #[implements("FR-025-AC-9")]
     fn next(&mut self) -> Option<Self::Item> {
         self.next_with(|| self.records.recv_timeout(Self::POLL))
     }
