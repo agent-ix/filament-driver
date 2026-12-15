@@ -3,6 +3,7 @@
 
 use std::io::{self, Read};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use filament_exact::Cancel;
 use fsl_foundation::unique_json::{self, Deep, UniqueJsonError};
@@ -18,6 +19,51 @@ pub(crate) enum IntakeError {
     Cancelled,
     #[error("invalid replay request JSON: {0}")]
     Json(#[from] UniqueJsonError),
+    #[error("invalid retained frame replay at {pointer}: {message}")]
+    Shape { pointer: String, message: String },
+    #[error("the published retained frame schema is unavailable: {0}")]
+    Schema(String),
+}
+
+/// Validate the exact published closed transport after raw duplicate admission.
+pub(crate) fn validate(document: &Deep, cancel: &Cancel) -> Result<(), IntakeError> {
+    poll(cancel)?;
+    static SCHEMA: OnceLock<Result<jsonschema::Validator, String>> = OnceLock::new();
+    let schema = SCHEMA
+        .get_or_init(frame_schema)
+        .as_ref()
+        .map_err(|error| IntakeError::Schema(error.clone()))?;
+    if let Some(error) = schema.iter_errors(document).next() {
+        return Err(IntakeError::Shape {
+            pointer: error.instance_path().to_string(),
+            message: error.to_string(),
+        });
+    }
+    poll(cancel)
+}
+
+fn frame_schema() -> Result<jsonschema::Validator, String> {
+    let published = |path: &str| {
+        let bytes = filament_specification::published_file(path)
+            .ok_or_else(|| format!("missing published file {path}"))?;
+        serde_json::from_slice::<serde_json::Value>(bytes).map_err(|error| error.to_string())
+    };
+    let corpus = published("proposals/conformance-corpus-v1/schema.json")?;
+    let package = published("proposals/checked-package-v2/schema.json")?;
+    let registry = jsonschema::Registry::new()
+        .add("urn:filament:checked-package:v2", package)
+        .map_err(|error| error.to_string())?
+        .prepare()
+        .map_err(|error| error.to_string())?;
+    let schema = serde_json::json!({
+        "$schema": corpus["$schema"],
+        "$defs": corpus["$defs"],
+        "$ref": "#/$defs/FrameReplayRequest"
+    });
+    jsonschema::options()
+        .with_registry(&registry)
+        .build(&schema)
+        .map_err(|error| error.to_string())
 }
 
 /// Admit raw bytes before looking up `format`, retaining the owner's deep JSON tree.
@@ -42,8 +88,13 @@ fn read_from(mut reader: impl Read, limit: usize, cancel: &Cancel) -> Result<Dee
         // Read no more than one sentinel byte beyond the caller's ceiling.
         let available = limit.saturating_sub(bytes.len()).saturating_add(1);
         let capacity = available.min(buffer.len());
-        let count = reader.read(&mut buffer[..capacity])?;
+        let received = reader.read(&mut buffer[..capacity]);
         poll(cancel)?;
+        let count = match received {
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(IntakeError::Read(error)),
+        };
         if count == 0 {
             break;
         }
