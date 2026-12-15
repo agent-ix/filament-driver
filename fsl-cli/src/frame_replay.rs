@@ -145,6 +145,8 @@ impl FrameTransport<'_> {
 }
 
 fn document_row(bytes: &[u8], cancel: &Cancel) -> Result<bool, IntakeError> {
+    use std::collections::BTreeMap;
+
     use fsl_semantics_model::model::observation::{document_format, document_reference};
 
     poll(cancel)?;
@@ -154,10 +156,15 @@ fn document_row(bytes: &[u8], cancel: &Cancel) -> Result<bool, IntakeError> {
     }
     // Recognize the neutral FCD document envelope only. Do not construct a
     // ModelPackageInput or validate an unselected model's semantic body here.
-    let recognized = unique_json::read(bytes).is_ok_and(|document| {
-        document.get("contractVersion").is_some()
-            && document.get("package").is_some()
-            && document.get("constructs").is_some()
+    // Only names are inspected. RawValue leaves every original member/body
+    // untouched, including duplicates for the native owner's own refusal.
+    let names: Result<BTreeMap<String, &serde_json::value::RawValue>, _> =
+        serde_json::from_slice(bytes);
+    let recognized = names.is_ok_and(|names| {
+        (names.contains_key("contractVersion")
+            && names.contains_key("package")
+            && names.contains_key("constructs"))
+            || (names.contains_key("format") && names.contains_key("identity"))
     });
     poll(cancel)?;
     Ok(recognized)
@@ -396,6 +403,11 @@ mod tests {
             &Cancel::new()
         )
         .expect("native source remains in its source channel"));
+        assert!(document_row(
+            br#"{"contractVersion":"2.0.0","package":{},"constructs":[{"x":1,"x":2}]}"#,
+            &Cancel::new()
+        )
+        .expect("native model owner retains the original duplicate-member refusal"));
     }
 
     #[test]
