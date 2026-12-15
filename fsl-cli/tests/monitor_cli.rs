@@ -160,6 +160,7 @@ fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_ref
             "success",
             true,
             0,
+            vec![0_usize, 2],
         ),
         (
             "violation",
@@ -169,6 +170,7 @@ fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_ref
             "violation",
             true,
             0,
+            vec![0, 2],
         ),
         (
             "pending",
@@ -178,6 +180,7 @@ fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_ref
             "pending",
             false,
             0,
+            vec![0],
         ),
         (
             "refusal",
@@ -192,9 +195,10 @@ fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_ref
             "success",
             true,
             1,
+            vec![0, 1, 2],
         ),
     ];
-    for (name, clause, lines, exit, category, settled, refused) in cases {
+    for (name, clause, lines, exit, category, settled, refused, record_order) in cases {
         let folder = Folder::new(&format!("run-batch-{name}"));
         let live = folder.request("live.json", &[clause]);
         let input = folder.path("records.jsonl");
@@ -221,13 +225,9 @@ fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_ref
         let document: Value = serde_json::from_slice(&output.stdout).expect("one batch document");
         assert_eq!(document["format"], "filament.monitor-run/1", "{name}");
         let events = document["events"].as_array().expect("events");
-        assert_eq!(
-            events.len(),
-            if name == "pending" { 2 } else { 3 },
-            "{name}: {events:?}"
-        );
-        for (record, event) in events.iter().enumerate() {
-            assert_eq!(event["record"], record, "{name}: event order");
+        assert_eq!(events.len(), record_order.len(), "{name}: {events:?}");
+        for (record, event) in record_order.iter().zip(events) {
+            assert_eq!(event["record"], *record, "{name}: event order");
             assert_eq!(event["format"], "filament.monitor-event/1", "{name}");
         }
         let summary = &document["summary"];
