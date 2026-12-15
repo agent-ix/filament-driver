@@ -544,7 +544,6 @@ predicate Square using v(x: Integer): Boolean { x * x >= 0 }
 #[test]
 fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
     use fsl_command::command::{self, PreparedRun, RequestOverrides, RunCause, RunLimits};
-    use fsl_replay_base::outcome::label::Operation;
 
     let directory = TestDirectory(
         std::env::temp_dir().join(format!("fsl-transfer-selection-{}", std::process::id())),
@@ -621,7 +620,6 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
 fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
     use filament_driver::{execute, ExecutionEngine, ExecutionRequest, ObjectEnvironment};
     use fsl_command::command::{prepare_run, PreparedRun};
-    use fsl_replay_base::outcome::label::Operation;
     let fixtures = std::path::Path::new(RUN_REQUEST)
         .parent()
         .expect("fixture directory");
