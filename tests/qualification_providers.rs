@@ -13,7 +13,7 @@ use fsl_analyze::provider::{
 };
 use fsl_command::command::{CommandLimits, RunLimits};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
-use fsl_qualification::qualify::NativeAnalysis;
+use fsl_qualification::qualify::{NativeAnalysis, NativeCompositionRequest};
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -280,16 +280,19 @@ fn settle(
     path: &std::path::Path,
     bytes: &[u8],
 ) -> Result<fsl_replay_planner::planner::PlannerResult, Box<fsl_command::command::RunError>> {
-    host.settle_composition(
+    let caller = CommandLimits::analyze();
+    let cancel = Cancel::new();
+    let read_limits = fsl_replay_planner::planner::ReadLimits::default();
+    host.settle_composition(NativeCompositionRequest {
         path,
-        RunLimits::default(),
-        &CommandLimits::analyze(),
-        &Cancel::new(),
-        0,
-        bytes,
-        &fsl_replay_planner::planner::ReadLimits::default(),
-        fsl_replay_planner::planner::Budget::default(),
-    )
+        limits: RunLimits::default(),
+        caller: &caller,
+        cancel: &cancel,
+        request_index: 0,
+        settlement: bytes,
+        read_limits: &read_limits,
+        budget: fsl_replay_planner::planner::Budget::default(),
+    })
 }
 
 fn composition_projection(result: &fsl_replay_planner::planner::PlannerResult) -> Value {
@@ -420,16 +423,16 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
     let host = DriverAnalysis::default();
     for path in [source, package] {
         let call = |index, read, budget, caller: &CommandLimits, cancel: &Cancel| {
-            host.settle_composition(
-                &path,
-                RunLimits::default(),
+            host.settle_composition(NativeCompositionRequest {
+                path: &path,
+                limits: RunLimits::default(),
                 caller,
                 cancel,
-                index,
-                &bytes,
-                &read,
+                request_index: index,
+                settlement: &bytes,
+                read_limits: &read,
                 budget,
-            )
+            })
         };
         let caller = CommandLimits::analyze();
         let error = call(
@@ -458,17 +461,20 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
         // The request's explicit bound takes precedence over the fallback budget.
         let mut bounded: Value = serde_json::from_slice(&bytes).unwrap();
         bounded.as_object_mut().unwrap().remove("limits");
+        let bounded_bytes = serde_json::to_vec(&bounded).unwrap();
+        let cancel = Cancel::new();
+        let read_limits = fsl_replay_planner::planner::ReadLimits::default();
         let result = host
-            .settle_composition(
-                &path,
-                RunLimits::default(),
-                &caller,
-                &Cancel::new(),
-                0,
-                &serde_json::to_vec(&bounded).unwrap(),
-                &fsl_replay_planner::planner::ReadLimits::default(),
-                fsl_replay_planner::planner::Budget { max_work: 0 },
-            )
+            .settle_composition(NativeCompositionRequest {
+                path: &path,
+                limits: RunLimits::default(),
+                caller: &caller,
+                cancel: &cancel,
+                request_index: 0,
+                settlement: &bounded_bytes,
+                read_limits: &read_limits,
+                budget: fsl_replay_planner::planner::Budget { max_work: 0 },
+            })
             .unwrap();
         assert_eq!(result.value.as_str(), "incomplete");
         let cancel = Cancel::new();
