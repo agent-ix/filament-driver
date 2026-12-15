@@ -1778,6 +1778,7 @@ impl Iterator for CancellableRecords {
 /// event to standard output before the next record is read, then the summary.
 /// The exit code is FSL's. A refusal before any record is read is the
 /// command-error envelope.
+#[implements("FR-025-AC-1", "FR-025-AC-2", "FR-025-AC-9")]
 fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Monitor)) {
         Ok(limits) => limits,

@@ -150,6 +150,7 @@ fn run_result(result: Result<command::RunResult, Box<command::RunError>>) -> Com
 
 /// Run FSL's checked-package exporter, emit its outcome, and write target
 /// text only after the request assembled successfully.
+#[implements("FR-002-AC-3", "FR-027-AC-1")]
 pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandResult {
     let mut limits = SpineLimits::default();
     if let Err(error) = apply_export_limits(&options.limits, &mut limits) {
@@ -227,6 +228,7 @@ fn with_hint_line(mut result: CommandResult, hint: &str) -> CommandResult {
 }
 
 /// Compile a request through its owner and retain the actual package outcome.
+#[implements("FR-002-AC-3")]
 pub(super) fn compile(options: CompileOptions, format: OutputFormat) -> CommandResult {
     let clocks = match options
         .clocks
