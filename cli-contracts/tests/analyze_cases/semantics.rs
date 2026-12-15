@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use base64::Engine as _;
 use ix_trace_rs::trace;
 
 /// Trace: FR-022-AC-1; FR-022-AC-2; FR-022-AC-8
 /// FSL FR-621-AC-8: a refuted required item leaves an aggregate proof gap.
-#[trace("FSL-FR-120-AC-40")]
+#[trace("FSL-FR-120-AC-40", "FSpec-FR-181-AC-21")]
 #[test]
 fn a_reachable_full_queue_refutes_never_full_but_proves_capacity() -> Result<(), ContractError> {
     let (case, _) = setup()?;
@@ -31,15 +32,20 @@ fn a_reachable_full_queue_refutes_never_full_but_proves_capacity() -> Result<(),
     let counterexample = &refuted["counterexample"];
     assert_eq!(counterexample["trace"], "model");
     assert_eq!(counterexample["trace_position"], 2);
-    assert_eq!(counterexample["over_binding"]["identity"], "queue-east");
+    // FSpec FR-181-AC-21 writes a typed reference's identity as lowercase
+    // UTF-8 hex, including the counterexample's selected over-binding.
+    assert_eq!(
+        counterexample["over_binding"]["identity"],
+        "71756575652d65617374"
+    );
     let steps = counterexample["prefix"].as_array().expect("witness steps");
     assert_eq!(steps.len(), 2);
     for (step, expected) in steps.iter().zip(["1", "2"]) {
-        // FSL FR-120, FR-120-AC-40: `operation` is the operation's
-        // declaration identity text, in temporal counterexample steps too.
+        // FSL FR-120-AC-40 writes the declaration's node URI as `operation`,
+        // including temporal counterexample steps.
         assert_eq!(
             step["transition"]["operation"],
-            r#"{"node":"ix://test/counter/Counter/inc","package":"test/counter"}"#
+            "ix://test/counter/Counter/inc"
         );
         // FSpec FR-181 (FR-181-AC-21) and FSL FR-120: a reference's `identity`
         // is the lowercase hex of the object identity's UTF-8 bytes, here
@@ -48,11 +54,18 @@ fn a_reachable_full_queue_refutes_never_full_but_proves_capacity() -> Result<(),
             step["transition"]["receiver"]["identity"],
             "71756575652d65617374"
         );
-        let state =
-            &step["post_state"]["state"]["semantic"]["entries"][0]["value"]["entries"][0]["value"];
-        assert_eq!(state["fields"][0]["name"], "value");
+        // A written State holds only its unpadded base64url canonical key.
+        // Inspect those original bytes to retain the post-state value checks.
+        let post_state = &step["post_state"];
+        assert_eq!(post_state, &json!({"key": post_state["key"]}));
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(post_state["key"].as_str().expect("written state key"))
+            .expect("unpadded base64url state key");
+        let state: Value = serde_json::from_slice(&bytes).expect("canonical state bytes");
+        let record = &state["semantic"]["entries"][0]["value"]["entries"][0]["value"];
+        assert_eq!(record["fields"][0]["name"], "value");
         assert_eq!(
-            state["fields"][0]["value"],
+            record["fields"][0]["value"],
             json!({"type":"integer","value":expected})
         );
     }
