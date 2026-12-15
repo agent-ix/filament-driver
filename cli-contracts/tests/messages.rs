@@ -81,10 +81,10 @@ fn an_unknown_engine_lists_the_engines() -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-const SPINE_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage, read_storage_bytes); progress (covered_positions); emit (output_bytes, use_location_work_units, use_location_storage)";
-const RUN_EXTRA_SETTINGS: &str = "; observation (input_bytes, objects, values); accounting (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences, work_units, result_units, projection_bytes)";
-const COMMAND_COMMON_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage, read_storage_bytes)";
-const ACCOUNTING_SETTINGS: &str = "accounting (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences, work_units, result_units, projection_bytes)";
+const SPINE_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage); progress (covered_positions); emit (output_bytes)";
+const RUN_EXTRA_SETTINGS: &str = "; observation (input_bytes, objects, values); accounting (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences, work_units, result_units)";
+const COMMAND_COMMON_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage)";
+const ACCOUNTING_SETTINGS: &str = "accounting (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences, work_units, result_units)";
 const LIBRARY_ADMISSION_SETTINGS: &str = "library (definitions, dependency_edges, artifact_bytes, single_artifact_bytes); admission (population_members, work_units, ancestor_steps)";
 const EXPORT_EXTRA_SETTINGS: &str = "; export (output_bytes, nodes, work_units)";
 
@@ -123,7 +123,7 @@ fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
     assert_eq!(
         message(&json("replay", &["r.json"])?),
         unknown_setting(&format!(
-            "{COMMAND_COMMON_SETTINGS}; emit (output_bytes, use_location_work_units, use_location_storage); {LIBRARY_ADMISSION_SETTINGS}; observation (input_bytes, objects, values); replay (input_bytes); model_check (max_states, max_transitions, max_automaton_states); {ACCOUNTING_SETTINGS}"
+            "{COMMAND_COMMON_SETTINGS}; emit (output_bytes); {LIBRARY_ADMISSION_SETTINGS}; observation (input_bytes, objects, values); replay (input_bytes); model_check (max_states, max_transitions, max_automaton_states); {ACCOUNTING_SETTINGS}"
         ))
     );
     Ok(())
