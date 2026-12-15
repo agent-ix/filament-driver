@@ -592,6 +592,7 @@ fn replay_input(wire: ReplayRequestWire) -> fsl_replay::InputArmResult {
 }
 
 /// The declaration's row and text result line survive the public request transport.
+#[trace("FR-290-AC-12", "FR-072-AC-1", "FSpec-FR-197-AC-29")]
 #[test]
 fn function_declaration_reproduces_as_input() {
     use fsl_replay::{EvaluatedValue, InputSettlement};
@@ -642,6 +643,7 @@ fn function_declaration_reproduces_as_input() {
 }
 
 /// The comparison is a completed application even when the function returns false.
+#[trace("FR-404-AC-2", "FR-290-AC-15")]
 #[test]
 fn completed_application_replay_is_inconclusive_with_verdicts() {
     use fsl_replay::{DisagreementCause, EvaluatedValue, InputSettlement};
@@ -666,7 +668,7 @@ fn completed_application_replay_is_inconclusive_with_verdicts() {
 /// writes no result.
 #[trace("TC-037", "FR-862-AC-1", "FSpec-FR-715-AC-1")]
 #[trace("TC-042", "FR-026-AC-1")]
-#[trace("FR-404-AC-2", "FR-071-AC-33", "FR-072-AC-1", "FSpec-FR-323-AC-51")]
+#[trace("FR-290-AC-12", "FR-071-AC-33", "FR-072-AC-1", "FSpec-FR-323-AC-51")]
 #[test]
 fn a_replay_request_over_a_compiled_package_replays() {
     let directory = tempfile::tempdir().expect("a test folder");
@@ -699,7 +701,7 @@ fn a_replay_request_over_a_compiled_package_replays() {
 /// FR-026-AC-1: machine mode writes the replay outcome document, carrying the
 /// `replayed` result, as one canonical line.
 #[trace("TC-042", "FR-026-AC-1")]
-#[trace("FR-404-AC-2", "FR-071-AC-33", "FR-072-AC-1", "FSpec-FR-323-AC-51")]
+#[trace("FR-290-AC-12", "FR-071-AC-33", "FR-072-AC-1", "FSpec-FR-323-AC-51")]
 #[test]
 fn machine_mode_writes_the_results_document_as_one_line() {
     let directory = tempfile::tempdir().expect("a test folder");
@@ -737,7 +739,7 @@ fn machine_mode_writes_the_results_document_as_one_line() {
 /// FR-026-AC-2: text mode writes the outcome header and one result line per
 /// row.
 #[trace("TC-042", "FR-026-AC-2")]
-#[trace("FR-404-AC-2", "FR-071-AC-33", "FR-072-AC-1", "FSpec-FR-323-AC-51")]
+#[trace("FR-290-AC-12", "FR-071-AC-33", "FR-072-AC-1", "FSpec-FR-323-AC-51")]
 #[test]
 fn text_mode_writes_the_header_and_one_result_line() {
     let directory = tempfile::tempdir().expect("a test folder");
