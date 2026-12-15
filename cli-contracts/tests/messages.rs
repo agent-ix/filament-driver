@@ -81,12 +81,17 @@ fn an_unknown_engine_lists_the_engines() -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-const SPINE_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage); progress (covered_positions); emit (output_bytes)";
-const RUN_EXTRA_SETTINGS: &str = "; observation (input_bytes, objects, values); accounting (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences, work_units, result_units)";
-const COMMAND_COMMON_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage)";
-const ACCOUNTING_SETTINGS: &str = "accounting (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences, work_units, result_units)";
+const SPINE_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage, read_storage_bytes); progress (covered_positions); emit (output_bytes, use_location_work_units, use_location_storage)";
+const COMMAND_COMMON_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage, read_storage_bytes)";
+const ACCOUNTING_SETTINGS: &str = "accounting (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences, work_units, result_units, projection_bytes)";
 const LIBRARY_ADMISSION_SETTINGS: &str = "library (definitions, dependency_edges, artifact_bytes, single_artifact_bytes); admission (population_members, work_units, ancestor_steps)";
 const EXPORT_EXTRA_SETTINGS: &str = "; export (output_bytes, nodes, work_units)";
+
+fn replay_settings() -> String {
+    format!(
+        "{COMMAND_COMMON_SETTINGS}; emit (output_bytes, use_location_work_units, use_location_storage); {LIBRARY_ADMISSION_SETTINGS}; observation (input_bytes, objects, values); replay (input_bytes); model_check (max_states, max_transitions, max_automaton_states); {ACCOUNTING_SETTINGS}"
+    )
+}
 
 fn unknown_setting(listing: &str) -> String {
     format!(
@@ -113,18 +118,17 @@ fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
         unknown_setting(SPINE_SETTINGS)
     );
     assert_eq!(
-        message(&json("run", &["r.json"])?),
-        unknown_setting(&format!("{SPINE_SETTINGS}{RUN_EXTRA_SETTINGS}"))
+        message(&json("compile", &["r.json"])?),
+        unknown_setting(SPINE_SETTINGS)
     );
+    run_lists_every_supported_setting()?;
     assert_eq!(
         message(&json("export", &["r.json"])?),
         unknown_setting(&format!("{SPINE_SETTINGS}{EXPORT_EXTRA_SETTINGS}"))
     );
     assert_eq!(
         message(&json("replay", &["r.json"])?),
-        unknown_setting(&format!(
-            "{COMMAND_COMMON_SETTINGS}; emit (output_bytes); {LIBRARY_ADMISSION_SETTINGS}; observation (input_bytes, objects, values); replay (input_bytes); model_check (max_states, max_transitions, max_automaton_states); {ACCOUNTING_SETTINGS}"
-        ))
+        unknown_setting(&replay_settings())
     );
     Ok(())
 }
@@ -190,6 +194,32 @@ const MONITOR_OWN_SETTINGS: &[(&str, &str)] = &[
     ),
     ("progress", "covered_positions"),
 ];
+
+// The interpreter's verb-wide union also admits the evidence route and the
+// monitor's caller-required activation bound, without granting them to other
+// routes. Preparation belongs only to a JIT source call.
+const RUN_ADDITIONAL_SETTINGS: &[(&str, &str)] = &[
+    ("export", "output_bytes nodes work_units"),
+    (
+        "export_evidence",
+        "max_wall_time max_memory max_output max_artifact",
+    ),
+    ("monitor", "max_activations"),
+];
+
+fn run_lists_every_supported_setting() -> Result<(), Box<dyn std::error::Error>> {
+    lists_exactly(
+        "run",
+        "{}",
+        &[
+            SHARED_BY_ANALYZE_AND_MONITOR,
+            ANALYSIS_ITEM_SETTINGS,
+            ANALYZE_OWN_SETTINGS,
+            MONITOR_OWN_SETTINGS,
+            RUN_ADDITIONAL_SETTINGS,
+        ],
+    )
+}
 
 /// Check that `verb`'s unknown-setting refusal over `request` lists exactly the
 /// settings of `required`.
@@ -266,25 +296,62 @@ fn monitor_lists_every_supported_lifecycle_limit_setting() -> Result<(), Box<dyn
 }
 
 /// Provenance: QSL-2932
-#[trace("TC-049", "FR-002-AC-31")]
+#[trace("TC-049", "FR-002-AC-31", "FR-003-AC-5")]
 #[test]
 fn a_setting_the_verb_cannot_apply_is_named_with_the_settings_it_accepts(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let case = CliCase::from_environment()?;
+    case.write("a.fsl", b"x")?;
     case.write("r.json", b"{}")?;
-    assert_eq!(
-        message(&case.run(&[
+    for (verb, path, setting, accepted) in [
+        (
+            "check",
+            "a.fsl",
+            "admission.work_units",
+            SPINE_SETTINGS.to_owned(),
+        ),
+        (
             "compile",
             "r.json",
+            "admission.work_units",
+            SPINE_SETTINGS.to_owned(),
+        ),
+        (
+            "export",
+            "r.json",
+            "admission.work_units",
+            format!("{SPINE_SETTINGS}{EXPORT_EXTRA_SETTINGS}"),
+        ),
+        (
+            "replay",
+            "r.json",
+            "monitor.max_window_values",
+            replay_settings(),
+        ),
+    ] {
+        let operand = format!("{setting}=5");
+        assert_eq!(
+            message(&case.run(&[verb, path, "--limit", &operand, "--format", "json"])?),
+            format!(
+                "limit setting `{setting}` is unavailable for the `{verb}` operation; settings this command accepts, by stage: {accepted}"
+            ),
+            "{verb}"
+        );
+    }
+    // Run names the unavailable setting without appending its verb-wide union.
+    // Check that union independently through its unknown-setting diagnostic.
+    assert_eq!(
+        message(&case.run(&[
+            "run",
+            "r.json",
             "--limit",
-            "admission.work_units=5",
+            "prepare.compile_work_units=5",
             "--format",
             "json"
         ])?),
-        format!(
-            "limit setting `admission.work_units` is unavailable for the `compile` operation; settings this command accepts, by stage: {SPINE_SETTINGS}"
-        )
+        "limit setting `prepare.compile_work_units` is unavailable for the `run` operation"
     );
+    run_lists_every_supported_setting()?;
     Ok(())
 }
 
