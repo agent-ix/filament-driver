@@ -98,12 +98,13 @@ from the JSON, and a change to the result's text is made once, in FSL.
   members at every depth, including duplicate `format` members in either
   lexical order. Closed payloads SHALL reject unknown members and malformed
   scalar values before frame dispatch.
-- Retained-frame request and envelope accounting values SHALL be compared in
-  their original form before stage-setting replacements or defaults. A raw
-  mismatch SHALL remain a correspondence refusal even if a replacement would
-  make the effective values equal. Equal raw values whose effective replacement
-  exceeds the caller's grant SHALL instead be a bounds refusal. Both cases
-  SHALL dispatch no frame replay.
+- The driver SHALL preserve original retained-frame request and envelope
+  accounting values for Codegen's comparison before stage-setting replacements
+  or defaults. When a raw mismatch exists, the driver SHALL emit the
+  correspondence refusal even if a replacement would make the effective values
+  equal. When equal raw values have an effective replacement above the caller's
+  grant, the driver SHALL emit the bounds refusal instead. The driver SHALL
+  dispatch no frame replay in either case.
 - Original request selection SHALL remain independent of the envelope. The
   driver SHALL provision both source and package inputs through their existing
   bounded native paths, preserve document/source identity distinctions and
