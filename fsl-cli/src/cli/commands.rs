@@ -1527,6 +1527,21 @@ fn frame_codegen_refusal(
     if let Some(native) = error.native_refusal() {
         return frame_native_refusal(native, path, format);
     }
+    if let Some(fsl_replay::FrameReplayPreparationRefusal::Selection(refusal)) =
+        error.preparation_refusal()
+    {
+        return with_format(
+            CommandResult::document(
+                OutcomeDocument::new(
+                    Operation::Replay,
+                    Some(fsl_replay::OutcomeStage::I1),
+                    refusal.code().category(),
+                )
+                .with_diagnostics(vec![OutcomeDiagnostic::from_call_site_refusal(refusal)]),
+            ),
+            format,
+        );
+    }
     let cancelled = match &error {
         filament_driver::RetainedFrameReplayError::Cancelled(cause) => Some(*cause),
         filament_driver::RetainedFrameReplayError::Preparation(refusal) => match refusal.as_ref() {
