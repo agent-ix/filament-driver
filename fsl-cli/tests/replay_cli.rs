@@ -436,7 +436,7 @@ fn a_claim_free_source_with_an_observation_refuses_source_unavailable() {
     let document = document(&output);
     assert_eq!(document["operation"], "replay", "{document}");
     assert_eq!(document["category"], "refusal", "{document}");
-    assert!(document.get("result").is_none(), "{document}");
+    assert_eq!(document["result"], Value::Null, "{document}");
     assert_eq!(
         document["diagnostics"][0]["code"], "invalid_runtime_input",
         "{document}"
