@@ -1803,7 +1803,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
     let path = options.path.clone();
     // The run is one signal-reporting session: SIGINT or SIGTERM cancels the
     // handle with cause `requested`, the record stream ends at once even
-    // while a read blocks, and FSL settles the cancelled session (exit 22).
+    // while a read blocks, and FSL retains the cancelled prefix's summary and exit.
     // The configured providers start inside it and FSL routes the request's
     // `items` to them before the first record (FSL FR-644, FR-635).
     let ran = with_started_providers(
