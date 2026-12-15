@@ -121,6 +121,12 @@ pub(crate) struct PacketFields<'a> {
 
 impl FrameTransport<'_> {
     /// Bind E's original corpus leaves against R's proved graph, never R's values.
+    #[implements(
+        "FR-026-AC-6",
+        "FR-026-AC-7",
+        "FSpec-FR-336-AC-24",
+        "FSpec-FR-336-AC-27"
+    )]
     pub(crate) fn packet(
         &self,
         graph: &fsl_package_base::wire_id::WireGraph,
@@ -276,6 +282,12 @@ struct PacketAssignment<'a> {
     value: &'a serde_json::value::RawValue,
 }
 
+#[implements(
+    "FR-026-AC-6",
+    "FR-026-AC-7",
+    "FSpec-FR-336-AC-24",
+    "FSpec-FR-336-AC-27"
+)]
 fn packet_source(
     raw: &serde_json::value::RawValue,
     context: &decode::ReadContext<'_>,
