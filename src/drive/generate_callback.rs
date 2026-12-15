@@ -506,7 +506,9 @@ fn select_source_generate_items(
     for (request_index, item) in requested.iter().enumerate() {
         if cancel.poll() {
             return Err(incomplete_settlement(
-                cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
+                cancel
+                    .cause()
+                    .unwrap_or(filament_exact::CancelCause::Requested),
             ));
         }
         let claim = match rows.claim_context(&item.claim) {
