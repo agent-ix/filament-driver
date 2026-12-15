@@ -916,17 +916,43 @@ fn export_setting_names() -> Vec<&'static str> {
     names
 }
 
-/// Settings accepted by the selected run engine, shared by usage and dispatch.
+/// The verb-wide settings union, shared by usage and coarse forwarding.
+/// FSL admits the overrides again against the actual request route.
 #[implements("FR-002-AC-31", "FR-004-AC-12")]
 fn run_setting_names(engine: ExecutionEngine) -> Vec<&'static str> {
-    let limits = fsl_replay_base::limits::CallerLimits::default();
-    let mut names = setting_names(&limits.spine);
-    names.extend(setting_names(&limits.observation));
-    if engine == ExecutionEngine::Jit {
-        names.extend(setting_names(&limits.prepare));
+    use command::RunRoute;
+
+    let mut names = BTreeSet::new();
+    for route in [
+        RunRoute::Synthesis,
+        RunRoute::ValueSynthesis,
+        RunRoute::PlanSynthesis,
+        RunRoute::PackageSynthesis,
+        RunRoute::ModelBasedTest,
+        RunRoute::RefinementTransfer,
+        RunRoute::Monitor,
+        RunRoute::Replay,
+        RunRoute::PackageCall,
+        RunRoute::Clause,
+        RunRoute::PackageClause,
+        RunRoute::TlLowering,
+        RunRoute::PackageTlLowering,
+        RunRoute::Items,
+        RunRoute::ValueInvariants,
+        RunRoute::VerificationPlan,
+        RunRoute::Export,
+        RunRoute::PackageExport,
+        RunRoute::ExportEvidence,
+        RunRoute::CheckArgv,
+    ] {
+        names.extend(command::accepted_settings(route));
     }
-    names.extend(AccountingSetting::ALL.iter().map(|setting| setting.name()));
-    names
+    // Clause and PackageCall already cover Call's ordinary settings. Call
+    // adds preparation, which only the JIT source-call engine can apply.
+    if engine == ExecutionEngine::Jit {
+        names.extend(command::accepted_settings(RunRoute::Call));
+    }
+    names.into_iter().map(SettingName::name).collect()
 }
 
 /// The settings an `analyze`, `prove`, `monitor` or `replay` run takes from a caller:

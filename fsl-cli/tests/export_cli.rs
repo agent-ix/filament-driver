@@ -74,6 +74,110 @@ fn mentions(output: &Output, text: &str) {
     assert!(all.contains(text), "names {text}: {all}");
 }
 
+/// A verb-wide list permits forwarding; FSL still admits the actual route.
+#[test]
+#[trace("FR-002-AC-31", "FR-003-AC-5", "FSL-FR-255-AC-59")]
+fn run_forwards_each_evidence_setting_and_other_routes_refuse_it() {
+    let directory = folder();
+    let path = request(directory.path(), None);
+    let exported = fsl(
+        directory.path(),
+        &["export", "request.json", "--format", "json"],
+    );
+    assert_eq!(exported.status.code(), Some(0), "{exported:?}");
+    let package = document(&exported)["result"]["export"]["package"].clone();
+    assert!(package.is_object(), "{exported:?}");
+    let mut evidence: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("original request")).unwrap();
+    let export = evidence["request"]
+        .as_object_mut()
+        .expect("request body")
+        .remove("export")
+        .expect("ordinary export member");
+    evidence["request"]["export_evidence"] = json!({
+        "package": package, "obligation": "Bounded", "tool": "tlc",
+        "artifact": "counter.cfg", "export": export,
+    });
+    std::fs::write(directory.path().join("evidence.json"), evidence.to_string())
+        .expect("bound evidence request");
+    std::fs::write(directory.path().join("compile.json"), b"{}").expect("compile operand");
+    for name in [
+        "export_evidence.max_wall_time",
+        "export_evidence.max_memory",
+        "export_evidence.max_output",
+        "export_evidence.max_artifact",
+    ] {
+        let operand = format!("{name}=17");
+        let output = Command::new(FSL)
+            .current_dir(directory.path())
+            .env_remove("FSL_TOOL_JAVA")
+            .env_remove("FSL_TOOL_TLA2TOOLS")
+            .args([
+                "run",
+                "evidence.json",
+                "--limit",
+                &operand,
+                "--format",
+                "json",
+            ])
+            .output()
+            .expect("run the evidence request");
+        assert_eq!(output.status.code(), Some(21), "{name}: {output:?}");
+        assert!(output.stderr.is_empty(), "{name}: {output:?}");
+        let value = document(&output);
+        let result = &value["export_evidence"];
+        assert_eq!(
+            result["diagnostics"][0]["code"], "tool-unavailable",
+            "{name}: {value}"
+        );
+        assert_eq!(result["package"], package, "{name}: {value}");
+        assert_eq!(result["tool"], "tlc", "{name}: {value}");
+
+        for (verb, file) in [("check", "counter.fsl"), ("compile", "compile.json")] {
+            let refused = fsl(
+                directory.path(),
+                &[verb, file, "--limit", &operand, "--format", "json"],
+            );
+            assert_eq!(
+                refused.status.code(),
+                Some(20),
+                "{verb} {name}: {refused:?}"
+            );
+            let value = document(&refused);
+            let message = value["diagnostics"][0]["message"]
+                .as_str()
+                .expect("refusal message");
+            assert!(message.contains(name) && message.contains(verb), "{value}");
+            assert!(message.contains("unavailable"), "{value}");
+        }
+        let refused = fsl(
+            directory.path(),
+            &[
+                "run",
+                "request.json",
+                "--limit",
+                &operand,
+                "--format",
+                "json",
+            ],
+        );
+        assert_eq!(
+            refused.status.code(),
+            Some(20),
+            "export route {name}: {refused:?}"
+        );
+        let value = document(&refused);
+        let message = value["diagnostics"][0]["message"]
+            .as_str()
+            .expect("route refusal");
+        assert!(
+            message.contains(name) && message.contains("a export run"),
+            "{value}"
+        );
+        assert!(message.contains("override cannot be applied"), "{value}");
+    }
+}
+
 /// FR-027-AC-1: `--output` writes FSL's target text, the document is FSL's
 /// `export` outcome, and the request member writes the same bytes.
 #[test]
