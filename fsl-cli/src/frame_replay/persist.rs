@@ -16,6 +16,7 @@ use fsl_replay_base::result::ReplaySource;
 use fsl_replay_base::target::{FrameOperation, ReplayTargetMembers};
 use fsl_replay_base::witness::{ClaimedChange, EnvelopeSource, FrameCounterexample, WitnessPacket};
 use fsl_semantics_model::model::observation::document_reference;
+use ix_trace_rs::implements;
 use serde::ser::{Error as _, SerializeMap, SerializeSeq, SerializeStruct};
 use serde::{Serialize, Serializer};
 
@@ -68,6 +69,7 @@ struct Provision<'a> {
 
 /// Persist the actual producer pair by borrow, before its replay consumes it.
 /// This capture entry accepts backend Witness data, not synthetic Input evidence.
+#[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
 pub(crate) fn persist_producer_pair(
     root: &Path,
     wire: &ReplayRequestWire,
@@ -211,6 +213,7 @@ pub(crate) fn persist_producer_pair(
     })
 }
 
+#[implements("FR-026-AC-8")]
 fn poll(cancel: &Cancel) -> Result<(), PersistenceError> {
     if cancel.poll() {
         return Err(match cancel.cause() {
@@ -221,6 +224,7 @@ fn poll(cancel: &Cancel) -> Result<(), PersistenceError> {
     Ok(())
 }
 
+#[implements("FR-026-AC-8")]
 fn provisions(wire: &ReplayRequestWire) -> Result<Vec<Provision<'_>>, PersistenceError> {
     let mut rows = Vec::new();
     for (authority, identity, bytes) in &wire.byte_provision {
@@ -291,6 +295,7 @@ struct LimitedWriter<'a, W> {
 }
 
 impl<W: Write> Write for LimitedWriter<'_, W> {
+    #[implements("FR-026-AC-8")]
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let checked = (|| {
             poll(self.cancel)?;
@@ -317,11 +322,13 @@ impl<W: Write> Write for LimitedWriter<'_, W> {
             io::Error::other("retained capture write refused")
         })
     }
+    #[implements("FR-026-AC-8")]
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
     }
 }
 
+#[implements("FR-026-AC-8")]
 fn encode_to(
     sink: impl Write,
     value: &impl Serialize,
@@ -356,6 +363,7 @@ struct Context<'a> {
     node_failure: RefCell<Option<WireIdError>>,
 }
 impl Context<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn node_json<E: serde::ser::Error>(&self, key: &NodeKey) -> Result<serde_json::Value, E> {
         match self.graph.wire_value(key) {
             Ok(value) => Ok(value),
@@ -368,6 +376,7 @@ impl Context<'_> {
 }
 struct Node<'a>(&'a NodeKey, &'a Context<'a>);
 impl Serialize for Node<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.1.node_json::<S::Error>(self.0)?.serialize(serializer)
     }
@@ -375,6 +384,7 @@ impl Serialize for Node<'_> {
 
 struct Identity<'a>(&'a fsl_package_base::ObligationIdentity, &'a Context<'a>);
 impl Serialize for Identity<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_struct("ObligationIdentity", 3)?;
         object.serialize_field("node_id", &Node(self.0.node(), self.1))?;
@@ -386,6 +396,7 @@ impl Serialize for Identity<'_> {
 
 struct Occurrence<'a>(&'a OccurrenceKey, &'a Context<'a>);
 impl Serialize for Occurrence<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_struct("OccurrenceKey", 3)?;
         object.serialize_field("node_id", &Node(self.0.node(), self.1))?;
@@ -397,6 +408,7 @@ impl Serialize for Occurrence<'_> {
 
 struct Scalars<'a>(&'a ScalarLimits);
 impl Serialize for Scalars<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_map(Some(11))?;
         for (name, value) in [
@@ -420,6 +432,7 @@ impl Serialize for Scalars<'_> {
 
 struct Profiles<'a>(&'a [ProfileSelection]);
 impl Serialize for Profiles<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Profile<'a> {
@@ -439,6 +452,7 @@ impl Serialize for Profiles<'_> {
 
 struct Operation<'a>(&'a FrameOperation);
 impl Serialize for Operation<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_struct("FrameOperation", 2)?;
         object.serialize_field("object", &self.0.object.render_dotted())?;
@@ -449,6 +463,7 @@ impl Serialize for Operation<'_> {
 
 struct Target<'a>(&'a ReplayTargetMembers);
 impl Serialize for Target<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         if self.0.function.is_some()
             || self.0.function_owner.is_some()
@@ -471,6 +486,7 @@ impl Serialize for Target<'_> {
 
 struct WitnessSource<'a>(&'a str);
 impl Serialize for WitnessSource<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_struct("FrameReplaySource", 2)?;
         object.serialize_field("kind", "witness")?;
@@ -481,6 +497,7 @@ impl Serialize for WitnessSource<'_> {
 
 struct Domains<'a>(&'a [DeclaredDomain], &'a Context<'a>);
 impl Serialize for Domains<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
         for value in self.0 {
@@ -492,6 +509,7 @@ impl Serialize for Domains<'_> {
 
 struct Domain<'a>(&'a DeclaredDomain, &'a Context<'a>);
 impl Serialize for Domain<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let kind = self
             .0
@@ -512,6 +530,7 @@ struct RequestView<'a> {
     context: &'a Context<'a>,
 }
 impl Serialize for RequestView<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let wire = self.wire;
         if wire.replay_target.arguments
@@ -585,6 +604,7 @@ impl Serialize for RequestView<'_> {
 
 struct Rows<'a>(&'a [Provision<'a>]);
 impl Serialize for Rows<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Row<'a> {
@@ -606,6 +626,7 @@ impl Serialize for Rows<'_> {
 
 struct Dependencies<'a>(&'a [fsl_replay_base::request::DependencyEntryWire]);
 impl Serialize for Dependencies<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Source<'a> {
@@ -642,6 +663,7 @@ impl Serialize for Dependencies<'_> {
 
 struct DecimalMap<'a>(&'a std::collections::BTreeMap<String, u64>);
 impl Serialize for DecimalMap<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_map(Some(self.0.len()))?;
         for (name, bound) in self.0 {
@@ -656,6 +678,7 @@ struct PacketView<'a> {
     context: &'a Context<'a>,
 }
 impl Serialize for PacketView<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let missing =
             |field| S::Error::custom(format!("original producer packet is missing {field}"));
@@ -713,6 +736,7 @@ impl Serialize for PacketView<'_> {
 
 struct Payload<'a>(&'a FrameCounterexample, &'a Context<'a>);
 impl Serialize for Payload<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Document<'a> {
@@ -737,6 +761,7 @@ impl Serialize for Payload<'_> {
 
 struct Decimal<'a, T: std::fmt::Display>(&'a T);
 impl<T: std::fmt::Display> Serialize for Decimal<'_, T> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self.0)
     }
@@ -744,12 +769,14 @@ impl<T: std::fmt::Display> Serialize for Decimal<'_, T> {
 
 struct DomainKeyView<'a>(&'a fsl_replay::DomainKey, &'a Context<'a>);
 impl Serialize for DomainKeyView<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_map(Some(3))?;
         match self.0 {
             fsl_replay::DomainKey::Node { node, path } => {
                 struct Path<'a>(&'a [u32]);
                 impl Serialize for Path<'_> {
+                    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
                     fn serialize<T: Serializer>(&self, serializer: T) -> Result<T::Ok, T::Error> {
                         let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
                         for value in self.0 {
@@ -777,6 +804,7 @@ impl Serialize for DomainKeyView<'_> {
 
 struct Bound<'a>(&'a fsl_replay::FiniteBound);
 impl Serialize for Bound<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use fsl_replay::FiniteBound;
         let mut object = serializer.serialize_map(None)?;
@@ -805,6 +833,7 @@ impl Serialize for Bound<'_> {
 
 struct Supplied<'a>(&'a filament_semantic_value::supplied_stop::SuppliedLimits);
 impl Serialize for Supplied<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_struct("SuppliedLimits", 3)?;
         object.serialize_field(
@@ -825,6 +854,7 @@ impl Serialize for Supplied<'_> {
 
 struct Object<'a>(&'a fsl_semantics_model::model::observation::SelectedObject);
 impl Serialize for Object<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_struct("SelectedObject", 2)?;
         object.serialize_field("population", self.0.population.as_str())?;
@@ -835,6 +865,7 @@ impl Serialize for Object<'_> {
 
 struct Declaration<'a>(&'a filament_checked::key::DeclarationKey);
 impl Serialize for Declaration<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_struct("DeclarationKey", 2)?;
         object.serialize_field("package", &self.0.package)?;
@@ -845,6 +876,7 @@ impl Serialize for Declaration<'_> {
 
 struct Change<'a>(&'a ClaimedChange);
 impl Serialize for Change<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_map(None)?;
         match self.0 {

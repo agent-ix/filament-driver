@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::unique_json::{self, Deep, UniqueJsonError};
+use ix_trace_rs::implements;
 
 #[path = "frame_replay/decode.rs"]
 pub(crate) mod decode;
@@ -57,11 +58,13 @@ impl RawDocument {
     }
 
     /// Decode a borrowed transport without rewriting the retained package bytes.
+    #[implements("FR-026-AC-5")]
     pub(crate) fn decode<'a, T: serde::Deserialize<'a>>(&'a self) -> serde_json::Result<T> {
         serde_json::from_slice(&self.bytes)
     }
 
     /// Borrow the closed transport without normalizing either retained member.
+    #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
     pub(crate) fn frame(&self, cancel: &Cancel) -> Result<FrameTransport<'_>, IntakeError> {
         validate(self, cancel)?;
         self.decode().map_err(|error| IntakeError::Shape {
@@ -114,6 +117,7 @@ pub(crate) struct PacketFields<'a> {
 
 impl FrameTransport<'_> {
     /// Borrow all required E members without supplying omission defaults.
+    #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
     pub(crate) fn packet_fields(&self) -> Result<PacketFields<'_>, IntakeError> {
         serde_json::from_str(self.envelope.get()).map_err(|error| IntakeError::Shape {
             pointer: "/envelope".to_owned(),
@@ -122,6 +126,7 @@ impl FrameTransport<'_> {
     }
 
     /// Read R using its original owner and preserve its requested accounting.
+    #[implements("FR-026-AC-5", "FR-026-AC-7", "FSpec-FR-336-AC-26")]
     pub(crate) fn request(
         &self,
         directory: &Path,
@@ -159,6 +164,7 @@ impl FrameTransport<'_> {
     }
 }
 
+#[implements("FR-026-AC-5", "FSpec-FR-336-AC-26")]
 fn document_row(bytes: &[u8], cancel: &Cancel) -> Result<bool, IntakeError> {
     use std::collections::BTreeMap;
 
@@ -185,6 +191,7 @@ fn document_row(bytes: &[u8], cancel: &Cancel) -> Result<bool, IntakeError> {
     Ok(recognized)
 }
 
+#[implements("FR-026-AC-6")]
 fn provision_path(root: &Path, path: &str) -> Result<PathBuf, IntakeError> {
     let relative = Path::new(path);
     if relative.as_os_str().is_empty()
@@ -202,6 +209,7 @@ fn provision_path(root: &Path, path: &str) -> Result<PathBuf, IntakeError> {
 }
 
 /// Validate the exact published closed transport after raw duplicate admission.
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 pub(crate) fn validate(document: &RawDocument, cancel: &Cancel) -> Result<(), IntakeError> {
     poll(cancel)?;
     static SCHEMA: OnceLock<Result<jsonschema::Validator, String>> = OnceLock::new();
@@ -218,10 +226,12 @@ pub(crate) fn validate(document: &RawDocument, cancel: &Cancel) -> Result<(), In
     poll(cancel)
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 fn frame_schema() -> Result<jsonschema::Validator, String> {
     schema_for("FrameReplayRequest")
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 fn schema_for(definition: &'static str) -> Result<jsonschema::Validator, String> {
     let published = |path: &str| {
         let bytes = filament_specification::published_file(path)
@@ -247,11 +257,18 @@ fn schema_for(definition: &'static str) -> Result<jsonschema::Validator, String>
 }
 
 /// Admit raw bytes before looking up `format`, retaining the owner's deep JSON tree.
+#[implements(
+    "FR-026-AC-6",
+    "FR-026-AC-7",
+    "FSpec-FR-336-AC-24",
+    "FSpec-FR-336-AC-27"
+)]
 pub(crate) fn read(path: &Path, limit: usize, cancel: &Cancel) -> Result<RawDocument, IntakeError> {
     poll(cancel)?;
     read_from(std::fs::File::open(path)?, limit, cancel)
 }
 
+#[implements("FR-026-AC-7", "FSpec-FR-336-AC-27")]
 fn poll(cancel: &Cancel) -> Result<(), IntakeError> {
     if cancel.poll() {
         Err(match cancel.cause() {
@@ -263,6 +280,12 @@ fn poll(cancel: &Cancel) -> Result<(), IntakeError> {
     }
 }
 
+#[implements(
+    "FR-026-AC-6",
+    "FR-026-AC-7",
+    "FSpec-FR-336-AC-24",
+    "FSpec-FR-336-AC-27"
+)]
 fn read_from(reader: impl Read, limit: usize, cancel: &Cancel) -> Result<RawDocument, IntakeError> {
     let bytes = read_bytes(reader, limit, cancel)?;
     // This shared reader rejects duplicates throughout the document and owns
@@ -272,6 +295,7 @@ fn read_from(reader: impl Read, limit: usize, cancel: &Cancel) -> Result<RawDocu
     Ok(RawDocument { bytes, tree })
 }
 
+#[implements("FR-026-AC-7", "FSpec-FR-336-AC-27")]
 fn read_bytes(
     mut reader: impl Read,
     limit: usize,

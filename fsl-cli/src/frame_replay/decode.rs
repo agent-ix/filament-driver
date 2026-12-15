@@ -10,6 +10,7 @@ use fsl_replay_base::target::{FrameOperation, ReplayTargetMembers};
 use fsl_replay_base::witness::{ClaimedChange, FrameCounterexample};
 use fsl_semantics_model::model::key::PopulationKey;
 use fsl_semantics_model::model::observation::{DocumentRef, LinkDifference, SelectedObject};
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::{poll, IntakeError};
@@ -20,6 +21,7 @@ pub(crate) struct ReadContext<'a> {
 }
 
 impl ReadContext<'_> {
+    #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
     pub(crate) fn key(&self, value: &Value, pointer: &str) -> Result<NodeKey, IntakeError> {
         poll(self.cancel)?;
         let key = self
@@ -33,6 +35,7 @@ impl ReadContext<'_> {
         Ok(key)
     }
 
+    #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
     pub(crate) fn identity(
         &self,
         value: &Value,
@@ -55,6 +58,7 @@ impl ReadContext<'_> {
         Ok(ObligationIdentity::new(node, model, ordinal))
     }
 
+    #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
     pub(crate) fn occurrence(
         &self,
         value: &Value,
@@ -75,6 +79,7 @@ impl ReadContext<'_> {
         ))
     }
 
+    #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
     pub(crate) fn payload(
         &self,
         value: &Value,
@@ -113,6 +118,7 @@ fn path(pointer: &str, name: &str) -> String {
     format!("{pointer}/{name}")
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 pub(crate) fn member<'a>(
     value: &'a Value,
     name: &str,
@@ -123,12 +129,14 @@ pub(crate) fn member<'a>(
         .ok_or_else(|| invalid(&path(pointer, name), "missing member"))
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 pub(crate) fn text<'a>(value: &'a Value, pointer: &str) -> Result<&'a str, IntakeError> {
     value
         .as_str()
         .ok_or_else(|| invalid(pointer, "expected a string"))
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 pub(crate) fn array<'a>(value: &'a Value, pointer: &str) -> Result<&'a [Value], IntakeError> {
     value
         .as_array()
@@ -136,6 +144,7 @@ pub(crate) fn array<'a>(value: &'a Value, pointer: &str) -> Result<&'a [Value], 
         .ok_or_else(|| invalid(pointer, "expected an array"))
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 pub(crate) fn unsigned(value: &Value, pointer: &str) -> Result<u64, IntakeError> {
     let value = text(value, pointer)?;
     let parsed = value
@@ -147,6 +156,7 @@ pub(crate) fn unsigned(value: &Value, pointer: &str) -> Result<u64, IntakeError>
     Ok(parsed)
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 pub(crate) fn profiles(
     value: &Value,
     pointer: &str,
@@ -165,6 +175,7 @@ pub(crate) fn profiles(
     Ok(selections)
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 pub(crate) fn scalars(value: &Value, pointer: &str) -> Result<ScalarLimits, IntakeError> {
     let counter = |name| unsigned(member(value, name, pointer)?, &path(pointer, name));
     Ok(ScalarLimits {
@@ -182,6 +193,7 @@ pub(crate) fn scalars(value: &Value, pointer: &str) -> Result<ScalarLimits, Inta
     })
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 pub(crate) fn target(value: &Value, pointer: &str) -> Result<ReplayTargetMembers, IntakeError> {
     let frame = member(value, "frame_operation", pointer)?;
     let at = path(pointer, "frame_operation");
@@ -206,6 +218,7 @@ pub(crate) fn target(value: &Value, pointer: &str) -> Result<ReplayTargetMembers
     }))
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 fn document(value: &Value, pointer: &str) -> Result<DocumentRef, IntakeError> {
     Ok(DocumentRef {
         authority: text(
@@ -221,6 +234,7 @@ fn document(value: &Value, pointer: &str) -> Result<DocumentRef, IntakeError> {
     })
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 fn object(value: &Value, pointer: &str) -> Result<SelectedObject, IntakeError> {
     Ok(SelectedObject {
         population: PopulationKey::decode(
@@ -234,6 +248,7 @@ fn object(value: &Value, pointer: &str) -> Result<SelectedObject, IntakeError> {
     })
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 fn declaration(
     value: &Value,
     pointer: &str,
@@ -248,6 +263,7 @@ fn declaration(
     })
 }
 
+#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 pub(crate) fn change(value: &Value, pointer: &str) -> Result<ClaimedChange, IntakeError> {
     let read_object = || object(member(value, "object", pointer)?, &path(pointer, "object"));
     Ok(
