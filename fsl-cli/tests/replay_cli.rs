@@ -413,27 +413,25 @@ fn a_claim_free_source_with_an_observation_refuses_source_unavailable() {
     let mut request = replay_request(&package);
     request["request"]["observation"] =
         json!({"authority": AUTHORITY, "identity": "unavailable:claim-free-observation"});
-    let wire = fsl_command::replay_request::read(
-        &serde_json::to_vec(&request["request"]).expect("request bytes"),
-        fsl_replay::ReplayLimits::default().input_bytes,
-        |path, _pointer| std::fs::read(directory.path().join(path)),
-        Vec::new(),
+    let path = write(directory.path(), "claim-free.json", &request);
+    let refusal = fsl_command::command::replay_with_limits(
+        &path,
+        fsl_command::command::RunLimits::default(),
+        &fsl_command::command::CommandLimits::replay(),
     )
-    .expect("a structurally complete claim-free request");
-    let refusal = fsl_replay::replay(wire, fsl_replay::ReplayLimits::default())
-        .expect_err("ClaimFree supplies no owner-authored source observation");
+    .expect_err("ClaimFree supplies no owner-authored source observation");
+    let fsl_command::command::RunCause::Replay(failure) = refusal.cause else {
+        panic!("expected the original native replay refusal: {refusal:?}");
+    };
     assert!(matches!(
-        refusal,
+        failure.refusal,
         fsl_replay::ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
             pointer: "/replay/observation",
             cause: InvocationIdentityCause::SourceUnavailable,
         })
     ));
 
-    let output = replay(
-        &write(directory.path(), "claim-free.json", &request),
-        "json",
-    );
+    let output = replay(&path, "json");
     assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
     let document = document(&output);
     assert_eq!(document["operation"], "replay", "{document}");
