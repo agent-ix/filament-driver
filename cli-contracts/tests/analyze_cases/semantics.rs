@@ -40,11 +40,11 @@ fn a_reachable_full_queue_refutes_never_full_but_proves_capacity() -> Result<(),
     let steps = counterexample["prefix"].as_array().expect("witness steps");
     assert_eq!(steps.len(), 2);
     for (step, expected) in steps.iter().zip(["1", "2"]) {
-        // FSL FR-120, FR-120-AC-40: `operation` is the operation's
-        // declaration identity text, in temporal counterexample steps too.
+        // FSL FR-120-AC-40 writes the declaration's node URI as `operation`,
+        // including temporal counterexample steps.
         assert_eq!(
             step["transition"]["operation"],
-            r#"{"node":"ix://test/counter/Counter/inc","package":"test/counter"}"#
+            "ix://test/counter/Counter/inc"
         );
         // FSpec FR-181 (FR-181-AC-21) and FSL FR-120: a reference's `identity`
         // is the lowercase hex of the object identity's UTF-8 bytes, here
