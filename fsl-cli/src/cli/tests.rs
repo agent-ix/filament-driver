@@ -11,6 +11,101 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 #[test]
+#[trace("FR-025-AC-9")]
+fn cancellation_during_receive_preserves_the_original_monitor_prefix() {
+    use std::io;
+
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::{self, CommandLimits, MonitorPreparationLimits, RunLimits};
+    use serde_json::json;
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("unit.native"),
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile i = \"filament.temporal.infinite-trace/v1\";\n\
+         record Reading { level: Int[0, 9]; }\n\
+         temporal Never using i over (r: Reading) clock \"steps\" on origin { always holds(r.level < 2) }\n",
+    ).unwrap();
+    let path = directory.path().join("monitor.json");
+    std::fs::write(
+        &path,
+        json!({"format":"native-monitor/1", "request":{
+            "models":[], "program":{"source":{"file":"unit.native", "authority":"agent-ix",
+            "identity":"test:monitor-receive", "document":"MonitorReceive", "formal_revision":1}},
+            "clauses":[{"name":"Never"}], "trace":{"kind":"finite"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    for post_cancel in [
+        Ok(b"not json".to_vec()),
+        Err(io::Error::other("post-cancellation input failure")),
+    ] {
+        let cancel = Cancel::new();
+        let (_sender, receiver) = std::sync::mpsc::channel();
+        let records = super::CancellableRecords {
+            records: receiver,
+            cancel: cancel.clone(),
+        };
+        let mut post_cancel = Some(post_cancel);
+        let mut receives = 0;
+        let input = std::iter::from_fn(|| {
+            records.next_with(|| {
+                receives += 1;
+                if receives == 1 {
+                    return Ok(Ok(
+                        json!({"observation":{"sample":{"level":{"integer":"0"}}}})
+                            .to_string()
+                            .into_bytes(),
+                    ));
+                }
+                assert_eq!(
+                    cancel.cause(),
+                    None,
+                    "the receive began before cancellation"
+                );
+                cancel.cancel(CancelCause::Requested);
+                Ok(post_cancel
+                    .take()
+                    .expect("one result arrives after cancellation"))
+            })
+        });
+        let negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
+        let mut events = Vec::new();
+        let summary = command::monitor(
+            &path,
+            input,
+            &mut |event| events.push(event.as_value().clone()),
+            command::MonitorProviders {
+                negotiate: &negotiation,
+                providers: filament_driver::run_engines(Vec::new()).unwrap(),
+                options: &fsl_analyze::provider::ProviderOptions::default(),
+            },
+            RunLimits::default(),
+            &CommandLimits::monitor(MonitorPreparationLimits {
+                work: u64::MAX,
+                storage: 268_435_456,
+            }),
+            &cancel,
+        )
+        .expect("cancellation retains the original prefix summary");
+        assert_eq!(
+            receives, 2,
+            "cancellation happened inside the second receive"
+        );
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["record"], 0);
+        assert_eq!(summary.exit_code, 22);
+        let summary = summary.as_value();
+        assert_eq!(summary["format"], "filament.monitor-summary/1");
+        assert_eq!(summary["cancelled"], "requested");
+        assert_eq!(summary["records"], 1);
+        assert_eq!(summary["refused"], 0);
+    }
+}
+
+#[test]
 #[trace("FR-002-AC-31", "FSL-FR-255-AC-59")]
 fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
     let interpreter = super::run_setting_names(ExecutionEngine::Interpreter);

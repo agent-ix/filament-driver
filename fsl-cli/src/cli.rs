@@ -1755,22 +1755,30 @@ impl CancellableRecords {
             });
         Self { records, cancel }
     }
+
+    fn next_with(
+        &self,
+        mut receive: impl FnMut() -> Result<io::Result<Vec<u8>>, std::sync::mpsc::RecvTimeoutError>,
+    ) -> Option<io::Result<Vec<u8>>> {
+        loop {
+            if self.cancel.cause().is_some() {
+                return None;
+            }
+            match receive() {
+                Ok(record) if self.cancel.cause().is_none() => return Some(record),
+                Ok(_) => return None,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+    }
 }
 
 impl Iterator for CancellableRecords {
     type Item = io::Result<Vec<u8>>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            if self.cancel.cause().is_some() {
-                return None;
-            }
-            match self.records.recv_timeout(Self::POLL) {
-                Ok(record) => return Some(record),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
-            }
-        }
+        self.next_with(|| self.records.recv_timeout(Self::POLL))
     }
 }
 
