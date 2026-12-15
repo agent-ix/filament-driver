@@ -141,8 +141,8 @@ settlement path used for first-party providers.
 - The `fsl-cli` composition SHALL start and admit every configured entry
   before beginning negotiation.
 - When `replay` receives `native-frame-replay/1`, the composition SHALL validate
-  provider option syntax and configuration using the existing admissions but
-  SHALL start no process-provider session or backend. This retained-input
+  provider option syntax and configuration using the existing admissions.
+  The composition SHALL start no process-provider session or backend. This retained-input
   family performs no negotiation. The `native-replay/1` provider lifecycle
   remains as specified above. Provider configuration refusal precedes retained
   request reading; valid configuration does not replace the original request

@@ -69,7 +69,43 @@ pub(crate) struct FrameTransport<'a> {
     pub(crate) envelope: &'a serde_json::value::RawValue,
 }
 
+/// Borrowed packet fields after the complete closed schema has admitted them.
+/// Required RawValue fields preserve the distinction between missing and null.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PacketFields<'a> {
+    #[serde(borrow)]
+    pub(crate) obligation_identity: &'a serde_json::value::RawValue,
+    #[serde(borrow)]
+    pub(crate) occurrence_key: &'a serde_json::value::RawValue,
+    #[serde(borrow)]
+    pub(crate) clause_node: &'a serde_json::value::RawValue,
+    #[serde(borrow)]
+    pub(crate) replay_target: &'a serde_json::value::RawValue,
+    #[serde(borrow)]
+    pub(crate) profile_selections: &'a serde_json::value::RawValue,
+    #[serde(borrow)]
+    pub(crate) run_limits: &'a serde_json::value::RawValue,
+    #[serde(borrow)]
+    pub(crate) declared_domains: &'a serde_json::value::RawValue,
+    pub(crate) backend: &'a str,
+    #[serde(borrow)]
+    pub(crate) trace_position: &'a serde_json::value::RawValue,
+    #[serde(borrow)]
+    pub(crate) source: &'a serde_json::value::RawValue,
+    #[serde(borrow)]
+    pub(crate) family_payload: &'a serde_json::value::RawValue,
+}
+
 impl FrameTransport<'_> {
+    /// Borrow all required E members without supplying omission defaults.
+    pub(crate) fn packet_fields(&self) -> Result<PacketFields<'_>, IntakeError> {
+        serde_json::from_str(self.envelope.get()).map_err(|error| IntakeError::Shape {
+            pointer: "/envelope".to_owned(),
+            message: error.to_string(),
+        })
+    }
+
     /// Read R using its original owner and preserve its requested accounting.
     pub(crate) fn request(
         &self,
@@ -133,6 +169,10 @@ pub(crate) fn validate(document: &RawDocument, cancel: &Cancel) -> Result<(), In
 }
 
 fn frame_schema() -> Result<jsonschema::Validator, String> {
+    schema_for("FrameReplayRequest")
+}
+
+fn schema_for(definition: &'static str) -> Result<jsonschema::Validator, String> {
     let published = |path: &str| {
         let bytes = filament_specification::published_file(path)
             .ok_or_else(|| format!("missing published file {path}"))?;
@@ -148,7 +188,7 @@ fn frame_schema() -> Result<jsonschema::Validator, String> {
     let schema = serde_json::json!({
         "$schema": corpus["$schema"],
         "$defs": corpus["$defs"],
-        "$ref": "#/$defs/FrameReplayRequest"
+        "$ref": format!("#/$defs/{definition}")
     });
     jsonschema::options()
         .with_registry(&registry)
@@ -265,6 +305,39 @@ mod tests {
             r#"{ "package" : { "node" : 123 }, "accounting_limits": {} }"#
         );
         assert_eq!(transport.envelope.get(), "{}");
+    }
+
+    #[test]
+    #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
+    fn published_packet_requires_all_eleven_members_and_explicit_null_trace() {
+        let bytes = filament_specification::published_file(
+            "proposals/conformance-corpus-v1/fixtures/frame-replay-structural/packet.json",
+        )
+        .expect("the pinned standard publishes its structural packet control");
+        let packet = unique_json::read(bytes).expect("published duplicate-free packet");
+        let schema = schema_for("FrameWitnessPacket").expect("published packet schema compiles");
+        assert!(schema.is_valid(&packet), "structural schema control only");
+        let borrowed: PacketFields<'_> =
+            serde_json::from_slice(bytes).expect("all packet fields exist");
+        assert_eq!(borrowed.trace_position.get(), "null");
+        let names = packet
+            .as_object()
+            .expect("packet object")
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(names.len(), 11);
+        for name in names {
+            let mut missing = packet.clone();
+            missing
+                .as_object_mut()
+                .expect("packet object")
+                .remove(&name);
+            assert!(!schema.is_valid(&missing), "required packet member {name}");
+        }
+        let mut wrong_null = packet.clone();
+        wrong_null["trace_position"] = serde_json::json!(0);
+        assert!(!schema.is_valid(&wrong_null), "trace is explicitly null");
     }
 
     #[test]
