@@ -2178,9 +2178,16 @@ fn sparse_plugin_result_refusal_uses_its_provider_array_offset() {
         serde_json::json!({}),
     )
     .with_file("/request/program/source/file", "even.fsl", &even_program());
+    let request_log = request.directory.0.join("provider-request.json");
+    let request_log = request_log.to_string_lossy().into_owned();
     let config = provider_config(
         &request,
-        &[PROVIDER_BACKEND, "unbounded", "sparse-cause-replay-parity"],
+        &[
+            PROVIDER_BACKEND,
+            "unbounded",
+            "sparse-cause-replay-parity",
+            &request_log,
+        ],
     );
     let output = analyze_with_config(&request, &config);
     let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -2191,7 +2198,12 @@ fn sparse_plugin_result_refusal_uses_its_provider_array_offset() {
     let diagnostics = document["diagnostics"]
         .as_array()
         .expect("the typed refusal has a document-level diagnostic");
-    assert_eq!(diagnostics.len(), 1, "{document}");
+    assert_eq!(
+        diagnostics.len(),
+        1,
+        "{document}; provider request: {}",
+        std::fs::read_to_string(&request_log).unwrap_or_else(|error| error.to_string())
+    );
     assert_eq!(diagnostics[0]["code"], "invalid_result", "{document}");
     assert_eq!(diagnostics[0]["cause"], "unknown-cause", "{document}");
     let message = diagnostics[0]["message"].as_str().expect("refusal message");
