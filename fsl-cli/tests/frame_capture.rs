@@ -167,6 +167,95 @@ fn capture_real_native_frame_pair_for_fresh_cli_replay() {
         &cancel,
     )
     .expect("persist original pair before consumption");
+    let total = retained
+        .transport_bytes
+        .checked_add(retained.provision_bytes)
+        .unwrap();
+    fs::write(
+        root.join("transport-accounting.json"),
+        serde_json::to_vec(&json!({
+            "transport_bytes":retained.transport_bytes, "provision_bytes":retained.provision_bytes,
+            "output_grant":retained.output_grant, "actual_total":total,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let exact_root = root.join("exact-output");
+    fs::create_dir(&exact_root).unwrap();
+    let mut exact = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: caller.accounting.0.work_units,
+        output_bytes: total,
+    });
+    let exact_pair = frame_replay::persist::persist_producer_pair(
+        &exact_root,
+        &pair.wire,
+        &pair.packet,
+        &caller,
+        &mut exact,
+        &cancel,
+    )
+    .expect("exact output ceiling admits");
+    assert_eq!(
+        fs::read(&retained.request).unwrap(),
+        fs::read(&exact_pair.request).unwrap()
+    );
+    let short_root = root.join("one-short-output");
+    fs::create_dir(&short_root).unwrap();
+    let mut short = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: caller.accounting.0.work_units,
+        output_bytes: total.checked_sub(1).unwrap(),
+    });
+    assert!(matches!(
+        frame_replay::persist::persist_producer_pair(
+            &short_root,
+            &pair.wire,
+            &pair.packet,
+            &caller,
+            &mut short,
+            &cancel
+        ),
+        Err(frame_replay::persist::PersistenceError::OutputBytes { .. })
+    ));
+    assert!(
+        fs::read_dir(&short_root).unwrap().next().is_none(),
+        "no partial completed artifact"
+    );
+    let cancelled_root = root.join("cancelled-output");
+    fs::create_dir(&cancelled_root).unwrap();
+    let stopped = Cancel::new();
+    stopped.cancel(filament_exact::CancelCause::Requested);
+    assert!(matches!(
+        frame_replay::persist::persist_producer_pair(
+            &cancelled_root,
+            &pair.wire,
+            &pair.packet,
+            &caller,
+            &mut output,
+            &stopped
+        ),
+        Err(frame_replay::persist::PersistenceError::Cancelled(
+            filament_exact::CancelCause::Requested
+        ))
+    ));
+    assert!(fs::read_dir(&cancelled_root).unwrap().next().is_none());
+    let blocked = root.join("not-a-directory");
+    fs::write(&blocked, b"original blocking file").unwrap();
+    let mut io_output = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: caller.accounting.0.work_units,
+        output_bytes: total,
+    });
+    assert!(matches!(
+        frame_replay::persist::persist_producer_pair(
+            &blocked,
+            &pair.wire,
+            &pair.packet,
+            &caller,
+            &mut io_output,
+            &cancel
+        ),
+        Err(frame_replay::persist::PersistenceError::Io(_))
+    ));
+    assert_eq!(fs::read(&blocked).unwrap(), b"original blocking file");
     let result = pair.replay().expect("original producer replay");
     let row = fsl_replay::settle::replay_result_function_json(result.result(), None).unwrap();
     fs::write(root.join("producer-row.json"), &row).unwrap();
