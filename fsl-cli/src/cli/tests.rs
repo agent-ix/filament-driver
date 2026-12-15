@@ -11,7 +11,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 #[test]
-#[trace("FR-002-AC-31", "FR-004-AC-12", "FSL-FR-255-AC-59")]
+#[trace("FR-002-AC-31", "FSL-FR-255-AC-59")]
 fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
     let interpreter = super::run_setting_names(ExecutionEngine::Interpreter);
     let jit = super::run_setting_names(ExecutionEngine::Jit);
