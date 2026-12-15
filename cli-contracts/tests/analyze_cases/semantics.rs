@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use base64::Engine as _;
 use ix_trace_rs::trace;
 
 /// Trace: FR-022-AC-1; FR-022-AC-2; FR-022-AC-8
@@ -53,11 +54,18 @@ fn a_reachable_full_queue_refutes_never_full_but_proves_capacity() -> Result<(),
             step["transition"]["receiver"]["identity"],
             "71756575652d65617374"
         );
-        let state =
-            &step["post_state"]["state"]["semantic"]["entries"][0]["value"]["entries"][0]["value"];
-        assert_eq!(state["fields"][0]["name"], "value");
+        // A written State holds only its unpadded base64url canonical key.
+        // Inspect those original bytes to retain the post-state value checks.
+        let post_state = &step["post_state"];
+        assert_eq!(post_state, &json!({"key": post_state["key"]}));
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(post_state["key"].as_str().expect("written state key"))
+            .expect("unpadded base64url state key");
+        let state: Value = serde_json::from_slice(&bytes).expect("canonical state bytes");
+        let record = &state["semantic"]["entries"][0]["value"]["entries"][0]["value"];
+        assert_eq!(record["fields"][0]["name"], "value");
         assert_eq!(
-            state["fields"][0]["value"],
+            record["fields"][0]["value"],
             json!({"type":"integer","value":expected})
         );
     }
