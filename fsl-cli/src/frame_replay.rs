@@ -2,7 +2,7 @@
 //! Transport admission for retained frame replay; semantic selection belongs to Codegen.
 
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 use filament_exact::Cancel;
@@ -23,17 +23,105 @@ pub(crate) enum IntakeError {
     Shape { pointer: String, message: String },
     #[error("the published retained frame schema is unavailable: {0}")]
     Schema(String),
+    #[error(transparent)]
+    Request(#[from] fsl_command::replay_request::RequestDefect),
+    #[error("replay byte provision path must remain within the request folder: {0}")]
+    Path(String),
+}
+
+/// One duplicate-admitted document and its original lexical bytes.
+pub(crate) struct RawDocument {
+    bytes: Vec<u8>,
+    tree: Deep,
+}
+
+impl RawDocument {
+    /// Inspect a member only after the complete raw document was admitted.
+    pub(crate) fn value(&self) -> &serde_json::Value {
+        &self.tree
+    }
+
+    /// Decode a borrowed transport without rewriting the retained package bytes.
+    pub(crate) fn decode<'a, T: serde::Deserialize<'a>>(&'a self) -> serde_json::Result<T> {
+        serde_json::from_slice(&self.bytes)
+    }
+
+    /// Borrow the closed transport without normalizing either retained member.
+    pub(crate) fn frame(&self, cancel: &Cancel) -> Result<FrameTransport<'_>, IntakeError> {
+        validate(self, cancel)?;
+        self.decode().map_err(|error| IntakeError::Shape {
+            pointer: String::new(),
+            message: error.to_string(),
+        })
+    }
+}
+
+/// The single transport owner used by both persistence and strict intake.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FrameTransport<'a> {
+    pub(crate) format: &'a str,
+    #[serde(borrow)]
+    pub(crate) request: &'a serde_json::value::RawValue,
+    #[serde(borrow)]
+    pub(crate) envelope: &'a serde_json::value::RawValue,
+}
+
+impl FrameTransport<'_> {
+    /// Read R using its original owner and preserve its requested accounting.
+    pub(crate) fn request(
+        &self,
+        directory: &Path,
+        package_bytes: u64,
+        dependent_bytes: usize,
+        cancel: &Cancel,
+    ) -> Result<fsl_replay::ReplayRequestWire, IntakeError> {
+        poll(cancel)?;
+        let root = directory.canonicalize()?;
+        let mut remaining = dependent_bytes;
+        let wire = fsl_command::replay_request::read(
+            self.request.get().as_bytes(),
+            package_bytes,
+            |path, _pointer| {
+                poll(cancel)?;
+                let resolved = provision_path(&root, path)?;
+                poll(cancel)?;
+                let bytes = read_bytes(std::fs::File::open(resolved)?, remaining, cancel)?;
+                remaining = remaining.saturating_sub(bytes.len());
+                Ok::<_, IntakeError>(bytes)
+            },
+            Vec::new(),
+        )?;
+        poll(cancel)?;
+        Ok(wire)
+    }
+}
+
+fn provision_path(root: &Path, path: &str) -> Result<PathBuf, IntakeError> {
+    let relative = Path::new(path);
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(IntakeError::Path(path.to_owned()));
+    }
+    let resolved = root.join(relative).canonicalize()?;
+    if !resolved.starts_with(root) {
+        return Err(IntakeError::Path(path.to_owned()));
+    }
+    Ok(resolved)
 }
 
 /// Validate the exact published closed transport after raw duplicate admission.
-pub(crate) fn validate(document: &Deep, cancel: &Cancel) -> Result<(), IntakeError> {
+pub(crate) fn validate(document: &RawDocument, cancel: &Cancel) -> Result<(), IntakeError> {
     poll(cancel)?;
     static SCHEMA: OnceLock<Result<jsonschema::Validator, String>> = OnceLock::new();
     let schema = SCHEMA
         .get_or_init(frame_schema)
         .as_ref()
         .map_err(|error| IntakeError::Schema(error.clone()))?;
-    if let Some(error) = schema.iter_errors(document).next() {
+    if let Some(error) = schema.iter_errors(document.value()).next() {
         return Err(IntakeError::Shape {
             pointer: error.instance_path().to_string(),
             message: error.to_string(),
@@ -67,7 +155,7 @@ fn frame_schema() -> Result<jsonschema::Validator, String> {
 }
 
 /// Admit raw bytes before looking up `format`, retaining the owner's deep JSON tree.
-pub(crate) fn read(path: &Path, limit: usize, cancel: &Cancel) -> Result<Deep, IntakeError> {
+pub(crate) fn read(path: &Path, limit: usize, cancel: &Cancel) -> Result<RawDocument, IntakeError> {
     poll(cancel)?;
     read_from(std::fs::File::open(path)?, limit, cancel)
 }
@@ -80,7 +168,20 @@ fn poll(cancel: &Cancel) -> Result<(), IntakeError> {
     }
 }
 
-fn read_from(mut reader: impl Read, limit: usize, cancel: &Cancel) -> Result<Deep, IntakeError> {
+fn read_from(reader: impl Read, limit: usize, cancel: &Cancel) -> Result<RawDocument, IntakeError> {
+    let bytes = read_bytes(reader, limit, cancel)?;
+    // This shared reader rejects duplicates throughout the document and owns
+    // iterative parsing/release; no Value conversion precedes that admission.
+    let tree = unique_json::read(&bytes)?;
+    poll(cancel)?;
+    Ok(RawDocument { bytes, tree })
+}
+
+fn read_bytes(
+    mut reader: impl Read,
+    limit: usize,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, IntakeError> {
     let mut bytes = Vec::new();
     let mut buffer = [0_u8; 8192];
     loop {
@@ -103,11 +204,7 @@ fn read_from(mut reader: impl Read, limit: usize, cancel: &Cancel) -> Result<Dee
         }
         bytes.extend_from_slice(&buffer[..count]);
     }
-    // This shared reader rejects duplicates throughout the document and owns
-    // iterative parsing/release; no Value conversion precedes that admission.
-    let document = unique_json::read(&bytes)?;
-    poll(cancel)?;
-    Ok(document)
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -140,11 +237,29 @@ mod tests {
         let bytes = br#"{"format":"native-frame-replay/1"}"#;
         let admitted = read_from(Cursor::new(bytes), bytes.len(), &Cancel::new())
             .expect("exactly admitted JSON");
-        assert_eq!(admitted["format"], "native-frame-replay/1");
+        assert_eq!(admitted.value()["format"], "native-frame-replay/1");
         assert!(matches!(
             read_from(Cursor::new(bytes), bytes.len() - 1, &Cancel::new()),
             Err(IntakeError::Bytes { limit }) if limit == bytes.len() - 1
         ));
+    }
+
+    #[test]
+    #[trace("FR-026-AC-5", "FSpec-FR-336-AC-24")]
+    fn admitted_transport_keeps_original_package_and_request_lexemes() {
+        let bytes = br#"{
+          "format": "native-frame-replay/1",
+          "request": { "package" : { "node" : 123 }, "accounting_limits": {} },
+          "envelope": {}
+        }"#;
+        let admitted = read_from(Cursor::new(bytes), bytes.len(), &Cancel::new())
+            .expect("raw structural JSON admits without semantic dispatch");
+        let transport: FrameTransport<'_> = admitted.decode().expect("borrow original members");
+        assert_eq!(
+            transport.request.get(),
+            r#"{ "package" : { "node" : 123 }, "accounting_limits": {} }"#
+        );
+        assert_eq!(transport.envelope.get(), "{}");
     }
 
     #[test]
