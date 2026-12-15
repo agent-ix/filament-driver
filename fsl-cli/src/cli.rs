@@ -1342,6 +1342,7 @@ fn native_result(document: serde_json::Value, exit_code: u8) -> CommandResult {
 
 /// Retain the category supplied by the native operation when constructing its
 /// document and text output, without reversing the category's exit code.
+#[implements("FR-002-AC-35", "FR-002-AC-42")]
 fn native_result_with_category(document: serde_json::Value, category: Category) -> CommandResult {
     CommandResult {
         category,
