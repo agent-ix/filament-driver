@@ -31,7 +31,12 @@ fn a_reachable_full_queue_refutes_never_full_but_proves_capacity() -> Result<(),
     let counterexample = &refuted["counterexample"];
     assert_eq!(counterexample["trace"], "model");
     assert_eq!(counterexample["trace_position"], 2);
-    assert_eq!(counterexample["over_binding"]["identity"], "queue-east");
+    // FSpec FR-181-AC-21 writes a typed reference's identity as lowercase
+    // UTF-8 hex, including the counterexample's selected over-binding.
+    assert_eq!(
+        counterexample["over_binding"]["identity"],
+        "71756575652d65617374"
+    );
     let steps = counterexample["prefix"].as_array().expect("witness steps");
     assert_eq!(steps.len(), 2);
     for (step, expected) in steps.iter().zip(["1", "2"]) {
