@@ -42,6 +42,8 @@ checking before FSL's frame replay. The driver SHALL retain the existing
 FR-072 replay-row projection and FR-286 outcome; it SHALL add no JSON fields
 for Codegen's full typed claimed/found values. It SHALL NOT invoke a backend
 or construct a producer harness, Playback or request index to read retained data.
+FR-006-AC-34 supplies this family's provider-option/configuration validation
+without starting a provider session; the generic replay lifecycle is unchanged.
 
 ### Decision: one document in both modes, rendered by FSL
 

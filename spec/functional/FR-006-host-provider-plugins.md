@@ -140,6 +140,13 @@ settlement path used for first-party providers.
   transport limits.
 - The `fsl-cli` composition SHALL start and admit every configured entry
   before beginning negotiation.
+- For `replay` carrying `native-frame-replay/1`, the composition SHALL validate
+  provider option syntax and configuration using the existing admissions but
+  SHALL start no process-provider session or backend. This retained-input
+  family performs no negotiation. The `native-replay/1` provider lifecycle
+  remains as specified above. Provider configuration refusal precedes retained
+  request reading; valid configuration does not replace the original request
+  byte limits or operation-local cancellation.
 - If distinct configured process sessions return the same identity from their
   admitted hellos, the `fsl-cli` composition SHALL stop before negotiation and
   close all those sessions. It SHALL preserve any FSL registration refusal
@@ -294,6 +301,7 @@ settlement path used for first-party providers.
 | FR-006-AC-31 | A process provider's frame-length overflow, session-byte overflow, noncanonical frame, malformed result body or result-validation failure settles the affected items `failed` with the corresponding FSpec FR-462 tool failure, through the same mapping in the general and hybrid paths. A missing terminal result produces the missing-terminal-record tool failure. | Test (TC-028) |
 | FR-006-AC-32 | A process provider's result naming a capability kind other than the routed item's kind, or a request index that was not routed to that provider, reaches FSL's result admission unchanged in those fields and settles `failed` under FSpec FR-462-AC-4. | Test (TC-028) |
 | FR-006-AC-33 | Configured process providers register with `ProviderParty::ThirdParty`; built-in linked providers register with `ProviderParty::FirstParty`. Origin remains a separate descriptor property and FSL owns certification admission. | Inspection (hello admission and linked registry construction) |
+| FR-006-AC-34 | A `native-frame-replay/1` invocation with a valid provider configuration performs zero provider/session/backend starts and reaches the retained reader under the original request limits and Cancel; a malformed provider configuration instead produces its original configuration refusal before request reading, with no starts. Generic `native-replay/1` retains its existing configured-provider lifecycle. | Test (TC-042) |
 
 ## Dependencies
 
