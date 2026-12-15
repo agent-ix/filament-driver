@@ -8,6 +8,9 @@ use std::sync::OnceLock;
 use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::unique_json::{self, Deep, UniqueJsonError};
 
+#[path = "frame_replay/decode.rs"]
+pub(crate) mod decode;
+
 #[cfg(test)]
 #[path = "frame_replay/persist.rs"]
 pub(crate) mod persist;
@@ -33,6 +36,12 @@ pub(crate) enum IntakeError {
     Request(#[from] fsl_command::replay_request::RequestDefect),
     #[error("replay byte provision path must remain within the request folder: {0}")]
     Path(String),
+    #[error("invalid replay node at {pointer}: {source}")]
+    Node {
+        pointer: String,
+        #[source]
+        source: fsl_package_base::wire_id::WireGraphError,
+    },
 }
 
 /// One duplicate-admitted document and its original lexical bytes.
