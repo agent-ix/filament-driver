@@ -183,7 +183,7 @@ fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_ref
             false,
             0,
             vec![0],
-            "run: success (exit 0)\n",
+            "run: pending (exit 0)\n",
         ),
         (
             "refusal",
@@ -214,6 +214,13 @@ fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_ref
 
         let owner = batch_result(&batch);
         assert_eq!(owner.exit_code, exit, "{name}");
+        let owner_category = owner
+            .outcome
+            .as_ref()
+            .expect("the typed batch summary")
+            .category();
+        assert_eq!(owner_category.as_str(), category, "{name}: typed category");
+        assert_eq!(owner_category.exit_code(), exit, "{name}: summary exit");
         let output = run_binary(&batch, Some("json"));
         assert_eq!(
             output.status.code(),

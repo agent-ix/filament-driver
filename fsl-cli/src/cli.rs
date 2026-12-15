@@ -1337,6 +1337,12 @@ fn native_result(document: serde_json::Value, exit_code: u8) -> CommandResult {
             format!("FSL's run exit code {exit_code} names no category"),
         );
     };
+    native_result_with_category(document, category)
+}
+
+/// Retain the category supplied by the native operation when constructing its
+/// document and text output, without reversing the category's exit code.
+fn native_result_with_category(document: serde_json::Value, category: Category) -> CommandResult {
     CommandResult {
         category,
         document: None,

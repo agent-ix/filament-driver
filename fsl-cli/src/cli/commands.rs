@@ -123,8 +123,17 @@ fn run_result(result: Result<command::RunResult, Box<command::RunError>>) -> Com
         Ok(result) => {
             let sources = fsl_command::render_sources(result.sources());
             if result.value.as_value()["format"] == WireFormat::MonitorRun.as_str() {
-                return native_result(result.value.as_value().clone(), result.exit_code)
-                    .with_sources(sources);
+                let category = result
+                    .outcome
+                    .as_ref()
+                    .map(OutcomeDocument::category)
+                    .filter(|category| category.exit_code() == result.exit_code);
+                let document = result.value.as_value().clone();
+                return match category {
+                    Some(category) => native_result_with_category(document, category),
+                    None => native_result(document, result.exit_code),
+                }
+                .with_sources(sources);
             }
             match result.outcome {
                 Some(document) => CommandResult::document(document).with_sources(sources),
