@@ -237,6 +237,90 @@ fn a_function_claim_name_resolves_on_the_package_route_and_an_unknown_name_does_
     assert_ne!(causes[0], "invalid-request", "{causes:?}");
     assert_eq!(causes[1], "invalid-request", "{causes:?}");
 }
+
+/// The source route must resolve every item's claim, capability and named
+/// backend before packing selected requirements. Keep a valid selected item
+/// after three independently rejected requests to verify its original index
+/// survives that selection step.
+#[test]
+#[trace("FSpec-FR-834-AC-1", "FSpec-FR-834-AC-6")]
+fn source_route_selects_claim_kind_and_backend_with_original_request_indexes() {
+    let directory = TestDirectory::new();
+    std::fs::write(directory.path().join("unit.native"), UNIT).expect("write source unit");
+    let request = json!({
+        "models": [],
+        "program": {"source": source_reference()},
+        "clocks": {"events":{"kind":"event_position","sequence_authority":"events"}},
+        "kani": {
+            "memory_bytes":1048576,
+            "wall_clock_ms":0,
+            "subject_path":"crate::subject",
+            "unwind":1
+        },
+        "items": [
+            {"claim":"Missing","kind":"temporal-satisfaction","backend":"kani","target":"proof-harness"},
+            {"claim":"Unused","kind":"value-validity","backend":"kani","target":"proof-harness"},
+            {"claim":"Unused","kind":"temporal-satisfaction","backend":"bad backend","target":"proof-harness"},
+            {"claim":"Unused","kind":"temporal-satisfaction","backend":"kani","target":"proof-harness"}
+        ]
+    });
+    let path = request_path(directory.path(), "source-generate.json", request);
+    let linked = kani_registry();
+    let result = generate(&path, linked.registry());
+
+    let items = result.outcome.items();
+    assert_eq!(items.len(), 4, "{items:?}");
+    assert_eq!(items[0]["request_index"], 0, "{}", items[0]);
+    assert_eq!(items[0]["result"], "invalid-request", "{}", items[0]);
+    assert_eq!(
+        items[0]["diagnostics"][0]["cause"], "invalid-request",
+        "{}",
+        items[0]
+    );
+    assert_eq!(
+        items[0]["diagnostics"][0]["details"]["claim"], "Missing",
+        "{}",
+        items[0]
+    );
+    assert_eq!(items[1]["request_index"], 1, "{}", items[1]);
+    assert_eq!(items[1]["result"], "invalid-request", "{}", items[1]);
+    assert_eq!(
+        items[1]["diagnostics"][0]["cause"], "invalid-request",
+        "{}",
+        items[1]
+    );
+    assert_eq!(
+        items[1]["diagnostics"][0]["details"]["admitted_kind"], "value-validity",
+        "{}",
+        items[1]
+    );
+    assert_eq!(items[2]["request_index"], 2, "{}", items[2]);
+    assert_eq!(items[2]["result"], "invalid-request", "{}", items[2]);
+    assert_eq!(
+        items[2]["diagnostics"][0]["cause"], "unknown-backend",
+        "{}",
+        items[2]
+    );
+    assert_eq!(
+        items[2]["diagnostics"][0]["details"]["backend"], "bad backend",
+        "{}",
+        items[2]
+    );
+    assert_eq!(items[3]["request_index"], 3, "{}", items[3]);
+    assert_eq!(
+        items[3]["diagnostics"][0]["details"]["kind"],
+        "temporal-satisfaction",
+        "{}",
+        items[3]
+    );
+    assert_eq!(items[3]["result"], "unsupported", "{}", items[3]);
+    assert_eq!(
+        items[3]["diagnostics"][0]["details"]["backend"], "kani",
+        "{}",
+        items[3]
+    );
+}
+
 /// FR-834-AC-6, AC-14 and AC-23: a Boolean function claim on the Small
 /// package route settles as the typed `unsupported` outcome (exit 21), not
 /// `inconsistent-candidates` (exit 20). The item carries the AC-6 diagnostic,
