@@ -983,20 +983,20 @@ mod tests {
     #[trace("FR-006-AC-15")]
     #[test]
     fn an_unmapped_plugin_cause_remains_in_the_typed_result() {
-        let cause = serde_json::json!({"type":"certificate-rejected"});
+        let items = [serde_json::json!({
+            "request_index": 7,
+            "kind": "value-validity"
+        })];
+        let response = fsl_test_provider::outcome::outcome(
+            "agent-ix/provider/unmapped",
+            &items,
+            "cause-certificate-rejected",
+        );
+        let cause = response["results"][0]["cause"].clone();
         assert!(matches!(
             fsl_replay::read_plugin_inconclusive_cause(&cause),
             Err(fsl_replay::PluginResultRefusal::Unsupported { .. })
         ));
-        let response = serde_json::json!({
-            "contract_version":"filament.backend-provider/v1",
-            "capability_vocabulary":"filament.capability-kind/v1",
-            "results":[{
-                "request_index":7, "backend":"agent-ix/provider/unmapped",
-                "kind":"value-validity", "result":"inconclusive", "cause":cause
-            }],
-            "dispositions":[], "counterexamples":[]
-        });
         let backend = BackendId::new("agent-ix/provider/unmapped");
         let retained = super::convert_fr331_response(response.clone(), &backend).unwrap();
         let [item] = retained.items.as_slice() else {

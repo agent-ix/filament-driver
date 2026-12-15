@@ -2232,10 +2232,30 @@ fn a_later_provider_start_or_hello_failure_closes_earlier_sessions() {
         .unwrap();
         let output = analyze_with_config(&request, &config);
         assert_eq!(output.status.code(), Some(20), "{failure}: {output:?}");
-        assert!(output.stderr.is_empty(), "{failure}: {output:?}");
+        let expected_stderr = if cfg!(target_os = "macos") {
+            format!(
+                "process provider `{}`: max_memory_bytes is not enforced on this platform\n",
+                test_provider_path::executable().display()
+            )
+        } else {
+            String::new()
+        };
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            expected_stderr,
+            "{failure}: {output:?}"
+        );
         let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         let detail = document.to_string();
-        assert!(detail.contains("did not register"), "{failure}: {document}");
+        let expected_failure = match failure {
+            "launch-refusal" => "did not start",
+            "unknown-mode" => "did not register",
+            _ => unreachable!(),
+        };
+        assert!(
+            detail.contains(expected_failure),
+            "{failure}: {document}"
+        );
         assert_eq!(std::fs::read(shutdown).unwrap(), b"shutdown", "{failure}");
         assert!(
             !log.exists(),
@@ -4307,7 +4327,15 @@ fn a_readable_process_counterexample_must_reproduce_before_refuting() {
         .output()
         .expect("run fsl analyze with a false refutation");
     assert_eq!(output.status.code(), Some(22), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
+    let expected_stderr = if cfg!(target_os = "macos") {
+        format!(
+            "process provider `{}`: max_memory_bytes is not enforced on this platform\n",
+            test_provider_path::executable().display()
+        )
+    } else {
+        String::new()
+    };
+    assert_eq!(String::from_utf8_lossy(&output.stderr), expected_stderr);
     let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let item = &document["items"][0];
     assert_eq!(item["record"]["result"], "inconclusive", "{document}");
