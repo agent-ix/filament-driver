@@ -196,8 +196,9 @@ through these stages:
    supported.
 6. Generate code for each routed item whose selected target has a linked
    generator, and return its settlements, claim map and any generated
-   artifacts. A selected target without a generator retains its typed per-item
-   refusal or required-item gap; it does not produce an artifact.
+   artifacts. A selected target without a generator settles as typed
+   `unsupported` and emits no artifact; when the item is required, that same
+   settlement also contributes an aggregate required-item gap.
 
 The caller builds the registry of backends from provider manifests and passes
 it in.
