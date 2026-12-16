@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use fsl_replay::{admit_integer_division, AdmittedIntegerDivision, DefinitionReference};
 use ix_trace_rs::implements;
 use lsp_types::{TextDocumentContentChangeEvent, Uri};
 use serde::Deserialize;
@@ -27,6 +28,8 @@ pub(crate) enum DocumentError {
     Version,
     #[error("Document or configured inputs exceed the language server limits")]
     Limit,
+    #[error("FSL refused the configured integer-division definition")]
+    IntegerDivision,
     #[error("Document change has an invalid range: {0}")]
     Range(#[from] PositionError),
 }
@@ -84,7 +87,7 @@ struct InputOptions {
     models: BTreeMap<String, Uri>,
     libraries: BTreeMap<String, Uri>,
     extensions: Vec<ExtensionOptions>,
-    integer_division: Option<String>,
+    integer_division: Option<DefinitionReference>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -113,7 +116,7 @@ pub(crate) struct Configured {
     pub(crate) models: BTreeMap<String, File>,
     pub(crate) libraries: BTreeMap<String, File>,
     pub(crate) extensions: Vec<Extension>,
-    pub(crate) integer_division: Option<String>,
+    pub(crate) integer_division: Option<AdmittedIntegerDivision>,
 }
 
 impl Configured {
@@ -142,11 +145,19 @@ impl Configured {
                 })
             })
             .collect::<Result<Vec<_>, DocumentError>>()?;
+        let integer_division = options
+            .integer_division
+            .as_ref()
+            .map(|selection| {
+                admit_integer_division(std::slice::from_ref(selection), None)
+                    .map_err(|_| DocumentError::IntegerDivision)
+            })
+            .transpose()?;
         Ok(Self {
             models: paths(options.models)?,
             libraries: paths(options.libraries)?,
             extensions,
-            integer_division: options.integer_division,
+            integer_division,
         })
     }
 

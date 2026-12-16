@@ -6,6 +6,7 @@ mod support;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::time::Instant;
 
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -641,5 +642,61 @@ fn qualified_completion_edits_the_full_authored_name() {
         edit["newText"].as_str().expect("returned replacement"),
     );
     assert_eq!(result, ROOT.replace("g::make", "g::inspect"));
+    editor.shutdown();
+}
+
+#[trace("FR-032-AC-8")]
+#[test]
+fn records_change_to_diagnostics_on_the_largest_driver_fsl_fixture() {
+    const FIXTURE: &str = "composition/program.fsl";
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fsl-cli/tests/fixtures");
+    let file_uri = |relative: &str| {
+        let path = fixtures
+            .join(relative)
+            .canonicalize()
+            .expect("existing FSL fixture");
+        url::Url::from_file_path(path)
+            .expect("fixture's local URI")
+            .to_string()
+    };
+    let program = fixtures.join(FIXTURE);
+    let text = fs::read_to_string(program).expect("largest FSL fixture");
+    let uri = file_uri(FIXTURE);
+    let mut editor = Editor::start();
+    editor.initialize_with_options(
+        json!({}),
+        Some(json!({ (uri.as_str()): {
+        "models": { "test/counter": file_uri("analyze-counter.semantic-ir.json") },
+        "libraries": {
+            "test/part-a": file_uri("composition/part-a.fsl"),
+            "test/part-b": file_uri("composition/part-b.fsl"),
+            "test/part-g": file_uri("composition/part-g.fsl"),
+        },
+    } })),
+    );
+    editor.open(&uri, 1, &text);
+    assert_eq!(
+        editor.diagnostics(&uri, 1),
+        json!([]),
+        "configured fixture is admitted"
+    );
+    let changed = format!("{text}\n// editor change\n");
+    let start = Instant::now();
+    change_text(&mut editor, &uri, 2, &changed);
+    let diagnostics = editor.diagnostics(&uri, 2);
+    let elapsed = start.elapsed();
+    assert_eq!(
+        diagnostics,
+        json!([]),
+        "change left the selected program valid"
+    );
+    println!(
+        "change-to-diagnostics: {:.3} ms, fsl-cli/tests/fixtures/{FIXTURE}, {} bytes, {}-{}/debug_assertions={}, configured model test/counter and libraries test/part-a, test/part-b, test/part-g",
+        elapsed.as_secs_f64() * 1000.0,
+        text.len(),
+        std::env::consts::ARCH,
+        std::env::consts::OS,
+        cfg!(debug_assertions),
+    );
     editor.shutdown();
 }
