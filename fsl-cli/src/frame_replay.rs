@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Transport admission for retained frame replay; semantic selection belongs to Codegen.
 
+use std::borrow::Cow;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
@@ -90,7 +91,8 @@ pub(crate) struct FrameTransport<
     R = &'a serde_json::value::RawValue,
     E = &'a serde_json::value::RawValue,
 > {
-    pub(crate) format: &'a str,
+    #[serde(borrow)]
+    pub(crate) format: Cow<'a, str>,
     pub(crate) request: R,
     pub(crate) envelope: E,
 }
@@ -114,7 +116,7 @@ pub(crate) struct PacketFields<'a> {
     pub(crate) run_limits: &'a serde_json::value::RawValue,
     #[serde(borrow)]
     pub(crate) declared_domains: &'a serde_json::value::RawValue,
-    pub(crate) backend: &'a str,
+    pub(crate) backend: String,
     #[serde(borrow)]
     pub(crate) trace_position: &'a serde_json::value::RawValue,
     #[serde(borrow)]
@@ -207,7 +209,7 @@ impl FrameTransport<'_> {
                 "/envelope/run_limits",
             )?),
             declared_domains: Some(declared_domains),
-            backend: Some(fields.backend.to_owned()),
+            backend: Some(fields.backend),
             trace_position: Some(None),
             source: Some(packet_source(fields.source, &context, limits)?),
             family_payload: Some(context.payload(
@@ -271,7 +273,7 @@ impl FrameTransport<'_> {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum PacketSource<'a> {
     Witness {
-        transcript: &'a str,
+        transcript: String,
     },
     Input {
         #[serde(borrow)]

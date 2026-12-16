@@ -1287,11 +1287,15 @@ fn run_with_providers(
 /// Raw duplicate admission precedes format selection. Retained frame transport
 /// uses the bounded packet codec and Codegen's independent native selection;
 /// provider options/configuration are validated without starting sessions.
-/// Generic replay retains its existing provider lifecycle (FR-006).
+/// If the probe cannot classify a request, the generic provider lifecycle
+/// and FSL reader still own its refusal (FR-006).
 #[implements("FR-026-AC-1")]
 #[implements("FR-026-AC-2")]
 #[implements("FR-006-AC-34", "FR-026-AC-5", "FR-026-AC-6", "FR-026-AC-7")]
 pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandResult {
+    use crate::frame_replay::IntakeError;
+    use fsl_foundation::unique_json::UniqueJsonError;
+
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Replay)) {
         Ok(limits) => limits,
         Err(message) => {
@@ -1307,26 +1311,34 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
     };
     match crate::signals::run_local(|signals| {
         let cancel = Cancel::new();
-        let session = signals.activate_reporting(cancel.clone());
+        let _session = signals.activate_reporting(cancel.clone());
         let raw = match crate::frame_replay::read(
             &options.path,
             RunLimits::default().request_bytes,
             &cancel,
         ) {
             Ok(raw) => raw,
-            Err(error) => return frame_intake_refusal(error, &options.path, format),
+            // Reading and syntax failures cannot identify a retained frame.
+            // A duplicate is rejected here because it can change selection.
+            Err(IntakeError::Read(_) | IntakeError::Bytes { .. }) => return None,
+            Err(IntakeError::Json(error))
+                if !matches!(error, UniqueJsonError::Duplicate { .. }) =>
+            {
+                return None;
+            }
+            Err(error) => return Some(frame_intake_refusal(error, &options.path, format)),
         };
         let selected = raw
             .value()
             .get("format")
             .and_then(serde_json::Value::as_str);
         if selected == Some("native-frame-replay/1") {
-            return replay_frame(options, &caller, &raw, &cancel, format);
+            return Some(replay_frame(options, &caller, &raw, &cancel, format));
         }
         if let Some(other) =
             selected.filter(|selected| *selected != WireFormat::ReplayRequest.as_str())
         {
-            return with_format(
+            return Some(with_format(
                 CommandResult::input_refusal(
                     Operation::Replay,
                     format!(
@@ -1336,12 +1348,12 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
                     ),
                 ),
                 format,
-            );
+            ));
         }
-        drop(session);
-        replay_generic(options, caller, config, format)
+        None
     }) {
-        Ok(result) => result,
+        Ok(Some(result)) => result,
+        Ok(None) => replay_generic(options, caller, config, format),
         Err(error) => CommandResult::failure(
             Category::InternalFailure,
             format!("could not initialize process signal handling: {error}"),

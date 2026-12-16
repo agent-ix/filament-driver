@@ -129,7 +129,7 @@ pub(crate) fn persist_producer_pair(
         node_failure: RefCell::new(None),
     };
     let view = FrameTransport {
-        format: "native-frame-replay/1",
+        format: "native-frame-replay/1".into(),
         request: RequestView {
             wire,
             rows: &rows,
@@ -949,6 +949,75 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn serialized_witness_keeps_exact_text_at_the_original_envelope_bound() {
+        use fsl_replay_base::witness::EnvelopeSource;
+        use serde_json::Value;
+
+        let fixture = filament_specification::published_file(
+            "proposals/conformance-corpus-v1/fixtures/frame-replay-structural/packet.json",
+        )
+        .expect("published packet");
+        let schema = super::super::schema_for("FrameWitnessPacket").expect("packet schema");
+        let node = NodeKey::new(
+            "example",
+            vec![
+                filament_exact::PathSegment::Text("App".to_owned()),
+                filament_exact::PathSegment::Text("check".to_owned()),
+            ],
+            0,
+        )
+        .unwrap();
+        let id = fsl_package_base::wire_id::structural_id(&node);
+        let graph = WireGraph::new([&id]).unwrap();
+        let cancel = Cancel::new();
+
+        for (transcript, backend, wire_format) in [
+            (
+                "<<<assertion|h|plain check|x=1>>>",
+                "plain-backend",
+                "native-frame-replay/1",
+            ),
+            (
+                "<<<assertion|h|first line\nsecond \"quoted\" \\ line|x=1>>>",
+                "backend-\"quoted\"",
+                r"native\u002dframe-replay/1",
+            ),
+        ] {
+            let mut envelope: Value = serde_json::from_slice(fixture).unwrap();
+            envelope["source"] = serde_json::to_value(WitnessSource(transcript)).unwrap();
+            envelope["backend"] = json!(backend);
+            envelope["declared_domains"] = json!([]);
+            assert!(schema.is_valid(&envelope), "{envelope}");
+            let encoded = serde_json::to_string(&FrameTransport {
+                format: "native-frame-replay/1".into(),
+                request: json!({}),
+                envelope,
+            })
+            .unwrap()
+            .replacen("native-frame-replay/1", wire_format, 1);
+            let raw = super::super::read_from(encoded.as_bytes(), encoded.len(), &cancel).unwrap();
+            assert_eq!(raw.value()["format"], "native-frame-replay/1");
+            let transport: FrameTransport<'_> = raw.decode().unwrap();
+            assert_eq!(transport.format, "native-frame-replay/1");
+            let bound = u64::try_from(transport.envelope.get().len()).unwrap();
+            let limits = fsl_replay::ReplayLimits::default();
+            assert!(matches!(
+                transport.packet(&graph, limits.with_input_bytes(bound - 1), &cancel),
+                Err(super::super::IntakeError::EnvelopeBound(error))
+                    if error.actual == u128::from(bound) && error.bound == bound - 1
+            ));
+            let packet = transport
+                .packet(&graph, limits.with_input_bytes(bound), &cancel)
+                .expect("the original encoded envelope fits at its exact bound");
+            assert_eq!(packet.backend.as_deref(), Some(backend));
+            let Some(EnvelopeSource::Witness(witness)) = packet.source else {
+                panic!("the reader must retain the witness source");
+            };
+            assert_eq!(witness.transcript().as_bytes(), transcript.as_bytes());
+        }
+    }
 
     fn object(key: &str) -> SelectedObject {
         SelectedObject {

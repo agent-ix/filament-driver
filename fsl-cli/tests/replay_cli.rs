@@ -50,6 +50,31 @@ fn replay(request: &Path, format: &str) -> Output {
     ])
 }
 
+fn replay_configured(request: &Path, config: &Path) -> Output {
+    Command::new(FSL)
+        .arg("replay")
+        .arg(request)
+        .arg("--provider-config")
+        .arg(config)
+        .args(["--format", "json"])
+        .output()
+        .expect("run configured replay")
+}
+
+fn starting_provider_config(directory: &Path, marker: &Path) -> PathBuf {
+    write(
+        directory,
+        "providers.json",
+        &json!({
+            "format": "filament.provider-config/v1",
+            "providers": [{"path": test_provider_path::executable(), "arguments": [
+                "agent-ix/provider/test", "unbounded", "proved", "-", "-", "-", "-",
+                marker.to_str().expect("UTF-8 marker")
+            ]}]
+        }),
+    )
+}
+
 fn document(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)))
@@ -846,17 +871,7 @@ fn a_claim_free_source_with_an_observation_refuses_source_unavailable() {
 fn retained_frame_validates_configuration_without_starting_a_provider_session() {
     let directory = tempfile::tempdir().expect("request directory");
     let started = directory.path().join("provider-started");
-    let config = write(
-        directory.path(),
-        "providers.json",
-        &json!({
-            "format": "filament.provider-config/v1",
-            "providers": [{"path": test_provider_path::executable(), "arguments": [
-                "agent-ix/provider/test", "unbounded", "proved", "-", "-", "-", "-",
-                started.to_str().expect("UTF-8 marker")
-            ]}]
-        }),
-    );
+    let config = starting_provider_config(directory.path(), &started);
     let request = write(
         directory.path(),
         "frame.json",
@@ -864,14 +879,7 @@ fn retained_frame_validates_configuration_without_starting_a_provider_session() 
             "format": "native-frame-replay/1", "request": {}, "envelope": {}
         }),
     );
-    let output = Command::new(FSL)
-        .arg("replay")
-        .arg(&request)
-        .arg("--provider-config")
-        .arg(&config)
-        .args(["--format", "json"])
-        .output()
-        .expect("fresh retained-frame process");
+    let output = replay_configured(&request, &config);
     assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
     assert_eq!(
         document(&output)["diagnostics"][0]["code"],
@@ -890,14 +898,7 @@ fn retained_frame_validates_configuration_without_starting_a_provider_session() 
         }),
     );
     let missing = directory.path().join("request-must-not-be-read.json");
-    let output = Command::new(FSL)
-        .arg("replay")
-        .arg(&missing)
-        .arg("--provider-config")
-        .arg(&malformed)
-        .args(["--format", "json"])
-        .output()
-        .expect("configuration refusal process");
+    let output = replay_configured(&missing, &malformed);
     assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
     let refusal = document(&output);
     assert_eq!(refusal["operation"], "replay", "{refusal}");
@@ -929,17 +930,115 @@ fn retained_frame_validates_configuration_without_starting_a_provider_session() 
             "format": "native-replay/1", "request": {}
         }),
     );
-    let output = Command::new(FSL)
-        .arg("replay")
-        .arg(&generic)
-        .arg("--provider-config")
-        .arg(&config)
-        .args(["--format", "json"])
-        .output()
-        .expect("unchanged generic replay provider lifecycle");
+    let output = replay_configured(&generic, &config);
     assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
     assert_eq!(
         std::fs::read(&started).expect("generic replay starts its configured provider"),
         b"started"
     );
+}
+
+#[test]
+fn generic_replay_delegates_unclassifiable_intake_after_configured_provider_start() {
+    use fsl_command::command::{
+        replay_with_limits, CommandLimits, IntakeLimitKind, RunCause, RunLimits,
+    };
+    use fsl_command::outcome_format::outcome_document_bytes;
+
+    let directory = tempfile::tempdir().unwrap();
+    let started = directory.path().join("provider-started");
+    let config = starting_provider_config(directory.path(), &started);
+    let missing = directory.path().join("missing.json");
+    let malformed = directory.path().join("malformed.json");
+    let oversized = directory.path().join("oversized.json");
+    std::fs::write(&malformed, br#"{"format":"native-replay/1","request":{"#).unwrap();
+    let limits = RunLimits::default();
+    let mut bytes = br#"{"format":"native-replay/1","request":{}}"#.to_vec();
+    bytes.resize(limits.request_bytes + 1, b' ');
+    std::fs::write(&oversized, bytes).unwrap();
+
+    for path in [&missing, &malformed, &oversized] {
+        let native = replay_with_limits(path, limits, &CommandLimits::replay())
+            .expect_err("the owning replay reader refuses this input");
+        assert!(
+            match &native.cause {
+                RunCause::Io {
+                    path: actual,
+                    error,
+                } => {
+                    path == &missing
+                        && actual == path
+                        && error.kind() == std::io::ErrorKind::NotFound
+                }
+                RunCause::Json(_) => path == &malformed,
+                RunCause::Limit(IntakeLimitKind::RequestBytes { maximum }) => {
+                    path == &oversized && *maximum == limits.request_bytes
+                }
+                _ => false,
+            },
+            "{path:?}: {native:?}"
+        );
+        let native_document = native.outcome_document();
+        let mut expected = outcome_document_bytes(&native_document).unwrap();
+        expected.push(b'\n');
+
+        let output = replay_configured(path, &config);
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(native_document.category().exit_code()))
+        );
+        assert_eq!(output.stdout, expected, "{:?}", document(&output));
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert_eq!(std::fs::read(&started).unwrap(), b"started", "{path:?}");
+        std::fs::remove_file(&started).unwrap();
+    }
+
+    let unavailable_provider = directory.path().join("unavailable-provider");
+    let bad_config = write(
+        directory.path(),
+        "unavailable-provider.json",
+        &json!({
+            "format": "filament.provider-config/v1",
+            "providers": [{"path": unavailable_provider}]
+        }),
+    );
+    let output = replay_configured(&malformed, &bad_config);
+    assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
+    let refusal = document(&output);
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["result"], Value::Null, "{refusal}");
+    let message = refusal["diagnostics"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("process provider") && message.contains("unavailable-provider"),
+        "{refusal}"
+    );
+    assert!(!message.contains("malformed.json"), "{refusal}");
+}
+
+#[test]
+fn duplicate_retained_formats_refuse_before_configured_provider_start() {
+    let directory = tempfile::tempdir().unwrap();
+    let started = directory.path().join("provider-started");
+    let config = starting_provider_config(directory.path(), &started);
+    let request = directory.path().join("ambiguous.json");
+    for bytes in [
+        br#"{"format":"native-frame-replay/1","format":"native-replay/1"}"#.as_slice(),
+        br#"{"format":"native-replay/1","format":"native-frame-replay/1"}"#.as_slice(),
+    ] {
+        std::fs::write(&request, bytes).unwrap();
+        let output = replay_configured(&request, &config);
+        assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
+        let refusal = document(&output);
+        let diagnostic = &refusal["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "invalid-request", "{refusal}");
+        let message = diagnostic["message"].as_str().unwrap();
+        assert!(
+            message.contains("duplicate object key") && message.contains("format"),
+            "{refusal}"
+        );
+        assert!(
+            !started.exists(),
+            "ambiguous format must not start a provider"
+        );
+    }
 }
