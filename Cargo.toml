@@ -15,6 +15,7 @@ members = [
     "filament-cache",
     "fsl-test-provider",
     "fsl-cli",
+    "fsl-lsp",
     "filament-plugin-host",
     "tools/alpha-journey-gate",
 ]
@@ -23,6 +24,7 @@ default-members = [
     "filament-cache",
     "fsl-test-provider",
     "fsl-cli",
+    "fsl-lsp",
     "filament-plugin-host",
 ]
 # make examples-check fetches filament-examples, with its own runner crate, under target/.
