@@ -193,6 +193,66 @@ fn incremental_edits_use_the_selected_unicode_encoding() {
     }
 }
 
+#[trace("FR-032-AC-2", "FR-032-AC-6", "FR-032-AC-9", "FR-032-AC-10")]
+#[test]
+fn split_surrogate_rolls_back_the_change_and_reopen_can_reuse_the_version() {
+    let text = SOURCE.replace('\n', "\r\n");
+    let mut editor = Editor::start();
+    editor.initialize(json!({}));
+    editor.open(URI, 1, &text);
+    assert_eq!(editor.diagnostics(URI, 1), json!([]));
+
+    let use_start = text.find("sample =").expect("call expression in fixture");
+    let split = text.rfind('😀').expect("astral character on the call line");
+    editor.notify(
+        "textDocument/didChange",
+        Some(json!({
+            "textDocument": { "uri": URI, "version": 2 },
+            "contentChanges": [
+                {
+                    "range": {
+                        "start": utf16_position(&text, use_start),
+                        "end": utf16_position(&text, use_start + "sample".len()),
+                    },
+                    "text": "missing",
+                },
+                {
+                    "range": {
+                        "start": { "line": 4, "character": utf16_position(&text, split)["character"].as_u64().unwrap() + 1 },
+                        "end": utf16_position(&text, split + '😀'.len_utf8()),
+                    },
+                    "text": "",
+                },
+            ],
+        })),
+    );
+    let log = editor.find("invalid notification log", |packet| {
+        packet["method"] == "window/logMessage"
+    });
+    assert!(
+        log.get("id").is_none(),
+        "notification took an RPC response: {log}"
+    );
+    editor.notify(
+        "textDocument/didSave",
+        Some(json!({ "textDocument": { "uri": URI } })),
+    );
+    assert_eq!(editor.diagnostics(URI, 1), json!([]));
+
+    editor.notify(
+        "textDocument/didClose",
+        Some(json!({ "textDocument": { "uri": URI } })),
+    );
+    let closed = editor.find("close clears published diagnostics", |packet| {
+        packet["method"] == "textDocument/publishDiagnostics" && packet["params"]["uri"] == URI
+    });
+    assert_eq!(closed["params"]["diagnostics"], json!([]));
+    let reopened = text.replacen("= label()", "= missing()", 1);
+    editor.open(URI, 1, &reopened);
+    assert!(!editor.diagnostics(URI, 1).as_array().unwrap().is_empty());
+    editor.shutdown();
+}
+
 #[trace(
     "FR-032-AC-1",
     "FR-032-AC-2",
