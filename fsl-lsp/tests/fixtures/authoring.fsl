@@ -1,0 +1,5 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+
+function label using v(): String pure { "é😀" }
+function matches using v(sample: String): Boolean pure { "é😀" = label() and sample = label() }
