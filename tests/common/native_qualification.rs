@@ -367,8 +367,9 @@ fn native_qualification_preserves_original_cancellation_without_a_partial_report
             vec!["--corpus".into(), fixture.corpus.clone().into_os_string()],
         );
         inputs.cancel = Some(&cancel);
-        let error = filament_driver::qualification::qualify(&inputs)
-            .expect_err("cancelled qualification yields no execution or partial report");
+        let Err(error) = filament_driver::qualification::qualify(&inputs) else {
+            panic!("cancelled qualification yields no execution or partial report");
+        };
         assert!(
             matches!(&error, fsl_qualification::error::Error::Cancelled(actual) if *actual == cause),
             "the original cancellation cause must survive: {error:?}"
