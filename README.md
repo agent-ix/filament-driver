@@ -181,6 +181,40 @@ Pass it with `--provider-config <path>`; `fsl` reads no other provider
 configuration. Invalid files are refused before execution. Relative paths
 resolve from the file's directory.
 
+## Language server
+
+Install the standalone server from the workspace.
+
+```sh
+cargo install --path fsl-lsp --locked
+```
+
+Set your editor's language server command for `.fsl` files to `fsl-lsp` with
+stdio transport. The server provides diagnostics, formatting, definition,
+references and completion. It uses the editor's open text, including unsaved
+changes, and uses UTF-16 unless the client negotiates another encoding.
+
+When a document needs models or libraries, pass their identities and file URIs
+in LSP `initializationOptions`. The keys are the documents that select those
+inputs. This example supplies a library to `program.fsl`.
+
+```json
+{
+  "file:///workspace/program.fsl": {
+    "libraries": { "example/library": "file:///workspace/library.fsl" }
+  }
+}
+```
+
+The same map form applies to `models`. An open configured input uses its editor
+text, and closing it restores disk intake. References include usages in the
+requested document and optionally the checked declaration.
+
+An `extensions` array can supply explicit definitions with `authority`,
+`identity`, `file`, optional `dependsOn` authority-and-identity pairs, and
+optional `capabilities`. An `integerDivision` object can name an FSL definition
+with `authority` and `identity`. FSL admits the definitions for the request.
+
 ## Library
 
 The `filament-driver` library crate exposes `drive`, which runs one request
@@ -221,6 +255,7 @@ The default build holds these crates:
 | --- | --- |
 | `filament-driver` (root) | The library: `drive`, `execute`, `analyze`, limits and the cache interface. |
 | `fsl-cli` | The `fsl` binary. Depends on the driver and the cache. |
+| `fsl-lsp` | The standalone Language Server Protocol executable for FSL source. |
 | `filament-plugin-host` | The `filament.plugin-wire/v1` process boundary for backend providers. |
 | `filament-cache` | A content-addressed on-disk cache behind the driver's cache interface. |
 | `fsl-test-provider` | A process provider used by the command-line tests. |

@@ -44,6 +44,7 @@ tests/dependency_edges.rs # driver package-graph assertion
 fsl-cli/src/cli.rs        # user-facing command parser and handlers
 fsl-cli/src/main.rs       # fsl binary entry point
 fsl-cli/tests/            # CLI contract and binary process tests
+fsl-lsp/                  # standalone language server and editor session tests
 cli-contracts/            # separate workspace: tests a prebuilt fsl through subprocesses
 tools/                    # alpha-journey-gate: runs the install and tutorial journeys
 spec/                     # requirements artifacts
@@ -59,6 +60,6 @@ CG, IR's model crate, `filament-checked`, `filament-contract-runtime`,
 `filament-observation`, `filament-semantic-value`, `filament-canonical` and
 `filament-exact`. Do not add a dependency from `filament-driver` to the downstream
 `filament-cache` package. The separate `fsl-cli` package depends on the driver
-interface and cache package. Do not
-add a dependency on the FSL root crate
-`filament-spec-language`; `tests/dependency_edges.rs` fails if one appears.
+interface and cache package. Keep the FSL root crate `filament-spec-language`
+outside the Driver library's package graph. The separate `fsl-lsp` package uses
+the FSL root's authoring facade directly for checked position requests.
