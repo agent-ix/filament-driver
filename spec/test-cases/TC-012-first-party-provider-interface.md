@@ -161,11 +161,13 @@ continues through its normal generation and verification.
   refusal `missing_declaration`/`missing-name` with the missing effective
   element, its owning model and the referring checked locus. An unresolved
   authored function preserves the target resolution/generation refusal
-  `invalid_model_binding`/`malformed-declaration` with the authored binding
-  locus and attempted target. Inexact storage preserves the generation
-  refusal `unsupported_projection`/`unsupported-requested-capability`,
-  form `postcondition`, reason `inexact-integer-representation`, with the
-  selected postcondition locus and field binding or Rust target evidence.
+  `invalid_model_binding`/`malformed-declaration` at the referring checked
+  locus, with the authored binding and attempted Rust target as evidence.
+  Inexact storage preserves the generation refusal
+  `unsupported_projection`/`unsupported-requested-capability`, form
+  `postcondition`, reason `inexact-integer-representation`, at the exact
+  checked `versionNumber` field-read locus, with the field binding or Rust
+  target as evidence.
 - The direct loop selection returns a generation-stage
   `unsupported_projection`/`unsupported-requested-capability`, form
   `loop-invariant`, reason `rust-loop-addressing`, with the checked
