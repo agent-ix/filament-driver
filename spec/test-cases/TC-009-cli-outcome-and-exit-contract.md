@@ -69,7 +69,21 @@ Test location: `fsl-cli/tests/cli_contract.rs`; CLI-specific test fixtures
 reside under `fsl-cli/tests/fixtures/`. The parser and command construction
 under test are owned by `fsl-cli/src/cli.rs`.
 
+### Linked Verus inventory and rendering
+
+For FR-002-AC-43, run `fsl version --kind consumers --format json` with
+no Verus installation. Inspect the `verus` consumer and observe whether
+the command probes any executable. Then run the native Verus prove
+selection from [TC-016](TC-016-execute-replay-and-terminal-records.md) with
+JSON output and again with text output. Compare the JSON and exit status
+with FSL's prove outcome for the same request and controls. Compare
+the text with FSL's rendering.
+
 ## Expected Results
+
+- The Verus consumer is listed as the linked `filament-driver` adapter at
+  its build version and no probe runs during inventory. The prove command
+  preserves FSL's machine outcome, text rendering and exit status.
 
 - Valid verbs and format options reach their corresponding operations.
 - Invalid arguments are refused before any stage with FSL's refusal category

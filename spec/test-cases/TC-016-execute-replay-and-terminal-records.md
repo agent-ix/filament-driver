@@ -197,7 +197,32 @@ produce no settlement or terminal. `tests/frame_replay.rs` verifies these
 preparation scenarios with real FSL compilation and CG-generated frame
 harness identities. Full frame settlement remains outside this check.
 
+### Native Verus settlement
+
+For FR-009-AC-28 through FR-009-AC-30, run a native Verus prove request
+selecting the ConfigVersion postcondition `VersionAdvances` bound to
+`store::Version::attempt_update` under FSpec FR-350. Repeat with
+`require_certified: true` and with `--require-certified`. Use a mutation
+that returns `true` without incrementing the version. Exercise tool
+absence at probe, tool loss after a passing probe, a reached deadline and
+cancellation. Include an independently settled model-level proof in
+the absence case and a refused sibling in a separate multi-item case.
+
 ## Expected Results
+
+- The healthy result is `proved` and `uncertified` with the Verus basis
+  naming the bound function, actual verifier version and actual options,
+  exit 0. Both certification controls produce `inconclusive` with
+  `proof-not-certified` and the same basis in the cause, exit 22.
+- The mutation produces `inconclusive` with `verus-obligation-unproved`,
+  exit 22, with no counterexample.
+- Probe absence produces `unsupported` with the FR-290 warning and keeps
+  the independently settled proof and its certification. Tool loss
+  after a successful probe produces `failed`. The deadline and
+  cancellation cases each produce `incomplete` with the corresponding
+  stop cause. Each report retains one terminal record per admitted item,
+  including the refused sibling with its typed disposition. No replacement
+  provider runs for the selected Verus item.
 
 - For a frame counterexample, the CG selected item's target equals the exact
   `OperationSite.frame_operation` value returned by FSL for the same admitted

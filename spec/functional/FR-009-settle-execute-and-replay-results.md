@@ -21,13 +21,22 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-314
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-331
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-350
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-354
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-833
+    type: depends_on
 ---
 # FR-009: Settle executions after replaying counterexamples
 
 ## Description
 
-When the caller requests a proof, the driver SHALL run the generated provider
-request and replay each counterexample through FSL's replay operation. For each
+When a caller requests a proof through the library's generated-request path,
+the driver SHALL run the generated provider request and replay each
+counterexample through FSL's replay operation. For each
 proof request that reaches per-item settlement, the driver SHALL produce
 exactly one FR-331 terminal record for each item in the CG request. A request-level
 typed refusal before per-item settlement does not receive a per-item
@@ -36,7 +45,9 @@ and SHALL keep its refusal in FR-001's per-item refusal member. The driver SHALL
 and cause from execution and replay when settling an item. For routed scalar
 replay, the driver SHALL authenticate the native observation against the exact
 generated artifact that was proved and SHALL preserve the original claim and
-replay context through FSL evaluation and report handling.
+replay context through FSL evaluation and report handling. The native
+`prove` lifecycle uses FSpec FR-833 accounting, including an accounting
+record for each admitted item that refuses before generation.
 
 ## Inputs
 
@@ -260,6 +271,41 @@ replay context through FSL evaluation and report handling.
 - For a request that reaches per-item settlement, the driver SHALL NOT
   duplicate or omit an item record.
 
+### Native Verus settlement
+
+- The driver SHALL pass the selected item's typed Verus evidence and
+  diagnostics to FSL settlement under FSpec FR-331, preserving the FSL
+  request index, backend, claim locus and generated-artifact association.
+  FSL SHALL apply FSpec FR-354's linked first-party certification rule and
+  FR-833's effective certification policy. The driver SHALL emit the FSL
+  outcome and exit status unchanged.
+- A completed proof of the selected function settles `proved` with the
+  FR-331 Verus basis and `uncertified`. When certification is required, the
+  existing FSL guard settles `inconclusive` with `proof-not-certified`,
+  carrying that basis and its original certification within the cause.
+- A completed verification that leaves the selected obligation unproved
+  and supplies no replay-confirmed counterexample settles
+  `inconclusive` with `verus-obligation-unproved`. The driver SHALL
+  preserve diagnostics without deriving a counterexample from them.
+  A `refuted` result requires FSL to reproduce the counterexample for
+  that item. FSpec FR-350-AC-4 retains the replayable counterexample
+  criterion.
+- An unavailable Verus tool at probe retains the supported disposition
+  and settles `unsupported` with the FSpec FR-290 warning, selected
+  backend and capability. A tool that becomes unavailable after a
+  passing probe settles `failed` with the typed cause. The driver SHALL
+  preserve any independently settled model-level proof and its
+  certification under FSpec FR-350. The driver SHALL use only the selected
+  backend for the affected implementation verification item.
+- When a deadline, cancellation or charged run limit stops an admitted
+  item, the driver SHALL preserve FSL's `incomplete` settlement and
+  actual stop cause. A typed tool or transport fault retains its
+  failure category and cause.
+- The driver SHALL report one FSpec FR-331 terminal accounting record
+  per admitted item in request order through FR-833, including items
+  settled by a disposition. FSpec FR-301 determines the command exit
+  status from those settlements.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -291,6 +337,9 @@ replay context through FSL evaluation and report handling.
 | FR-009-AC-25 | A `ToolFailed` terminal value becomes FSL's tool-failed terminal record with the same typed failure, byte-limit counts when present, request index, and backend identity. | Test (TC-016) |
 | FR-009-AC-26 | Before the driver calls CG's paired proof/native runner (`execute_kani_scalar_native`) for a routed scalar harness, it passes the harness to CG's `refuse_if_not_tractable` with `TractabilityTable::shipped_general_route_scalar()`. A matching current `not_tractable` row is preserved as `DriverRefusal::ScalarNotTractable` carrying CG's `UnsupportedObligation::V2ClauseNotTractable` unchanged, with stage Replay and kind Refused. If the decider returns Run but the table has a matching stale `not_tractable` row for the same route, operation and width, `drive` refuses before the paired runner with the distinct typed `DriverRefusal::ScalarStaleTractabilityEvidence`, carrying CG's stale row and current generator/kernel versions. This check preserves `TractabilityTable::decide`: stale `tractable` and `verus_proved` rows do not refuse. A scalar harness with no matching stale refusal reaches the paired runner. A failed table load is the existing `Generation(Kani(TractabilityTable))` runtime-invariant fault. | Test (`src/drive.rs::scalar_native_tractability_tests`; TC-016; CG FR-056-AC-18) |
 | FR-009-AC-27 | For a temporal SMT proof item carrying FR-314-AC-1's accepted `BoundedComplete{depth: 3}` certificate for `Counter`, the driver passes codegen's typed SMT outcome to FSL's production `settle_temporal_smt_proof` writer. The FR-621 item is `proved`, its record certification is `certified`, and its certificate has `checker` `smt-proof` and `accepted` `true`, the FR-314 checker result being `Verified`. A driver CLI acceptance test invokes the temporal SMT example from its existing repository path without copying its source or request files and checks those literal outcome fields. | Test (TC-051) |
+| FR-009-AC-28 | The healthy ConfigVersion selection settles `proved`, exit 0, with the Verus basis naming the bound function, actual verifier version and options, and `uncertified`. Requiring certification yields `inconclusive`/`proof-not-certified`, exit 22, carrying the same basis and `uncertified` in the cause. | Test |
+| FR-009-AC-29 | A ConfigVersion mutation leaving the selected obligation unproved without replay evidence settles `inconclusive`/`verus-obligation-unproved`, exit 22, with no counterexample. An independently refused item retains its own locus and typed disposition. | Test |
+| FR-009-AC-30 | A Verus probe absence settles `unsupported`, exit 21 for that item, with the FR-290 warning, preserving an independently settled model-level proof and its certification if present. Post-probe tool loss remains `failed`, and a deadline or cancellation during verification remains `incomplete` with the original stop cause. Each admitted item has exactly one record and no replacement provider runs. | Test |
 
 ## Dependencies
 

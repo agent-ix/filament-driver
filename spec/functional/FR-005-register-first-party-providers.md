@@ -21,18 +21,27 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-driver/FR-002
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-350
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-353
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-833
+    type: depends_on
+  - target: ix://agent-ix/filament-contract-codegen/FR-059
+    type: depends_on
 ---
 # FR-005: Register first-party providers through one typed interface
 
 ## Description
 
-The driver SHALL expose one `Provider` trait in its library for each first-party
-provider linked into the binary. The trait SHALL expose the provider's FR-331
-manifest and run the routed request with the emitted package, provider limits
+For the library's generated-request path, the driver SHALL expose one
+`Provider` trait for its first-party providers. The trait SHALL expose the
+provider's FR-331 manifest and run the routed request with the emitted package, provider limits
 and cancellation handle, returning typed provider results. The driver SHALL
 register each linked provider through its manifest and pass the resulting
 registry to the lifecycle operation that uses it. Process-provider registration
-is specified in Behavior.
+is specified in Behavior. The linked Verus provider uses FSL's typed
+`prove` provider boundary.
 
 ## Inputs
 
@@ -144,6 +153,46 @@ is specified in Behavior.
   driver SHALL preserve FSL's typed per-registration `invalid_capability`
   refusal.
 
+### Linked Verus provider
+
+- The driver SHALL declare the `verus` backend once in `linked_set()` with
+  origin `Linked` and the single advertised pair `operation-contract` and
+  `unbounded` of FSpec FR-350. Its descriptor omits `domains`. Its
+  `options` entries `crate` and `toolchain` carry the empty-string
+  metadata specified by FSpec FR-833. Required option admission reads
+  the original item options, so these entries supply neither selection.
+  When composing `prove`, the driver SHALL include that same registration
+  in the negotiation descriptors and the callable FSL provider engines.
+  The linked Verus registration SHALL participate only in `prove` routing.
+  Its inventory projection follows
+  [FR-002](FR-002-expose-driver-cli-and-outcome-contract.md).
+- When FSL dispatches a selected Verus item from a source request or an
+  admitted handoff request, the driver adapter SHALL forward the selected
+  checked package and claim occurrence, request index and backend,
+  FSL-admitted `crate` and `toolchain` context, applicable limits,
+  provider deadline and cancellation handle to the CG Verus path. FSL admits and resolves the
+  two paths under FSpec FR-833. The driver SHALL pass the selected postcondition
+  occurrence, checked FR-353 binding projection and admitted target context
+  to CG FR-059 generation. When generation succeeds, the driver SHALL pass
+  that item's exact `VerusArtifact` and admitted toolchain to CG FR-059
+  execution. A disposition-settled item SHALL invoke neither generation
+  nor verification.
+- The first Verus release covers the bound ConfigVersion postcondition
+  `VersionAdvances` at `store::Version::attempt_update`. The driver SHALL
+  preserve the upstream item-local `unsupported` disposition for a selected
+  Rust loop invariant and the typed refusal for a missing binding or an
+  unrepresentable domain. The first release SHALL execute this route without
+  proof caching.
+- The adapter SHALL pass FSL's run controls to CG without resetting the
+  deadline or cancellation. The driver SHALL return CG's typed disposition,
+  `VerusExecutionEvidence` or failure to the FSL owner, preserving the item
+  association and any source locus. The terminal outcome follows
+  [FR-009](FR-009-settle-execute-and-replay-results.md).
+- Implementation requires FSL to route the authored operation-contract
+  claim to the selected linked provider for both source and admitted
+  package requests, with the same admitted option context and FR-331
+  settlement in both paths.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -171,6 +220,8 @@ is specified in Behavior.
 | FR-005-AC-21 | The typed Kani result retains CG's `KaniExecutionEvidence` unchanged: a `NoVerdict` diagnostic record and a present `failure_cause` remain equal to CG's values, while absent optional fields remain absent. The driver does not parse diagnostics or derive a failure cause from them. | Test (`src/provider.rs::provider_result_preserves_optional_cg_diagnostics_and_failure_cause`; TC-012) |
 | FR-005-AC-22 | Before the linked Kani provider launches any item, it passes CG's shipped general-route scalar tractability table (`TractabilityTable::shipped_general_route_scalar()`) to CG's decided execution wrapper `execute_kani_obligation_decided`. A matching current `not_tractable` row is preserved as `KaniProviderFailure::NotTractable`, carrying the harness path and CG's `UnsupportedObligation::V2ClauseNotTractable` unchanged. If the decider returns Run but the table has a matching stale `not_tractable` row for the same route, operation and width, that harness is not launched: the item returns the distinct `KaniProviderFailure::StaleTractabilityEvidence` with CG's typed historical row and current generator/kernel versions. This stale-evidence check does not change `TractabilityTable::decide`; stale `tractable` and `verus_proved` rows do not refuse. A harness with no matching stale refusal proceeds to CG's own execution and its refusals. The driver does not reproduce the decision, edit measured rows or reclassify either refusal. | Test (`src/provider.rs::general_route_scalar_harness_is_refused_before_any_kani_launch`, stale-evidence provider test, `src/provider.rs::native_route_scalar_harness_still_reaches_execution`; TC-012; CG FR-056-AC-18) |
 | FR-005-AC-23 | When a linked provider's FR-331 manifest carries a `fairness_kinds` list (`ProviderManifest.fairness_kinds` is `Some`, including the empty list), the driver passes that list, in manifest order and unchanged, to FSL descriptor admission as the `fairness_kinds` member (`FairnessKindsMember::List` of string labels), and writes it to the retained canonical linked wire; a manifest without the member (`None`) supplies no member, writes none, and keeps FSL's existing refusal for a `temporal-satisfaction` backend (`invalid-fairness-kinds`, cause `absent`). The `fsl-cli` process adapter fills the retained carrier from the hello's `fairness_kinds` member. The driver does not validate, default, reorder or deduplicate the labels; FSL owns every fairness-kinds refusal. | Test (TC-012; `src/registry.rs::linked_temporal_manifest_with_an_empty_fairness_list_registers`, `src/registry.rs::linked_temporal_manifest_without_fairness_kinds_keeps_the_absent_refusal`, `src/registry.rs::linked_manifest_carries_fairness_kinds_to_the_descriptor_and_wire`, `fsl-cli/src/backend_provider.rs::process_hello_fairness_kinds_fill_the_retained_carrier`; FSpec FR-331, FSL FR-134) |
+| FR-005-AC-24 | The `prove` negotiation and engine set both include one `Linked` `verus` registration from `linked_set()`. It advertises only `operation-contract` in `unbounded` mode, omits `domains`, and declares `crate` and `toolchain` option metadata. The Verus registration participates only in `prove` routing, and only a selected Verus item reaches its adapter. | Test |
+| FR-005-AC-25 | A source and an admitted handoff selection of ConfigVersion's `VersionAdvances` each dispatch the exact selected claim to CG. The adapter forwards the FSL-admitted crate and toolchain context, provider deadline and cancellation, and passes CG's output for that same item to verification. A sibling with an option-admission or binding refusal keeps its typed refusal and launches no verification. | Test |
 
 Current implementation status: the linked Kani adapter is the only `Provider`
 execution adapter; the shared result carriers accept provider-specific typed
@@ -205,3 +256,6 @@ remains Linked-only.
 - [TC-012](../test-cases/TC-012-first-party-provider-interface.md).
 - [FR-002](FR-002-expose-driver-cli-and-outcome-contract.md) defines the
   command entry point that registers and invokes providers.
+- FSpec FR-350 and FR-353 own the Verus scope and checked binding. FSpec
+  FR-833 owns how the crate and toolchain selections enter the native prove
+  request.

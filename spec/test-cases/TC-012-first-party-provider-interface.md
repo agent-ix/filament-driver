@@ -111,7 +111,36 @@ Test location: `src/registry.rs`, `src/drive.rs`, `src/provider.rs`,
 `tests/drive.rs`; full routed
 invocation and process-provider terminal integration remain planned.
 
+### Linked Verus dispatch
+
+For FR-005-AC-24 and FR-005-AC-25, inspect the production inventory,
+negotiation descriptors and engine registrations using the same linked set.
+Select ConfigVersion's `VersionAdvances` and name `verus` in a native prove
+source request and then in a request selecting the equivalent admitted
+handoff. Resolve relative `crate` and `toolchain` paths from the request
+directory and invoke the CLI from a different directory. Observe the CG
+generation and verification calls. Include a sibling naming another
+backend and repeat with a sibling missing its operation binding. Omit
+`crate` and then `toolchain` from separate Verus selections. Send an unknown
+option in another selection.
+
 ## Expected Results
+
+- One linked Verus registration appears in the inventory, and its
+  negotiation descriptor and callable engine participate only in
+  `prove`. It advertises `operation-contract` in `unbounded` mode, omits
+  `domains` and exposes the FR-833 option metadata.
+- Each admitted Verus item reaches CG with its own checked package,
+  exact occurrence, resolved crate and toolchain, deadline and
+  cancellation. Each verification uses the generated artifact for that
+  item. The other backend's item does not reach the Verus adapter.
+- The unbound operation and the three option defects retain their own
+  typed refusals and item associations. The unbound operation is reported
+  with `missing_declaration`/`missing-name`. Each missing option is
+  reported with `invalid_runtime_input`/`missing-member` at that option's
+  pointer, and the unknown option is reported with
+  `invalid_capability`/`unknown-option`. No refused item launches
+  verification.
 
 - Distinct manifest identities become corresponding registered backends, and
   lookup resolves each uniquely registered linked provider.

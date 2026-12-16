@@ -37,6 +37,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-833
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-331
+    type: depends_on
   - target: ix://agent-ix/filament-specification/FR-562
     type: depends_on
   - target: ix://agent-ix/ix-cli-kit/FR-008
@@ -287,17 +289,23 @@ document exists remains on the existing outcome path.
   positional operands it carries and without reading any file
   (FR-029-AC-3). `inspect` takes a handoff directory only: a bare path to a
   `checked-package.json` is such an operand, not an input.
-- `fsl version [--format text|json] [--kind editions|profiles|families|features|consumers]`
-  SHALL call FSL's `fsl_command::command::version` with the registry of
+- When the caller invokes `fsl version [--format text|json] [--kind editions|profiles|families|features|consumers]`,
+  the CLI SHALL call FSL's `fsl_command::command::version` with the registry of
   `filament_driver::linked_set()` and write its bytes unchanged. `linked_set()`
   is the one function that names every provider linked into the binary: FSL's
-  linked engines, `fsl-hybrid-reference` and `kani`. `analyze` negotiation,
-  `run_engines`, `generate` and `version` each read their registrations from
+  linked engines, `fsl-hybrid-reference`, `kani` and `verus`. The running
+  routes and `version` each read their linked registrations from
   it, and no route registers a linked provider of its own. A listed consumer is
   a descriptor, not a claim that it can run now: `version` reads no file,
   environment variable or process, so `kani` is listed when `cargo-kani` is
   absent, and whether a consumer is available is reported only by the
   operation that uses it (FSpec FR-560; FSL FR-661).
+- The `verus` inventory descriptor SHALL identify the linked
+  `filament-driver` adapter and its build version under FSpec FR-331.
+  `version` SHALL list it even when the Verus executable is unavailable.
+  The selected `prove` item supplies its verifier path via FSpec FR-833.
+  Its operational verifier version comes from the selected executable
+  and is carried with the run evidence.
 - The CLI SHALL decide an `inspect` invocation in this order, and the first
   step that refuses decides the result: (1) the root `--format` checks of
   AC-18 (exit 20); (2) an option the `inspect` entry of the option table does
@@ -443,6 +451,9 @@ document exists remains on the existing outcome path.
   and capability/backend refusals SHALL retain the standard's typed code,
   cause, capability and available source locus rather than
   `operation-not-routed`. `generate` keeps its existing unrouted contract.
+  For Verus, the CLI SHALL pass the same native request to FSL admission,
+  including item `options`, and SHALL render the FSL outcome with its
+  original exit status. Verus selection uses the existing request options.
   When the build routes `generate`, the CLI SHALL read FSpec
   [FR-834](ix://agent-ix/filament-specification/FR-834)'s
   `native-generate/1` request and preserve its per-item target, artifacts,
@@ -528,9 +539,10 @@ document exists remains on the existing outcome path.
 | FR-002-AC-37 | `fsl generate R`, `R` a native-generate request selecting a hybrid program's temporal claim `C` for target `runtime-monitor` that the code generator refuses before choosing a backend, writes a diagnostic naming `C` and `runtime-monitor` and no requirement id (no `FR-` followed by digits); no message the driver writes for a generate item names a requirement id. | Test |
 | FR-002-AC-38 | `fsl version --format json` writes one `filament.build-inventory/v1` document, byte-equal to FSL's `fsl_command::command::version` over the registry of `filament_driver::linked_set()`, followed by no other byte, and exits 0; two runs write equal bytes; its `consumers` backends equal, as an ordered list, the `Linked` descriptor identities of that registry, which include `fsl-hybrid-reference`, `kani` and each FSL linked engine. `fsl version` without `--format` writes the text form, and `fsl version --kind profiles --format json` writes only `format`, `application` and `profiles`. | Test |
 | FR-002-AC-39 | `fsl version --kind widgets` and `fsl version --format yaml` each write one diagnostic line to stderr naming the given value, nothing to stdout, no `filament-outcome/1` document, and exit 20; the `--kind` diagnostic names the five list names. | Test |
-| FR-002-AC-40 | The manifest identities of `AnalyzeNegotiation::fsl()`, the identities of the engines `run_engines(vec![])` hands to FSL, and the identities of the registry `generate` routes over are each a subset of the `Linked` descriptor identities of `linked_set()`'s registry, and their union equals it, so no route registers a linked provider outside `linked_set()`. | Test |
+| FR-002-AC-40 | The linked negotiation and engine identities for `analyze` and `prove`, and the linked registry identities for `generate`, are each a subset of the `Linked` descriptor identities of `linked_set()`'s registry, and their union equals it. | Test |
 | FR-002-AC-41 | With `cargo-kani` absent, `fsl version --kind consumers` still lists `kani`: a listing is a descriptor, not an availability claim, and `version` starts no process and reads no file or environment variable to decide it. | Test |
 | FR-002-AC-42 | Through the built binary, `fsl run R --format json`, for a `native-monitor/1` request `R` with `records`, writes the canonical encoding of the `filament.monitor-run/1` document FSL returns plus a newline, with every event in order and the complete summary. Success, violation, pending and record-refusal streams retain their events and summary, and each process status equals the summary's exit code. Without `--format`, and with `--format text`, the output is the `run: <category> (exit <code>)` header followed by the same event and summary text lines `fsl monitor` writes for those records. Ordinary function and clause `native-run/1` requests still write their unchanged lifecycle outcome in machine mode; native result routes that return no outcome are unchanged. | Test |
+| FR-002-AC-43 | With no Verus executable available, `fsl version --kind consumers --format json` still lists `verus` with the linked adapter's identity and build version, without probing the tool. For a native Verus `prove` request, the CLI writes FSL's canonical outcome and exact exit status in JSON mode, and FSL's rendering of that outcome in text mode. | Test |
 
 ## Dependencies
 
