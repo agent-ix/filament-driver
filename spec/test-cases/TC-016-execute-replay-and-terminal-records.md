@@ -16,6 +16,8 @@ for every item in the CG request, including the routed scalar observation produc
 and report-claim guard, remains planned.
 
 Scope: FR-009-AC-1 through FR-009-AC-24 and FR-009-AC-26 and FR-001-AC-23/24.
+Planned native Verus cases also cover FR-009-AC-4, FR-009-AC-5 and
+FR-009-AC-28 through FR-009-AC-30.
 
 ## Test Procedure
 
@@ -201,28 +203,71 @@ harness identities. Full frame settlement remains outside this check.
 
 For FR-009-AC-28 through FR-009-AC-30, run a native Verus prove request
 selecting the ConfigVersion postcondition `VersionAdvances` bound to
-`store::Version::attempt_update` under FSpec FR-350. Repeat with
-`require_certified: true` and with `--require-certified`. Use a mutation
-that returns `true` without incrementing the version. Exercise tool
-absence at probe, tool loss after a passing probe, a reached deadline and
-cancellation. Include an independently settled model-level proof in
-the absence case and a refused sibling in a separate multi-item case.
+`store::Version::attempt_update` under FSpec FR-350. Independently record
+the runner's actual selected verifier invocation, taking the version from
+the tool probe and the ordered option arguments from the invoked command.
+Compare a distinctive verifier version with the different adapter build
+version reported by inventory. In a test-controlled CG execution, observe
+an actual invocation with ordered, repeated verifier options and pass that
+invocation's original typed evidence through Driver's FSL settlement path.
+The native request still uses the Verus options defined in FSpec FR-833.
+Repeat the native request with `require_certified: true` and with
+`--require-certified`. Use a mutation that returns `true` without
+incrementing the version.
+
+Independently exercise missing selected Verus, missing matched Rust
+compiler, a probe error and exhaustion of the probe's own budget.
+Return different Verus versions from the selection and final probes of
+the same entry point. Exercise loss of the tool after the final probe
+passes. Stop verification with a deadline, cancellation and a charged
+verification limit. Observe whether the adapter retains completed
+generation artifacts or tries another provider.
+
+Run the cases with just the selected item to observe its command exit.
+Repeat probe absence beside an independently settled model-level proof
+under FR-350's VER-01 case. Run a separate multi-item request with an
+item refused during option admission before any CG entry and the
+probe-unsupported Verus item. Compare item records and command exit
+independently.
 
 ## Expected Results
 
+Native prove accounts for admitted native request items under FR-833.
+The library's generated-request path accounts for items in the CG request.
+
+### Native Verus results
+
 - The healthy result is `proved` and `uncertified` with the Verus basis
-  naming the bound function, actual verifier version and actual options,
-  exit 0. Both certification controls produce `inconclusive` with
-  `proof-not-certified` and the same basis in the cause, exit 22.
+  naming the exact bound function and independently observed verifier.
+  The recorded options equal the actual option arguments in the same
+  order, including repeats. The verifier version matches the probe.
+  The single-item command exits 0. Both certification controls produce
+  `inconclusive` with `proof-not-certified` carrying the complete same basis
+  and original `uncertified` value within the cause, with command exit 22.
 - The mutation produces `inconclusive` with `verus-obligation-unproved`,
-  exit 22, with no counterexample.
-- Probe absence produces `unsupported` with the FR-290 warning and keeps
-  the independently settled proof and its certification. Tool loss
-  after a successful probe produces `failed`. The deadline and
-  cancellation cases each produce `incomplete` with the corresponding
-  stop cause. Each report retains one terminal record per admitted item,
-  including the refused sibling with its typed disposition. No replacement
-  provider runs for the selected Verus item.
+  with no basis, certification, certificate or counterexample. The
+  single-item command exits 22.
+- Missing Verus, missing compiler, probe error, probe exhaustion and
+  version mismatch keep the `supported` disposition and each produce
+  `unsupported` with `unsupported_projection`/`tool-unavailable` and
+  the FR-290 warning naming the capability and backend. The mismatch
+  diagnostic preserves the expected and observed verifier versions.
+  Each single-item command exits 21. Tool loss after the final probe
+  keeps the same diagnostic code and cause, records `failed`, and exits
+  30 in the single-item case. The deadline, cancellation and charged
+  verification limit each produce `incomplete` with their actual
+  corresponding stop causes and single-item exit 22.
+- The FSL outcome retains one FR-833 accounting record per admitted
+  native item in request order. Any generated artifacts survive probe
+  failure without proof evidence. VER-01 preserves the independently
+  settled model proof and its certification. In the mixed refusal and
+  probe-unsupported request, the refused item has an accounting record
+  with its original disposition even though it never reached CG.
+  The probe item's record stays `unsupported` and FR-301 yields
+  command exit 20. The selected Verus item invokes no replacement
+  provider.
+
+### Generated-request results
 
 - For a frame counterexample, the CG selected item's target equals the exact
   `OperationSite.frame_operation` value returned by FSL for the same admitted
@@ -252,12 +297,13 @@ the absence case and a refused sibling in a separate multi-item case.
   `Diverged`, `GeneratedFault`, `RefusedInput`, `Incomplete`, or refusal
   outcome through CG FR-032's typed settlement conversion. No scalar
   operator-parity report settles as `refuted`.
-- CG's mapping is used without a second driver mapping.
+- On the generated-request path, CG's mapping is used without a second
+  driver mapping.
 - The driver's terminal call forwards the original CG evidence and optional
   replay settlement; a failure cause is read only from that evidence. Optional
   diagnostics are retained in the typed evidence but never classify or map a
   terminal.
-- A request that reaches per-item settlement has exactly one terminal record
+- A generated provider request that reaches per-item settlement has exactly one terminal record
   per item in the CG request, including unsupported and incomplete items. A
   request-level typed refusal before settlement has no per-item terminal
   record guarantee.

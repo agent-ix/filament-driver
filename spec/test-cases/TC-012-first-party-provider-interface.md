@@ -17,6 +17,7 @@ terminal integration remain planned.
 
 Scope: FR-005-AC-1 through FR-005-AC-11, FR-005-AC-16 through FR-005-AC-17,
 and FR-005-AC-20 through FR-005-AC-23.
+Planned Verus cases cover FR-005-AC-24 and FR-005-AC-25.
 
 ## Test Procedure
 
@@ -113,8 +114,8 @@ invocation and process-provider terminal integration remain planned.
 
 ### Linked Verus dispatch
 
-For FR-005-AC-24 and FR-005-AC-25, inspect the production inventory,
-negotiation descriptors and engine registrations using the same linked set.
+For FR-005-AC-24 and FR-005-AC-25, inspect the public build inventory and
+the registry reported in the production prove outcome.
 Select ConfigVersion's `VersionAdvances` and name `verus` in a native prove
 source request and then in a request selecting the equivalent admitted
 handoff. Supply relative `crate` and `toolchain` paths and invoke the CLI
@@ -123,9 +124,23 @@ Observe the CG generation and verification calls. For the same claim,
 compare the candidate sets with and without the Verus registration for an
 unnamed prove item, with and without its Verus options, and for an
 unnamed analyze item. Include a sibling naming another
-backend and repeat with a sibling missing its operation binding. Omit
+backend. Independently remove the operation binding, remove the
+`versionNumber` field mapping, bind the operation to a Rust function absent
+from the selected library, and replace the selected storage field with
+`i8` for the checked `Int[0,1000]` domain. Keep an independently valid
+sibling and compare its settlement with its standalone result. Capture the
+selected item's refusal stage, code, cause and locus at the Driver
+boundary and observe generation and verification calls. Omit
 `crate` and then `toolchain` from separate Verus selections. Send an unknown
 option in another selection.
+
+At CG FR-059's direct `generate_verus_operation_contract` boundary,
+submit a `VerusEmissionKind::RustLoopInvariant` selection of the checked
+`ParentOrder` occurrence with the explicit bound function
+`store::Version::attempt_update`. Observe the typed generation refusal
+before lookup or lowering. Verify that the Driver's native dispatch uses
+`Postcondition` for `VersionAdvances`. The sibling postcondition control
+continues through its normal generation and verification.
 
 ## Expected Results
 
@@ -142,13 +157,26 @@ option in another selection.
   selected toolchain and the generated artifact for that item. The decoy
   verifier and compiler are never invoked. The other backend's item is
   dispatched only to that backend.
-- The unbound operation and the three option defects retain their own
-  typed refusals and item associations. The unbound operation is reported
-  with `missing_declaration`/`missing-name`. Each missing option is
-  reported with `invalid_runtime_input`/`missing-member` at that option's
-  pointer, and the unknown option is reported with
-  `invalid_capability`/`unknown-option`. No refused item launches
-  verification.
+- Missing operation and field mappings preserve the binding/generation
+  refusal `missing_declaration`/`missing-name` with the missing effective
+  element, its owning model and the referring checked locus. An unresolved
+  authored function preserves the target resolution/generation refusal
+  `invalid_model_binding`/`malformed-declaration` with the authored binding
+  locus and attempted target. Inexact storage preserves the generation
+  refusal `unsupported_projection`/`unsupported-requested-capability`,
+  form `postcondition`, reason `inexact-integer-representation`, with the
+  selected postcondition locus and field binding or Rust target evidence.
+- The direct loop selection returns a generation-stage
+  `unsupported_projection`/`unsupported-requested-capability`, form
+  `loop-invariant`, reason `rust-loop-addressing`, with the checked
+  invariant occurrence as its locus and no artifact or verification.
+- Each missing option is reported with
+  `invalid_runtime_input`/`missing-member` at that option's pointer.
+  The unknown option is reported with
+  `invalid_capability`/`unknown-option` during option admission.
+  The option defects reach no generation or verification. A generation-stage
+  refusal reaches no verification. Each valid sibling retains its own
+  standalone settlement.
 
 - Distinct manifest identities become corresponding registered backends, and
   lookup resolves each uniquely registered linked provider.

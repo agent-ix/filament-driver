@@ -36,18 +36,15 @@ relationships:
 
 When a caller requests a proof through the library's generated-request path,
 the driver SHALL run the generated provider request and replay each
-counterexample through FSL's replay operation. For each
-proof request that reaches per-item settlement, the driver SHALL produce
-exactly one FR-331 terminal record for each item in the CG request. A request-level
-typed refusal before per-item settlement does not receive a per-item
-terminal-record guarantee. For an item the export refused, the driver SHALL write no terminal record
-and SHALL keep its refusal in FR-001's per-item refusal member. The driver SHALL preserve the independent result
-and cause from execution and replay when settling an item. For routed scalar
+counterexample through FSL's replay operation. The driver SHALL preserve the
+independent results and causes from execution and replay. For routed scalar
 replay, the driver SHALL authenticate the native observation against the exact
-generated artifact that was proved and SHALL preserve the original claim and
-replay context through FSL evaluation and report handling. The native
-`prove` lifecycle uses FSpec FR-833 accounting, including an accounting
-record for each admitted item that refuses before generation.
+generated artifact that was proved and preserve the original claim and replay
+context through FSL evaluation and report handling.
+
+When a caller uses native `prove`, FSL SHALL settle the admitted native items
+under FSpec FR-833. Each admitted item retains its accounting record even
+when it is refused before Codegen receives an item.
 
 ## Inputs
 
@@ -83,6 +80,8 @@ record for each admitted item that refuses before generation.
 
 ## Outputs
 
+### Generated-request outputs
+
 - One FR-331 terminal record per item in the CG request, written in the
   `filament-outcome/1` outcome document, when the request reaches per-item
   settlement.
@@ -92,7 +91,17 @@ record for each admitted item that refuses before generation.
 - The upstream typed refusal without a per-item terminal record when the
   request is refused before per-item settlement.
 
+### Native prove outputs
+
+- The canonical FSL outcome with one FR-331 accounting record per admitted
+  native request item in FR-833 order, including items settled before any
+  Codegen request or artifact exists.
+- The FSL request-level failure when admission stops before claims can resolve,
+  under FR-833's request-level refusal rules.
+
 ## Behavior
+
+### Generated-request settlement
 
 - The driver SHALL pass the generated request and its exact emitted package
   to the selected provider.
@@ -265,17 +274,17 @@ record for each admitted item that refuses before generation.
 - When the authoritative terminal value is `ToolFailed`, the driver SHALL
   construct FSL's tool-failed terminal record, preserving the typed failure
   (including byte-limit counts), request index, and backend identity.
-- When a proof request reaches per-item settlement, the driver SHALL write
+- When a generated provider request reaches per-item settlement, the driver SHALL write
   one terminal record per item in the CG request, including unsupported and incomplete
   items.
-- For a request that reaches per-item settlement, the driver SHALL NOT
+- For a generated provider request that reaches per-item settlement, the driver SHALL NOT
   duplicate or omit an item record.
 
 ### Native Verus settlement
 
-- The driver SHALL pass the selected item's typed Verus evidence and
-  diagnostics to FSL settlement under FSpec FR-331, preserving the FSL
-  request index, backend, claim locus and generated-artifact association.
+- The driver SHALL pass the selected item's typed refusal or Verus evidence
+  and diagnostics to FSL settlement under FSpec FR-331, preserving the FSL
+  request index, backend, claim locus and any generated-artifact association.
   FSL SHALL apply FSpec FR-354's linked first-party certification rule and
   FR-833's effective certification policy. The driver SHALL emit the FSL
   outcome and exit status unchanged.
@@ -290,17 +299,23 @@ record for each admitted item that refuses before generation.
   A `refuted` result requires FSL to reproduce the counterexample for
   that item. FSpec FR-350-AC-4 retains the replayable counterexample
   criterion.
-- An unavailable Verus tool at probe retains the supported disposition
-  and settles `unsupported` with the FSpec FR-290 warning, selected
-  backend and capability. A tool that becomes unavailable after a
-  passing probe settles `failed` with the typed cause. The driver SHALL
-  preserve any independently settled model-level proof and its
-  certification under FSpec FR-350. The driver SHALL use only the selected
-  backend for the affected implementation verification item.
-- When a deadline, cancellation or charged run limit stops an admitted
-  item, the driver SHALL preserve FSL's `incomplete` settlement and
-  actual stop cause. A typed tool or transport fault retains its
-  failure category and cause.
+- The FSpec FR-290 selection probe establishes the expected Verus version and
+  matching Rust toolchain. The final probe before launch reads the observed
+  version for the same selection. If either probe finds the verifier or
+  matching compiler missing or unusable, errors, or exhausts its probe budget,
+  or if the versions differ, the item retains its `supported` disposition
+  and settles `unsupported` with the FR-290 warning and
+  `unsupported_projection`/`tool-unavailable`. The warning names the selected
+  capability and backend. A mismatch retains both `expected_version` and
+  `observed_version`. Tool loss after a passing final probe settles `failed`
+  with the same code and cause. The driver SHALL preserve any already
+  generated artifact and any independently settled model-level proof and
+  its certification. Only the selected backend may verify the
+  implementation item.
+- A caller cancellation or request deadline retains FSL's `incomplete`
+  settlement and actual cause. A charged limit stopping verification
+  likewise settles `incomplete` with its actual cause. A typed tool or
+  transport fault retains its failure category and cause.
 - The driver SHALL report one FSpec FR-331 terminal accounting record
   per admitted item in request order through FR-833, including items
   settled by a disposition. FSpec FR-301 determines the command exit
@@ -310,11 +325,11 @@ record for each admitted item that refuses before generation.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-009-AC-1 | The proof provider receives the generated request and the exact checked-package bytes emitted by the same request. | Test |
+| FR-009-AC-1 | On the library's generated-request path, the proof provider receives the generated request and the exact checked-package bytes emitted by the same request. | Test |
 | FR-009-AC-2 | Predicate/function replay that reproduces the provider counterexample settles as `refuted`. | Test |
 | FR-009-AC-3 | A replay refusal retains its typed cause and a replay fault is an internal failure; neither is converted to `refuted`. | Test |
-| FR-009-AC-4 | The terminal result is composed by CG's FR-331 mapping from both the provider result and replay result; the driver introduces no second mapping. | Partial (TC-016 proves FSL serialization for an available CG terminal; replay-combined settlement remains planned) |
-| FR-009-AC-5 | When a proof request reaches per-item settlement, the outcome contains exactly one FR-331 terminal record for every item in the CG request, including unsupported and incomplete items; a request-level typed refusal before per-item settlement is governed by its refusal contract and has no per-item terminal-record guarantee. | Partial (TC-016 serializes available provider terminals through FSL; full per-item replay accounting remains planned) |
+| FR-009-AC-4 | On the generated-request path, CG's FR-331 mapping composes the terminal from provider and replay results. Native `prove` uses FSL's FR-833 settlement for admitted items. The driver introduces no second mapping on either path. | Partial (TC-016 proves FSL serialization for an available CG terminal; replay-combined and native Verus settlement remain planned) |
+| FR-009-AC-5 | A generated provider request reaching per-item settlement has exactly one FR-331 record per CG request item, including unsupported and incomplete items. An admitted native `prove` request has exactly one FSL FR-833 accounting record per admitted native item in request order, including items refused before generation. A request-level refusal before item settlement follows its refusal contract. | Partial (TC-016 serializes available provider terminals through FSL; full per-item replay accounting and native Verus settlement remain planned) |
 | FR-009-AC-6 | For routed scalar replay, the driver retains one context binding the exact proved generated artifact and emitted package to the scalar identity, occurrence, ordered operands, original `ScalarLimits` and `ReplayLimits`, and exact FSL claim and replay context; it sends the retained `ReplayLimits` in that FSL request, executes the artifact with the retained scalar inputs and `ScalarLimits`, and retains the actual typed native outcome. | Planned (TC-016; IR-773 producer; production call-to-generation boundary FR-001-AC-13 through FR-001-AC-16 / IR-879) |
 | FR-009-AC-7 | The actual typed native outcome is carried separately as the claim. Before FSL evaluates it, the driver relies on the following checks. The opaque CG receipt binds the exposed entries, including CG-generated runner files, to the immutable snapshot CG executed; the driver checks its driver-owned entries against retained originals. The driver also compares the receipt's attested request/meter/returned `ScalarLimits` with its privately retained original limits, using the CG meter-limits attestation contract owned by IR-857. Missing or mismatched context, artifact identity, or observation prevents FSL replay evaluation, settlement, and terminal creation. An upstream typed completion refusal is preserved unchanged under the refusal classification contract specified by IR-847. | Planned (TC-016; IR-773 producer; production call-to-generation boundary FR-001-AC-13 through FR-001-AC-16 / IR-879; IR-847 refusal classification, IR-857 request/meter/returned `ScalarLimits` attestation, IR-631 replay-conversion consumer, IR-610 E9 integration) |
 | FR-009-AC-8 | For scalar parity, the CG-owned binding converter compares `report.claim()` with the exact claim sent for every report outcome; an absent report or mismatch yields CG FR-032's typed binding refusal with no settlement, which the driver surfaces unchanged and never turns into a terminal. This path remains planned until CG exports the public scalar binding converter; the driver adds no refusal mapping. | Planned (TC-016; IR-610 consumer slice and public CG converter API) |
@@ -325,7 +340,7 @@ record for each admitted item that refuses before generation.
 | FR-009-AC-13 | For routed scalar native execution, the driver obtains concrete operands from a typed mapping of one selected `ExecutionRequest.call` to one exact FSL requirement occurrence and checked scalar application, with values ordered by the matching CG `ScalarObligationIdentity.arguments`; the original `ScalarLimits` come from that same call's accounting. Positional zipping, expression-node-only occurrence matching, and limits from another call are not valid mappings. If the mapping or exact binding is absent or ambiguous, it is missing retained context under FR-009-AC-7 and cannot produce an accepted native receipt or proceed to FSL replay evaluation, settlement, or terminal creation. | Planned (TC-016; IR-773 producer; production call-to-generation boundary FR-001-AC-13 through FR-001-AC-16 / IR-879; FSL FR-367 and IR-832 APIs are available) |
 | FR-009-AC-14 | For a Kani result, the driver passes the original CG `KaniExecutionEvidence` and optional replay settlement to CG `run_terminal_value`; it preserves the resulting typed terminal without adding a driver mapping. The map receives the evidence's actual optional `failure_cause`; the driver invents or infers no cause. | Test (`src/provider.rs::falsified_scalar_does_not_guess_a_replay_settlement`, `src/provider.rs::cg_terminal_mapping_reads_original_failure_cause_not_diagnostics`; TC-016) |
 | FR-009-AC-15 | Changing or omitting optional CG diagnostics while holding the outcome, success-check count, failure cause, and replay settlement fixed does not change the terminal produced by CG `run_terminal_value`; the driver does not parse diagnostic content to classify or map a result. | Test (`src/provider.rs::cg_terminal_mapping_reads_original_failure_cause_not_diagnostics`; TC-016; CG FR-017-AC-36 and FR-029) |
-| FR-009-AC-16 | For the FR-010-AC-4 vector and a proof request that reaches per-item settlement, the outcome holds one terminal record for each of A and C and none for B, whose refusal appears only in `Driven`'s per-item refusal member. | Test (TC-017) |
+| FR-009-AC-16 | On the generated-request path for the FR-010-AC-4 vector, the outcome holds one terminal record for each of A and C and none for B, whose refusal appears only in `Driven`'s per-item refusal member. | Test (TC-017) |
 | FR-009-AC-17 | For an operation-frame replay selected from an admitted package, the driver projects FSL's exact typed `OperationSite.frame_operation` value to the CG selected item associated with the same admitted package identity and request index, without changing the pair or deriving it from CG selection or caller spelling. FSL FR-121 owns pair shape and declaring-object resolution; FSpec FR-323 owns replay-target and packet/request shape. This driver criterion covers only object-type operations exposed by FSL's current call-site API; process/state-machine operations and state-clause projection are outside scope. | Test (`tests/frame_replay.rs::frame_projection_preserves_inherited_and_redefined_declaring_owner`; TC-016; bounded preparation only) |
 | FR-009-AC-18 | When FSL call-site selection returns a typed refusal for a frame operation, the driver preserves that refusal unchanged and stops before CG frame-target construction, replay, settlement, or terminal creation; it does not recast the refusal as a driver join fault. | Test (`tests/frame_replay.rs::frame_projection_preserves_fsl_refusal_before_any_join_or_codegen_check`; TC-016) |
 | FR-009-AC-19 | When FSL call-site selection succeeds but the driver detects that its retained association of the FSL result to the CG selected item is missing or has a package identity, request index or complete occurrence that differs from the original run or the CG item, the driver returns FR-001's typed `runtime_invariant` fault and stops before CG frame-target construction, replay, settlement, or terminal creation. A typed refusal actually returned by CG is preserved under CG's contract and is not this driver-detected join fault. | Test (`tests/frame_replay.rs::frame_projection_rejects_missing_changed_and_caller_populated_associations`, `public_reporting_inventory_cannot_rebind_retained_frame_request`, `frame_projection_preserves_native_codegen_failure_and_admitted_package_equality`; TC-016; FR-001) |
@@ -338,8 +353,8 @@ record for each admitted item that refuses before generation.
 | FR-009-AC-26 | Before the driver calls CG's paired proof/native runner (`execute_kani_scalar_native`) for a routed scalar harness, it passes the harness to CG's `refuse_if_not_tractable` with `TractabilityTable::shipped_general_route_scalar()`. A matching current `not_tractable` row is preserved as `DriverRefusal::ScalarNotTractable` carrying CG's `UnsupportedObligation::V2ClauseNotTractable` unchanged, with stage Replay and kind Refused. If the decider returns Run but the table has a matching stale `not_tractable` row for the same route, operation and width, `drive` refuses before the paired runner with the distinct typed `DriverRefusal::ScalarStaleTractabilityEvidence`, carrying CG's stale row and current generator/kernel versions. This check preserves `TractabilityTable::decide`: stale `tractable` and `verus_proved` rows do not refuse. A scalar harness with no matching stale refusal reaches the paired runner. A failed table load is the existing `Generation(Kani(TractabilityTable))` runtime-invariant fault. | Test (`src/drive.rs::scalar_native_tractability_tests`; TC-016; CG FR-056-AC-18) |
 | FR-009-AC-27 | For a temporal SMT proof item carrying FR-314-AC-1's accepted `BoundedComplete{depth: 3}` certificate for `Counter`, the driver passes codegen's typed SMT outcome to FSL's production `settle_temporal_smt_proof` writer. The FR-621 item is `proved`, its record certification is `certified`, and its certificate has `checker` `smt-proof` and `accepted` `true`, the FR-314 checker result being `Verified`. A driver CLI acceptance test invokes the temporal SMT example from its existing repository path without copying its source or request files and checks those literal outcome fields. | Test (TC-051) |
 | FR-009-AC-28 | The healthy ConfigVersion selection settles `proved`, exit 0, with the Verus basis naming the bound function, actual verifier version and options, and `uncertified`. Requiring certification yields `inconclusive`/`proof-not-certified`, exit 22, carrying the same basis and `uncertified` in the cause. | Test |
-| FR-009-AC-29 | A ConfigVersion mutation leaving the selected obligation unproved without replay evidence settles `inconclusive`/`verus-obligation-unproved`, exit 22, with no counterexample. An independently refused item retains its own locus and typed disposition. | Test |
-| FR-009-AC-30 | A Verus probe absence settles `unsupported`, exit 21 for that item, with the FR-290 warning, preserving an independently settled model-level proof and its certification if present. Post-probe tool loss remains `failed`, and a deadline or cancellation during verification remains `incomplete` with the original stop cause. Each admitted item has exactly one record and no replacement provider runs. | Test |
+| FR-009-AC-29 | A ConfigVersion mutation leaving the selected obligation unproved without replay evidence settles `inconclusive`/`verus-obligation-unproved`, with no basis, certification, certificate or counterexample. The single-item command exits 22. An independently refused admitted item retains its accounting record, locus and typed disposition even if it never entered generation. | Test |
+| FR-009-AC-30 | A missing or unusable selected verifier or compiler, version mismatch, probe error or probe-budget exhaustion each preserves the `supported` disposition and records `unsupported` with `unsupported_projection`/`tool-unavailable` and the FR-290 warning. A mismatch reports both versions. Post-probe tool loss records `failed` with the same code and cause. A verification stop records `incomplete` with its actual cause. Generated artifacts and independent model-level settlements survive. Each admitted item has exactly one record, and FR-301 determines the aggregate command exit separately. | Test |
 
 ## Dependencies
 
