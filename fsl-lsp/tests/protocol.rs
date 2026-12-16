@@ -19,10 +19,19 @@ fn cli() -> Command {
 }
 
 fn cli_check(path: &Path, text: &str) -> Value {
+    check_with_libraries(path, text, &[])
+}
+
+fn check_with_libraries(path: &Path, text: &str, libraries: &[(&str, &Path)]) -> Value {
     fs::write(path, text).expect("write the exact CLI input");
-    let outcome = cli()
-        .arg("check")
-        .arg(path)
+    let mut command = cli();
+    command.arg("check").arg(path);
+    for (identity, library) in libraries {
+        command
+            .arg("--library")
+            .arg(format!("{identity}={}", library.display()));
+    }
+    let outcome = command
         .args(["--format", "json"])
         .output()
         .expect("run the sibling fsl built from the same workspace");
@@ -97,11 +106,35 @@ fn request_result(editor: &mut Editor, method: &str, params: Value) -> Value {
     reply["result"].clone()
 }
 
+fn assert_foreign_diagnostics(actual: &Value, foreign_text: &str, foreign_uri: &str, cli: &Value) {
+    let expected = expected_diagnostics(foreign_text, cli);
+    let actual = actual
+        .as_array()
+        .expect("root publication is a diagnostic array");
+    assert!(!expected.is_empty());
+    assert_eq!(actual.len(), expected.len());
+    for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+        assert_eq!(actual["code"], expected["code"]);
+        assert_eq!(actual["message"], expected["message"]);
+        assert_eq!(actual["severity"], expected["severity"]);
+        let origin = json!({ "line": 0, "character": 0 });
+        assert_eq!(actual["range"], json!({ "start": origin, "end": origin }));
+        assert_eq!(actual["data"], cli[index]["locus"]);
+        assert_eq!(
+            actual["relatedInformation"][0]["location"],
+            json!({
+                "uri": foreign_uri, "range": expected["range"],
+            })
+        );
+    }
+}
+
 #[trace("FR-032-AC-1", "FR-032-AC-9")]
 #[test]
 fn lifecycle_and_recoverable_errors_preserve_the_stdio_connection() {
     let mut editor = Editor::start();
     let before = editor.request("textDocument/formatting", None);
+    assert_eq!(before["id"], 1);
     assert_eq!(before["error"]["code"], -32002);
     let capabilities = editor.initialize(json!({}));
     assert_eq!(capabilities["positionEncoding"], "utf-16");
@@ -110,14 +143,17 @@ fn lifecycle_and_recoverable_errors_preserve_the_stdio_connection() {
     assert_eq!(capabilities["documentFormattingProvider"], true);
 
     let unknown = editor.request("textDocument/undefinedMethod", Some(json!({})));
+    assert_eq!(unknown["id"], 3);
     assert_eq!(unknown["error"]["code"], -32601);
     let bad_params = editor.request("textDocument/formatting", Some(json!({})));
+    assert_eq!(bad_params["id"], 4);
     assert_eq!(bad_params["error"]["code"], -32602);
 
     let uri = json!({ "uri": URI });
     let formatting =
         json!({ "textDocument": uri, "options": { "tabSize": 2, "insertSpaces": true } });
     let unopened = editor.request("textDocument/formatting", Some(formatting));
+    assert_eq!(unopened["id"], 5);
     assert_eq!(unopened["error"]["code"], -32602);
 
     editor.send_frame(br#"{"jsonrpc":"2.0","method": "#);
@@ -125,8 +161,52 @@ fn lifecycle_and_recoverable_errors_preserve_the_stdio_connection() {
     assert_eq!(parse_error["jsonrpc"], "2.0");
     assert_eq!(parse_error.get("id"), Some(&Value::Null));
     assert_eq!(parse_error["error"]["code"], -32700);
+    editor.send_frame(
+        br#"{"jsonrpc":"2.0","id":200,"method":"textDocument/formatting","params":42}"#,
+    );
+    let bad_envelope = editor.read();
+    assert_eq!(bad_envelope.get("id"), Some(&Value::Null));
+    assert_eq!(bad_envelope["error"]["code"], -32600);
     let unknown_after = editor.request("unknownAfterMalformed", None);
+    assert_eq!(unknown_after["id"], 6);
     assert_eq!(unknown_after["error"]["code"], -32601);
+    editor.shutdown();
+}
+
+#[trace("FR-032-AC-1", "FR-032-AC-9")]
+#[test]
+fn a_trailing_bad_header_does_not_discard_the_preceding_complete_frame() {
+    let mut editor = Editor::start();
+    editor.initialize(json!({}));
+    editor.send_frame_with_trailing_header(
+        br#"{"jsonrpc":"2.0","id":"preceding-frame","method":"missingMethod"}"#,
+        b"Content-Length: missing\r\n\r\n",
+    );
+    let preceding = editor.read();
+    assert_eq!(preceding["id"], "preceding-frame");
+    assert_eq!(preceding["error"]["code"], -32601);
+    let terminal = editor.read();
+    assert_eq!(terminal.get("id"), Some(&Value::Null));
+    assert_eq!(terminal["error"]["code"], -32700);
+    editor.expect_exit(false);
+}
+
+#[trace("FR-032-AC-1", "FR-032-AC-9")]
+#[test]
+fn maximum_encoded_id_fits_a_reply_and_larger_ids_are_refused() {
+    let mut editor = Editor::start();
+    editor.initialize(json!({}));
+    let largest = "\0".repeat(4096);
+    let request = |id: &str| json!({ "jsonrpc": "2.0", "id": id, "method": "missingMethod" });
+    editor.send_frame(&serde_json::to_vec(&request(&largest)).unwrap());
+    let reply = editor.read();
+    assert_eq!(reply["id"], largest);
+    assert_eq!(reply["error"]["code"], -32601);
+
+    editor.send_frame(&serde_json::to_vec(&request(&"\0".repeat(4097))).unwrap());
+    let refused = editor.read();
+    assert_eq!(refused.get("id"), Some(&Value::Null));
+    assert_eq!(refused["error"]["code"], -32600);
     editor.shutdown();
 }
 
@@ -394,5 +474,172 @@ fn editor_session_uses_the_same_fsl_answers_as_the_cli() {
         "textDocument/didClose",
         Some(json!({ "textDocument": { "uri": uri } })),
     );
+    editor.shutdown();
+}
+
+#[trace("FR-032-AC-2", "FR-032-AC-3", "FR-032-AC-9", "FR-032-AC-10")]
+#[test]
+fn dependency_overlays_refresh_root_diagnostics_and_keep_publication_ownership() {
+    const IDENTITY: &str = "driver/check-library";
+    const ROOT: &str = include_str!("../../fsl-cli/tests/fixtures/check-with-library.fsl");
+    const LIBRARY: &str = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        predicate Ready using v (ready: Boolean): Boolean { ready }\n";
+    let invalid_library = LIBRARY
+        .trim_end()
+        .strip_suffix('}')
+        .expect("library closing delimiter");
+    let directory = tempfile::tempdir().expect("dependency session directory");
+    let root = directory.path().join("root.fsl");
+    let library = directory.path().join("library.fsl");
+    let unrelated = directory.path().join("unrelated.fsl");
+    fs::write(&library, invalid_library).expect("stage invalid dependency disk bytes");
+    let disk_outcome = check_with_libraries(&root, ROOT, &[(IDENTITY, &library)]);
+    let root_uri = url::Url::from_file_path(&root).unwrap();
+    let library_uri = url::Url::from_file_path(&library).unwrap();
+    let unrelated_uri = url::Url::from_file_path(&unrelated).unwrap();
+    let root_uri = root_uri.as_str();
+    let library_uri = library_uri.as_str();
+    let alternate_library_uri = library_uri.replace("library.fsl", "%6Cibrary.fsl");
+
+    let mut editor = Editor::start();
+    editor.initialize_with_options(
+        json!({ "textDocument": { "publishDiagnostics": { "relatedInformation": true } } }),
+        Some(json!({ (root_uri): { "libraries": { (IDENTITY): library_uri } } })),
+    );
+    editor.open(root_uri, 1, ROOT);
+    let first_publication = editor.read();
+    assert_eq!(
+        first_publication["method"],
+        "textDocument/publishDiagnostics"
+    );
+    assert_eq!(
+        first_publication["params"]["uri"], root_uri,
+        "only the checked root owns this result"
+    );
+    assert_eq!(first_publication["params"]["version"], 1);
+    assert_foreign_diagnostics(
+        &first_publication["params"]["diagnostics"],
+        invalid_library,
+        library_uri,
+        &disk_outcome,
+    );
+
+    editor.open(library_uri, 1, LIBRARY);
+    assert_eq!(editor.diagnostics(root_uri, 1), json!([]));
+    assert_eq!(editor.diagnostics(library_uri, 1), json!([]));
+
+    editor.open(&alternate_library_uri, 1, invalid_library);
+    let alias_error = editor.find("same-path overlay rejection", |packet| {
+        packet["method"] == "window/logMessage"
+    });
+    assert!(alias_error.get("id").is_none());
+    editor.open(unrelated_uri.as_str(), 1, invalid_library);
+    assert!(!editor
+        .diagnostics(unrelated_uri.as_str(), 1)
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let position = utf16_position(ROOT, ROOT.find("L::Ready").unwrap() + "L::".len());
+    let definition = request_result(
+        &mut editor,
+        "textDocument/definition",
+        json!({
+            "textDocument": { "uri": root_uri }, "position": position,
+        }),
+    );
+    assert_eq!(
+        definition["uri"], library_uri,
+        "only the accepted overlay supplies the library"
+    );
+
+    editor.notify(
+        "textDocument/didClose",
+        Some(json!({ "textDocument": { "uri": library_uri } })),
+    );
+    let restored = editor.find(
+        "root dependency refusal after closing the overlay",
+        |packet| {
+            packet["method"] == "textDocument/publishDiagnostics"
+                && packet["params"]["uri"] == root_uri
+                && packet["params"]["diagnostics"]
+                    .as_array()
+                    .is_some_and(|rows| !rows.is_empty())
+        },
+    );
+    assert_eq!(
+        restored["params"]["version"], 1,
+        "dependent change did not edit the root version"
+    );
+    assert_foreign_diagnostics(
+        &restored["params"]["diagnostics"],
+        invalid_library,
+        library_uri,
+        &disk_outcome,
+    );
+    editor.shutdown();
+}
+
+#[trace("FR-032-AC-5", "FR-032-AC-6")]
+#[test]
+fn qualified_completion_edits_the_full_authored_name() {
+    const IDENTITY: &str = "test/overlapping-members";
+    const ROOT: &str = "language \"ix:native\" edition \"1-draft\";\n\
+        profile p = \"filament.value.complete/v1\";\n\
+        import \"test/overlapping-members\" as g;\n\
+        union g { both(Boolean, Integer), make(Boolean, Integer) }\n\
+        function useUnion using p(x: Boolean): g pure { g::make(x, 1) }\n";
+    const LIBRARY: &str = "language \"ix:native\" edition \"1-draft\";\n\
+        profile p = \"filament.value.complete/v1\";\n\
+        record Payload { ok: Boolean; }\n\
+        function both using p(x: Boolean, n: Integer): Boolean pure { x }\n\
+        function inspect using p(x: Boolean, n: Integer): Boolean pure { x }\n\
+        function ineligible using p(x: Payload, n: Integer): Boolean pure { x.ok }\n";
+    let directory = tempfile::tempdir().expect("qualified completion directory");
+    let root = directory.path().join("qualified.fsl");
+    let library = directory.path().join("library.fsl");
+    fs::write(&library, LIBRARY).expect("stage completion dependency");
+    let root_uri = url::Url::from_file_path(root).unwrap();
+    let library_uri = url::Url::from_file_path(library).unwrap();
+    let root_uri = root_uri.as_str();
+
+    let mut editor = Editor::start();
+    editor.initialize_with_options(
+        json!({}),
+        Some(json!({ (root_uri): { "libraries": { (IDENTITY): library_uri.as_str() } } })),
+    );
+    editor.open(root_uri, 1, ROOT);
+    assert_eq!(editor.diagnostics(root_uri, 1), json!([]));
+    let start = ROOT
+        .find("g::make(")
+        .expect("qualified constructor in fixture");
+    let end = start + "g::make".len();
+    let rows = request_result(
+        &mut editor,
+        "textDocument/completion",
+        json!({
+            "textDocument": { "uri": root_uri }, "position": utf16_position(ROOT, start + "g::".len()),
+        }),
+    );
+    let entries = rows
+        .as_array()
+        .or_else(|| rows["items"].as_array())
+        .expect("completion candidates");
+    let completion = entries
+        .iter()
+        .find(|item| item["label"] == "g::inspect")
+        .expect("FSL qualified candidate");
+    assert_eq!(completion["filterText"], "g::inspect");
+    let edit = &completion["textEdit"];
+    assert_eq!(
+        edit["range"],
+        json!({ "start": utf16_position(ROOT, start), "end": utf16_position(ROOT, end) })
+    );
+    let mut result = ROOT.to_owned();
+    result.replace_range(
+        start..end,
+        edit["newText"].as_str().expect("returned replacement"),
+    );
+    assert_eq!(result, ROOT.replace("g::make", "g::inspect"));
     editor.shutdown();
 }

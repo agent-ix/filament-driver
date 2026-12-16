@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use std::io::Read;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -15,6 +17,7 @@ pub(super) struct Editor {
     child: Child,
     input: ChildStdin,
     output: Receiver<Result<Value, String>>,
+    pending: RefCell<VecDeque<Value>>,
     last_id: u32,
 }
 
@@ -57,6 +60,7 @@ impl Editor {
             child,
             input,
             output,
+            pending: RefCell::default(),
             last_id: 0,
         }
     }
@@ -65,6 +69,17 @@ impl Editor {
         Encoder::default()
             .write_frame(&mut self.input, body)
             .expect("send and flush an editor packet");
+    }
+
+    pub(super) fn send_frame_with_trailing_header(&mut self, body: &[u8], header: &[u8]) {
+        let mut combined = Encoder::default()
+            .encode(body)
+            .expect("encode complete frame");
+        combined.extend_from_slice(header);
+        self.input
+            .write_all(&combined)
+            .expect("send both frames together");
+        self.input.flush().expect("flush both frames together");
     }
 
     fn send(&mut self, frame: &Value) {
@@ -91,6 +106,9 @@ impl Editor {
     }
 
     pub(super) fn read(&self) -> Value {
+        if let Some(packet) = self.pending.borrow_mut().pop_front() {
+            return packet;
+        }
         self.output
             .recv_timeout(MESSAGE_TIMEOUT)
             .expect("server produced a packet before the deadline")
@@ -105,6 +123,14 @@ impl Editor {
     }
 
     pub(super) fn find(&self, expected: &str, matches: impl Fn(&Value) -> bool) -> Value {
+        let index = self.pending.borrow().iter().position(&matches);
+        if let Some(index) = index {
+            return self
+                .pending
+                .borrow_mut()
+                .remove(index)
+                .expect("buffered packet");
+        }
         let start = Instant::now();
         loop {
             let remaining = MESSAGE_TIMEOUT
@@ -118,11 +144,29 @@ impl Editor {
             if matches(&packet) {
                 return packet;
             }
+            let mut pending = self.pending.borrow_mut();
+            assert!(
+                pending.len() < 64,
+                "too many unrelated packets waiting for {expected}"
+            );
+            pending.push_back(packet);
         }
     }
 
     pub(super) fn initialize(&mut self, capabilities: Value) -> Value {
-        let reply = self.request("initialize", Some(json!({ "capabilities": capabilities })));
+        self.initialize_with_options(capabilities, None)
+    }
+
+    pub(super) fn initialize_with_options(
+        &mut self,
+        capabilities: Value,
+        options: Option<Value>,
+    ) -> Value {
+        let mut params = json!({ "capabilities": capabilities });
+        if let Some(options) = options {
+            params["initializationOptions"] = options;
+        }
+        let reply = self.request("initialize", Some(params));
         assert!(reply.get("error").is_none(), "initialize refused: {reply}");
         self.notify("initialized", Some(json!({})));
         reply["result"]["capabilities"].clone()
@@ -149,10 +193,14 @@ impl Editor {
         let reply = self.request("shutdown", None);
         assert_eq!(reply.get("result"), Some(&Value::Null), "{reply}");
         self.notify("exit", None);
+        self.expect_exit(true);
+    }
+
+    pub(super) fn expect_exit(mut self, successful: bool) {
         let start = Instant::now();
         loop {
             if let Some(status) = self.child.try_wait().expect("read server child status") {
-                assert!(status.success(), "server exited {status}");
+                assert_eq!(status.success(), successful, "server exited {status}");
                 break;
             }
             assert!(

@@ -17,23 +17,31 @@ diagnostics, formatted text, checked bindings, and completion candidates.
 - The program uses a shared protocol codec and writes only protocol frames to
   stdout. It reports invalid known notifications without changing document
   state or replying with a JSON-RPC response. Unrecoverable framing errors end
-  the connection with a transport failure.
+  the connection with a transport failure after the program delivers any
+  preceding complete frames. An oversized result produces a compact error
+  carrying the original admitted request ID.
 - The server applies sequential content changes atomically and advances the
   version only after accepting the whole change. Save uses the open text.
   Close removes that text and clears diagnostics. Reopening a URI creates a
   distinct snapshot even if the client reuses its version number.
 - The server includes the exact checked version with each diagnostic
   publication and clears earlier diagnostics when FSL returns an empty set.
+  Each checked root owns its complete publication. A foreign locus is
+  retained without overwriting diagnostics from an independent check of that
+  foreign document. Accepted changes in the availability or content of an
+  explicitly configured overlay invalidate the dependent roots' snapshots.
 - Formatting previews preserve the buffer until the client sends a change.
   An already formatted buffer produces an empty edit list.
 - Definition and reference locations use the sources that own the checked
   spans. References include the declaration only when requested. Completion
-  uses the spellings FSL supplies.
+  uses the spellings and replacement loci FSL supplies.
 - The server uses UTF-16 by default and supports negotiation of UTF-8,
   UTF-16, or UTF-32. It refuses ranges that split a Unicode scalar.
 - The server stops queued requests before invoking FSL and signals the
   original FSL cancellation handle for running work. Cancellation produces
-  exactly one terminal response for the request.
+  exactly one terminal response for the request instance. Shutdown settles
+  admitted requests before returning. No late result from a completed request
+  instance can settle another request that uses the same protocol ID.
 
 ## Acceptance Criteria
 

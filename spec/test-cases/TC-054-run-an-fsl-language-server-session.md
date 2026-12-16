@@ -28,23 +28,35 @@ the `fsl` CLI from the same dependency revision.
    the server's text before the client sends an edit.
 4. Request a definition, references with and without the declaration, and a
    completion. Assert the checked location, authored uses, and completion
-   spelling. Use Unicode text before checked tokens to distinguish byte and
+   spelling. Apply a qualified completion and assert the exact replacement
+   text. Use Unicode text before checked tokens to distinguish byte and
    code-unit indices. Exercise UTF-16 by default and negotiated UTF-8 and
    UTF-32, including ranged edits over line endings and invalid boundaries.
 5. Send an unknown request, unopened-document request, bad parameters, and a
-   complete frame containing invalid JSON. Check the returned errors and then
-   complete a valid operation. Save with older content still on disk, then
+   complete frame containing invalid JSON. Check the exact codes and IDs and
+   then complete a valid operation. Verify that an oversized result yields a
+   compact error with the largest admitted ID, and a complete message followed
+   by an invalid header is delivered before the terminal framing failure.
+   Save with older content still on disk, then
    close and verify that diagnostics clear. Shut down, send exit, and verify
    a successful process exit even if the client pipe remains open.
 6. Synchronize a worker result with a newer version and with a close/reopen
    that reuses a version. Verify that obsolete payloads never publish. Exercise
-   queued cancellation and cancellation during FSL work with deterministic
-   synchronization. Verify that the worker receives the cancellation and that
-   a later request completes.
+   queued cancellation, cancellation during FSL work, cancellation before
+   output commit, and shutdown with work outstanding using deterministic
+   synchronization. Verify that the worker receives cancellation, that a
+   reused ID can complete independently of a previous worker result, and that
+   an overlapping duplicate does not replace the original request.
 7. Select the largest tracked FSL source fixture by byte length. Establish
    initial diagnostics, send one identified change and measure elapsed time
    until diagnostics for that version arrive. Record the fixture, size,
    selected inputs, build profile, platform and elapsed milliseconds.
+8. Compare a dependency-owned diagnostic against `fsl check` with the same
+   configured dependency. Open a different unsaved version of that dependency,
+   then close it to restore the disk source without changing the root version.
+   Verify that the root diagnostic set refreshes, a stale held result is
+   discarded, and the dependency's own publication is independent. Open an
+   unrelated file and verify that it is not supplied as an overlay.
 
 ## Expected Results
 
