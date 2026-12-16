@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Projection of native FSL check and canonical formatting answers.
 
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -108,7 +109,7 @@ struct Locations<'a> {
     snapshot: &'a Snapshot,
     encoding: Encoding,
     sources: &'a [Source],
-    indexed: HashMap<&'a RawSourceRef, Positions<'a>>,
+    indexed: HashMap<&'a RawSourceRef, (Uri, Positions<'a>)>,
 }
 
 impl Locations<'_> {
@@ -158,12 +159,17 @@ impl Locations<'_> {
             ),
             _ => return None,
         };
-        let uri = checked_uri(self.snapshot, source)?;
-        let positions = self
-            .indexed
-            .entry(source.reference())
-            .or_insert_with(|| Positions::new(source.text(), self.encoding));
-        Some(Location::new(uri, positions.range(start, end).ok()?))
+        let (uri, positions) = match self.indexed.entry(source.reference()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert((
+                checked_uri(self.snapshot, source)?,
+                Positions::new(source.text(), self.encoding),
+            )),
+        };
+        Some(Location::new(
+            uri.clone(),
+            positions.range(start, end).ok()?,
+        ))
     }
 }
 
