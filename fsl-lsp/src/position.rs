@@ -131,11 +131,11 @@ impl<'a> Positions<'a> {
     }
 
     pub(crate) fn bytes(&self, range: LspRange) -> Result<Range<usize>, PositionError> {
-        let start = self.offset(range.start)?;
-        let end = self.offset(range.end)?;
-        if end < start {
+        if range.end < range.start {
             return Err(PositionError::Reversed);
         }
+        let start = self.offset(range.start)?;
+        let end = self.offset(range.end)?;
         Ok(start..end)
     }
 
@@ -188,6 +188,10 @@ mod tests {
         assert_eq!(
             utf16.offset(Position::new(0, 3)),
             Err(PositionError::Boundary)
+        );
+        assert_eq!(
+            utf16.bytes(LspRange::new(Position::new(0, 10), Position::new(0, 9))),
+            Err(PositionError::Reversed)
         );
     }
 }

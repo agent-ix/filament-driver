@@ -302,7 +302,7 @@ impl Documents {
     ) -> Result<Update, DocumentError> {
         let file = File::new(uri)?;
         let current = self.find(&file)?;
-        if version <= current.stamp.version || changes.is_empty() {
+        if version <= current.stamp.version {
             return Err(DocumentError::Version);
         }
         let previous = current.text.len();
@@ -476,4 +476,29 @@ fn apply_changes(
         text.replace_range(range, &change.text);
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    #[trace("FR-032-AC-2", "FR-032-AC-10")]
+    #[test]
+    fn a_new_version_without_text_changes_still_retires_the_old_snapshot() {
+        let uri: Uri = "file:///fsl/unchanged.fsl".parse().unwrap();
+        let mut documents = Documents::default();
+        documents.open(uri.clone(), 1, "source".into()).unwrap();
+        let first = documents
+            .snapshot(&documents.stamp(uri.clone()).unwrap())
+            .unwrap();
+        documents
+            .change(uri.clone(), 2, Vec::new(), Encoding::Utf16)
+            .unwrap();
+        assert!(!documents.is_current(&first));
+        let second = documents.snapshot(&documents.stamp(uri).unwrap()).unwrap();
+        assert_eq!(second.stamp.version, 2);
+        assert_eq!(second.text.as_ref(), "source");
+    }
 }
