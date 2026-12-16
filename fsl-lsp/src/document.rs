@@ -29,8 +29,10 @@ pub(crate) enum DocumentError {
     Version,
     #[error("Document or configured inputs exceed the language server limits")]
     Limit,
-    #[error("Document changes exceed the language server edit work limit")]
+    #[error("Document changes exceed the language server edit work limit. Retry this version, send full text, or reopen the document")]
     EditWork,
+    #[error("Document change needs a full-text replacement or reopen to resynchronize")]
+    Resynchronize,
     #[error("Invalid document input configuration")]
     Configuration,
     #[error("FSL refused the configured integer-division definition")]
@@ -218,8 +220,14 @@ struct Document {
     stamp: Stamp,
     text: Arc<str>,
     text_generation: u64,
+    refused_change: Option<RefusedChange>,
     dirty: bool,
     has_diagnostics: bool,
+}
+
+struct RefusedChange {
+    version: i32,
+    can_retry_ranged: bool,
 }
 
 #[derive(Default)]
@@ -293,6 +301,7 @@ impl Documents {
                 stamp,
                 text: text.into(),
                 text_generation: self.generation,
+                refused_change: None,
                 dirty: false,
                 has_diagnostics: false,
             },
@@ -309,26 +318,58 @@ impl Documents {
         encoding: Encoding,
     ) -> Result<Update, DocumentError> {
         let file = File::new(uri)?;
-        let current = self.find(&file)?;
+        let current = self
+            .open
+            .get_mut(&file.path)
+            .filter(|document| document.stamp.uri == file.uri)
+            .ok_or(DocumentError::NotOpen)?;
         if version <= current.stamp.version {
             return Err(DocumentError::Version);
         }
+        let starts_with_full_text = changes.first().is_some_and(|change| change.range.is_none());
+        // The first refused version can still retry against the retained base.
+        // A later observed version may depend on a missing edit, even if the
+        // original refused version subsequently arrives again.
+        let can_retry_ranged = changes.first().is_some_and(|change| change.range.is_some())
+            && current
+                .refused_change
+                .as_ref()
+                .is_none_or(|refused| refused.version == version && refused.can_retry_ranged);
+        if let Some(refused) = &mut current.refused_change {
+            if version < refused.version {
+                return Err(DocumentError::Resynchronize);
+            }
+            if !starts_with_full_text && !can_retry_ranged {
+                if version > refused.version {
+                    refused.version = version;
+                    refused.can_retry_ranged = false;
+                }
+                return Err(DocumentError::Resynchronize);
+            }
+        }
         let previous = current.text.len();
         let mut remaining_work = MAX_CHANGE_WORK;
-        let text = apply_changes(
+        let result = apply_changes(
             &current.text,
             changes,
             encoding,
             MAX_DOCUMENT_BYTES.min(MAX_OPEN_BYTES - (self.open_bytes - previous)),
             &mut remaining_work,
-        )?;
+        );
+        let text = match result {
+            Ok(text) => text,
+            Err(error) => {
+                current.refused_change = Some(RefusedChange {
+                    version,
+                    can_retry_ranged,
+                });
+                return Err(error);
+            }
+        };
         self.open_bytes = self.open_bytes - previous + text.len();
-        let current = self
-            .open
-            .get_mut(&file.path)
-            .expect("the admitted document is open");
         current.stamp.version = version;
         current.text = text.into();
+        current.refused_change = None;
         Ok(self.invalidate(&file.path))
     }
 
@@ -468,7 +509,7 @@ impl Documents {
     }
 }
 
-#[implements("FR-032-AC-2", "FR-032-AC-7")]
+#[implements("FR-032-AC-2")]
 fn apply_changes(
     original: &str,
     changes: Vec<TextDocumentContentChangeEvent>,
@@ -507,7 +548,7 @@ mod tests {
 
     use super::*;
 
-    #[trace("FR-032-AC-2", "FR-032-AC-7")]
+    #[trace("FR-032-AC-2")]
     #[test]
     fn ranged_batch_work_is_charged_before_scanning_and_rolls_back_on_refusal() {
         let text = "x".repeat(MAX_DOCUMENT_BYTES / 2);
@@ -554,6 +595,21 @@ mod tests {
         let current = documents.snapshot(&documents.stamp(uri).unwrap()).unwrap();
         assert_eq!(current.stamp.version, 2);
         assert!(current.text.starts_with("yx"));
+        documents
+            .change(
+                current.stamp.uri.clone(),
+                3,
+                vec![TextDocumentContentChangeEvent {
+                    range: range(1, 2),
+                    range_length: None,
+                    text: "z".into(),
+                }],
+                Encoding::Utf16,
+            )
+            .unwrap();
+        let third = documents.stamp(current.stamp.uri).unwrap();
+        assert_eq!(third.version, 3);
+        assert!(documents.snapshot(&third).unwrap().text.starts_with("yz"));
     }
 
     #[trace("FR-032-AC-2", "FR-032-AC-10")]

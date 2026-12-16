@@ -398,6 +398,73 @@ fn split_surrogate_rolls_back_the_change_and_reopen_can_reuse_the_version() {
     editor.shutdown();
 }
 
+#[trace("FR-032-AC-2")]
+#[test]
+fn a_refused_ranged_batch_requires_resynchronization_before_later_relative_edits() {
+    let original = format!("{SOURCE}{}", " ".repeat(256 * 1024));
+    let edited = original.replacen("= label()", "= missing()", 1);
+    let start = edited.find("missing").unwrap();
+    let replace = |text: &str, width: usize, replacement: &str| {
+        json!({
+            "range": { "start": utf16_position(text, start), "end": utf16_position(text, start + width) },
+            "text": replacement
+        })
+    };
+    let mut editor = Editor::start();
+    editor.initialize(json!({}));
+    editor.open(URI, 1, &original);
+    assert_eq!(editor.diagnostics(URI, 1), json!([]));
+
+    let mut oversized = vec![replace(&original, "label".len(), "missing")];
+    oversized.extend(std::iter::repeat_n(json!({
+        "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } },
+        "text": ""
+    }), 32));
+    let send = |editor: &mut Editor, version, changes, reason| {
+        editor.notify(
+            "textDocument/didChange",
+            Some(json!({
+                "textDocument": { "uri": URI, "version": version }, "contentChanges": changes,
+            })),
+        );
+        let log = editor.read();
+        assert_eq!(log["method"], "window/logMessage");
+        assert_eq!(log["params"]["message"], reason);
+        assert!(log.get("id").is_none());
+    };
+    send(&mut editor, 2, oversized, "Document changes exceed the language server edit work limit. Retry this version, send full text, or reopen the document");
+    let resync = "Document change needs a full-text replacement or reopen to resynchronize";
+    send(
+        &mut editor,
+        3,
+        vec![replace(&edited, "missing".len(), "label")],
+        resync,
+    );
+    send(
+        &mut editor,
+        2,
+        vec![replace(&original, "label".len(), "missing")],
+        resync,
+    );
+    editor.notify(
+        "textDocument/didSave",
+        Some(json!({ "textDocument": { "uri": URI } })),
+    );
+    assert_eq!(editor.diagnostics(URI, 1), json!([]));
+
+    change_text(&mut editor, URI, 3, &edited);
+    assert!(!editor.diagnostics(URI, 3).as_array().unwrap().is_empty());
+    editor.notify(
+        "textDocument/didChange",
+        Some(json!({
+            "textDocument": { "uri": URI, "version": 4 },
+            "contentChanges": [replace(&edited, "missing".len(), "label")],
+        })),
+    );
+    assert_eq!(editor.diagnostics(URI, 4), json!([]));
+    editor.shutdown();
+}
+
 #[trace(
     "FR-032-AC-1",
     "FR-032-AC-2",

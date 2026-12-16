@@ -36,7 +36,11 @@ the `fsl` CLI from the same dependency revision.
    code-unit indices. Exercise UTF-16 by default and negotiated UTF-8 and
    UTF-32, including ranged edits over line endings and invalid boundaries.
    Use a deterministic work budget to refuse a batch of ranged edits before
-   its next scan and verify that both prior text and version still apply.
+   its next scan and verify that both prior text and version still apply. Check
+   a same-version retry before any later update. In a separate session, send a
+   later ranged change based on the refused edit and verify that it logs a
+   refusal. Recover with full text and verify that a subsequent ranged edit
+   applies against the replacement.
 5. Send an unknown request, unopened-document request, bad parameters, and a
    complete frame containing invalid JSON. Check the exact codes and IDs and
    then complete a valid operation. Send positional arrays in place of LSP

@@ -24,6 +24,10 @@ diagnostics, formatted text, checked bindings, and completion candidates.
 - The server applies sequential content changes atomically and advances the
   version only after accepting the whole change. It refuses batches that exceed
   its cumulative edit work budget and preserves the preceding text and version.
+  A refused ranged change can retry at its version until a later update arrives.
+  After a later update arrives, the server needs a leading full-text replacement
+  at or beyond the latest refused version, or a close and reopen, before applying
+  ranges again.
   Save uses the open text.
   Close removes that text and clears diagnostics. Reopening a URI creates a
   distinct snapshot even if the client reuses its version number.
@@ -55,7 +59,7 @@ diagnostics, formatted text, checked bindings, and completion candidates.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-032-AC-1 | The standalone `fsl-lsp` binary completes a standard LSP session over stdio. | Test |
-| FR-032-AC-2 | Open, change, save and close leave the indicated client snapshot current. A change refused for exceeding the edit work budget preserves the preceding text and version. | Test |
+| FR-032-AC-2 | Open, change, save and close leave the indicated client snapshot current. An edit batch refused for exceeding the work budget preserves the preceding text and version. A same-version retry can restore synchronization before a later update arrives. Once a later update arrives, ranges require a full-text replacement or reopen. | Test |
 | FR-032-AC-3 | A versioned diagnostic set admitted for publication matches the codes, messages and spans from `fsl check` on the same text and selected inputs, with FSL refusals projected as LSP `ERROR`. A set exceeding the output limit produces an empty diagnostic publication for the checked root and version and a log message. | Test |
 | FR-032-AC-4 | Applying the LSP formatting edits yields the exact `fsl format` bytes for the same input. | Test |
 | FR-032-AC-5 | Definition, references and completion project the matching revision-bound checked FSL answer. | Test |
