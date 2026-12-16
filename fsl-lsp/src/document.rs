@@ -232,7 +232,7 @@ pub(crate) struct Documents {
 impl Documents {
     pub(crate) fn configured(options: Option<serde_json::Value>) -> Result<Self, DocumentError> {
         let options = match options {
-            Some(options) => serde_json::from_value::<BTreeMap<Uri, InputOptions>>(options)
+            Some(options) => serde_json::from_value::<BTreeMap<String, InputOptions>>(options)
                 .map_err(|_| DocumentError::Configuration)?,
             None => BTreeMap::new(),
         };
@@ -241,6 +241,7 @@ impl Documents {
         }
         let mut config = BTreeMap::new();
         for (uri, inputs) in options {
+            let uri = uri.parse::<Uri>().map_err(|_| DocumentError::Uri)?;
             let file = File::new(uri)?;
             if config
                 .insert(file.path, Arc::new(Configured::new(inputs)?))
