@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod diagnostic;
 mod document;
 mod position;
 mod server;
