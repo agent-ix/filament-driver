@@ -2140,7 +2140,7 @@ fn an_unmapped_plugin_cause_reaches_fsl_as_a_typed_entry_refusal() {
 }
 
 /// The owner's mapped no-instance terminal remains typed through Driver settlement.
-#[trace("FR-006-AC-2", "FR-006-AC-15")]
+#[trace("FR-006-AC-2")]
 #[test]
 fn a_no_instance_plugin_cause_reaches_settlement_as_inconclusive() {
     let request = AnalyzeRequest::new(

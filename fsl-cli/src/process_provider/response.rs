@@ -200,14 +200,22 @@ mod tests {
         let retained = retain_fr331_response(response, &BackendId::new("fsl.test"))
             .unwrap_or_else(|error| panic!("the sparse fixture is valid FR-331: {error}"));
         assert_eq!(retained.items.len(), 2);
+        assert_eq!(retained.items[0].request_index, 0);
+        assert_eq!(retained.items[1].request_index, 1);
         assert!(matches!(
             retained.items[0].result.as_ref().unwrap().item,
             ProcessProviderItemOutcome::Disposition
         ));
+        let second = retained.items[1].result.as_ref().unwrap();
         assert!(matches!(
-            retained.items[1].result.as_ref().unwrap().item,
-            ProcessProviderItemOutcome::Result { .. }
+            &second.item,
+            ProcessProviderItemOutcome::Result {
+                capability_kind,
+                kind: Fr331ResultKind::Inconclusive,
+            } if capability_kind == "value-validity"
         ));
+        assert_eq!(second.response["results"][0]["request_index"], 1);
+        assert_eq!(second.response["results"][0]["cause"]["type"], "replay-parity");
     }
 
     #[trace("FR-006-AC-31")]
