@@ -7,14 +7,15 @@ use std::sync::Arc;
 use fsl_replay::{admit_integer_division, AdmittedIntegerDivision, DefinitionReference};
 use ix_trace_rs::implements;
 use lsp_types::{TextDocumentContentChangeEvent, Uri};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::position::{Encoding, PositionError, Positions};
-use crate::wire::MAX_DOCUMENT_BYTES;
+use crate::wire::{check_named_objects, MAX_DOCUMENT_BYTES};
 
 const MAX_DOCUMENTS: usize = 64;
 const MAX_OPEN_BYTES: usize = 16 * MAX_DOCUMENT_BYTES;
 const MAX_INPUTS_PER_DOCUMENT: usize = 64;
+const MAX_CHANGE_WORK: usize = 8 * MAX_DOCUMENT_BYTES;
 
 #[derive(Clone, Copy, Debug, thiserror::Error, PartialEq, Eq)]
 pub(crate) enum DocumentError {
@@ -28,6 +29,8 @@ pub(crate) enum DocumentError {
     Version,
     #[error("Document or configured inputs exceed the language server limits")]
     Limit,
+    #[error("Document changes exceed the language server edit work limit")]
+    EditWork,
     #[error("Invalid document input configuration")]
     Configuration,
     #[error("FSL refused the configured integer-division definition")]
@@ -83,7 +86,7 @@ impl File {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 struct InputOptions {
     models: BTreeMap<String, Uri>,
@@ -92,7 +95,7 @@ struct InputOptions {
     integer_division: Option<DefinitionReference>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ExtensionOptions {
     authority: String,
@@ -232,8 +235,12 @@ pub(crate) struct Documents {
 impl Documents {
     pub(crate) fn configured(options: Option<serde_json::Value>) -> Result<Self, DocumentError> {
         let options = match options {
-            Some(options) => serde_json::from_value::<BTreeMap<String, InputOptions>>(options)
-                .map_err(|_| DocumentError::Configuration)?,
+            Some(options) => {
+                let parsed = BTreeMap::<String, InputOptions>::deserialize(&options)
+                    .map_err(|_| DocumentError::Configuration)?;
+                check_named_objects(&options, &parsed).map_err(|_| DocumentError::Configuration)?;
+                parsed
+            }
             None => BTreeMap::new(),
         };
         if options.len() > MAX_DOCUMENTS {
@@ -307,11 +314,13 @@ impl Documents {
             return Err(DocumentError::Version);
         }
         let previous = current.text.len();
+        let mut remaining_work = MAX_CHANGE_WORK;
         let text = apply_changes(
             &current.text,
             changes,
             encoding,
             MAX_DOCUMENT_BYTES.min(MAX_OPEN_BYTES - (self.open_bytes - previous)),
+            &mut remaining_work,
         )?;
         self.open_bytes = self.open_bytes - previous + text.len();
         let current = self
@@ -459,14 +468,26 @@ impl Documents {
     }
 }
 
+#[implements("FR-032-AC-2", "FR-032-AC-7")]
 fn apply_changes(
     original: &str,
     changes: Vec<TextDocumentContentChangeEvent>,
     encoding: Encoding,
     limit: usize,
+    remaining_work: &mut usize,
 ) -> Result<String, DocumentError> {
+    fn charge(remaining: &mut usize, work: usize) -> Result<(), DocumentError> {
+        *remaining = remaining.checked_sub(work).ok_or(DocumentError::EditWork)?;
+        Ok(())
+    }
+
+    charge(remaining_work, original.len())?;
     let mut text = original.to_owned();
     for change in changes {
+        // Charge before the line index, two endpoint scans, a possible tail
+        // move, and copying the replacement. Even no-op ranges consume work.
+        let range_work = change.range.map_or(0, |_| 4 * text.len());
+        charge(remaining_work, 1 + range_work + change.text.len())?;
         let range = match change.range {
             Some(range) => Positions::new(&text, encoding).bytes(range)?,
             None => 0..text.len(),
@@ -482,8 +503,58 @@ fn apply_changes(
 #[cfg(test)]
 mod tests {
     use ix_trace_rs::trace;
+    use lsp_types::{Position, Range};
 
     use super::*;
+
+    #[trace("FR-032-AC-2", "FR-032-AC-7")]
+    #[test]
+    fn ranged_batch_work_is_charged_before_scanning_and_rolls_back_on_refusal() {
+        let text = "x".repeat(MAX_DOCUMENT_BYTES / 2);
+        let range = |start, end| Some(Range::new(Position::new(0, start), Position::new(0, end)));
+        let replace = TextDocumentContentChangeEvent {
+            range: range(0, 1),
+            range_length: None,
+            text: "y".into(),
+        };
+        let noop = TextDocumentContentChangeEvent {
+            range: range(0, 0),
+            range_length: None,
+            text: String::new(),
+        };
+        let changes = vec![replace.clone(), noop.clone(), noop.clone(), noop];
+        let mut work = MAX_CHANGE_WORK;
+        assert_eq!(
+            apply_changes(
+                &text,
+                changes.clone(),
+                Encoding::Utf16,
+                MAX_DOCUMENT_BYTES,
+                &mut work
+            ),
+            Err(DocumentError::EditWork)
+        );
+        let accepted_cost = text.len() + (4 * text.len() + 2) + 2 * (4 * text.len() + 1);
+        assert_eq!(work, MAX_CHANGE_WORK - accepted_cost);
+
+        let mut documents = Documents::default();
+        let uri: Uri = "file:///fsl/edit-work.fsl".parse().unwrap();
+        documents.open(uri.clone(), 1, text.clone()).unwrap();
+        let original = documents.stamp(uri.clone()).unwrap();
+        assert!(matches!(
+            documents.change(uri.clone(), 2, changes, Encoding::Utf16),
+            Err(DocumentError::EditWork)
+        ));
+        let retained = documents.snapshot(&original).unwrap();
+        assert_eq!(retained.stamp.version, 1);
+        assert_eq!(retained.text.as_ref(), text);
+        documents
+            .change(uri.clone(), 2, vec![replace], Encoding::Utf16)
+            .unwrap();
+        let current = documents.snapshot(&documents.stamp(uri).unwrap()).unwrap();
+        assert_eq!(current.stamp.version, 2);
+        assert!(current.text.starts_with("yx"));
+    }
 
     #[trace("FR-032-AC-2", "FR-032-AC-10")]
     #[test]
@@ -504,7 +575,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[trace("FR-032-AC-2", "FR-032-AC-10")]
+    #[trace("FR-032-AC-2")]
     #[test]
     fn a_parent_component_after_a_symlink_keeps_native_path_traversal() {
         use std::fs;

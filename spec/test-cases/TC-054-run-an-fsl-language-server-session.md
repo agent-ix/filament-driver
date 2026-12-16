@@ -18,10 +18,13 @@ the `fsl` CLI from the same dependency revision.
 1. Start `fsl-lsp` with redirected stdin, stdout and stderr. Initialize it and
    check the negotiated synchronization, encoding and five authoring routes.
 2. Open a file with text different from the disk copy. Exercise a syntax
-   refusal and a semantic refusal. Compare projected diagnostics with actual
-   `fsl check` outcomes for the same text and selected inputs. Fix the source
-   with a versioned incremental edit before saving and verify that the new
-   diagnostics clear the previous errors.
+   refusal and a semantic refusal. If the set fits the publication limit,
+   compare its codes, messages and spans with actual `fsl check` outcomes for
+   the same text and selected inputs and check that refusals use LSP `ERROR`.
+   For an oversized set, check the empty publication for the checked root and
+   version and the output refusal log. Fix the source with a versioned
+   incremental edit before saving and verify that the new diagnostics clear
+   the previous errors.
 3. Format the current buffer and apply the returned edits in the test client.
    Compare the exact bytes with actual `fsl format` output. Check the
    already-formatted case and verify that requesting a format did not change
@@ -32,9 +35,14 @@ the `fsl` CLI from the same dependency revision.
    text. Use Unicode text before checked tokens to distinguish byte and
    code-unit indices. Exercise UTF-16 by default and negotiated UTF-8 and
    UTF-32, including ranged edits over line endings and invalid boundaries.
+   Use a deterministic work budget to refuse a batch of ranged edits before
+   its next scan and verify that both prior text and version still apply.
 5. Send an unknown request, unopened-document request, bad parameters, and a
    complete frame containing invalid JSON. Check the exact codes and IDs and
-   then complete a valid operation. Verify that an oversized result yields a
+   then complete a valid operation. Send positional arrays in place of LSP
+   parameter objects and nested named structures. Verify that a malformed
+   notification logs a warning without a reply or state change. Verify that
+   an oversized result yields a
    compact error with the largest admitted ID, and a complete message followed
    by an invalid header is delivered before the terminal framing failure.
    Save with older content still on disk, then

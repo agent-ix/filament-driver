@@ -39,8 +39,11 @@ fn format(id: i32) -> Input {
 }
 
 fn cancel(id: i32) -> Input {
-    let packet =
-        json!({ "jsonrpc": "2.0", "method": CancelNotification::METHOD, "params": { "id": id } });
+    notify(CancelNotification::METHOD, json!({ "id": id }))
+}
+
+fn notify(method: &str, params: Value) -> Input {
+    let packet = json!({ "jsonrpc": "2.0", "method": method, "params": params });
     Input::Message(
         JsonRpcCodec::default()
             .decode(&serde_json::to_vec(&packet).unwrap())
@@ -72,7 +75,7 @@ fn ready(writer: &mut Vec<u8>) -> Session<&mut Vec<u8>> {
     session
 }
 
-#[trace("FR-032-AC-1", "FR-032-AC-7", "FR-032-AC-9", "FR-032-AC-10")]
+#[trace("FR-032-AC-1", "FR-032-AC-7", "FR-032-AC-9")]
 #[test]
 fn a_computed_cancelled_instance_cannot_settle_a_reused_id() {
     let mut bytes = Vec::new();
@@ -208,7 +211,7 @@ fn queued_cancel_does_not_start_work_and_running_cancel_reaches_the_original_met
     assert!(replies.iter().all(|reply| reply["error"]["code"] == -32800));
 }
 
-#[trace("FR-032-AC-2", "FR-032-AC-3", "FR-032-AC-10")]
+#[trace("FR-032-AC-2", "FR-032-AC-10")]
 #[test]
 fn opening_a_configured_overlay_cancels_held_work_at_the_same_root_version() {
     let mut bytes = Vec::new();
@@ -265,4 +268,189 @@ fn opening_a_configured_overlay_cancels_held_work_at_the_same_root_version() {
     let publications = packets(&bytes);
     assert_eq!(publications.len(), 1, "only the close clear may publish");
     assert_eq!(publications[0]["params"]["uri"], DEPENDENCY);
+}
+
+#[derive(Clone, Copy)]
+enum RootUpdate {
+    Change,
+    Reopen,
+}
+
+impl RootUpdate {
+    const TEXT: &str = "new root text";
+
+    fn version(self) -> i32 {
+        match self {
+            Self::Change => 2,
+            Self::Reopen => 1,
+        }
+    }
+
+    fn apply(self, session: &mut Session<&mut Vec<u8>>) {
+        match self {
+            Self::Change => session
+                .input(notify(
+                    DidChangeTextDocument::METHOD,
+                    json!({ "textDocument": { "uri": ROOT, "version": self.version() },
+                        "contentChanges": [{ "text": Self::TEXT }] }),
+                ))
+                .unwrap(),
+            Self::Reopen => {
+                session
+                    .input(notify(
+                        DidCloseTextDocument::METHOD,
+                        json!({ "textDocument": { "uri": ROOT } }),
+                    ))
+                    .unwrap();
+                session.input(notify(DidOpenTextDocument::METHOD,
+                    json!({ "textDocument": { "uri": ROOT, "languageId": "fsl", "version": self.version(), "text": Self::TEXT } })
+                )).unwrap()
+            }
+        };
+    }
+
+    fn clears(self) -> Vec<Value> {
+        match self {
+            Self::Change => Vec::new(),
+            Self::Reopen => vec![
+                json!({ "jsonrpc": "2.0", "method": PublishDiagnostics::METHOD,
+                "params": { "uri": ROOT, "version": 1, "diagnostics": [] } }),
+            ],
+        }
+    }
+}
+
+fn assert_root_supersession(update: RootUpdate) {
+    let mut diagnostics = Vec::new();
+    let mut session = ready(&mut diagnostics);
+    let held = session.take_work().unwrap();
+    assert!(matches!(held.operation, Operation::Diagnostics));
+    update.apply(&mut session);
+    assert_eq!(held.cancel.cause(), Some(CancelCause::Requested));
+    assert!(!session.documents.is_current(&held.snapshot));
+    assert!(session.take_work().is_none());
+    session
+        .finish(Completed {
+            work: held,
+            answer: Ok(Answer::Diagnostics(vec![Diagnostic {
+                message: "obsolete diagnostic".into(),
+                ..Default::default()
+            }])),
+        })
+        .unwrap();
+    let fresh = session.take_work().unwrap();
+    assert_eq!(fresh.snapshot.text.as_ref(), RootUpdate::TEXT);
+    assert_eq!(fresh.snapshot.stamp.version, update.version());
+    session
+        .finish(Completed {
+            work: fresh,
+            answer: Ok(Answer::Diagnostics(vec![Diagnostic {
+                message: "current diagnostic".into(),
+                ..Default::default()
+            }])),
+        })
+        .unwrap();
+    drop(session);
+    let actual = packets(&diagnostics);
+    let clears = update.clears();
+    assert_eq!(&actual[..clears.len()], clears);
+    assert_eq!(actual.len(), clears.len() + 1);
+    assert_eq!(actual[clears.len()]["method"], PublishDiagnostics::METHOD);
+    assert_eq!(actual[clears.len()]["params"]["uri"], ROOT);
+    assert_eq!(actual[clears.len()]["params"]["version"], update.version());
+    assert_eq!(
+        actual[clears.len()]["params"]["diagnostics"][0]["message"],
+        "current diagnostic"
+    );
+
+    let mut replies = Vec::new();
+    let mut session = ready(&mut replies);
+    session.input(format(1)).unwrap();
+    let held = session.take_work().unwrap();
+    update.apply(&mut session);
+    assert_eq!(held.cancel.cause(), Some(CancelCause::Requested));
+    session.input(format(1)).unwrap();
+    assert!(session.take_work().is_none());
+    session
+        .finish(Completed {
+            work: held,
+            answer: Ok(Answer::Format(vec![lsp_types::TextEdit {
+                range: Default::default(),
+                new_text: "obsolete formatting".into(),
+            }])),
+        })
+        .unwrap();
+    let fresh = session.take_work().unwrap();
+    assert_eq!(fresh.snapshot.text.as_ref(), RootUpdate::TEXT);
+    assert_eq!(fresh.snapshot.stamp.version, update.version());
+    session
+        .finish(Completed {
+            work: fresh,
+            answer: Ok(Answer::Format(Vec::new())),
+        })
+        .unwrap();
+    drop(session);
+    let actual = packets(&replies);
+    assert_eq!(actual.len(), clears.len() + 2);
+    assert_eq!(actual[0]["id"], 1);
+    assert_eq!(actual[0]["error"]["code"], -32801);
+    assert_eq!(&actual[1..1 + clears.len()], clears);
+    assert_eq!(actual[clears.len() + 1]["id"], 1);
+    assert_eq!(actual[clears.len() + 1]["result"], json!([]));
+}
+
+#[trace("FR-032-AC-10")]
+#[test]
+fn held_root_results_cannot_settle_a_newer_root_version() {
+    assert_root_supersession(RootUpdate::Change);
+}
+
+#[trace("FR-032-AC-10")]
+#[test]
+fn held_root_results_cannot_settle_a_reopened_root_at_the_same_version() {
+    assert_root_supersession(RootUpdate::Reopen);
+}
+
+#[trace("FR-032-AC-3")]
+#[test]
+fn oversized_diagnostics_clear_the_checked_root_and_log_the_refusal() {
+    let mut bytes = Vec::new();
+    let mut session = ready(&mut bytes);
+    let stamp = session.documents.stamp(ROOT.parse().unwrap()).unwrap();
+    session
+        .publish(
+            &stamp,
+            vec![Diagnostic {
+                message: "previous diagnostic".into(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+    session
+        .publish(
+            &stamp,
+            vec![Diagnostic {
+                message: "x".repeat(7 * wire::MAX_DOCUMENT_BYTES),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+    drop(session);
+
+    let actual = packets(&bytes);
+    assert_eq!(actual.len(), 3);
+    assert_eq!(
+        actual[0]["params"]["diagnostics"][0]["message"],
+        "previous diagnostic"
+    );
+    assert_eq!(
+        actual[1],
+        json!({ "jsonrpc": "2.0", "method": PublishDiagnostics::METHOD,
+        "params": { "uri": ROOT, "version": 1, "diagnostics": [] } })
+    );
+    assert_eq!(actual[2]["method"], LogMessage::METHOD);
+    assert_eq!(
+        actual[2]["params"]["message"],
+        "FSL diagnostics exceed the language server response limit"
+    );
 }

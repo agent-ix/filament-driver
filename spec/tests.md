@@ -165,7 +165,7 @@ verification; they do not substitute for IR-528 acceptance evidence.
 | TC-052 | Refuse every fsl inspect form except --handoff | Integration | FR-029-AC-1..FR-029-AC-10 | 🚧 See the FR-029 row. |
 | FR-030 | FR-030-AC-1..FR-030-AC-5 | TC-053 | 🚧 Host-archive Darwin journey gate and local candidate run are specified; implementation and Mac evidence pending (QSL-3278). |
 | TC-053 | Run the released alpha journey on macOS from an explicit archive | Integration | FR-030-AC-1..FR-030-AC-5 | 🚧 See the FR-030 row. |
-| FR-032 | FR-032-AC-1..FR-032-AC-10 | TC-054 | ✅ `fsl-lsp/tests/protocol.rs` runs the standalone process, compares its diagnostics and formatting with `fsl`, checks navigation, completion, encoding and malformed input, and measures diagnostic latency. `fsl-lsp/src/server/tests.rs` controls worker timing to check cancellation, request ID reuse and publication freshness. |
+| FR-032 | FR-032-AC-1..FR-032-AC-10 | TC-054 | ✅ `fsl-lsp/tests/protocol.rs` covers CLI parity, navigation, completion, encoding, malformed input and diagnostic latency. `fsl-lsp/src/server/tests.rs` controls worker timing across root changes and same-version reopens, checks cancellation and request ID reuse, and checks diagnostic overflow. `fsl-lsp/src/document.rs` checks edit work and rollback with a deterministic counter. |
 | TC-054 | Run an FSL language server session | Integration | FR-032-AC-1..FR-032-AC-10 | ✅ See the FR-032 row. |
 
 ## Test Case Summary

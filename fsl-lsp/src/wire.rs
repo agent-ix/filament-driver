@@ -8,6 +8,7 @@ use ix_trace_rs::implements;
 use lsp_types::notification::Notification as LspNotification;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde_json::Value;
 use weavatrix_lsp_wire::{
     Decoder, Encoder, ErrorObject, ErrorResponse, JsonRpcCodec, JsonRpcDecodeError, JsonRpcMessage,
     Limits, Notification, Params, RequestId, ResponseId, SuccessResponse,
@@ -148,10 +149,47 @@ fn admitted_id(id: &RequestId) -> bool {
     }
 }
 
-pub(crate) fn params<T: DeserializeOwned>(raw: Option<&Params>) -> Result<T, RpcError> {
-    let raw = raw.map_or("null", |params| params.value().as_str());
-    serde_json::from_str(raw)
-        .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "Invalid method parameters"))
+#[implements("FR-032-AC-9")]
+pub(crate) fn params<T: DeserializeOwned + Serialize>(raw: Option<&Params>) -> Result<T, RpcError> {
+    let invalid = || RpcError::new(ErrorCode::InvalidParams, "Invalid method parameters");
+    let raw = raw.ok_or_else(invalid)?.value().as_str();
+    if !raw.trim_start().starts_with('{') {
+        return Err(invalid());
+    }
+    // Decode the original text so duplicate named fields still fail in Serde.
+    let parsed = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if raw.as_bytes().contains(&b'[') {
+        let input = serde_json::from_str(raw).map_err(|_| invalid())?;
+        check_named_objects(&input, &parsed).map_err(|_| invalid())?;
+    }
+    Ok(parsed)
+}
+
+pub(crate) fn check_named_objects(input: &Value, parsed: &impl Serialize) -> Result<(), ()> {
+    // A typed named structure serializes as an object even if Serde accepted a
+    // positional array for it. Ignore unknown members and preserve real lists
+    // such as contentChanges and positionEncodings.
+    fn has_positional_object(input: &Value, typed: &Value) -> bool {
+        match (input, typed) {
+            (Value::Array(_), Value::Object(_)) => true,
+            (Value::Array(input), Value::Array(typed)) => input
+                .iter()
+                .zip(typed)
+                .any(|(input, typed)| has_positional_object(input, typed)),
+            (Value::Object(input), Value::Object(typed)) => input.iter().any(|(name, input)| {
+                typed
+                    .get(name)
+                    .is_some_and(|typed| has_positional_object(input, typed))
+            }),
+            _ => false,
+        }
+    }
+
+    let typed = serde_json::to_value(parsed).map_err(|_| ())?;
+    if has_positional_object(input, &typed) {
+        return Err(());
+    }
+    Ok(())
 }
 
 pub(crate) struct Output<W> {

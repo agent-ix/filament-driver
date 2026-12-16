@@ -195,6 +195,67 @@ fn a_trailing_bad_header_does_not_discard_the_preceding_complete_frame() {
     editor.expect_exit(false);
 }
 
+#[trace("FR-032-AC-2", "FR-032-AC-9")]
+#[test]
+fn positional_lsp_structures_log_without_reply_or_document_mutation() {
+    let mut editor = Editor::start();
+    let invalid_initialize = editor.request(
+        "initialize",
+        Some(json!({ "capabilities": { "general": [null, null, null, ["utf-8"]] } })),
+    );
+    assert_eq!(invalid_initialize["error"]["code"], -32602);
+    editor.initialize(json!({ "general": { "positionEncodings": ["utf-16"] } }));
+    editor.open(URI, 1, SOURCE);
+    assert_eq!(editor.diagnostics(URI, 1), json!([]));
+
+    for params in [json!([{ "uri": URI }]), json!({ "textDocument": [URI] })] {
+        editor.notify("textDocument/didClose", Some(params));
+        let log = editor.read();
+        assert_eq!(log["method"], "window/logMessage");
+        assert_eq!(log["params"]["message"], "Invalid method parameters");
+        assert!(log.get("id").is_none());
+
+        let id = editor.send_request(
+            "textDocument/formatting",
+            Some(json!({
+                "textDocument": { "uri": URI }, "options": { "tabSize": 4, "insertSpaces": true }
+            })),
+        );
+        let reply = editor.read();
+        assert_eq!(
+            reply["id"], id,
+            "the next packet is the explicit request reply"
+        );
+        assert!(
+            reply["result"].is_array(),
+            "the document is still open: {reply}"
+        );
+    }
+
+    let bad_request = editor.request(
+        "textDocument/definition",
+        Some(json!({
+            "textDocument": { "uri": URI }, "position": [0, 0]
+        })),
+    );
+    assert_eq!(bad_request["error"]["code"], -32602);
+    editor.notify(
+        "textDocument/didChange",
+        Some(json!({
+            "textDocument": { "uri": URI, "version": 2 }, "contentChanges": [{
+                "range": { "start": [0, 0], "end": { "line": 0, "character": 0 } }, "text": "!"
+            }]
+        })),
+    );
+    let log = editor.read();
+    assert_eq!(log["method"], "window/logMessage");
+    assert_eq!(log["params"]["message"], "Invalid method parameters");
+    assert!(log.get("id").is_none());
+    change_text(&mut editor, URI, 2, SOURCE);
+    assert_eq!(editor.diagnostics(URI, 2), json!([]));
+    editor.shutdown();
+}
+
 #[trace("FR-032-AC-1", "FR-032-AC-9")]
 #[test]
 fn maximum_encoded_id_fits_a_reply_and_larger_ids_are_refused() {
@@ -214,7 +275,7 @@ fn maximum_encoded_id_fits_a_reply_and_larger_ids_are_refused() {
     editor.shutdown();
 }
 
-#[trace("FR-032-AC-2", "FR-032-AC-3", "FR-032-AC-6", "FR-032-AC-10")]
+#[trace("FR-032-AC-2", "FR-032-AC-6", "FR-032-AC-10")]
 #[test]
 fn incremental_edits_use_the_selected_unicode_encoding() {
     let edited = SOURCE.replacen("= label()", "= missing()", 1);

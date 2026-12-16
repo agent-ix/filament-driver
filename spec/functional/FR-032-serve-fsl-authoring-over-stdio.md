@@ -15,17 +15,24 @@ diagnostics, formatted text, checked bindings, and completion candidates.
 ## Behavior
 
 - The program uses a shared protocol codec and writes only protocol frames to
-  stdout. It reports invalid known notifications without changing document
-  state or replying with a JSON-RPC response. Unrecoverable framing errors end
+  stdout. LSP parameters and nested named structures use JSON objects. It
+  reports invalid known notifications without changing document state or
+  replying with a JSON-RPC response. Unrecoverable framing errors end
   the connection with a transport failure after the program delivers any
   preceding complete frames. An oversized result produces a compact error
   carrying the original admitted request ID.
 - The server applies sequential content changes atomically and advances the
-  version only after accepting the whole change. Save uses the open text.
+  version only after accepting the whole change. It refuses batches that exceed
+  its cumulative edit work budget and preserves the preceding text and version.
+  Save uses the open text.
   Close removes that text and clears diagnostics. Reopening a URI creates a
   distinct snapshot even if the client reuses its version number.
 - The server includes the exact checked version with each diagnostic
   publication and clears earlier diagnostics when FSL returns an empty set.
+  FSL refusal diagnostics carry a code, message and locus. The server projects
+  those refusals with LSP severity `ERROR`. If the diagnostic set exceeds the
+  output limit, the server clears the checked root's diagnostics for that
+  version and logs the output refusal.
   Each checked root owns its complete publication. A foreign locus is
   retained without overwriting diagnostics from an independent check of that
   foreign document. Accepted changes in the availability or content of an
@@ -48,8 +55,8 @@ diagnostics, formatted text, checked bindings, and completion candidates.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-032-AC-1 | The standalone `fsl-lsp` binary completes a standard LSP session over stdio. | Test |
-| FR-032-AC-2 | Open, change, save and close leave the indicated client snapshot current. | Test |
-| FR-032-AC-3 | The versioned LSP diagnostic set matches `fsl check` on the same text and selected inputs after projecting the FSL codes, severities, messages and spans. | Test |
+| FR-032-AC-2 | Open, change, save and close leave the indicated client snapshot current. A change refused for exceeding the edit work budget preserves the preceding text and version. | Test |
+| FR-032-AC-3 | A versioned diagnostic set admitted for publication matches the codes, messages and spans from `fsl check` on the same text and selected inputs, with FSL refusals projected as LSP `ERROR`. A set exceeding the output limit produces an empty diagnostic publication for the checked root and version and a log message. | Test |
 | FR-032-AC-4 | Applying the LSP formatting edits yields the exact `fsl format` bytes for the same input. | Test |
 | FR-032-AC-5 | Definition, references and completion project the matching revision-bound checked FSL answer. | Test |
 | FR-032-AC-6 | Source positions and ranges match the negotiated encoding for the exact text, including non-ASCII source and line endings. | Test |
