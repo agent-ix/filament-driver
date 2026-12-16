@@ -939,6 +939,7 @@ fn retained_frame_validates_configuration_without_starting_a_provider_session() 
 }
 
 #[test]
+#[trace("FR-006-AC-34")]
 fn generic_replay_delegates_unclassifiable_intake_after_configured_provider_start() {
     use fsl_command::command::{
         replay_with_limits, CommandLimits, IntakeLimitKind, RunCause, RunLimits,
@@ -1016,6 +1017,7 @@ fn generic_replay_delegates_unclassifiable_intake_after_configured_provider_star
 }
 
 #[test]
+#[trace("FR-006-AC-34", "FR-026-AC-6", "FSpec-FR-336-AC-24")]
 fn duplicate_retained_formats_refuse_before_configured_provider_start() {
     let directory = tempfile::tempdir().unwrap();
     let started = directory.path().join("provider-started");

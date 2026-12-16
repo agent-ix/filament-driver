@@ -951,6 +951,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[trace("FR-026-AC-5", "FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialized_witness_keeps_exact_text_at_the_original_envelope_bound() {
         use fsl_replay_base::witness::EnvelopeSource;
         use serde_json::Value;
