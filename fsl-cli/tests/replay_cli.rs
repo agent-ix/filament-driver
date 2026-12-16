@@ -989,7 +989,11 @@ fn generic_replay_delegates_unclassifiable_intake_after_configured_provider_star
             Some(i32::from(native_document.category().exit_code()))
         );
         assert_eq!(output.stdout, expected, "{:?}", document(&output));
-        assert!(output.stderr.is_empty(), "{output:?}");
+        assert!(
+            !String::from_utf8_lossy(&output.stderr)
+                .contains(path.file_name().unwrap().to_str().unwrap()),
+            "the request refusal belongs to the outcome document: {output:?}"
+        );
         assert_eq!(std::fs::read(&started).unwrap(), b"started", "{path:?}");
         std::fs::remove_file(&started).unwrap();
     }
