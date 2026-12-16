@@ -998,13 +998,15 @@ fn generic_replay_delegates_unclassifiable_intake_after_configured_provider_star
         std::fs::remove_file(&started).unwrap();
     }
 
-    let unavailable_provider = directory.path().join("unavailable-provider");
     let bad_config = write(
         directory.path(),
-        "unavailable-provider.json",
+        "invalid-hello.json",
         &json!({
             "format": "filament.provider-config/v1",
-            "providers": [{"path": unavailable_provider}]
+            "providers": [{"path": test_provider_path::executable(), "arguments": [
+                "agent-ix/provider/test", "invalid-start-mode", "proved", "-", "-", "-", "-",
+                started.to_str().expect("UTF-8 marker")
+            ]}]
         }),
     );
     let output = replay_configured(&malformed, &bad_config);
@@ -1014,10 +1016,11 @@ fn generic_replay_delegates_unclassifiable_intake_after_configured_provider_star
     assert_eq!(refusal["result"], Value::Null, "{refusal}");
     let message = refusal["diagnostics"][0]["message"].as_str().unwrap();
     assert!(
-        message.contains("process provider") && message.contains("unavailable-provider"),
+        message.contains("process provider") && message.contains("did not register"),
         "{refusal}"
     );
     assert!(!message.contains("malformed.json"), "{refusal}");
+    assert_eq!(std::fs::read(&started).unwrap(), b"started");
 }
 
 #[test]
