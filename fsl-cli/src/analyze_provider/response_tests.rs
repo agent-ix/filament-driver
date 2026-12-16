@@ -69,11 +69,13 @@ fn accounting_range_failure_never_retains_a_partial_proof() {
                 index: request.items()[0].index(),
                 kind: Capability::ValueValidity,
                 verdict: ProviderVerdict::Proved,
+                plugin_input: None,
             },
             Answered {
                 index: RequestIndex::new(9_007_199_254_740_992),
                 kind: Capability::OperationContract,
                 verdict: ProviderVerdict::Unknown,
+                plugin_input: None,
             },
         ];
         assert!(

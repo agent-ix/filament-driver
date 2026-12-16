@@ -8,7 +8,7 @@ use filament_driver::{Candidate, ProviderItemResult, ProviderResults};
 use fsl_foundation::BackendId;
 use ix_trace_rs::implements;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome};
 
@@ -66,7 +66,7 @@ fn index(value: u64) -> Result<usize, String> {
     })
 }
 
-#[implements("FR-006-AC-31", "FR-006-AC-32")]
+#[implements("FR-006-AC-18", "FR-006-AC-19", "FR-006-AC-31", "FR-006-AC-32")]
 pub(super) fn retain_fr331_response(
     response: Value,
     backend: &BackendId,
@@ -120,7 +120,9 @@ pub(super) fn retain_fr331_response(
             ));
         }
         if results.contains(&request_index) && value["disposition"] != "supported" {
-            return Err(format!("the provider returned a result for request {request_index} without a supported disposition"));
+            return Err(format!(
+                "the provider returned a result for request {request_index} without a supported disposition"
+            ));
         }
         // A supported disposition and its result are one item, not two answers.
         if !results.contains(&request_index) {
@@ -149,7 +151,9 @@ pub(super) fn retain_fr331_response(
             || !dispositions.contains(&request_index)
             || (value["settled_by"] == "result") != results.contains(&request_index)
         {
-            return Err(format!("the provider's accounting does not join request {request_index}'s disposition and result"));
+            return Err(format!(
+                "the provider's accounting does not join request {request_index}'s disposition and result"
+            ));
         }
     }
     if results.iter().any(|index| !dispositions.contains(index)) || dispositions != accounting {
@@ -165,6 +169,8 @@ pub(super) fn retain_fr331_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay::planner::{ProviderParty, read_result_entry};
+    use fsl_replay::{DeclineCode, TerminalValue};
     use ix_trace_rs::trace;
 
     fn complete() -> Value {
@@ -173,6 +179,43 @@ mod tests {
             &[json!({"request_index":0,"kind":"value-validity"})],
             "proved",
         )
+    }
+
+    #[trace("FR-006-AC-15")]
+    #[test]
+    fn sparse_result_array_retains_its_request_identity() {
+        let items = [
+            json!({"request_index":0,"kind":"value-validity"}),
+            json!({"request_index":1,"kind":"value-validity"}),
+        ];
+        let response = fsl_test_provider::outcome::outcome(
+            "fsl.test",
+            &items,
+            "sparse-cause-replay-parity",
+        );
+        let results = response["results"].as_array().expect("one sparse result");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["request_index"], 1);
+
+        let retained = retain_fr331_response(response, &BackendId::new("fsl.test"))
+            .unwrap_or_else(|error| panic!("the sparse fixture is valid FR-331: {error}"));
+        assert_eq!(retained.items.len(), 2);
+        assert_eq!(retained.items[0].request_index, 0);
+        assert_eq!(retained.items[1].request_index, 1);
+        assert!(matches!(
+            retained.items[0].result.as_ref().unwrap().item,
+            ProcessProviderItemOutcome::Disposition
+        ));
+        let second = retained.items[1].result.as_ref().unwrap();
+        assert!(matches!(
+            &second.item,
+            ProcessProviderItemOutcome::Result {
+                capability_kind,
+                kind: Fr331ResultKind::Inconclusive,
+            } if capability_kind == "value-validity"
+        ));
+        assert_eq!(second.response["results"][0]["request_index"], 1);
+        assert_eq!(second.response["results"][0]["cause"]["type"], "replay-parity");
     }
 
     #[trace("FR-006-AC-31")]
@@ -233,5 +276,47 @@ mod tests {
             &retained.items[0].result.as_ref().unwrap().item,
             ProcessProviderItemOutcome::Disposition
         ));
+    }
+
+    /// Valid request-body refusals remain provider data, including their
+    /// diagnostics; FSL's reader supplies the typed terminal value.
+    #[trace("FR-006-AC-18", "FR-006-AC-19")]
+    #[test]
+    fn request_body_refusals_retain_the_owner_result_and_diagnostic() {
+        for result in ["declined", "failed"] {
+            let diagnostic = json!({
+                "code":"invalid_runtime_input", "cause":"invalid-value",
+                "detail":{"node":"vv.narrow", "kind":"value-validity"}
+            });
+            let items = [json!({"request_index":7,"kind":"value-validity"})];
+            let mut response = fsl_test_provider::outcome::outcome("fsl.test", &items, result);
+            response["results"][0]["backend"] = json!("agent-ix/provider/refusal");
+            let owner = read_result_entry(&response["results"][0], 7, ProviderParty::ThirdParty)
+                .expect("the refusal fixture is valid at the owning FSL boundary");
+            assert_eq!(owner.diagnostic, Some(diagnostic));
+            let retained = retain_fr331_response(response.clone(), &BackendId::new("fsl.test"))
+                .expect("valid owner result is retained");
+            let [item] = retained.items.as_slice() else {
+                panic!("one routed item");
+            };
+            assert_eq!(item.request_index, 7);
+            assert_eq!(item.backend.id().as_str(), "agent-ix/provider/refusal");
+            let outcome = item
+                .result
+                .as_ref()
+                .expect("not a synthesized host failure");
+            assert_eq!(*outcome.response, response);
+            if result == "declined" {
+                assert!(matches!(
+                    owner.record.value(),
+                    TerminalValue::Declined {
+                        code: DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                        ..
+                    }
+                ));
+            } else {
+                assert!(matches!(owner.record.value(), TerminalValue::Failed));
+            }
+        }
     }
 }

@@ -2586,6 +2586,33 @@ mod outcome_tests {
         CommandResult, ProviderStartFailure,
     };
 
+    /// Startup failures remain typed until the caller renders the refusal.
+    #[trace("FR-006-AC-27")]
+    #[test]
+    fn provider_start_failure_retains_the_original_host_error() {
+        let error: CliProviderError = crate::process_provider::AdapterError::Start(
+            filament_plugin_host::PluginError::Spawn {
+                path: std::path::PathBuf::from("/missing/provider"),
+                source: io::Error::new(io::ErrorKind::NotFound, "opaque launch failure"),
+            },
+        );
+        let ProviderStartFailure::Host { name, error } =
+            ProviderStartFailure::from_adapter("/missing/provider", error)
+        else {
+            panic!("the original typed host error must not be replaced by registration text");
+        };
+        assert_eq!(name, "/missing/provider");
+        let crate::process_provider::AdapterError::Start(host) = error.as_ref() else {
+            panic!("the original startup stage is retained");
+        };
+        let filament_plugin_host::PluginError::Spawn { path, source } = host.primary_cause() else {
+            panic!("the native spawn failure is retained");
+        };
+        assert_eq!(path.as_path(), std::path::Path::new("/missing/provider"));
+        assert_eq!(source.kind(), io::ErrorKind::NotFound);
+        assert_eq!(source.to_string(), "opaque launch failure");
+    }
+
     /// An unsupported host limit is not an invalid request.
     #[trace("FR-013-AC-18")]
     #[test]

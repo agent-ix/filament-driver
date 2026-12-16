@@ -95,6 +95,7 @@ fn qualify(
         matrix: None,
         parity: None,
         parity_count: Some(8),
+        cancel: None,
     })
 }
 
@@ -286,6 +287,7 @@ fn native_analysis_host_keeps_full_assembly_and_same_build_subject_version() {
         matrix: None,
         parity: None,
         parity_count: Some(3),
+        cancel: None,
     };
     let passed = filament_driver::qualification::qualify(&inputs).unwrap();
     let document = report(&passed);

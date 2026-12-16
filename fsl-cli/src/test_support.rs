@@ -42,6 +42,7 @@ impl fsl_analyze::provider::ExternalProvider for Capture {
                     index: item.index(),
                     kind: item.kind(),
                     verdict: fsl_analyze::provider::ProviderVerdict::Unknown,
+                    plugin_input: None,
                 })
                 .collect(),
         )

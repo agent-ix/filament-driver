@@ -734,10 +734,15 @@ pub(super) enum ProviderStartFailure {
         limit: &'static str,
         platform: &'static str,
     },
+    Host {
+        name: String,
+        error: Box<CliProviderError>,
+    },
     Registration(String),
 }
 
 impl ProviderStartFailure {
+    #[implements("FR-006-AC-27")]
     pub(super) fn from_adapter(name: &str, error: CliProviderError) -> Self {
         if let crate::process_provider::AdapterError::Start(host) = &error {
             if let filament_plugin_host::PluginError::UnsupportedPlatform { limit, platform } =
@@ -746,9 +751,13 @@ impl ProviderStartFailure {
                 return Self::UnsupportedPlatform { limit, platform };
             }
         }
-        Self::Registration(start_failure_message(name, &error))
+        Self::Host {
+            name: name.to_owned(),
+            error: Box::new(error),
+        }
     }
 
+    #[implements("FR-006-AC-27")]
     pub(super) fn into_result(self, operation: Operation) -> CommandResult {
         match self {
             Self::UnsupportedPlatform { limit, platform } => CommandResult::failure(
@@ -757,6 +766,9 @@ impl ProviderStartFailure {
                     "unsupported-on-platform: --provider-limit {limit} cannot be enforced on {platform}"
                 ),
             ),
+            Self::Host { name, error } => {
+                CommandResult::input_refusal(operation, start_failure_message(&name, &error))
+            }
             Self::Registration(message) => CommandResult::input_refusal(operation, message),
         }
     }
@@ -827,7 +839,7 @@ impl StartedProviders {
 /// validity nor unbounded temporal satisfaction, fails registration;
 /// the providers already started are shut down. Every
 /// session works under the run's one limit set (FSpec FR-777).
-#[implements("FR-006-AC-25", "FR-022-AC-15")]
+#[implements("FR-006-AC-25", "FR-006-AC-27", "FR-022-AC-15")]
 pub(super) fn start_providers(
     config: crate::provider_config::ProviderConfig,
     limits: &fsl_analyze::provider::ProviderLimits,

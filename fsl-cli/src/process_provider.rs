@@ -21,9 +21,9 @@ use filament_plugin_host::{
 use fsl_foundation::BackendId;
 use fsl_route::{BackendDescriptor, ProviderOrigin};
 use ix_trace_rs::implements;
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 /// Locates the Cargo-built process fixture test target. The classic layout puts
 /// it beside the unit-test executable in `target/<profile>/deps`; the
@@ -643,21 +643,21 @@ where
     reason = "an adapter fixture mismatch is the test failure report"
 )]
 mod tests {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use ix_trace_rs::trace;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     use filament_driver::{
-        build_linked_providers, ProcessProvider, ProcessProviderLimits, ProcessProviderRequest,
-        ProcessProviderSession, ProviderItemResult, ProviderManifest, ProviderResults,
+        ProcessProvider, ProcessProviderLimits, ProcessProviderRequest, ProcessProviderSession,
+        ProviderItemResult, ProviderManifest, ProviderResults, build_linked_providers,
     };
     use filament_exact::Cancel;
     use fsl_foundation::BackendId;
-    use fsl_route::{descriptor_from_manifest, BackendDescriptor, Candidate, ProviderOrigin};
-    use ix_trace_rs::trace;
+    use fsl_route::{BackendDescriptor, Candidate, ProviderOrigin, descriptor_from_manifest};
     use serde::Deserialize;
 
-    use super::{fixture_executable, HostProcessProvider};
+    use super::{HostProcessProvider, fixture_executable};
     use crate::test_support::with_provider_request;
 
     #[derive(Debug, Deserialize)]
@@ -826,6 +826,7 @@ mod tests {
     }
 
     /// Trace: FR-005-AC-5, FR-005-AC-12, FR-005-AC-13, FR-005-AC-14, FR-005-AC-15.
+    #[trace("FR-005-AC-12", "FR-005-AC-13", "FR-005-AC-14", "FR-005-AC-15")]
     #[test]
     fn fr331_hello_is_admitted_once_and_retained_for_registry_snapshot() {
         use crate::backend_provider::{ManifestAdmissionError, ManifestStage};
@@ -977,6 +978,43 @@ mod tests {
         );
     }
 
+    /// FSL recognizes this wire cause but has no plugin terminal mapping
+    /// for it; retaining the provider carrier must not replace its data.
+    #[trace("FR-006-AC-15")]
+    #[test]
+    fn an_unmapped_plugin_cause_remains_in_the_typed_result() {
+        let items = [serde_json::json!({
+            "request_index": 7,
+            "kind": "value-validity"
+        })];
+        let response = fsl_test_provider::outcome::outcome(
+            "agent-ix/provider/unmapped",
+            &items,
+            "cause-certificate-rejected",
+        );
+        let cause = response["results"][0]["cause"].clone();
+        assert!(matches!(
+            fsl_replay::read_plugin_inconclusive_cause(&cause),
+            Err(fsl_replay::PluginResultRefusal::Unsupported { .. })
+        ));
+        let backend = BackendId::new("agent-ix/provider/unmapped");
+        let retained = super::convert_fr331_response(response.clone(), &backend).unwrap();
+        let [item] = retained.items.as_slice() else {
+            panic!("one routed item");
+        };
+        assert_eq!(item.request_index, 7);
+        assert_eq!(item.backend.id().as_str(), "agent-ix/provider/unmapped");
+        let outcome = item.result.as_ref().expect("a typed provider result");
+        assert!(matches!(
+            &outcome.item,
+            super::ProcessProviderItemOutcome::Result {
+                capability_kind,
+                kind: super::Fr331ResultKind::Inconclusive
+            } if capability_kind == "value-validity"
+        ));
+        assert_eq!(*outcome.response, response);
+    }
+
     #[test]
     fn caller_admission_rejects_linked_origin_descriptor() {
         use filament_plugin_host::PluginError;
@@ -1125,7 +1163,7 @@ mod tests {
         use filament_plugin_host::{FrameError, PluginError};
         use fsl_replay_base::proof_result::ToolFailure;
 
-        use super::{transport_outcome, TransportOutcome};
+        use super::{TransportOutcome, transport_outcome};
 
         type Error = PluginError<(), (), ()>;
         let cancel = Cancel::new();

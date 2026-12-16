@@ -168,6 +168,7 @@ fn run_sample(fspec: &Path, corpus: &Path) -> fsl_qualification::qualification::
         matrix: None,
         parity: None,
         parity_count: Some(8),
+        cancel: None,
     })
     .expect("the full published sample runs through the real DriverAnalysis host")
 }

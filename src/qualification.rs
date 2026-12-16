@@ -113,15 +113,18 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
     #[implements("FR-022-AC-15")]
     fn settle_composition(
         &self,
-        path: &Path,
-        limits: RunLimits,
-        caller: &CommandLimits,
-        cancel: &filament_exact::Cancel,
-        request_index: u64,
-        settlement: &[u8],
-        read_limits: &fsl_replay_planner::planner::ReadLimits,
-        budget: fsl_replay_planner::planner::Budget,
+        request: fsl_qualification::qualify::NativeCompositionRequest<'_>,
     ) -> Result<fsl_replay_planner::planner::PlannerResult, Box<RunError>> {
+        let fsl_qualification::qualify::NativeCompositionRequest {
+            path,
+            limits,
+            caller,
+            cancel,
+            request_index,
+            settlement,
+            read_limits,
+            budget,
+        } = request;
         let (negotiation, engines) = self.prepare(fsl_replay::Operation::Analyze)?;
         fsl_command::command::with_analyze_execution(
             path,
