@@ -121,7 +121,7 @@ Request verbs take a JSON request file, whose `format` member names its kind.
 | `monitor` | `native-monitor/1` | Evaluate clauses over a stream of observation records. |
 | `prove` | `native-prove/1` | Settle each requested item; return per-item settlements. |
 | `replay` | `native-replay/1` | Replay a request over a checked package. |
-| `generate` | `native-generate/1` | Generate code per item; return typed per-item results. |
+| `generate` | `native-generate/1` | Generate code for items whose selected target has a linked generator; return typed per-item results for every item. |
 | `inspect` | handoff directory | Verify a checked-package handoff. |
 
 `fsl <verb> --example` prints a minimal request for `compile`, `run`,
@@ -194,8 +194,11 @@ through these stages:
    id with no kind refuses the run before any negotiation.
 5. Negotiate with the backend providers, then route the items settled as
    supported.
-6. Generate code for each routed item and return its settlements, claim map
-   and generated artifacts.
+6. Generate code for each routed item whose selected target has a linked
+   generator, and return its settlements, claim map and any generated
+   artifacts. A selected target without a generator settles as typed
+   `unsupported` and emits no artifact; when the item is required, that same
+   settlement also contributes an aggregate required-item gap.
 
 The caller builds the registry of backends from provider manifests and passes
 it in.
