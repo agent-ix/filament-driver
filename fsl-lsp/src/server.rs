@@ -157,6 +157,13 @@ impl<W: Write> Session<W> {
         }
         match (self.phase, request.method.as_str()) {
             (Phase::Starting, Initialize::METHOD) => return self.initialize(request),
+            (Phase::AwaitingInitialized | Phase::Ready, Initialize::METHOD) => {
+                return self.fail(
+                    request.id,
+                    ErrorCode::InvalidRequest,
+                    "Server is already initialized",
+                )
+            }
             (Phase::Starting | Phase::AwaitingInitialized, _) => {
                 return self.fail(
                     request.id,
@@ -172,13 +179,6 @@ impl<W: Write> Session<W> {
                 )
             }
             (Phase::Ready, Shutdown::METHOD) => return self.shutdown(request),
-            (Phase::Ready, Initialize::METHOD) => {
-                return self.fail(
-                    request.id,
-                    ErrorCode::InvalidRequest,
-                    "Server is already initialized",
-                )
-            }
             (Phase::Ready, _) => {}
         }
         let (uri, operation) = match request_operation(&request) {
@@ -603,7 +603,14 @@ pub(crate) fn run(
         .name("fsl-lsp-worker".into())
         .spawn(move || {
             for work in work_rx {
-                let answer = evaluate(&work);
+                let answer = if work.cancel.cause().is_some() {
+                    Err(RpcError::new(
+                        ErrorCode::RequestCancelled,
+                        "Request cancelled",
+                    ))
+                } else {
+                    evaluate(&work)
+                };
                 if answer_tx.send(Completed { work, answer }).is_err() {
                     break;
                 }
