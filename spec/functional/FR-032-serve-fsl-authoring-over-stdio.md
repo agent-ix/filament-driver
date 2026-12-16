@@ -1,0 +1,56 @@
+---
+id: FR-032
+title: "Serve FSL authoring over standard I/O"
+type: FR
+---
+# FR-032: Serve FSL authoring over standard I/O
+
+## Description
+
+An editor can launch the standalone `fsl-lsp` program and receive FSL answers
+for the current contents of its open documents. The program uses the Language
+Server Protocol (LSP) over standard input and output. FSL supplies the source
+diagnostics, formatted text, checked bindings, and completion candidates.
+
+## Behavior
+
+- The program uses a shared protocol codec and writes only protocol frames to
+  stdout. It reports invalid known notifications without changing document
+  state or replying with a JSON-RPC response. Unrecoverable framing errors end
+  the connection with a transport failure.
+- The server applies sequential content changes atomically and advances the
+  version only after accepting the whole change. Save uses the open text.
+  Close removes that text and clears diagnostics. Reopening a URI creates a
+  distinct snapshot even if the client reuses its version number.
+- The server includes the exact checked version with each diagnostic
+  publication and clears earlier diagnostics when FSL returns an empty set.
+- Formatting previews preserve the buffer until the client sends a change.
+  An already formatted buffer produces an empty edit list.
+- Definition and reference locations use the sources that own the checked
+  spans. References include the declaration only when requested. Completion
+  uses the spellings FSL supplies.
+- The server uses UTF-16 by default and supports negotiation of UTF-8,
+  UTF-16, or UTF-32. It refuses ranges that split a Unicode scalar.
+- The server stops queued requests before invoking FSL and signals the
+  original FSL cancellation handle for running work. Cancellation produces
+  exactly one terminal response for the request.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+| --- | --- | --- |
+| FR-032-AC-1 | The standalone `fsl-lsp` binary completes a standard LSP session over stdio. | Test |
+| FR-032-AC-2 | Open, change, save and close leave the indicated client snapshot current. | Test |
+| FR-032-AC-3 | The versioned LSP diagnostic set matches `fsl check` on the same text and selected inputs after projecting the FSL codes, severities, messages and spans. | Test |
+| FR-032-AC-4 | Applying the LSP formatting edits yields the exact `fsl format` bytes for the same input. | Test |
+| FR-032-AC-5 | Definition, references and completion project the matching revision-bound checked FSL answer. | Test |
+| FR-032-AC-6 | Source positions and ranges match the negotiated encoding for the exact text, including non-ASCII source and line endings. | Test |
+| FR-032-AC-7 | A cancelled request settles once with `RequestCanceled` after the server prevents queued work or signals the active FSL operation. | Test |
+| FR-032-AC-8 | The acceptance run records change-to-diagnostics elapsed time on the largest tracked FSL source fixture and applies no threshold. | Measurement |
+| FR-032-AC-9 | A complete malformed message, unknown request, or request for an unopened file produces a recoverable protocol error. | Test |
+| FR-032-AC-10 | An answer for a superseded snapshot is inapplicable after a newer version or close, including close and reopen with a reused client version. | Test |
+
+## Dependencies
+
+- [Language Server Protocol 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)
+- FSL's revision-bound authoring and CLI-equivalent diagnostic and formatting operations.
