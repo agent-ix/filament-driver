@@ -501,4 +501,26 @@ mod tests {
         assert_eq!(second.stamp.version, 2);
         assert_eq!(second.text.as_ref(), "source");
     }
+
+    #[cfg(unix)]
+    #[trace("FR-032-AC-2", "FR-032-AC-10")]
+    #[test]
+    fn a_parent_component_after_a_symlink_keeps_native_path_traversal() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let child = root.join("target/child");
+        fs::create_dir_all(&child).unwrap();
+        fs::write(root.join("library.fsl"), "different root file").unwrap();
+        fs::write(root.join("target/library.fsl"), "configured library").unwrap();
+        symlink(child, root.join("link")).unwrap();
+        let prefix = url::Url::from_directory_path(root).unwrap();
+        let uri = format!("{prefix}link/../library.fsl").parse().unwrap();
+        let file = File::new(uri).unwrap();
+        assert_ne!(file.path, root.join("library.fsl"));
+        assert_eq!(file.path, root.join("link/../library.fsl"));
+        assert_eq!(fs::read_to_string(file.path).unwrap(), "configured library");
+    }
 }
