@@ -42,11 +42,14 @@ impl File {
     #[implements("FR-032-AC-2", "FR-032-AC-10")]
     pub(crate) fn new(uri: Uri) -> Result<Self, DocumentError> {
         let local = uri.authority().is_none_or(|auth| {
+            let host = auth.host().as_str();
             auth.userinfo().is_none()
                 && auth.port().is_none()
-                && (auth.host().is_empty() || auth.host().eq_ignore_ascii_case("localhost"))
+                && (host.is_empty() || host.eq_ignore_ascii_case("localhost"))
         });
-        if !uri.scheme().as_str().eq_ignore_ascii_case("file")
+        if !uri
+            .scheme()
+            .is_some_and(|scheme| scheme.as_str().eq_ignore_ascii_case("file"))
             || !local
             || uri.query().is_some()
             || uri.fragment().is_some()
@@ -55,8 +58,9 @@ impl File {
         }
         let decoded = uri
             .path()
+            .as_estr()
             .decode()
-            .to_string()
+            .into_string()
             .map_err(|_| DocumentError::Uri)?;
         let decoded: &str = decoded.as_ref();
         if decoded.contains('\0') {
