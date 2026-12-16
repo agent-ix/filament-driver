@@ -115,16 +115,6 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
         &self,
         request: fsl_qualification::qualify::NativeCompositionRequest<'_>,
     ) -> Result<fsl_replay_planner::planner::PlannerResult, Box<RunError>> {
-        let fsl_qualification::qualify::NativeCompositionRequest {
-            path,
-            limits,
-            caller,
-            cancel,
-            request_index,
-            settlement,
-            read_limits,
-            budget,
-        } = request;
         let (negotiation, engines) = self.prepare(fsl_replay::Operation::Analyze)?;
         let fsl_qualification::qualify::NativeCompositionRequest {
             path,
