@@ -16,7 +16,10 @@ const SOURCE: &str = include_str!("fixtures/authoring.fsl");
 const URI: &str = "file:///fsl%20editor%20session.fsl";
 
 fn cli() -> Command {
-    Command::new(Path::new(env!("CARGO_BIN_EXE_fsl-lsp")).with_file_name("fsl"))
+    Command::new(
+        Path::new(env!("CARGO_BIN_EXE_fsl-lsp"))
+            .with_file_name(format!("fsl{}", std::env::consts::EXE_SUFFIX)),
+    )
 }
 
 fn cli_check(path: &Path, text: &str) -> Value {

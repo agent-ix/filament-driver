@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use fsl_cst::{ParserContext, SyntaxLimits};
+use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 use lsp_types::Uri;
 use serde_json::{json, Value};
@@ -60,7 +63,11 @@ fn ready(writer: &mut Vec<u8>) -> Session<&mut Vec<u8>> {
     session.phase = Phase::Ready;
     session
         .documents
-        .open(ROOT.parse().unwrap(), 1, "source".into())
+        .open(
+            ROOT.parse().unwrap(),
+            1,
+            include_str!("../../tests/fixtures/authoring.fsl").into(),
+        )
         .unwrap();
     session
 }
@@ -146,23 +153,35 @@ fn queued_cancel_does_not_start_work_and_running_cancel_reaches_the_original_met
     let (polling, first_poll) = mpsc::channel();
     let (release, resume) = mpsc::channel();
     let resume = std::sync::Mutex::new(resume);
+    let observed = AtomicBool::new(false);
     let active = RequestId::Integer(1);
     session.admitted.get_mut(&active).unwrap().cancel = Cancel::observing(move || {
-        polling.send(()).unwrap();
-        resume
-            .lock()
-            .unwrap()
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap();
+        if !observed.swap(true, Ordering::Relaxed) {
+            polling.send(()).unwrap();
+            resume
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+        }
     });
     let work = session.take_work().unwrap();
     let worker = thread::spawn(move || {
-        assert!(work.cancel.poll(), "the actual FSL meter must stop");
+        let path = work.snapshot.stamp.path.to_str().unwrap();
+        let parsed = fsl_cst::parse_with_cancel(
+            &ParserContext::new(),
+            SourceIdentity::new("filament", path),
+            path,
+            work.snapshot.text.as_bytes(),
+            SyntaxLimits::default(),
+            &work.cancel,
+        );
+        assert!(parsed.is_err(), "the actual FSL parse must stop");
         assert_eq!(work.cancel.tripped(), Some(CancelCause::Requested));
         work
     });
     first_poll
-        .recv_timeout(Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(10))
         .expect("the worker reached the original token");
     session.input(cancel(2)).unwrap();
     session.input(cancel(1)).unwrap();
