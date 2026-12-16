@@ -899,11 +899,19 @@ fn retained_frame_validates_configuration_without_starting_a_provider_session() 
         .output()
         .expect("configuration refusal process");
     assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
-    assert!(
-        output.stdout.is_empty(),
-        "existing provider configuration refusal writes no primary result"
+    let refusal = document(&output);
+    assert_eq!(refusal["operation"], "replay", "{refusal}");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["last_stage"], Value::Null, "{refusal}");
+    assert_eq!(refusal["result"], Value::Null, "{refusal}");
+    assert_eq!(
+        refusal["diagnostics"][0]["code"], "invalid-request",
+        "{refusal}"
     );
-    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let diagnostic = refusal["diagnostics"][0]["message"]
+        .as_str()
+        .expect("the provider configuration refusal message");
     assert!(
         diagnostic.contains("invalid provider configuration") && diagnostic.contains("path"),
         "{diagnostic}"
