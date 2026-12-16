@@ -11,11 +11,11 @@ publish = false
 [dependencies]
 crossbeam-channel = "=0.5.17"
 filament-exact = { version = "0.3.0", git = "https://github.com/agent-ix/filament-exact", rev = "126fb3e343d1f54243a14b79f2c0b15b42639d64" }
-filament-spec-language = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2dded24aca97613ca3cb8957d00823b06f79d0a3" }
-fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2dded24aca97613ca3cb8957d00823b06f79d0a3" }
-fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2dded24aca97613ca3cb8957d00823b06f79d0a3" }
-fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2dded24aca97613ca3cb8957d00823b06f79d0a3" }
-fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2dded24aca97613ca3cb8957d00823b06f79d0a3" }
+filament-spec-language = { git = "https://github.com/agent-ix/filament-spec-language", rev = "69ff5f1c70f91e8529f3a20fb476e6c5a5ee3e76" }
+fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", rev = "69ff5f1c70f91e8529f3a20fb476e6c5a5ee3e76" }
+fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", rev = "69ff5f1c70f91e8529f3a20fb476e6c5a5ee3e76" }
+fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", rev = "69ff5f1c70f91e8529f3a20fb476e6c5a5ee3e76" }
+fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", rev = "69ff5f1c70f91e8529f3a20fb476e6c5a5ee3e76" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 lsp-types = "=0.97.0"
 serde = { version = "=1.0.229", features = ["derive"] }
