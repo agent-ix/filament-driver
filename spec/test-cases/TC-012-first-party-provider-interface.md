@@ -117,9 +117,12 @@ For FR-005-AC-24 and FR-005-AC-25, inspect the production inventory,
 negotiation descriptors and engine registrations using the same linked set.
 Select ConfigVersion's `VersionAdvances` and name `verus` in a native prove
 source request and then in a request selecting the equivalent admitted
-handoff. Resolve relative `crate` and `toolchain` paths from the request
-directory and invoke the CLI from a different directory. Observe the CG
-generation and verification calls. Include a sibling naming another
+handoff. Supply relative `crate` and `toolchain` paths and invoke the CLI
+from a different directory with a decoy verifier and compiler on `PATH`.
+Observe the CG generation and verification calls. For the same claim,
+compare the candidate sets with and without the Verus registration for an
+unnamed prove item, with and without its Verus options, and for an
+unnamed analyze item. Include a sibling naming another
 backend and repeat with a sibling missing its operation binding. Omit
 `crate` and then `toolchain` from separate Verus selections. Send an unknown
 option in another selection.
@@ -129,11 +132,16 @@ option in another selection.
 - One linked Verus registration appears in the inventory, and its
   negotiation descriptor and callable engine participate only in
   `prove`. It advertises `operation-contract` in `unbounded` mode, omits
-  `domains` and exposes the FR-833 option metadata.
+  `domains` and exposes the FR-833 option metadata. The unnamed prove
+  and analyze cases preserve their existing candidate sets. Only
+  the item naming `verus` can dispatch to it.
 - Each admitted Verus item reaches CG with its own checked package,
-  exact occurrence, resolved crate and toolchain, deadline and
-  cancellation. Each verification uses the generated artifact for that
-  item. The other backend's item does not reach the Verus adapter.
+  exact occurrence, item options, request-directory-resolved crate and
+  toolchain, applicable limits, deadline and cancellation. The request
+  echo retains the authored option strings. Each verification uses the
+  selected toolchain and the generated artifact for that item. The decoy
+  verifier and compiler are never invoked. The other backend's item is
+  dispatched only to that backend.
 - The unbound operation and the three option defects retain their own
   typed refusals and item associations. The unbound operation is reported
   with `missing_declaration`/`missing-name`. Each missing option is
