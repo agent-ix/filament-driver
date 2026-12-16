@@ -173,5 +173,12 @@ pub(crate) fn checked_uri(snapshot: &Snapshot, source: &Source) -> Option<Uri> {
         return (source.text() == snapshot.text.as_ref()).then(|| snapshot.stamp.uri.clone());
     }
     let input = snapshot.inputs.get(path)?;
+    if input
+        .overlay
+        .as_ref()
+        .is_some_and(|(_, text)| source.text() != text.as_ref())
+    {
+        return None;
+    }
     Some(input.file.uri.clone())
 }

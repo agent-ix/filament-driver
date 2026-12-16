@@ -28,6 +28,8 @@ pub(crate) enum DocumentError {
     Version,
     #[error("Document or configured inputs exceed the language server limits")]
     Limit,
+    #[error("Invalid document input configuration")]
+    Configuration,
     #[error("FSL refused the configured integer-division definition")]
     IntegerDivision,
     #[error("Document change has an invalid range: {0}")]
@@ -231,7 +233,7 @@ impl Documents {
     pub(crate) fn configured(options: Option<serde_json::Value>) -> Result<Self, DocumentError> {
         let options = match options {
             Some(options) => serde_json::from_value::<BTreeMap<Uri, InputOptions>>(options)
-                .map_err(|_| DocumentError::Uri)?,
+                .map_err(|_| DocumentError::Configuration)?,
             None => BTreeMap::new(),
         };
         if options.len() > MAX_DOCUMENTS {
@@ -244,7 +246,7 @@ impl Documents {
                 .insert(file.path, Arc::new(Configured::new(inputs)?))
                 .is_some()
             {
-                return Err(DocumentError::Uri);
+                return Err(DocumentError::Configuration);
             }
         }
         Ok(Self {
