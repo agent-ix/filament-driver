@@ -91,7 +91,23 @@ impl Fixture {
                     {"identity": "ix://driver/model/Amount/max", "keyword": "max", "operands": {"value": "10"}, "appliesTo": "ix://filament/native/Integer", "diagnosticCode": "bound.max", "origin": origin("ix://driver/model/Amount")} ]}, ty("Base", json!([]), json!([op("Base")])),
                 ty("Child", json!(["ix://driver/model/Base"]), if redefined {json!([child_op])} else {json!([])})]})
             .to_string().into_bytes();
-        let unit = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile link = \"filament.model.complete/v1\";\nmodel M = \"driver/model\";\npost Holds using v on M::Child::touch { self.balance >= pre(self.balance) }\nabstraction Bindings using link {\n    type M::Base to \"Base\" { balance to \"balance\"; };\n    type M::Child to \"Child\" { balance to \"balance\"; };\n    operation M::Base::touch to \"Base::touch\" receiver \"self\" ();\n    operation M::Child::touch to \"Child::touch\" receiver \"self\" ();\n}\n".to_owned();
+        let child_binding = if redefined {
+            "    operation M::Child::touch to \"Child::touch\" receiver \"self\" ();\n"
+        } else {
+            ""
+        };
+        let unit = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             profile link = \"filament.model.complete/v1\";\n\
+             model M = \"driver/model\";\n\
+             post Holds using v on M::Child::touch {{ self.balance >= pre(self.balance) }}\n\
+             abstraction Bindings using link {{\n\
+                 type M::Base to \"Base\" {{ balance to \"balance\"; }};\n\
+                 type M::Child to \"Child\" {{ balance to \"balance\"; }};\n\
+                 operation M::Base::touch to \"Base::touch\" receiver \"self\" ();\n\
+             {child_binding}}}\n"
+        );
         let unit = if redefined {
             unit
         } else {
@@ -137,6 +153,11 @@ impl Fixture {
         .unwrap();
         let user_crate = tempfile::tempdir().expect("temporary Rust crate");
         std::fs::create_dir(user_crate.path().join("src")).expect("crate source directory");
+        std::fs::write(
+            user_crate.path().join("Cargo.toml"),
+            "[package]\nname = \"driver-frame-fixture\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("write the Rust crate manifest");
         std::fs::write(
             user_crate.path().join("src/lib.rs"),
             "pub struct Base { pub balance: i64 }\nimpl Base { pub fn touch(&mut self) {} }\npub struct Child { pub balance: i64 }\nimpl Child { pub fn touch(&mut self) {} }\n",
