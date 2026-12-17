@@ -77,7 +77,6 @@ pub use drive::{
     drive, CompileInput, Driven, GenerateDriver, GeneratePreparedState, GenerationInput,
     ItemRefusal, KaniInput, Routed, ScalarExecution, ScalarExecutionInput, ScalarNativeInput,
 };
-pub(crate) use drive::checked_rule::{checked_occurrence, generate_checked_rule_selection};
 pub use e9::{
     derive_state_clause_e9_request, prepare_retained_frame_e9, replay_frame_e9, replay_function_e9,
     replay_invariant_e9, replay_retained_frame_e9, replay_state_clause_e9,

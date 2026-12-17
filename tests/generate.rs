@@ -105,32 +105,42 @@ fn an_unreadable_request_fails_as_typed_input_admission() {
 /// A linked Kani descriptor that advertises value-validity, as the shipped
 /// `fsl generate` registry does.
 fn value_validity_registry() -> filament_driver::LinkedProviders<'static> {
-    let domains = ["integer"];
+    checked_rule_registry(&["value-validity"])
+}
+
+fn checked_rule_registry(kinds: &[&str]) -> filament_driver::LinkedProviders<'static> {
+    let domains = if kinds.contains(&"operation-contract") {
+        &["integer", "population"][..]
+    } else {
+        &["integer"][..]
+    };
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new("kani")),
         fsl_route::ProviderOrigin::Linked,
         fsl_route::ProviderParty::FirstParty,
-        [(Some("value-validity"), Some("bounded"))],
+        kinds.iter().map(|kind| (Some(*kind), Some("bounded"))),
         fsl_route::ManifestMembers {
-            domains: Some(&domains),
+            domains: Some(domains),
             ..fsl_route::ManifestMembers::default()
         },
     )
     .expect("FSL admits the linked Kani value-validity descriptor");
     let wire = serde_json::to_vec(&json!({
         "backend":"kani",
-        "advertises":[{"kind":"value-validity","mode":"bounded"}],
-        "domains":["integer"],
+        "advertises":kinds.iter().map(|kind| {
+            json!({"kind":kind,"mode":"bounded"})
+        }).collect::<Vec<_>>(),
+        "domains":domains,
         "tool":{"name":"filament-driver","version":env!("CARGO_PKG_VERSION")}
     }))
     .expect("encode the linked Kani descriptor");
     let manifest = ProviderManifest {
         identity: "kani".to_owned(),
-        advertises: vec![(
-            Some("value-validity".to_owned()),
-            Some("bounded".to_owned()),
-        )],
-        domains: Some(vec!["integer".to_owned()]),
+        advertises: kinds
+            .iter()
+            .map(|kind| (Some((*kind).to_owned()), Some("bounded".to_owned())))
+            .collect(),
+        domains: Some(domains.iter().map(|domain| (*domain).to_owned()).collect()),
         bounds: None,
         fairness_kinds: None,
         wire: Some(Arc::<[u8]>::from(wire)),
@@ -238,7 +248,9 @@ fn boolean_value_rule_generates_a_public_proof_harness() {
         .iter()
         .any(|artifact| artifact["kind"] == "proof-harness-record"
             && artifact["identity"] == record_identity));
-    let harness_map = harness["source_map"].as_array().expect("harness source map");
+    let harness_map = harness["source_map"]
+        .as_array()
+        .expect("harness source map");
     assert_eq!(harness_map.len(), 1, "{harness}");
     let expected_locus = &harness_map[0];
     for (artifact_index, artifact) in artifacts.iter().enumerate() {
@@ -385,50 +397,65 @@ fn source_route_selects_claim_kind_and_backend_with_original_request_indexes() {
     );
 }
 
-/// FR-834-AC-6, AC-14 and AC-23: a Boolean function claim on the Small
-/// package route settles as the typed `unsupported` outcome (exit 21), not
-/// `inconsistent-candidates` (exit 20). The item carries the AC-6 diagnostic,
-/// the `claim_route` occurrence, no artifact, and `--output` is an empty
-/// directory. The generator is not called: nothing is written.
+/// An operation contract cannot enter the value-rule generator even when
+/// the same backend advertises both capabilities.
 #[test]
-#[trace("FSpec-FR-834-AC-6", "FSpec-FR-834-AC-14", "FSpec-FR-834-AC-23")]
-fn a_boolean_function_claim_settles_unsupported_with_an_empty_output_directory() {
+#[trace("FR-002-AC-44", "FSpec-FR-834-AC-6")]
+fn operation_contract_refusal_does_not_generate_a_value_rule_harness() {
     let scratch = tempfile::tempdir().expect("a scratch directory");
-    let output = scratch.path().join("out");
-    let (result, package_directory) = package_route_result_to(&["Small"], Some(&output));
-    let item = &result.outcome.items()[0];
-    assert_eq!(result.exit_code, 21, "{item}");
-    assert_ac6_diagnostic(item, "value-validity", Some("kani"), "proof-harness");
-    assert_eq!(item["result"], "unsupported", "{item}");
-    assert!(item["artifacts"].as_array().unwrap().is_empty(), "{item}");
-    assert!(result.outcome.artifacts().is_empty());
-    // The locus is the occurrence `claim_route` resolved for the name.
-    let admitted = fsl_command::checked_handoff::compile(&package_directory.path().join("handoff"))
-        .expect("the emitted handoff strictly reads back");
-    let rows = command::GeneratePackageRequirementRows::new(admitted.admitted());
-    let command::ClaimRoute::FunctionClause(claim) = rows
-        .claim_route(
-            "Small",
-            filament_checked::model::capability::Capability::ValueValidity,
-        )
-        .expect("a Boolean function resolves through claim_route")
-    else {
-        panic!("a function name routes as a function clause");
-    };
-    let expected = match &claim {
-        fsl_analyze::analyze::document::ValueClaim::Clause { claim, .. } => claim,
-        other => panic!("the Small clause resolves as a clause: {other:?}"),
-    };
-    let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
-    assert_eq!(occurrence["node"], expected.node().to_string(), "{item}");
-    assert_eq!(
-        occurrence["role"],
-        expected.origin().role().as_str(),
-        "{item}"
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+model M = "test/counter";
+function Small using v(n: Int[0, 3]): Boolean pure { n <= 3 }
+post Incremented using v on M::Counter::inc { self.value - pre(self.value) = 1 }
+"#;
+    std::fs::write(scratch.path().join("unit.native"), source).expect("write the unit");
+    std::fs::write(
+        scratch.path().join("counter.json"),
+        include_bytes!("../fsl-cli/tests/fixtures/analyze-counter.semantic-ir.json"),
+    )
+    .expect("write the checked model input");
+    let path = request_path(
+        scratch.path(),
+        "generate.json",
+        json!({
+            "models": [{
+                "format":"semantic-ir/2.0.0",
+                "source":{"file":"counter.json","authority":"test",
+                    "identity":"counter-model","document":"Counter","formal_revision":1}
+            }],
+            "program":{"source":source_reference()},
+            "kani":{"memory_bytes":1048576,"wall_clock_ms":0,
+                "subject_path":"crate::subject","unwind":1},
+            "items":[
+                {"claim":"Incremented","kind":"operation-contract","backend":"kani",
+                    "target":"proof-harness"},
+                {"claim":"Small","kind":"value-validity","backend":"kani","target":"proof-harness"}
+            ]
+        }),
     );
-    assert_eq!(occurrence["ordinal"], expected.origin().ordinal(), "{item}");
-    assert!(output.is_dir(), "{item}");
-    assert_eq!(std::fs::read_dir(&output).expect("read output").count(), 0);
+    let linked = checked_rule_registry(&["value-validity", "operation-contract"]);
+    let result = generate(&path, linked.registry());
+    let [contract, value] = result.outcome.items() else {
+        panic!("both requested items must settle: {:?}", result.outcome);
+    };
+    assert_ne!(contract["result"], "generated", "{contract}");
+    assert_eq!(
+        contract["diagnostics"][0]["details"]["claim"], "Incremented",
+        "{contract}"
+    );
+    assert!(
+        contract["artifacts"].as_array().unwrap().is_empty(),
+        "{contract}"
+    );
+    assert_eq!(value["result"], "generated", "{value}");
+    let artifacts = value["artifacts"].as_array().expect("artifact list");
+    assert!(artifacts
+        .iter()
+        .any(|artifact| artifact["kind"] == "proof-harness"));
+    assert!(artifacts
+        .iter()
+        .all(|artifact| { artifact["request_index"] == 1 }));
 }
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\

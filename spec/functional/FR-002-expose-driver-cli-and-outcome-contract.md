@@ -455,6 +455,15 @@ document exists remains on the existing outcome path.
   including item `options`, and SHALL render the FSL outcome with its
   original exit status. An item selects Verus with `backend: "verus"`.
   The existing item `options` supply the `crate` and `toolchain` paths.
+  A `value-validity` item states a property of its authored rule over the
+  admitted parameter domain. A decisive result for that item concerns only
+  the rule, even when the rule calls an FSL function used by a separate
+  operation contract. The machine result identifies this scope with the
+  admitted request kind, and text explains that no linked user code ran.
+  An implementation proof of an `operation-contract` item needs the
+  admitted Rust operation binding and must call that implementation. Without
+  the binding it refuses the named item. An operation contract never uses
+  the value-rule generator.
   When the build routes `generate`, the CLI SHALL read FSpec
   [FR-834](ix://agent-ix/filament-specification/FR-834)'s
   `native-generate/1` request and preserve its per-item target, artifacts,
@@ -544,6 +553,7 @@ document exists remains on the existing outcome path.
 | FR-002-AC-41 | With `cargo-kani` absent, `fsl version --kind consumers` still lists `kani`: a listing is a descriptor, not an availability claim, and `version` starts no process and reads no file or environment variable to decide it. | Test |
 | FR-002-AC-42 | Through the built binary, `fsl run R --format json`, for a `native-monitor/1` request `R` with `records`, writes the canonical encoding of the `filament.monitor-run/1` document FSL returns plus a newline, with every event in order and the complete summary. Success, violation, pending and record-refusal streams retain their events and summary, and each process status equals the summary's exit code. Without `--format`, and with `--format text`, the output is the `run: <category> (exit <code>)` header followed by the same event and summary text lines `fsl monitor` writes for those records. Ordinary function and clause `native-run/1` requests still write their unchanged lifecycle outcome in machine mode; native result routes that return no outcome are unchanged. | Test |
 | FR-002-AC-43 | With no Verus executable available, `fsl version --kind consumers --format json` still lists `verus` with the linked adapter's identity and build version, without probing the tool. For a native Verus `prove` request, the CLI writes FSL's canonical outcome and exact exit status in JSON mode, and FSL's rendering of that outcome in text mode. | Test |
+| FR-002-AC-44 | When `fsl prove` proves or refutes a `value-validity` item, JSON preserves its `request.kind` and the rule's result, and the item's text says “value rule only (no linked user code ran)”. A proved value rule is uncertified. The native value checker records an exhaustive proof and linked Kani records a bounded proof with the observed check count and its effective ranges. An implementation proof of an operation contract without an admitted operation binding refuses the named item, and cannot enter the value-rule generator in either `prove` or `generate`. | Test (TC-036) |
 
 ## Dependencies
 

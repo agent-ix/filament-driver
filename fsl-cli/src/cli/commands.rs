@@ -1127,10 +1127,11 @@ pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandRe
     };
     let path = options.path.clone();
     let require_certified = options.require_certified.then_some(true);
-    let ran = with_started_providers(
+    let ran = with_started_providers_for(
         config,
         &options.providers,
         true,
+        Operation::Prove,
         move |negotiation, engines, provider_options, cancel, _signals| {
             command::prove_with_providers_and_limits_and_certification(
                 &path,
@@ -1157,7 +1158,13 @@ pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandRe
         }
     };
     match written {
-        Ok(result) => lifecycle_result(result.outcome.as_json(), result.exit_code, format, "prove"),
+        Ok(result) => lifecycle_result_with(
+            result.outcome.as_json(),
+            result.exit_code,
+            format,
+            "prove",
+            prove_text,
+        ),
         Err(error) => CommandResult::document(error.outcome_document()),
     }
 }
@@ -1181,6 +1188,22 @@ pub(super) fn with_started_providers<T>(
         &crate::signals::SignalContext,
     ) -> T,
 ) -> io::Result<Result<T, ProviderStartFailure>> {
+    with_started_providers_for(config, arguments, reporting, Operation::Analyze, entry)
+}
+
+fn with_started_providers_for<T>(
+    config: crate::provider_config::ProviderConfig,
+    arguments: &ProviderArguments,
+    reporting: bool,
+    operation: Operation,
+    entry: impl FnOnce(
+        &filament_driver::AnalyzeNegotiation,
+        Vec<fsl_analyze::analyze::Engine>,
+        &fsl_analyze::provider::ProviderOptions,
+        &Cancel,
+        &crate::signals::SignalContext,
+    ) -> T,
+) -> io::Result<Result<T, ProviderStartFailure>> {
     let limits = arguments.limits;
     let memory_limit_requested = arguments.memory_limit_requested();
     crate::signals::run_local(move |signals| {
@@ -1192,7 +1215,7 @@ pub(super) fn with_started_providers<T>(
         };
         let mut providers =
             start_providers(config, &limits, memory_limit_requested, &signals, &cancel)?;
-        let negotiation =
+        let mut negotiation =
             match filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors) {
                 Ok(negotiation) => negotiation,
                 Err(error) => {
@@ -1200,6 +1223,15 @@ pub(super) fn with_started_providers<T>(
                     return Err(ProviderStartFailure::Registration(error.to_string()));
                 }
             };
+        if operation == Operation::Prove {
+            match filament_driver::provider::KaniProofProvider::register(&mut negotiation) {
+                Ok(engine) => providers.engines.push(engine),
+                Err(error) => {
+                    providers.close();
+                    return Err(ProviderStartFailure::Registration(error.to_string()));
+                }
+            }
+        }
         let engines = match filament_driver::run_engines(std::mem::take(&mut providers.engines)) {
             Ok(engines) => engines,
             Err(error) => {

@@ -5,6 +5,8 @@ type: TC
 relationships:
   - target: ix://agent-ix/filament-driver/FR-022
     type: verifies
+  - target: ix://agent-ix/filament-driver/FR-002
+    type: verifies
 ---
 # TC-036: Analyze a native-analyze/1 request with the fsl binary
 
@@ -17,6 +19,7 @@ replayable counterexample, incomplete under a limit or a deadline,
 unsupported or refused per item, and a refused request.
 
 Scope: FR-022-AC-1 through FR-022-AC-10, and FR-022-AC-12 through FR-022-AC-13.
+The value-rule scope controls cover part of FR-002-AC-44.
 
 ## Test Procedure
 
@@ -59,6 +62,14 @@ Scope: FR-022-AC-1 through FR-022-AC-10, and FR-022-AC-12 through FR-022-AC-13.
     line and uses FR-022's fixed phrase and typed reason spelling, with no
     provider-supplied message. Also run a mapped assignment that replays to a
     violation and assert it remains `refuted` (AC-13).
+12. Run `fsl prove` with a holding and a falsifiable value rule. Assert
+    `request.kind` is `value-validity` in JSON and the text identifies the
+    result as a value rule with no linked user code run. Check the proved
+    rule is exhaustive and uncertified, and the refutation carries its
+    counterexample (FR-002-AC-44).
+
+The unlinked postcondition refusal control for FR-002-AC-44 is pending the
+linked Kani provider route.
 
 ## Expected Results
 

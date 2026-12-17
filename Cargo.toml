@@ -88,6 +88,7 @@ filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", t
 filament-exact = { version = "0.3.0", git = "https://github.com/agent-ix/filament-exact", rev = "cef38817ed962811b37cb3805fce602f2c75533d" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
+tempfile = "=3.27.0"
 thiserror = "=2.0.20"
 
 [dev-dependencies]
@@ -98,7 +99,6 @@ fsl-qualification = { git = "https://github.com/agent-ix/filament-spec-language"
 fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", rev = "0f0e3e38815069fa83a42a96320d7ee5b8c02c4e" }
 filament-spec-language = { git = "https://github.com/agent-ix/filament-spec-language", rev = "0f0e3e38815069fa83a42a96320d7ee5b8c02c4e" }
 filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "81e87e3d0b861959102a50d4925d252ac24b352d" }
-tempfile = "=3.27.0"
 # FR-020-AC-14: `PathGuard::new` and `RequirementRecord::with_path_condition`.
 fsl-semantics-check = { git = "https://github.com/agent-ix/filament-spec-language", rev = "0f0e3e38815069fa83a42a96320d7ee5b8c02c4e", features = ["test-support"] }
 # The filament-examples gate needs the fetched suite; `make examples-check` runs it.
