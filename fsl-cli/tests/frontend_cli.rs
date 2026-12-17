@@ -1029,6 +1029,92 @@ fn prove_source_preserves_the_native_prove_document() {
     assert_eq!(document, explicit_document);
 }
 
+/// Opposite value-rule outcomes carry the response's value-validity scope.
+#[trace("TC-036", "FR-002-AC-44")]
+#[test]
+fn prove_value_rules_report_rule_scope_on_proof_and_refutation() {
+    let mut source = include_str!("fixtures/analyze-counter.fsl").to_owned();
+    source.push_str(
+        "\nfunction Small using v(n: Int[0, 3]): Boolean pure { n <= 3 }\n\
+         function TooSmall using v(n: Int[0, 3]): Boolean pure { n < 3 }\n",
+    );
+    for (claim, expected, exit) in [("Small", "proved", 0), ("TooSmall", "refuted", 10)] {
+        let request = AnalyzeRequest::new(
+            claim,
+            serde_json::json!([{
+                "claim": claim,
+                "kind": "value-validity",
+                "backend": "value-checker"
+            }]),
+            serde_json::json!({}),
+        )
+        .with_file(
+            "/request/program/source/file",
+            "values.fsl",
+            source.as_bytes(),
+        );
+        let (json, machine_exit) = request.prove_json();
+        assert_eq!(machine_exit, Some(exit), "{json}");
+        let item = &json["items"][0];
+        assert_eq!(item["request"]["kind"], "value-validity", "{item}");
+        assert_eq!(item["claim_name"], claim, "{item}");
+        assert_eq!(item["record"]["result"], expected, "{item}");
+        if expected == "proved" {
+            assert_eq!(item["record"]["basis"]["type"], "exhaustive", "{item}");
+            assert_eq!(item["record"]["certification"], "uncertified", "{item}");
+        } else {
+            assert!(item["counterexample"].is_object(), "{item}");
+        }
+        let text = request.run_prove("text");
+        assert_eq!(text.status.code(), Some(exit), "{text:?}");
+        let stdout = String::from_utf8(text.stdout).expect("UTF-8 prove text");
+        assert!(
+            stdout.lines().any(|line| {
+                line.starts_with(&format!("0 {claim} {expected}"))
+                    && line.ends_with("value rule only (no linked user code ran)")
+            }),
+            "{stdout}"
+        );
+    }
+}
+
+/// The public prove route reaches the linked Kani provider and retains a sibling value result.
+#[trace("TC-036")]
+#[test]
+fn prove_linked_kani_launcher_refusal_retains_the_sibling_value_proof() {
+    let mut source = include_str!("fixtures/analyze-counter.fsl").to_owned();
+    source.push_str("\nfunction Small using v(n: Int[0, 3]): Boolean pure { n <= 3 }\n");
+    let request = AnalyzeRequest::new(
+        "kani-value-launcher-refusal",
+        serde_json::json!([
+            {"claim": "Small", "kind": "value-validity", "backend": "kani",
+             "options": {"crate": "Cargo.toml", "toolchain": "cargo-kani", "unwind": "1"}},
+            {"claim": "Small", "kind": "value-validity", "backend": "value-checker"}
+        ]),
+        serde_json::json!({}),
+    )
+    .with_file("/request/program/source/file", "values.fsl", source.as_bytes());
+    let directory = &request.directory.0;
+    std::fs::create_dir(directory.join("src")).expect("create a library directory");
+    std::fs::write(
+        directory.join("Cargo.toml"),
+        "[package]\nname = \"value-rule-fixture\"\nversion = \"0.0.0\"\n",
+    )
+    .expect("write a valid library manifest");
+    std::fs::write(directory.join("src/lib.rs"), "").expect("write the library");
+    std::fs::write(directory.join("cargo-kani"), "this file cannot run")
+        .expect("write the non-executable launcher fixture");
+
+    let (document, _) = request.prove_json();
+    let linked = &document["items"][0];
+    assert_eq!(linked["record"]["backend"], "kani", "{document}");
+    assert_eq!(linked["record"]["result"], "failed", "{document}");
+    assert_eq!(linked["record"]["cause"]["kind"], "tool-failure", "{document}");
+    let native = &document["items"][1];
+    assert_eq!(native["record"]["backend"], "value-checker", "{document}");
+    assert_eq!(native["record"]["result"], "proved", "{document}");
+}
+
 /// FR-833's package route reads the producer's checked handoff through the
 /// public CLI and retains its typed per-item terminal record.
 #[trace("TC-036", "FSpec-FR-833-AC-2", "FSpec-FR-833-AC-20")]
@@ -1115,10 +1201,13 @@ fn prove_document_equals_the_library_document() {
         serde_json::from_slice(&std::fs::read(&path).expect("the request")).unwrap();
     input["format"] = "native-prove/1".into();
     std::fs::write(&path, input.to_string()).expect("write native prove request");
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
+    let engine = filament_driver::provider::KaniProofProvider::register(&mut negotiation)
+        .expect("linked Kani registers");
     let library = fsl_command::command::prove_with_providers(
         &path,
-        &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
-        filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
+        &negotiation,
+        filament_driver::run_engines(vec![engine]).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
     )

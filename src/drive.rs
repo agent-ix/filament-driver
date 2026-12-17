@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! [`drive`]: the driver's steps, in ADR-011 T-13 order.
 
+pub(crate) mod checked_rule;
 mod generate_callback;
 mod generate_error;
 pub use generate_callback::{GenerateDriver, GeneratePreparedState};
@@ -655,18 +656,24 @@ pub fn drive(
                 Err(refusal @ ExportRefusal::Fault(_)) => {
                     return Err(DriverRefusal::BindingsExport(refusal));
                 }
-                Err(ExportRefusal::Unbound { item, .. }) if item != keys[request_index] => {
+                Err(
+                    ExportRefusal::Unbound { item, .. }
+                    | ExportRefusal::ForeignOperation { item, .. }
+                    | ExportRefusal::MissingOperationFrame { item, .. },
+                ) if item != keys[request_index] => {
                     return Err(DriverRefusal::Fault(DriverFault::ExportUnknownItem {
                         item,
                     }));
                 }
-                Err(refusal @ ExportRefusal::Unbound { .. }) => {
-                    partition.item_refusals.push(ItemRefusal {
-                        request_index,
-                        occurrence: keys[request_index].clone(),
-                        refusal,
-                    })
-                }
+                Err(
+                    refusal @ (ExportRefusal::Unbound { .. }
+                    | ExportRefusal::ForeignOperation { .. }
+                    | ExportRefusal::MissingOperationFrame { .. }),
+                ) => partition.item_refusals.push(ItemRefusal {
+                    request_index,
+                    occurrence: keys[request_index].clone(),
+                    refusal,
+                }),
             }
         }
         partition

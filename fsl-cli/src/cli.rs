@@ -1460,6 +1460,19 @@ fn lifecycle_result_with(
 /// proof basis when it has one, the composition lines of a natively settled
 /// composition item, then the document category.
 fn analyze_text(document: &serde_json::Value, category: Category) -> String {
+    analysis_text(document, category, false)
+}
+
+#[implements("FR-002-AC-44")]
+fn prove_text(document: &serde_json::Value, category: Category) -> String {
+    analysis_text(document, category, true)
+}
+
+fn analysis_text(
+    document: &serde_json::Value,
+    category: Category,
+    show_value_proof_scope: bool,
+) -> String {
     let mut text = String::new();
     let items = document["items"].as_array().map_or(&[][..], Vec::as_slice);
     for item in items {
@@ -1502,6 +1515,13 @@ fn analyze_text(document: &serde_json::Value, category: Category) -> String {
                         .map_or_else(|| compact_json(value), str::to_owned)
                 ));
             }
+        }
+        if show_value_proof_scope
+            && item["request"]["kind"] == "value-validity"
+            && matches!(record["backend"].as_str(), Some("value-checker" | "kani"))
+            && matches!(label, "proved" | "refuted")
+        {
+            text.push_str(" — value rule only (no linked user code ran)");
         }
         text.push('\n');
         for diagnostic in item["diagnostics"].as_array().into_iter().flatten() {
