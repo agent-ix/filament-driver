@@ -1171,6 +1171,7 @@ name = "filament-driver"
 version = "0.3.1"
 dependencies = [
  "arch-lint",
+ "base64 0.22.1",
  "filament-canonical",
  "filament-checked",
  "filament-contract-codegen",

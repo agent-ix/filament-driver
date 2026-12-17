@@ -8,6 +8,7 @@
     reason = "fixture and assertion failures are the test report"
 )]
 
+use base64::Engine as _;
 use std::sync::Arc;
 
 use filament_driver::{build_linked_providers, build_registry, GenerateDriver, ProviderManifest};
@@ -218,30 +219,54 @@ fn boolean_value_rule_generates_a_public_proof_harness() {
     let output = directory.path().join("proof-output");
     let (result, _fixture) = package_route_result_to(&["Small"], Some(&output));
 
-    assert_eq!(result.exit_code, 0, "{}", result.outcome);
+    assert_eq!(result.exit_code, 0, "{:?}", result.outcome);
     let item = &result.outcome.items()[0];
     assert_eq!(item["result"], "generated", "{item}");
     let artifacts = item["artifacts"].as_array().expect("artifact list");
-    assert!(
-        artifacts
-            .iter()
-            .any(|artifact| artifact["kind"] == "proof-harness"),
-        "{item}"
-    );
-    assert!(
-        artifacts
-            .iter()
-            .any(|artifact| artifact["kind"] == "proof-harness-record"),
-        "{item}"
-    );
-    let files = std::fs::read_dir(&output)
-        .expect("successful generation writes its output directory")
-        .collect::<Result<Vec<_>, _>>()
-        .expect("read generated files");
-    assert!(
-        !files.is_empty(),
-        "the successful result writes harness files"
-    );
+    let harness = artifacts
+        .iter()
+        .find(|artifact| artifact["kind"] == "proof-harness")
+        .expect("typed generation retains the harness artifact");
+    assert_eq!(harness["request_index"], 0, "{harness}");
+    let harness_identity = harness["identity"].as_str().expect("harness identity");
+    let module = harness_identity
+        .strip_prefix("src/generated/kob_value_clause_")
+        .and_then(|identity| identity.strip_suffix(".rs"))
+        .expect("typed value clause keeps Codegen's generated module identity");
+    let record_identity = format!("kani-obligations/kob_value_clause_{module}.json");
+    assert!(artifacts
+        .iter()
+        .any(|artifact| artifact["kind"] == "proof-harness-record"
+            && artifact["identity"] == record_identity));
+    let harness_map = harness["source_map"].as_array().expect("harness source map");
+    assert_eq!(harness_map.len(), 1, "{harness}");
+    let expected_locus = &harness_map[0];
+    for (artifact_index, artifact) in artifacts.iter().enumerate() {
+        assert_eq!(artifact["request_index"], 0, "{artifact}");
+        let encoded = artifact["bytes"].as_str().expect("base64 artifact bytes");
+        let expected = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(encoded)
+            .expect("artifact bytes use URL-safe base64");
+        let source_map = artifact["source_map"]
+            .as_array()
+            .expect("generated artifact source map");
+        assert_eq!(source_map.len(), 1, "{artifact}");
+        assert_eq!(source_map[0]["node"], expected_locus["node"], "{artifact}");
+        assert_eq!(
+            source_map[0]["occurrence"], expected_locus["occurrence"],
+            "{artifact}"
+        );
+        assert_eq!(source_map[0]["start"], 0, "{artifact}");
+        assert_eq!(source_map[0]["end"], expected.len(), "{artifact}");
+        let path = output
+            .join("item-000000")
+            .join(format!("artifact-{artifact_index:06}"));
+        assert_eq!(
+            std::fs::read(path).expect("published artifact file exists"),
+            expected,
+            "published bytes match the same outcome artifact"
+        );
+    }
 }
 
 /// Each item's first diagnostic cause for `package_route_result`.
@@ -348,6 +373,11 @@ fn source_route_selects_claim_kind_and_backend_with_original_request_indexes() {
         items[3]
     );
     assert_eq!(items[3]["result"], "unsupported", "{}", items[3]);
+    assert!(
+        items[3]["artifacts"].as_array().unwrap().is_empty(),
+        "the unrelated temporal item must not enter the typed value-rule generator: {}",
+        items[3]
+    );
     assert_eq!(
         items[3]["diagnostics"][0]["details"]["backend"], "kani",
         "{}",

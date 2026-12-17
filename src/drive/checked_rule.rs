@@ -5,6 +5,25 @@ use filament_contract_codegen as cg;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
 use fsl_route::request::RequirementItem;
 
+/// A rule selected from one admitted checked occurrence, before generation runs.
+///
+/// Keep the producer identity and exact selected occurrence with the selector
+/// result so multiple Driver entry points can invoke the same Codegen boundary.
+pub(super) enum CheckedRuleSelection<'a> {
+    ValueClause {
+        package: &'a CheckedPackageV2,
+        occurrence: &'a cg::RequirementOccurrence,
+        name: &'a str,
+        declaration: CheckedNodeId,
+        obligation: fsl_package_base::obligation_identity::ObligationIdentity,
+    },
+    Unsupported {
+        package: &'a CheckedPackageV2,
+        occurrence: &'a cg::RequirementOccurrence,
+        name: &'a str,
+    },
+}
+
 /// Select and generate a Boolean value rule from its admitted expression occurrence.
 ///
 /// The declaration is found by following the checked function body's typed
@@ -18,8 +37,25 @@ pub(super) fn generate_value_rule(
     ceilings: cg::ProofCeilings,
     unwind: u32,
 ) -> Result<Option<cg::KaniObligationOutcome>, cg::KaniObligationError> {
-    let Some(node) = package.node_kind(&occurrence.node_id) else {
+    let Some(selected) = select_checked_rule(package, item, name, occurrence) else {
         return Ok(None);
+    };
+    generate_selected_checked_rule(context, &selected, ceilings, unwind).map(Some)
+}
+
+/// Select a typed checked rule from the exact admitted item and occurrence.
+///
+/// Kinds that need producer or binding inputs absent from the current generate
+/// boundary remain available to the legacy route until that boundary supplies
+/// them. They must not be selected from a caller name or reminted identity.
+pub(super) fn select_checked_rule<'a>(
+    package: &'a CheckedPackageV2,
+    item: &RequirementItem,
+    name: &'a str,
+    occurrence: &'a cg::RequirementOccurrence,
+) -> Option<CheckedRuleSelection<'a>> {
+    let Some(node) = package.node_kind(&occurrence.node_id) else {
+        return None;
     };
     if !matches!(
         node,
@@ -31,52 +67,78 @@ pub(super) fn generate_value_rule(
                 | filament_contract_model::CheckedOccurrenceRole::Declaration
         )
     {
-        return Ok(None);
+        return None;
     }
     let Some(declaration) = function_declaration_for_body(package, &occurrence.node_id) else {
-        return generate_unsupported_rule(context, package, occurrence, name, ceilings, unwind)
-            .map(Some);
+        return Some(CheckedRuleSelection::Unsupported {
+            package,
+            occurrence,
+            name,
+        });
     };
     let occurrence_ordinal = match u32::try_from(occurrence.ordinal) {
         Ok(ordinal) => ordinal,
-        Err(_) => {
-            return generate_unsupported_rule(context, package, occurrence, name, ceilings, unwind)
-                .map(Some);
-        }
+        Err(_) => return Some(CheckedRuleSelection::Unsupported {
+            package,
+            occurrence,
+            name,
+        }),
     };
     let obligation = fsl_package_base::obligation_identity::ObligationIdentity::new(
         item.occurrence().node().clone(),
         None,
         occurrence_ordinal,
     );
-    let selected = cg::SelectedCheckedRule {
+    Some(CheckedRuleSelection::ValueClause {
         package,
         occurrence,
         name,
-        kind: cg::CheckedRuleKind::ValueClause,
-    }
-    .with_inputs(cg::CheckedRuleInputs::ValueClause {
-        declaration: &declaration,
-        obligation: &obligation,
-    });
-    generate_checked_rule(context, &selected, ceilings, unwind).map(Some)
+        declaration,
+        obligation,
+    })
 }
 
-fn generate_unsupported_rule(
+/// Generate a previously selected rule using the common typed Codegen call.
+pub(super) fn generate_selected_checked_rule(
     context: &mut cg::GenerationContext<'_>,
-    package: &CheckedPackageV2,
-    occurrence: &cg::RequirementOccurrence,
-    name: &str,
+    selected: &CheckedRuleSelection<'_>,
     ceilings: cg::ProofCeilings,
     unwind: u32,
 ) -> Result<cg::KaniObligationOutcome, cg::KaniObligationError> {
-    let selected = cg::ObligationItem::CheckedRule(cg::SelectedCheckedRule {
-        package,
-        occurrence,
-        name,
-        kind: cg::CheckedRuleKind::Unsupported,
-    });
-    generate_checked_rule(context, &selected, ceilings, unwind)
+    match selected {
+        CheckedRuleSelection::ValueClause {
+            package,
+            occurrence,
+            name,
+            declaration,
+            obligation,
+        } => {
+            let selected = cg::SelectedCheckedRule {
+                package,
+                occurrence,
+                name,
+                kind: cg::CheckedRuleKind::ValueClause,
+            }
+            .with_inputs(cg::CheckedRuleInputs::ValueClause {
+                declaration,
+                obligation,
+            });
+            generate_checked_rule(context, &selected, ceilings, unwind)
+        }
+        CheckedRuleSelection::Unsupported {
+            package,
+            occurrence,
+            name,
+        } => {
+            let selected = cg::ObligationItem::CheckedRule(cg::SelectedCheckedRule {
+                package,
+                occurrence,
+                name,
+                kind: cg::CheckedRuleKind::Unsupported,
+            });
+            generate_checked_rule(context, &selected, ceilings, unwind)
+        }
+    }
 }
 
 /// Run one typed checked-rule item under the caller's budget and cancellation.
