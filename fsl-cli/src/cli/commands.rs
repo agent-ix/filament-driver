@@ -1606,7 +1606,7 @@ pub(super) fn generate(options: &GenerateOptions, format: OutputFormat) -> Comma
         &options.providers,
         move |descriptors, manifests, cancel| {
             let linked = generation_providers(descriptors, manifests)?;
-            let mut executor = filament_driver::GenerateDriver::new(linked.registry());
+            let mut executor = filament_driver::GenerateDriver::new(linked.registry(), &caller);
             Ok(command::generate_from_path(
                 &path,
                 output.as_deref(),

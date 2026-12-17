@@ -11,7 +11,7 @@ use filament_contract_codegen::{
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageHostAllocationFailed, CheckedPackageIncomplete,
     CheckedPackageLimit, CheckedPackageRefusal, CheckedPackageRefusalCause,
-    CheckedPackageRefusalCode,
+    CheckedPackageRefusalCode, CheckedTraversalBudgetError, CheckedTraversalBudgetErrorCode,
 };
 use filament_exact::CancelCause;
 use filament_exact::NodeKey;
@@ -564,6 +564,14 @@ impl DriverRefusal {
             Self::HandoffCatalogUnavailable(_) => Some(Category::InternalFailure),
             Self::PackageRead(failure) => Some(failure.diagnostic().category()),
             Self::Envelope(refusal) => match refusal.as_ref() {
+                EnvelopeRefusal::ValueClausePreflightStopped { stop } => match stop {
+                    CheckedTraversalBudgetError::Cancelled { cause, .. } => {
+                        let failure: StageFailure<fsl_foundation::diagnostic::LimitExceeded> =
+                            StageFailure::Cancelled(*cause);
+                        Some(failure.category())
+                    }
+                    _ => Some(Category::Incomplete),
+                },
                 EnvelopeRefusal::ContractPackageCatalogUnavailable { .. }
                 | EnvelopeRefusal::ContractPackageHostAllocationFailed { .. } => {
                     Some(Category::InternalFailure)
@@ -576,6 +584,20 @@ impl DriverRefusal {
                         Category::Incomplete
                     },
                 ),
+                _ => None,
+            },
+            Self::Generation(error) => match error {
+                RoutedGenerationError::Kani(KaniObligationError::Stopped(stop)) => match stop {
+                    CheckedTraversalBudgetError::Cancelled { cause, .. } => {
+                        let failure: StageFailure<fsl_foundation::diagnostic::LimitExceeded> =
+                            StageFailure::Cancelled(*cause);
+                        Some(failure.category())
+                    }
+                    _ => Some(Category::Incomplete),
+                },
+                RoutedGenerationError::Kani(KaniObligationError::CheckedSelectionAllocation {
+                    ..
+                }) => Some(Category::Incomplete),
                 _ => None,
             },
             Self::Cancelled { cause, .. } => {
@@ -626,6 +648,14 @@ impl DriverRefusal {
             Self::UnknownBackend { .. } => "invalid_capability/unknown-backend".to_owned(),
             Self::PackageRead(failure) => failure.diagnostic().code().to_owned(),
             Self::Envelope(refusal) => match refusal.as_ref() {
+                EnvelopeRefusal::ValueClausePreflightStopped { stop } => match stop.code() {
+                    CheckedTraversalBudgetErrorCode::Cancelled => {
+                        Code::Cancelled.as_str().to_owned()
+                    }
+                    CheckedTraversalBudgetErrorCode::Exhausted => {
+                        Code::ResourceExhausted.as_str().to_owned()
+                    }
+                },
                 EnvelopeRefusal::ContractPackageCatalogUnavailable { .. }
                 | EnvelopeRefusal::ContractPackageHostAllocationFailed { .. } => {
                     Code::RuntimeInvariant.as_str().to_owned()
@@ -692,6 +722,7 @@ impl DriverRefusal {
             }
             Self::PackageRead(_) => DriverStage::PackageRead,
             Self::Envelope(refusal) => match refusal.as_ref() {
+                EnvelopeRefusal::ValueClausePreflightStopped { .. } => DriverStage::Generation,
                 EnvelopeRefusal::InvalidCapability { .. }
                 | EnvelopeRefusal::ManifestRepeatsBackendIdentity { .. } => {
                     DriverStage::Negotiation
@@ -748,6 +779,10 @@ impl DriverRefusal {
             Self::ScalarBinding(refusal) => outcome_kind_for_fsl(refusal.code().category()),
             Self::PackageRead(failure) => failure.diagnostic().kind(),
             Self::Envelope(refusal) => match refusal.as_ref() {
+                EnvelopeRefusal::ValueClausePreflightStopped { stop } => match stop.code() {
+                    CheckedTraversalBudgetErrorCode::Cancelled => OutcomeKind::Cancelled,
+                    CheckedTraversalBudgetErrorCode::Exhausted => OutcomeKind::Limit,
+                },
                 EnvelopeRefusal::ContractPackageCatalogUnavailable { .. }
                 | EnvelopeRefusal::ContractPackageHostAllocationFailed { .. } => OutcomeKind::Fault,
                 EnvelopeRefusal::ContractPackageReadRefused { .. } => OutcomeKind::Refused,
@@ -779,6 +814,7 @@ impl DriverRefusal {
             Self::Generation(error) => match generation_code(error) {
                 Code::RuntimeInvariant => OutcomeKind::Fault,
                 Code::ResourceExhausted | Code::StageLimitExceeded => OutcomeKind::Limit,
+                Code::Cancelled => OutcomeKind::Cancelled,
                 _ => OutcomeKind::Refused,
             },
             Self::ManifestEncoding(error) if manifest_encoding_exhausted(error) => {
@@ -1009,6 +1045,13 @@ fn generation_code(error: &RoutedGenerationError) -> Code {
         RoutedGenerationError::Kani(KaniObligationError::TooManyItems { .. }) => {
             Code::ResourceExhausted
         }
+        RoutedGenerationError::Kani(KaniObligationError::Stopped(stop)) => match stop.code() {
+            CheckedTraversalBudgetErrorCode::Cancelled => Code::Cancelled,
+            CheckedTraversalBudgetErrorCode::Exhausted => Code::ResourceExhausted,
+        },
+        RoutedGenerationError::Kani(KaniObligationError::CheckedSelectionAllocation { .. }) => {
+            Code::ResourceExhausted
+        }
         RoutedGenerationError::ContractScalar(inner) => match inner.as_ref() {
             ContractScalarError::Request(error) => package_request_code(error),
             ContractScalarError::Oracle(oracle) => oracle_code(oracle),
@@ -1019,9 +1062,9 @@ fn generation_code(error: &RoutedGenerationError) -> Code {
         // from FSL's own record, so it is a broken join, not the caller's input.
         RoutedGenerationError::RequirementRecord { .. } => Code::RuntimeInvariant,
         RoutedGenerationError::MissingKindContext { .. }
-        | RoutedGenerationError::Kani(
-            KaniObligationError::InvalidSubjectPath | KaniObligationError::InvalidUnwind { .. },
-        ) => Code::InvalidRequest,
+        | RoutedGenerationError::Kani(KaniObligationError::InvalidUnwind { .. }) => {
+            Code::InvalidRequest
+        }
     }
 }
 
@@ -1334,9 +1377,14 @@ fn oracle_message(error: &OracleGenerationError) -> String {
 
 fn kani_message(error: &KaniObligationError) -> String {
     match error {
+        KaniObligationError::Stopped(stop) => {
+            format!("Kani generation stopped at its caller budget or cancellation: {stop:?}")
+        }
+        KaniObligationError::CheckedSelectionAllocation { requested } => {
+            format!("Kani checked-rule selection could not allocate {requested} bytes")
+        }
         KaniObligationError::EmptyRequest => "the request names no items".to_owned(),
         KaniObligationError::TooManyItems { count } => format!("{count} items exceed the ceiling"),
-        KaniObligationError::InvalidSubjectPath => "the subject path is not a Rust path".to_owned(),
         KaniObligationError::InvalidUnwind { unwind } => {
             format!("unwind bound {unwind} is out of range")
         }
@@ -1349,6 +1397,9 @@ fn kani_message(error: &KaniObligationError) -> String {
 #[implements("FR-001-AC-22")]
 fn envelope_message(refusal: &EnvelopeRefusal) -> String {
     match refusal {
+        EnvelopeRefusal::ValueClausePreflightStopped { stop } => {
+            format!("CG value-clause preflight stopped: {stop:?}")
+        }
         EnvelopeRefusal::ContractPackageCatalogUnavailable { path, message } => {
             format!("CG owner catalog unavailable at `{path}`: {message}")
         }

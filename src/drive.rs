@@ -6,7 +6,7 @@ mod generate_error;
 pub use generate_callback::{GenerateDriver, GeneratePreparedState};
 
 use generate_error::{
-    GenerateInvariant, internal_generate_execution, internal_generate_settlement,
+    internal_generate_execution, internal_generate_settlement, GenerateInvariant,
 };
 
 use std::collections::BTreeMap;
@@ -19,7 +19,8 @@ use filament_contract_codegen::{
     BackendKind, ContractItemSettlement, KaniInstallation, KaniScalarNativeRequest,
     RoutedGeneration,
 };
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
+use filament_contract_model::{CheckedNodeId, CheckedPackageV2, NativeJoinBudget};
+use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_command::command::{
     GenerateAdmittedInputs, GenerateArtifact, GenerateClaimContext, GenerateDispositionDiagnostic,
@@ -31,12 +32,11 @@ use fsl_command::command::{
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_package_base::EmittedPackage;
 use fsl_package_read::export::ExportRefusal;
-use filament_exact::Cancel;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_replay_base::outcome::OutcomeLocus;
 use fsl_replay_spine::spine::{AdmittedModels, BindOutcome, Call, CheckedUnit, ScalarOccurrence};
-use fsl_route::request::{ExtentClassification, RequirementItem, items_from_requirements};
+use fsl_route::request::{items_from_requirements, ExtentClassification, RequirementItem};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, CandidateOutcome, CandidateSet, EvidenceKind, Registry};
 use fsl_semantics_check::check::RequirementMap;
@@ -706,6 +706,9 @@ pub fn drive(
         &routed,
         generation_input,
         &lowered,
+        input.limits.imports.work,
+        input.limits.imports.storage,
+        &input.cancel,
     )?;
 
     let scalar_executions = if let Some(scalar_input) = generation_input.scalar_execution {
@@ -985,6 +988,9 @@ fn generate(
     routed: &[Routed],
     generation: GenerationInput<'_>,
     lowered: &LoweredDriverRequest,
+    work_limit: u64,
+    storage_limit: u64,
+    cancel: &Cancel,
 ) -> Result<RoutedGeneration, DriverRefusal> {
     if routed.is_empty() {
         return Ok(RoutedGeneration::default());
@@ -1037,13 +1043,15 @@ fn generate(
     let contexts = cg::GenerationContexts {
         kani: generation.kani.map(|kani| cg::KaniGenerationContext {
             ceilings: kani.ceilings,
-            subject_path: kani.subject_path,
             unwind: kani.unwind,
             requirement_records: &lowered.records,
         }),
     };
+    let mut budget = NativeJoinBudget::new(work_limit, storage_limit);
+    let mut context = cg::GenerationContext::new(&mut budget, cancel);
     upstream
         .generate(
+            &mut context,
             checked,
             &lowered.contract_package,
             &lowered.positions,
@@ -1714,7 +1722,7 @@ mod scalar_native_tractability_tests {
     use super::*;
     use filament_contract_codegen::ProofCeilings;
     use filament_exact::{Integer, Value};
-    use fsl_replay_spine::spine::{CallArgument, default_accounting};
+    use fsl_replay_spine::spine::{default_accounting, CallArgument};
     use ix_trace_rs::trace;
     use std::num::NonZeroU64;
 
@@ -1889,7 +1897,7 @@ mod native_receipt_integration_tests {
     use super::*;
     use filament_contract_codegen::{KaniInstallation, ProofCeilings};
     use filament_exact::{Integer, Value};
-    use fsl_replay_spine::spine::{CallArgument, default_accounting};
+    use fsl_replay_spine::spine::{default_accounting, CallArgument};
     use std::io::Write as _;
     use std::num::NonZeroU64;
     use std::path::PathBuf;

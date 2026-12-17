@@ -2,6 +2,8 @@
 
 use super::*;
 
+use fsl_foundation::{Setting, SettingLimits};
+
 /// Driver implementation of FSL's native-generate lifecycle callback.
 ///
 /// The registry is borrowed from the same admitted provider set used to build
@@ -9,12 +11,28 @@ use super::*;
 /// share one registration snapshot.
 pub struct GenerateDriver<'a> {
     registry: &'a AdmittedRegistry,
+    generation_work_limit: u64,
+    generation_storage_limit: u64,
 }
 
 impl<'a> GenerateDriver<'a> {
     /// Use the registry already admitted for this command invocation.
-    pub fn new(registry: &'a AdmittedRegistry) -> Self {
-        Self { registry }
+    pub fn new(
+        registry: &'a AdmittedRegistry,
+        limits: &fsl_command::command::CommandLimits,
+    ) -> Self {
+        let bounds = limits.bounds();
+        let bound = |setting| {
+            bounds
+                .iter()
+                .find_map(|(candidate, bound)| (*candidate == setting).then_some(*bound))
+                .expect("generate CommandLimits exposes its native join bounds")
+        };
+        Self {
+            registry,
+            generation_work_limit: bound(Setting::I2WorkUnits),
+            generation_storage_limit: bound(Setting::I2NativeJoinStorage),
+        }
     }
 }
 
@@ -25,6 +43,8 @@ pub struct GeneratePreparedState {
     descriptors: Vec<cg::NegotiationDescriptor>,
     items: Vec<RequirementItem>,
     request_indexes: Vec<usize>,
+    generation_budget: NativeJoinBudget,
+    cancel: Cancel,
 }
 
 struct PreparedPackageItems {
@@ -286,6 +306,11 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 descriptors: prepared_envelope.generation_descriptors,
                 items: packed_items,
                 request_indexes,
+                generation_budget: NativeJoinBudget::new(
+                    self.generation_work_limit,
+                    self.generation_storage_limit,
+                ),
+                cancel: cancel.clone(),
             },
             selections,
             registry_entries.clone(),
@@ -389,12 +414,14 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let contexts = cg::GenerationContexts {
             kani: Some(cg::KaniGenerationContext {
                 ceilings,
-                subject_path: &kani.subject_path,
                 unwind: u32::from(kani.unwind),
                 requirement_records: &lowered.records,
             }),
         };
+        let mut context =
+            cg::GenerationContext::new(&mut prepared.generation_budget, &prepared.cancel);
         let generation = match cg::generate_routed(
+            &mut context,
             &prepared.checked,
             &lowered.contract_package,
             &lowered.positions,
@@ -402,10 +429,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
             &contexts,
         ) {
             Ok(generation) => generation,
-            Err(_) => {
-                return internal_generate_execution(
-                    GenerateInvariant::SingletonGenerationRejectedAfterPreflight,
-                );
+            Err(error) => {
+                return generation_error_execution(request_index, item, claim.occurrence(), error);
             }
         };
         let Some(output) = generation.items.first() else {
@@ -489,6 +514,97 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 internal_generate_execution(GenerateInvariant::PackageRefusalAfterSelectedBackend)
             }
         }
+    }
+}
+
+fn generation_error_execution(
+    request_index: usize,
+    item: &GenerateRequestItem,
+    occurrence: &OccurrenceKey,
+    error: cg::RoutedGenerationError,
+) -> GenerateExecution {
+    match &error {
+        cg::RoutedGenerationError::BackendKindDisagrees { .. }
+        | cg::RoutedGenerationError::ExcludedDriverIndex { .. }
+        | cg::RoutedGenerationError::DuplicateRequestIndex { .. }
+        | cg::RoutedGenerationError::DuplicateHarness { .. }
+        | cg::RoutedGenerationError::KaniRecordCountMismatch { .. }
+        | cg::RoutedGenerationError::KaniDuplicatePositionOutOfRange { .. }
+        | cg::RoutedGenerationError::UnauthenticatedOperationView { .. }
+        | cg::RoutedGenerationError::RequirementRecord { .. }
+        | cg::RoutedGenerationError::Package(cg::PackageRequestError::ExcludedDriverIndex {
+            ..
+        })
+        | cg::RoutedGenerationError::Kani(
+            cg::KaniObligationError::EmptyRequest | cg::KaniObligationError::TractabilityTable(_),
+        ) => internal_generate_execution(
+            GenerateInvariant::SingletonGenerationRejectedAfterPreflight,
+        ),
+        cg::RoutedGenerationError::ScalarSelectionMismatch { .. }
+        | cg::RoutedGenerationError::Package(
+            cg::PackageRequestError::SourceMismatch { .. }
+            | cg::PackageRequestError::ItemPositions { .. }
+            | cg::PackageRequestError::Count { .. }
+            | cg::PackageRequestError::Identity { .. }
+            | cg::PackageRequestError::AccountingIdentity { .. }
+            | cg::PackageRequestError::Position { .. }
+            | cg::PackageRequestError::OrphanContextRoot { .. }
+            | cg::PackageRequestError::ReachedClosure { .. },
+        )
+        | cg::RoutedGenerationError::ContractScalar(_)
+        | cg::RoutedGenerationError::MissingKindContext { .. }
+        | cg::RoutedGenerationError::Kani(
+            cg::KaniObligationError::Stopped(_)
+            | cg::KaniObligationError::CheckedSelectionAllocation { .. }
+            | cg::KaniObligationError::TooManyItems { .. }
+            | cg::KaniObligationError::InvalidUnwind { .. },
+        ) => caller_generation_refusal(
+            request_index,
+            item,
+            occurrence,
+            DriverRefusal::Generation(error),
+        ),
+    }
+}
+
+fn caller_generation_refusal(
+    request_index: usize,
+    item: &GenerateRequestItem,
+    occurrence: &OccurrenceKey,
+    refusal: DriverRefusal,
+) -> GenerateExecution {
+    let terminal = match refusal.kind() {
+        crate::OutcomeKind::Limit | crate::OutcomeKind::Cancelled => GenerateTerminal::Incomplete,
+        crate::OutcomeKind::Fault => GenerateTerminal::InternalFailure,
+        crate::OutcomeKind::Refused => GenerateTerminal::Refusal,
+    };
+    let cause = match refusal.kind() {
+        crate::OutcomeKind::Cancelled => Some("cancelled"),
+        crate::OutcomeKind::Limit => Some("resource-limit-exceeded"),
+        crate::OutcomeKind::Fault | crate::OutcomeKind::Refused => None,
+    };
+    let diagnostic = OutcomeDiagnostic::new(
+        cause,
+        refusal.code(),
+        None,
+        format!("Codegen stopped while generating the selected claim: {refusal}"),
+    )
+    .with_details(Some(serde_json::Map::from_iter([
+        ("request_index".to_owned(), serde_json::json!(request_index)),
+        ("claim".to_owned(), serde_json::json!(item.claim)),
+        ("target".to_owned(), serde_json::json!(item.target.as_str())),
+        (
+            "occurrence".to_owned(),
+            serde_json::json!(occurrence.to_string()),
+        ),
+        (
+            "typed_stop".to_owned(),
+            serde_json::json!(format!("{refusal:?}")),
+        ),
+    ])));
+    GenerateExecution {
+        settlement: GenerateSettlement::from_diagnostic(terminal, diagnostic),
+        artifacts: Vec::new(),
     }
 }
 
@@ -603,7 +719,9 @@ impl GenerateDriver<'_> {
         for (index, item) in requested.iter().enumerate() {
             if cancel.poll() {
                 return Err(incomplete_settlement(
-                    cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
+                    cancel
+                        .cause()
+                        .unwrap_or(filament_exact::CancelCause::Requested),
                 ));
             }
             let rows = package.requirement_rows();
@@ -702,7 +820,9 @@ impl GenerateDriver<'_> {
         };
         if cancel.poll() {
             return Err(incomplete_settlement(
-                cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
+                cancel
+                    .cause()
+                    .unwrap_or(filament_exact::CancelCause::Requested),
             ));
         }
         let models = fsl_replay_spine::spine::select(
@@ -746,12 +866,10 @@ impl GenerateDriver<'_> {
         })?
         .into_value();
         let package_selections = match source.clocks() {
-            Some(clocks) => fsl_replay_engine::spine::request_package_selections(
-                clocks,
-                &checked,
-                &[&parsed],
-            )
-                .map_err(|refusal| compile_refusal_settlement(&refusal))?,
+            Some(clocks) => {
+                fsl_replay_engine::spine::request_package_selections(clocks, &checked, &[&parsed])
+                    .map_err(|refusal| compile_refusal_settlement(&refusal))?
+            }
             None => Vec::new(),
         };
         let emitted = fsl_replay_engine::spine::package_with_temporal_selections(
@@ -963,8 +1081,8 @@ fn registry_entries(
 mod generate_registry_tests {
     use std::sync::Arc;
 
-    use super::{GenerateRegistryEntry, registry_entries};
-    use crate::{ProviderManifest, build_registry};
+    use super::{registry_entries, GenerateRegistryEntry};
+    use crate::{build_registry, ProviderManifest};
 
     /// The registry retains the admitted Kani manifest's tool object on its
     /// wire entry. No acceptance criterion is asserted here.
@@ -1154,5 +1272,296 @@ mod contract_model_refusal_tests {
             .with_details(Some(detail)),
         );
         assert_eq!(settlement, expected);
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed generation boundary assertion is the test report"
+)]
+mod generation_error_tests {
+    use std::num::NonZeroU64;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use filament_contract_model::NativeJoinBudget;
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::{
+        GenerateItemResult, GenerateKaniContext, GenerateRequestItem, GenerateTarget,
+    };
+    use fsl_foundation::BackendId;
+    use fsl_foundation::SourceIdentity;
+    use fsl_replay_base::limits::spine_limits::SpineLimits;
+
+    use super::*;
+    use crate::{build_registry, ProviderManifest};
+
+    struct Fixture {
+        checked: Arc<CheckedPackageV2>,
+        items: Vec<RequirementItem>,
+        lowered: LoweredDriverRequest,
+        descriptor: cg::NegotiationDescriptor,
+        candidate: Candidate,
+        request: GenerateRequestItem,
+        occurrence: OccurrenceKey,
+    }
+
+    fn fixture() -> Fixture {
+        let source = "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             function inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n";
+        let provider = ProviderManifest {
+            identity: "kani".to_owned(),
+            advertises: vec![(
+                Some("value-validity".to_owned()),
+                Some("bounded".to_owned()),
+            )],
+            domains: Some(vec!["integer".to_owned()]),
+            bounds: None,
+            fairness_kinds: None,
+            wire: None,
+        };
+        let registry = build_registry(&[provider.clone()]).expect("the Kani registry admits");
+        let packages = fsl_model_intake::ModelPackageInput::new();
+        let driven = crate::drive::drive(
+            &FslCg,
+            crate::CompileInput {
+                source: SourceIdentity::new("agent-ix", "callback-generation-boundary"),
+                path: "callback-generation-boundary.native",
+                bytes: source.as_bytes(),
+                package_name: "test:callback-generation-boundary",
+                packages: &packages,
+                limits: SpineLimits::default(),
+                cancel: Cancel::new(),
+            },
+            &registry,
+            None,
+            crate::GenerationInput {
+                kani: Some(crate::KaniInput {
+                    ceilings: cg::ProofCeilings {
+                        memory_bytes: NonZeroU64::new(64 * 1024 * 1024)
+                            .expect("positive proof ceiling"),
+                        wall_clock: std::time::Duration::from_secs(30),
+                    },
+                    subject_path: "crate::subject",
+                    unwind: 1,
+                }),
+                scalar_execution: None,
+            },
+        )
+        .expect("the source fixture produces one real routed generation item");
+        assert_eq!(driven.request_items.len(), 1);
+        assert_eq!(driven.routed.len(), 1);
+
+        let checked = Arc::new(driven.checked().clone());
+        let items = driven.request_items.clone();
+        let partition = ExportPartition {
+            bound_indices: vec![0],
+            item_refusals: Vec::new(),
+        };
+        let requirements = driven.package().package().checker_record().requirements();
+        let lowered =
+            crate::drive::lower_driver_request(&checked, &items, &partition, requirements)
+                .expect("the driver's real FSL requirement lowers");
+        let candidate = Candidate::new(BackendId::new("kani"));
+        let domains = ["integer"];
+        let descriptor = fsl_route::descriptor_from_manifest(
+            candidate.clone(),
+            fsl_route::ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
+            [(Some("value-validity"), Some("bounded"))],
+            fsl_route::ManifestMembers {
+                domains: Some(&domains),
+                ..fsl_route::ManifestMembers::default()
+            },
+        )
+        .expect("the same provider kind is admitted");
+        let descriptor: cg::NegotiationDescriptor = descriptor.into();
+        let occurrence = items[0].occurrence().clone();
+        Fixture {
+            checked,
+            items,
+            lowered,
+            descriptor,
+            candidate,
+            request: GenerateRequestItem {
+                claim: "inc".to_owned(),
+                kind: "value-validity".to_owned(),
+                backend: Some("kani".to_owned()),
+                target: GenerateTarget::ProofHarness,
+                required: true,
+                kani: Some(GenerateKaniContext {
+                    memory_bytes: 64 * 1024 * 1024,
+                    wall_clock_ms: 30_000,
+                    subject_path: "crate::subject".to_owned(),
+                    unwind: 1,
+                }),
+            },
+            occurrence,
+        }
+    }
+
+    fn call_codegen(
+        fixture: &Fixture,
+        budget: &mut NativeJoinBudget,
+        cancel: &Cancel,
+        positions: &[cg::ContractRequestPosition],
+    ) -> Result<cg::RoutedGeneration, cg::RoutedGenerationError> {
+        let request_item = fixture.items.first().expect("the fixture item is retained");
+        let node_id =
+            resolve_checked_node(checked_node_keys(&fixture.checked), request_item.node(), 0)
+                .expect("the item node is in the admitted package")
+                .clone();
+        let routed = cg::RoutedGenerationItem::from_descriptor(
+            0,
+            node_id,
+            fixture.candidate.clone(),
+            &fixture.descriptor,
+        )
+        .expect("the candidate descriptor admits the routed item")
+        .with_scalar_selection(
+            &fixture.lowered.contract_package,
+            fixture.lowered.result_selections[0].clone(),
+        )
+        .with_requirement(
+            fixture.lowered.requirements[0]
+                .clone()
+                .expect("the selected arithmetic item has its requirement"),
+        );
+        let contexts = cg::GenerationContexts {
+            kani: Some(cg::KaniGenerationContext {
+                ceilings: cg::ProofCeilings {
+                    memory_bytes: NonZeroU64::new(64 * 1024 * 1024)
+                        .expect("positive proof ceiling"),
+                    wall_clock: std::time::Duration::from_secs(30),
+                },
+                unwind: 1,
+                requirement_records: &fixture.lowered.records,
+            }),
+        };
+        let mut generation = cg::GenerationContext::new(budget, cancel);
+        cg::generate_routed(
+            &mut generation,
+            &fixture.checked,
+            &fixture.lowered.contract_package,
+            positions,
+            &[routed],
+            &contexts,
+        )
+    }
+
+    fn assert_selected_claim_failure(
+        fixture: &Fixture,
+        error: cg::RoutedGenerationError,
+        expected_result: GenerateItemResult,
+        expected_code: &str,
+    ) {
+        let execution = generation_error_execution(0, &fixture.request, &fixture.occurrence, error);
+        assert_eq!(execution.settlement.result(), expected_result);
+        let rendered = format!("{:?}", execution.settlement);
+        assert!(rendered.contains(expected_code), "{rendered}");
+        assert!(
+            rendered.contains("inc"),
+            "the selected claim is retained: {rendered}"
+        );
+        assert!(rendered.contains("request_index"), "{rendered}");
+    }
+
+    #[test]
+    fn callback_maps_a_real_generation_budget_denial_at_the_selected_claim() {
+        let fixture = fixture();
+        let mut full_budget = NativeJoinBudget::new(16_000_000, 1_000_000);
+        let successful = call_codegen(
+            &fixture,
+            &mut full_budget,
+            &Cancel::new(),
+            &fixture.lowered.positions,
+        )
+        .expect("the funded baseline call succeeds");
+        assert_eq!(successful.items.len(), 1);
+        let required_work = full_budget.consumed().work;
+        assert!(required_work > 0, "the generation call consumes work");
+
+        let mut one_short = NativeJoinBudget::new(required_work - 1, 1_000_000);
+        let error = call_codegen(
+            &fixture,
+            &mut one_short,
+            &Cancel::new(),
+            &fixture.lowered.positions,
+        )
+        .expect_err("one unit below the real funded call refuses");
+        assert!(matches!(
+            &error,
+            cg::RoutedGenerationError::Kani(cg::KaniObligationError::Stopped(stop))
+                if stop.code() == filament_contract_model::CheckedTraversalBudgetErrorCode::Exhausted
+        ));
+        assert_selected_claim_failure(
+            &fixture,
+            error,
+            GenerateItemResult::Incomplete,
+            "resource_exhausted",
+        );
+    }
+
+    #[test]
+    fn callback_maps_cancellation_observed_inside_a_real_generation_call() {
+        let fixture = fixture();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handle = Arc::new(Mutex::new(None::<Cancel>));
+        let calls_in_observer = Arc::clone(&calls);
+        let handle_in_observer = Arc::clone(&handle);
+        let cancel = Cancel::observing(move || {
+            if calls_in_observer.fetch_add(1, Ordering::SeqCst) == 0 {
+                handle_in_observer
+                    .lock()
+                    .expect("cancel token lock")
+                    .as_ref()
+                    .expect("the token is installed before generation")
+                    .cancel(CancelCause::Requested);
+            }
+        });
+        *handle.lock().expect("cancel token lock") = Some(cancel.clone());
+        let mut budget = NativeJoinBudget::new(16_000_000, 1_000_000);
+        let error = call_codegen(&fixture, &mut budget, &cancel, &fixture.lowered.positions)
+            .expect_err("the callback's real CG call observes cancellation");
+        assert!(matches!(
+            &error,
+            cg::RoutedGenerationError::Kani(cg::KaniObligationError::Stopped(
+                filament_contract_model::CheckedTraversalBudgetError::Cancelled {
+                    cause: CancelCause::Requested,
+                    ..
+                }
+            ))
+        ));
+        assert!(calls.load(Ordering::SeqCst) > 0);
+        assert_selected_claim_failure(&fixture, error, GenerateItemResult::Incomplete, "cancelled");
+    }
+
+    #[test]
+    fn scalar_selection_mismatch_remains_a_typed_refusal() {
+        let fixture = fixture();
+        let mut positions = fixture.lowered.positions.clone();
+        let Some(cg::ContractRequestPosition::DriverItem {
+            result_selection, ..
+        }) = positions.first_mut()
+        else {
+            panic!("the real callback fixture starts with its selected item");
+        };
+        *result_selection = cg::ContractDriverResultSelection::NotApplicable;
+        let mut budget = NativeJoinBudget::new(16_000_000, 1_000_000);
+        let error = call_codegen(&fixture, &mut budget, &Cancel::new(), &positions)
+            .expect_err("the selected scalar mismatch is a typed request refusal");
+        assert!(matches!(
+            &error,
+            cg::RoutedGenerationError::ScalarSelectionMismatch { request_index: 0 }
+        ));
+        assert_selected_claim_failure(
+            &fixture,
+            error,
+            GenerateItemResult::Refusal,
+            "invalid-request",
+        );
     }
 }
