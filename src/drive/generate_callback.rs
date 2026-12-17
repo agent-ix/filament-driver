@@ -387,8 +387,12 @@ impl GenerateExecutor for GenerateDriver<'_> {
             wall_clock: std::time::Duration::from_millis(kani.wall_clock_ms),
         };
         let selected_occurrence =
-            match super::contract_occurrence(&prepared.checked, claim.occurrence(), packed_index) {
-                Ok(occurrence) => cg::RequirementOccurrence::from(&occurrence),
+            match super::checked_rule::checked_occurrence(
+                &prepared.checked,
+                claim.occurrence(),
+                packed_index,
+            ) {
+                Ok(occurrence) => occurrence,
                 Err(_) => {
                     return GenerateExecution {
                         settlement: GenerateSettlement::unsupported(

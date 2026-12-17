@@ -5,6 +5,20 @@ use filament_contract_codegen as cg;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
 use fsl_route::request::RequirementItem;
 
+/// Project FSL's exact item occurrence into Codegen's corresponding source key.
+///
+/// The package structural-key resolver and the occurrence role conversion are
+/// shared with Driver's normal request lowering; this does not infer an
+/// occurrence from a node alone or mint a new ordinal.
+pub(crate) fn checked_occurrence(
+    package: &CheckedPackageV2,
+    occurrence: &filament_semantic_value::provenance::OccurrenceKey,
+    request_index: usize,
+) -> Result<cg::RequirementOccurrence, crate::DriverRefusal> {
+    let occurrence = super::contract_occurrence(package, occurrence, request_index)?;
+    Ok(cg::RequirementOccurrence::from(&occurrence))
+}
+
 /// A rule selected from one admitted checked occurrence, before generation runs.
 ///
 /// Keep the producer identity and exact selected occurrence with the selector
@@ -28,7 +42,7 @@ pub(super) enum CheckedRuleSelection<'a> {
 ///
 /// The declaration is found by following the checked function body's typed
 /// `body` reference. A caller name or the backend capability cannot select it.
-pub(super) fn generate_checked_rule_selection(
+pub(crate) fn generate_checked_rule_selection(
     context: &mut cg::GenerationContext<'_>,
     package: &CheckedPackageV2,
     item: &RequirementItem,

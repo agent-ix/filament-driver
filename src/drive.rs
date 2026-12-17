@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! [`drive`]: the driver's steps, in ADR-011 T-13 order.
 
-mod checked_rule;
+pub(crate) mod checked_rule;
 mod generate_callback;
 mod generate_error;
 pub use generate_callback::{GenerateDriver, GeneratePreparedState};
