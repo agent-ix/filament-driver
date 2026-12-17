@@ -1265,7 +1265,7 @@ mod tests {
     /// Trace: FR-009-AC-4, FSpec-FR-331-AC-77.
     #[trace("FSpec-FR-331-AC-77")]
     #[test]
-    fn proved_kani_result_uses_cgs_terminal_mapping() {
+    fn kani_result_uses_codegen_terminal_mapping() {
         let terminal = result(KaniRunOutcome::Verified)
             .terminal_record()
             .expect("verified evidence maps without replay");
@@ -1281,22 +1281,48 @@ mod tests {
             terminal.value(),
             TerminalValue::Proved {
                 basis: ProofBasis::Checks { success_checks: 3 },
-                certification: Certification::Certified,
+                certification: Certification::Uncertified,
             }
         ));
 
-        let vacuous = result(KaniRunOutcome::CoverUnsatisfied {
+        let mut zero_check_verified = result(KaniRunOutcome::Verified);
+        let Ok(evidence) = &mut zero_check_verified.result else {
+            panic!("verified fixture retains Kani evidence");
+        };
+        evidence.success_checks = 0;
+        let zero_check = zero_check_verified
+            .terminal_record()
+            .expect("Codegen maps zero-check verification to typed inconclusive");
+        assert!(matches!(
+            zero_check.value(),
+            TerminalValue::Inconclusive(
+                fsl_replay_base::proof_result::InconclusiveCause::KaniVacuousProof
+            )
+        ));
+
+        let cover_unsatisfied = result(KaniRunOutcome::CoverUnsatisfied {
             satisfied: 0,
             total: 1,
         })
         .terminal_record()
-        .expect("CG maps an unsatisfied cover to a vacuous proof");
+        .expect("Codegen maps an unsatisfied cover to typed inconclusive");
+        assert!(matches!(
+            cover_unsatisfied.value(),
+            TerminalValue::Inconclusive(
+                fsl_replay_base::proof_result::InconclusiveCause::KaniVacuousProof
+            )
+        ));
+
+        let vacuous = result(KaniRunOutcome::Inconclusive {
+            reason: KaniInconclusiveReason::VacuousProof,
+        })
+        .terminal_record()
+        .expect("Codegen retains Kani vacuity as typed inconclusive");
         assert!(matches!(
             vacuous.value(),
-            TerminalValue::Proved {
-                basis: ProofBasis::Checks { success_checks: 0 },
-                certification: Certification::Certified,
-            }
+            TerminalValue::Inconclusive(
+                fsl_replay_base::proof_result::InconclusiveCause::KaniVacuousProof
+            )
         ));
 
         let timed_out = result(KaniRunOutcome::Inconclusive {
