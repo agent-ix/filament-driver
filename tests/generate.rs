@@ -11,8 +11,8 @@
 use std::sync::Arc;
 
 use filament_driver::{build_linked_providers, build_registry, GenerateDriver, ProviderManifest};
-use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
 use filament_exact::Cancel;
+use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -84,7 +84,7 @@ fn a_descriptor_with_fairness_kinds_admits_a_temporal_kani_provider() {
 #[test]
 fn an_unreadable_request_fails_as_typed_input_admission() {
     let linked = kani_registry();
-    let mut executor = GenerateDriver::new(linked.registry());
+    let mut executor = GenerateDriver::new(linked.registry(), &CommandLimits::generate());
     let missing = std::env::temp_dir().join("qsl4100-generate-request-does-not-exist.json");
     let failure = command::generate_from_path(
         &missing,
@@ -196,7 +196,7 @@ fn package_route_result_to(
     )
     .expect("write the generate request");
     let linked = value_validity_registry();
-    let mut executor = GenerateDriver::new(linked.registry());
+    let mut executor = GenerateDriver::new(linked.registry(), &CommandLimits::generate());
     let result = command::generate_from_path(
         &request,
         output,
@@ -308,8 +308,7 @@ fn source_route_selects_claim_kind_and_backend_with_original_request_indexes() {
     );
     assert_eq!(items[3]["request_index"], 3, "{}", items[3]);
     assert_eq!(
-        items[3]["diagnostics"][0]["details"]["kind"],
-        "temporal-satisfaction",
+        items[3]["diagnostics"][0]["details"]["kind"], "temporal-satisfaction",
         "{}",
         items[3]
     );
@@ -432,7 +431,7 @@ fn generate_to(
     registry: &filament_driver::AdmittedRegistry,
     output: Option<&std::path::Path>,
 ) -> command::GenerateResult {
-    let mut executor = GenerateDriver::new(registry);
+    let mut executor = GenerateDriver::new(registry, &CommandLimits::generate());
     command::generate_from_path(
         path,
         output,

@@ -2,6 +2,8 @@
 
 use super::*;
 
+use fsl_foundation::{Setting, SettingLimits};
+
 /// Driver implementation of FSL's native-generate lifecycle callback.
 ///
 /// The registry is borrowed from the same admitted provider set used to build
@@ -9,12 +11,28 @@ use super::*;
 /// share one registration snapshot.
 pub struct GenerateDriver<'a> {
     registry: &'a AdmittedRegistry,
+    generation_work_limit: u64,
+    generation_storage_limit: u64,
 }
 
 impl<'a> GenerateDriver<'a> {
     /// Use the registry already admitted for this command invocation.
-    pub fn new(registry: &'a AdmittedRegistry) -> Self {
-        Self { registry }
+    pub fn new(
+        registry: &'a AdmittedRegistry,
+        limits: &fsl_command::command::CommandLimits,
+    ) -> Self {
+        let bounds = limits.bounds();
+        let bound = |setting| {
+            bounds
+                .iter()
+                .find_map(|(candidate, bound)| (*candidate == setting).then_some(*bound))
+                .expect("generate CommandLimits exposes its native join bounds")
+        };
+        Self {
+            registry,
+            generation_work_limit: bound(Setting::I2WorkUnits),
+            generation_storage_limit: bound(Setting::I2NativeJoinStorage),
+        }
     }
 }
 
@@ -25,6 +43,8 @@ pub struct GeneratePreparedState {
     descriptors: Vec<cg::NegotiationDescriptor>,
     items: Vec<RequirementItem>,
     request_indexes: Vec<usize>,
+    generation_budget: NativeJoinBudget,
+    cancel: Cancel,
 }
 
 struct PreparedPackageItems {
@@ -286,6 +306,11 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 descriptors: prepared_envelope.generation_descriptors,
                 items: packed_items,
                 request_indexes,
+                generation_budget: NativeJoinBudget::new(
+                    self.generation_work_limit,
+                    self.generation_storage_limit,
+                ),
+                cancel: cancel.clone(),
             },
             selections,
             registry_entries.clone(),
@@ -389,12 +414,14 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let contexts = cg::GenerationContexts {
             kani: Some(cg::KaniGenerationContext {
                 ceilings,
-                subject_path: &kani.subject_path,
                 unwind: u32::from(kani.unwind),
                 requirement_records: &lowered.records,
             }),
         };
+        let mut context =
+            cg::GenerationContext::new(&mut prepared.generation_budget, &prepared.cancel);
         let generation = match cg::generate_routed(
+            &mut context,
             &prepared.checked,
             &lowered.contract_package,
             &lowered.positions,
@@ -603,7 +630,9 @@ impl GenerateDriver<'_> {
         for (index, item) in requested.iter().enumerate() {
             if cancel.poll() {
                 return Err(incomplete_settlement(
-                    cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
+                    cancel
+                        .cause()
+                        .unwrap_or(filament_exact::CancelCause::Requested),
                 ));
             }
             let rows = package.requirement_rows();
@@ -702,7 +731,9 @@ impl GenerateDriver<'_> {
         };
         if cancel.poll() {
             return Err(incomplete_settlement(
-                cancel.cause().unwrap_or(filament_exact::CancelCause::Requested),
+                cancel
+                    .cause()
+                    .unwrap_or(filament_exact::CancelCause::Requested),
             ));
         }
         let models = fsl_replay_spine::spine::select(
@@ -746,12 +777,10 @@ impl GenerateDriver<'_> {
         })?
         .into_value();
         let package_selections = match source.clocks() {
-            Some(clocks) => fsl_replay_engine::spine::request_package_selections(
-                clocks,
-                &checked,
-                &[&parsed],
-            )
-                .map_err(|refusal| compile_refusal_settlement(&refusal))?,
+            Some(clocks) => {
+                fsl_replay_engine::spine::request_package_selections(clocks, &checked, &[&parsed])
+                    .map_err(|refusal| compile_refusal_settlement(&refusal))?
+            }
             None => Vec::new(),
         };
         let emitted = fsl_replay_engine::spine::package_with_temporal_selections(
@@ -963,8 +992,8 @@ fn registry_entries(
 mod generate_registry_tests {
     use std::sync::Arc;
 
-    use super::{GenerateRegistryEntry, registry_entries};
-    use crate::{ProviderManifest, build_registry};
+    use super::{registry_entries, GenerateRegistryEntry};
+    use crate::{build_registry, ProviderManifest};
 
     /// The registry retains the admitted Kani manifest's tool object on its
     /// wire entry. No acceptance criterion is asserted here.

@@ -37,6 +37,7 @@ use filament_driver::{
     ProviderItemResult, ProviderLimits, ProviderManifest, ProviderRequest,
     RequirementRecordUnresolvedCause, ScalarExecutionInput, Upstream,
 };
+use filament_exact::{Cancel, CancelCause};
 use filament_exact::{Integer, Value};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::BackendId;
@@ -47,7 +48,6 @@ use fsl_replay_spine::spine::{
     check, default_accounting, package, parse, select, Call as FslCall, CallArgument, CheckedUnit,
     CompileRefusal, DependencyInput, EmittedUnit, PackageEmissionLimits, ParseRequest,
 };
-use filament_exact::{Cancel, CancelCause};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{
     descriptor_from_manifest, Candidate, ManifestMembers, ProviderOrigin, RegistrationCause,
@@ -302,8 +302,11 @@ struct Recorder {
     generation_routed: RefCell<Vec<RoutedGenerationItem>>,
     /// When set, rewrites the package's requirement records before the driver
     /// projects them, so a test can remove or re-key a record (FR-020).
-    requirement_rewrite:
-        Option<fn(fsl_semantics_check::check::RequirementMap) -> fsl_semantics_check::check::RequirementMap>,
+    requirement_rewrite: Option<
+        fn(
+            fsl_semantics_check::check::RequirementMap,
+        ) -> fsl_semantics_check::check::RequirementMap,
+    >,
     generation_records: RefCell<Option<RequirementRecords>>,
 }
 
@@ -398,7 +401,14 @@ impl Upstream for Recorder {
         packages: &fsl_model_intake::ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
-    ) -> Result<(CheckedUnit, fsl_replay_spine::spine::AdmittedModels, EmittedUnit), DriverRefusal> {
+    ) -> Result<
+        (
+            CheckedUnit,
+            fsl_replay_spine::spine::AdmittedModels,
+            EmittedUnit,
+        ),
+        DriverRefusal,
+    > {
         self.calls.borrow_mut().push(Call::Compile);
         FslCg.compile(source, path, bytes, package_name, packages, limits, cancel)
     }
@@ -500,6 +510,7 @@ impl Upstream for Recorder {
 
     fn generate(
         &self,
+        generation: &mut filament_contract_codegen::GenerationContext<'_>,
         source: &filament_contract_model::CheckedPackageV2,
         package: &filament_contract_model::ContractPackageV1,
         positions: &[filament_contract_codegen::ContractRequestPosition],
@@ -539,6 +550,7 @@ impl Upstream for Recorder {
                     ..kani
                 });
             return FslCg.generate(
+                generation,
                 source,
                 package,
                 positions,
@@ -546,7 +558,7 @@ impl Upstream for Recorder {
                 &GenerationContexts { kani },
             );
         }
-        FslCg.generate(source, package, positions, routed, contexts)
+        FslCg.generate(generation, source, package, positions, routed, contexts)
     }
 }
 
@@ -1188,6 +1200,7 @@ fn export_partition_withholds_b_and_preserves_a_and_c_indices() {
                     failure_cause: None,
                     proof_phase: None,
                     shadow_size: None,
+                    value_clause: None,
                 }),
             )
             .terminal_record()
@@ -1369,11 +1382,7 @@ fn direct_generation(
     contexts: &GenerationContexts<'_>,
 ) -> Result<RoutedGeneration, RoutedGenerationError> {
     let (package, positions) = recorder.generation_input();
-    let map = driven
-        .package()
-        .package()
-        .checker_record()
-        .requirements();
+    let map = driven.package().package().checker_record().requirements();
     let records = expected_record_set(driven, &value_validity_records(driven));
     let routed = routed
         .iter()
@@ -1395,7 +1404,11 @@ fn direct_generation(
         }),
     };
     let source = recorder.source.borrow();
+    let mut budget = filament_contract_model::NativeJoinBudget::new(16_000_000, 1_000_000);
+    let cancel = Cancel::new();
+    let mut generation = filament_contract_codegen::GenerationContext::new(&mut budget, &cancel);
     generate_routed(
+        &mut generation,
         source.as_deref().expect("negotiation retained its source"),
         &package,
         &positions,
@@ -1525,7 +1538,6 @@ fn tc_001_tc_006_steps_run_in_order_through_generation() {
         &GenerationContexts {
             kani: Some(KaniGenerationContext {
                 ceilings: proof_ceilings(),
-                subject_path: "crate::subject",
                 unwind: 1,
                 requirement_records: &RequirementRecords::default(),
             }),
@@ -1903,7 +1915,6 @@ fn tc_006_x_plus_1_generation_passes_through_unchanged() {
         &GenerationContexts {
             kani: Some(KaniGenerationContext {
                 ceilings: proof_ceilings(),
-                subject_path: "crate::subject",
                 unwind: 1,
                 requirement_records: &RequirementRecords::default(),
             }),
@@ -1998,8 +2009,16 @@ fn foreign_admitted_source_is_refused_by_negotiation_and_generation() {
             &recorder.envelope(),
         )
         .expect_err("a foreign source must not negotiate the original lowering");
+    let mut generation_budget =
+        filament_contract_model::NativeJoinBudget::new(16_000_000, 1_000_000);
+    let generation_cancel = Cancel::new();
+    let mut generation_context = filament_contract_codegen::GenerationContext::new(
+        &mut generation_budget,
+        &generation_cancel,
+    );
     let generation = FslCg
         .generate(
+            &mut generation_context,
             foreign.checked(),
             &contract,
             &positions,
@@ -2069,11 +2088,7 @@ fn tc_006_rr16_preserves_each_occurrence_conversion_context() {
         "CG emits two request items"
     );
 
-    let fsl_requirements = driven
-        .package()
-        .package()
-        .checker_record()
-        .requirements();
+    let fsl_requirements = driven.package().package().checker_record().requirements();
     let expected_contexts = fsl_requirements
         .iter()
         .filter_map(|(application, requirement)| {
@@ -2191,7 +2206,6 @@ fn tc_006_rr16_preserves_each_occurrence_conversion_context() {
         &GenerationContexts {
             kani: Some(KaniGenerationContext {
                 ceilings: proof_ceilings(),
-                subject_path: "crate::subject",
                 unwind: 1,
                 requirement_records: &RequirementRecords::default(),
             }),
@@ -2268,8 +2282,14 @@ fn tc_006_rr16_binds_each_exact_occurrence_to_its_generated_item() {
     assert_eq!(second.cancel(), &cancel);
     assert_eq!(first.call().function, "f");
     assert_eq!(second.call().function, "f");
-    assert_eq!(first.replay_limits(), fsl_replay_base::bounds::ReplayLimits::default());
-    assert_eq!(second.replay_limits(), fsl_replay_base::bounds::ReplayLimits::default());
+    assert_eq!(
+        first.replay_limits(),
+        fsl_replay_base::bounds::ReplayLimits::default()
+    );
+    assert_eq!(
+        second.replay_limits(),
+        fsl_replay_base::bounds::ReplayLimits::default()
+    );
     assert_eq!(first.operands().values(), [3, 1]);
     assert_eq!(second.operands().values(), [3, 1]);
     for (execution, generated) in [first, second].into_iter().zip(&driven.generation().items) {
@@ -2413,7 +2433,6 @@ fn tc_006_x_plus_y_generation_passes_through_unchanged() {
         &GenerationContexts {
             kani: Some(KaniGenerationContext {
                 ceilings: proof_ceilings(),
-                subject_path: "crate::subject",
                 unwind: 1,
                 requirement_records: &RequirementRecords::default(),
             }),
@@ -2836,7 +2855,6 @@ fn tc_003_route_and_generate_skip_a_negotiation_unsupported_item_by_request_inde
         &GenerationContexts {
             kani: Some(KaniGenerationContext {
                 ceilings: proof_ceilings(),
-                subject_path: "crate::subject",
                 unwind: 1,
                 requirement_records: &RequirementRecords::default(),
             }),
@@ -3352,7 +3370,6 @@ fn tc_006_typed_form_refusal_preserves_supported_sibling() {
         &GenerationContexts {
             kani: Some(KaniGenerationContext {
                 ceilings: proof_ceilings(),
-                subject_path: "crate::subject",
                 unwind: 1,
                 requirement_records: &RequirementRecords::default(),
             }),

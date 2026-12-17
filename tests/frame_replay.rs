@@ -91,7 +91,7 @@ impl Fixture {
                     {"identity": "ix://driver/model/Amount/max", "keyword": "max", "operands": {"value": "10"}, "appliesTo": "ix://filament/native/Integer", "diagnosticCode": "bound.max", "origin": origin("ix://driver/model/Amount")} ]}, ty("Base", json!([]), json!([op("Base")])),
                 ty("Child", json!(["ix://driver/model/Base"]), if redefined {json!([child_op])} else {json!([])})]})
             .to_string().into_bytes();
-        let unit = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel M = \"driver/model\";\npost Holds using v on M::Child::touch { self.balance >= pre(self.balance) }\n".to_owned();
+        let unit = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile link = \"filament.model.complete/v1\";\nmodel M = \"driver/model\";\npost Holds using v on M::Child::touch { self.balance >= pre(self.balance) }\nabstraction Bindings using link {\n    type M::Base to \"Base\" { balance to \"balance\"; };\n    type M::Child to \"Child\" { balance to \"balance\"; };\n    operation M::Base::touch to \"Base::touch\" receiver \"self\" ();\n    operation M::Child::touch to \"Child::touch\" receiver \"self\" ();\n}\n".to_owned();
         let unit = if redefined {
             unit
         } else {
@@ -135,6 +135,13 @@ impl Fixture {
             },
         )
         .unwrap();
+        let user_crate = tempfile::tempdir().expect("temporary Rust crate");
+        std::fs::create_dir(user_crate.path().join("src")).expect("crate source directory");
+        std::fs::write(
+            user_crate.path().join("src/lib.rs"),
+            "pub struct Base { pub balance: i64 }\nimpl Base { pub fn touch(&mut self) {} }\npub struct Child { pub balance: i64 }\nimpl Child { pub fn touch(&mut self) {} }\n",
+        )
+        .expect("write the bound Rust operations");
         let located = CallSiteContext::new()
             .call_site::<fsl_package_write::UseEmissionBudget, _>(
                 source(),
@@ -164,6 +171,13 @@ impl Fixture {
             )
             .unwrap();
         let package = driven.checked();
+        let binding = fsl_package_read::export::export_bindings(
+            driven.package().package(),
+            std::slice::from_ref(&clause.site.occurrence),
+        )
+        .pop()
+        .expect("the selected clause has an export row")
+        .expect("the model operation is bound to Rust");
         let mut keys = fsl_package_base::wire_id::StructuralKeys::default();
         let clause_node = package
             .resolved_graph()
@@ -191,7 +205,11 @@ impl Fixture {
             })
             .map(|(_, node)| &node.node_id)
             .expect("the original FSL clause selects its admitted document-held node");
+        let mut budget = filament_contract_model::NativeJoinBudget::new(16_000_000, 1_000_000);
+        let cancel = Cancel::new();
+        let mut generation = cg::GenerationContext::new(&mut budget, &cancel);
         let harness = cg::generate_state_frame_obligations(
+            &mut generation,
             &cg::StateFrameRequest {
                 ceilings: cg::ProofCeilings {
                     memory_bytes: NonZeroU64::new(1024 * 1024).unwrap(),
@@ -199,9 +217,10 @@ impl Fixture {
                 },
                 package: driven.checked(),
                 clause: harness_clause_node,
-                state_path: "crate::State",
-                state_fields: &["balance"],
-                subject_path: "crate::touch",
+                link: cg::RuleFunctionLink {
+                    bound: &binding,
+                    user_crate: user_crate.path(),
+                },
                 unwind: 2,
             },
             cg::StateFrameRoleIdentities::new(

@@ -670,6 +670,7 @@ mod tests {
                         maximum: 1,
                     },
                 }],
+                value_clause: None,
                 kind: None,
                 harness_path: "generated::claim".to_owned(),
                 launcher_path: "/tools/cargo-kani".to_owned(),
@@ -812,6 +813,7 @@ mod tests {
                         node_id: checked_node.clone(),
                         source_map: Vec::new(),
                     },
+                    checked_rule: None,
                     disposition: ObligationDisposition::Supported {
                         harness_symbol: harness_symbol.clone(),
                     },
