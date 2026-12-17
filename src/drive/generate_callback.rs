@@ -407,7 +407,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let typed_rule = {
             let mut context =
                 cg::GenerationContext::new(&mut prepared.generation_budget, &prepared.cancel);
-            super::checked_rule::generate_value_rule(
+            super::checked_rule::generate_checked_rule_selection(
                 &mut context,
                 &prepared.checked,
                 request_item,
@@ -419,7 +419,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         };
         match typed_rule {
             Ok(Some(outcome)) => {
-                return checked_value_rule_execution(request_index, item, backend, claim, &outcome);
+                return checked_rule_execution(request_index, item, backend, claim, &outcome);
             }
             Err(error) => {
                 return generation_error_execution(
@@ -562,7 +562,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
     }
 }
 
-fn checked_value_rule_execution(
+fn checked_rule_execution(
     request_index: usize,
     item: &GenerateRequestItem,
     backend: &str,
@@ -582,7 +582,7 @@ fn checked_value_rule_execution(
                 item,
                 claim,
                 backend,
-                "Codegen did not emit a harness for the selected value rule",
+                "Codegen did not emit a harness for the selected checked rule",
             )),
             artifacts: Vec::new(),
         };

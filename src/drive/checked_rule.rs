@@ -24,11 +24,11 @@ pub(super) enum CheckedRuleSelection<'a> {
     },
 }
 
-/// Select and generate a Boolean value rule from its admitted expression occurrence.
+/// Select and generate a supported checked rule from its admitted occurrence.
 ///
 /// The declaration is found by following the checked function body's typed
 /// `body` reference. A caller name or the backend capability cannot select it.
-pub(super) fn generate_value_rule(
+pub(super) fn generate_checked_rule_selection(
     context: &mut cg::GenerationContext<'_>,
     package: &CheckedPackageV2,
     item: &RequirementItem,
@@ -46,8 +46,8 @@ pub(super) fn generate_value_rule(
 /// Select a typed checked rule from the exact admitted item and occurrence.
 ///
 /// Kinds that need producer or binding inputs absent from the current generate
-/// boundary remain available to the legacy route until that boundary supplies
-/// them. They must not be selected from a caller name or reminted identity.
+/// boundary are selected as typed refusals, so they cannot fall through scalar
+/// lowering. They must not be selected from a caller name or reminted identity.
 pub(super) fn select_checked_rule<'a>(
     package: &'a CheckedPackageV2,
     item: &RequirementItem,
@@ -57,10 +57,7 @@ pub(super) fn select_checked_rule<'a>(
     let Some(node) = package.node_kind(&occurrence.node_id) else {
         return None;
     };
-    if !matches!(
-        node,
-        filament_contract_model::CheckedNodeKind::Expression(_)
-    ) || item.kind() != filament_checked::model::capability::Capability::ValueValidity
+    if !matches!(node, filament_contract_model::CheckedNodeKind::Expression(_))
         || !matches!(
             occurrence.role,
             filament_contract_model::CheckedOccurrenceRole::Claim
@@ -68,6 +65,21 @@ pub(super) fn select_checked_rule<'a>(
         )
     {
         return None;
+    }
+    match item.kind() {
+        filament_checked::model::capability::Capability::ValueValidity => {}
+        filament_checked::model::capability::Capability::OperationContract => {
+            // The public generate producer currently supplies the checked package and
+            // exact requirement occurrence, but not the V2 clause claim or BoundItem
+            // needed for Condition, Frame, or Invariant inputs. Refuse through the
+            // typed checked-rule route so this item cannot fall through scalar lowering.
+            return Some(CheckedRuleSelection::Unsupported {
+                package,
+                occurrence,
+                name,
+            });
+        }
+        _ => return None,
     }
     let Some(declaration) = function_declaration_for_body(package, &occurrence.node_id) else {
         return Some(CheckedRuleSelection::Unsupported {
