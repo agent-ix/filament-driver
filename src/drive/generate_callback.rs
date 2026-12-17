@@ -2,6 +2,7 @@
 
 use super::*;
 
+use fsl_command::command::ClaimRoute;
 use fsl_foundation::{Setting, SettingLimits};
 
 /// Driver implementation of FSL's native-generate lifecycle callback.
@@ -73,13 +74,13 @@ impl GenerateExecutor for GenerateDriver<'_> {
         cancel: &Cancel,
     ) -> GeneratePreparation<Self::Prepared> {
         let registry_entries = registry_entries(self.registry)?;
-        let (checked, requirement_map, package_projection, mut selected_items, mut selections) =
+        let (checked, source_projection, package_projection, mut selected_items, mut selections) =
             match inputs {
                 GenerateAdmittedInputs::Source(source) => {
-                    let (checked, requirements) = self.prepare_source(source, cancel)?;
+                    let (checked, requirements, emitted) = self.prepare_source(source, cancel)?;
                     (
                         checked,
-                        Some(requirements),
+                        Some((requirements, source.subject(), emitted)),
                         None,
                         vec![None; requested.len()],
                         Vec::with_capacity(requested.len()),
@@ -102,11 +103,19 @@ impl GenerateExecutor for GenerateDriver<'_> {
         }
 
         let rows = GeneratePackageRequirementRows::new(&checked);
-        if let Some(requirement_map) = requirement_map.as_ref() {
+        let mut generation_budget =
+            NativeJoinBudget::new(self.generation_work_limit, self.generation_storage_limit);
+        if let Some((requirements, subject, emitted)) = &source_projection {
             select_source_generate_items(
                 self.registry,
-                &rows,
-                requirement_map,
+                SourceRuleContext {
+                    package: &checked,
+                    rows: &rows,
+                    emission: emitted.emission(),
+                    requirements,
+                    subject,
+                    budget: &mut generation_budget,
+                },
                 requested,
                 cancel,
                 &mut selected_items,
@@ -137,7 +146,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             bound_indices: (0..packed_items.len()).collect(),
             item_refusals: Vec::new(),
         };
-        let lowered = if let Some(requirement_map) = requirement_map.as_ref() {
+        let lowered = if let Some((requirement_map, _, _)) = &source_projection {
             lower_driver_request(&checked, &packed_items, &partition, requirement_map)
         } else {
             let Some(package) = package_projection else {
@@ -306,10 +315,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 descriptors: prepared_envelope.generation_descriptors,
                 items: packed_items,
                 request_indexes,
-                generation_budget: NativeJoinBudget::new(
-                    self.generation_work_limit,
-                    self.generation_storage_limit,
-                ),
+                generation_budget,
                 cancel: cancel.clone(),
             },
             selections,
@@ -386,40 +392,57 @@ impl GenerateExecutor for GenerateDriver<'_> {
             memory_bytes,
             wall_clock: std::time::Duration::from_millis(kani.wall_clock_ms),
         };
-        let selected_occurrence =
-            match super::checked_rule::checked_occurrence(
-                &prepared.checked,
-                claim.occurrence(),
-                packed_index,
-            ) {
-                Ok(occurrence) => occurrence,
-                Err(_) => {
-                    return GenerateExecution {
-                        settlement: GenerateSettlement::unsupported(
-                            selected_unsupported_diagnostic(
-                                request_index,
-                                item,
-                                claim,
-                                backend,
-                                "the selected checked occurrence cannot be represented for Kani",
-                            ),
-                        ),
-                        artifacts: Vec::new(),
-                    };
-                }
-            };
+        let selected_occurrence = match super::checked_rule::checked_occurrence(
+            &prepared.checked,
+            claim.occurrence(),
+            packed_index,
+        ) {
+            Ok(occurrence) => occurrence,
+            Err(_) => {
+                return GenerateExecution {
+                    settlement: GenerateSettlement::unsupported(selected_unsupported_diagnostic(
+                        request_index,
+                        item,
+                        claim,
+                        backend,
+                        "the selected checked occurrence cannot be represented for Kani",
+                    )),
+                    artifacts: Vec::new(),
+                };
+            }
+        };
         let typed_rule = {
             let mut context =
                 cg::GenerationContext::new(&mut prepared.generation_budget, &prepared.cancel);
-            super::checked_rule::generate_checked_rule_selection(
-                &mut context,
-                &prepared.checked,
-                request_item,
-                &item.claim,
-                &selected_occurrence,
-                ceilings,
-                u32::from(kani.unwind),
-            )
+            let precondition = match (claim.contract(), claim.entry_values()) {
+                (Some(contract), Some(values)) => super::checked_rule::generate_precondition(
+                    &mut context,
+                    cg::SelectedCheckedRule {
+                        package: &prepared.checked,
+                        occurrence: &selected_occurrence,
+                        name: &item.claim,
+                        kind: cg::CheckedRuleKind::Condition,
+                    },
+                    request_item,
+                    contract,
+                    values,
+                    ceilings,
+                    u32::from(kani.unwind).into(),
+                ),
+                _ => Ok(None),
+            };
+            match precondition {
+                Ok(None) => super::checked_rule::generate_checked_rule_selection(
+                    &mut context,
+                    &prepared.checked,
+                    request_item,
+                    &item.claim,
+                    &selected_occurrence,
+                    ceilings,
+                    u32::from(kani.unwind).into(),
+                ),
+                result => result,
+            }
         };
         match typed_rule {
             Ok(Some(outcome)) => {
@@ -463,7 +486,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let contexts = cg::GenerationContexts {
             kani: Some(cg::KaniGenerationContext {
                 ceilings,
-                unwind: cg::kani::abi::KaniUnwind::Explicit(u32::from(kani.unwind)),
+                unwind: u32::from(kani.unwind).into(),
                 requirement_records: &lowered.records,
             }),
         };
@@ -579,17 +602,11 @@ fn checked_rule_execution(
             return internal_generate_execution(GenerateInvariant::SingletonOutputOmitted);
         }
     };
-    let Some(cg::CheckedRuleHarness::ValueClause(harness)) = outcome.checked_rule_harness(0) else {
-        return GenerateExecution {
-            settlement: GenerateSettlement::unsupported(selected_unsupported_diagnostic(
-                request_index,
-                item,
-                claim,
-                backend,
-                "Codegen did not emit a harness for the selected checked rule",
-            )),
-            artifacts: Vec::new(),
-        };
+    let Some(
+        cg::CheckedRuleHarness::ValueClause(harness) | cg::CheckedRuleHarness::Condition(harness),
+    ) = outcome.checked_rule_harness(0)
+    else {
+        return checked_rule_refusal_execution(request_index, item, backend, claim, record);
     };
     let mut artifacts = Vec::new();
     let mut add_artifact = |kind: &str, path: &str, bytes: Vec<u8>| {
@@ -617,12 +634,113 @@ fn checked_rule_execution(
     match serde_json::to_vec(record) {
         Ok(bytes) => add_artifact("obligation-record", "obligation-record.json", bytes),
         Err(_) => {
-            return internal_generate_execution(GenerateInvariant::ObligationRecordEncodingFailed)
+            return internal_generate_execution(GenerateInvariant::ObligationRecordEncodingFailed);
         }
     }
     GenerateExecution {
         settlement: GenerateSettlement::generated(backend),
         artifacts,
+    }
+}
+
+/// Keep Codegen's typed refusal attached to an operation-contract item. A
+/// missing harness is an unsupported result only when Codegen records why it
+/// could not prepare one; a record that claims support without a harness is an
+/// internal inconsistency.
+fn checked_rule_refusal_execution(
+    request_index: usize,
+    item: &GenerateRequestItem,
+    backend: &str,
+    claim: &GenerateClaimContext,
+    record: &cg::ObligationRecord,
+) -> GenerateExecution {
+    let Some((terminal, cause)) = checked_rule_refusal_cause(&record.disposition) else {
+        return internal_generate_execution(
+            GenerateInvariant::SelectedGenerateItemMissingLoweredRequirement,
+        );
+    };
+    let mut diagnostic = selected_unsupported_diagnostic(
+        request_index,
+        item,
+        claim,
+        backend,
+        "Codegen refused the selected checked rule",
+    );
+    let mut details = diagnostic.details().cloned().unwrap_or_default();
+    details.insert("codegen_cause".to_owned(), cause);
+    diagnostic = diagnostic.with_details(Some(details));
+    GenerateExecution {
+        settlement: GenerateSettlement::from_diagnostic(terminal, diagnostic),
+        artifacts: Vec::new(),
+    }
+}
+
+fn checked_rule_refusal_cause(
+    disposition: &cg::ObligationDisposition,
+) -> Option<(GenerateTerminal, Value)> {
+    Some(match disposition {
+        cg::ObligationDisposition::Unsupported { reason } => (
+            GenerateTerminal::Unsupported,
+            serde_json::json!({ "kind": "unsupported", "reason": reason }),
+        ),
+        cg::ObligationDisposition::RequiresBound { unbounded_type } => (
+            GenerateTerminal::Unsupported,
+            serde_json::json!({ "kind": "requires_bound", "unbounded_type": unbounded_type }),
+        ),
+        cg::ObligationDisposition::InvalidRequest { reason } => (
+            GenerateTerminal::InvalidRequest,
+            serde_json::json!({ "kind": "invalid_request", "reason": reason }),
+        ),
+        cg::ObligationDisposition::Supported { .. }
+        | cg::ObligationDisposition::SupportedInvariant { .. } => {
+            return None;
+        }
+    })
+}
+
+#[cfg(test)]
+mod checked_rule_refusal_tests {
+    use std::sync::Arc;
+
+    use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedOccurrenceRole};
+    use fsl_command::command::GenerateTerminal;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    use super::checked_rule_refusal_cause;
+    use filament_contract_codegen as cg;
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-6")]
+    fn operation_rule_unsupported_keeps_codegen_reason() {
+        let reason = cg::UnsupportedObligation::CheckedRule {
+            kind: cg::CheckedRuleKind::Condition,
+            name: "withdraws".to_owned(),
+            occurrence: Box::new(cg::RequirementOccurrence {
+                node_id: CheckedNodeId {
+                    package: Arc::from("pkg"),
+                    path: vec![CheckedNodePathSegment::Name(Arc::from("withdraws"))],
+                    ordinal: 0,
+                },
+                role: CheckedOccurrenceRole::Claim,
+                ordinal: 0,
+            }),
+        };
+        let disposition = cg::ObligationDisposition::Unsupported { reason };
+        let expected_reason = match &disposition {
+            cg::ObligationDisposition::Unsupported { reason } => {
+                serde_json::to_value(reason).expect("Codegen refusal serializes")
+            }
+            _ => unreachable!("the fixture is an unsupported disposition"),
+        };
+        let (terminal, cause) = checked_rule_refusal_cause(&disposition)
+            .expect("an unsupported Codegen disposition has a typed cause");
+
+        assert_eq!(terminal, GenerateTerminal::Unsupported);
+        assert_eq!(
+            cause,
+            json!({"kind": "unsupported", "reason": expected_reason})
+        );
     }
 }
 
@@ -717,17 +835,28 @@ fn caller_generation_refusal(
     }
 }
 
+struct SourceRuleContext<'a> {
+    package: &'a CheckedPackageV2,
+    rows: &'a GeneratePackageRequirementRows<'a>,
+    emission: &'a fsl_package_base::Emission,
+    requirements: &'a RequirementMap,
+    subject: &'a fsl_analyze::analyze::document::SubjectSelection,
+    budget: &'a mut NativeJoinBudget,
+}
+
 #[implements("FSpec-FR-834-AC-1")]
 #[implements("FSpec-FR-834-AC-6")]
 fn select_source_generate_items(
     registry: &AdmittedRegistry,
-    rows: &GeneratePackageRequirementRows<'_>,
-    requirement_map: &RequirementMap,
+    source: SourceRuleContext<'_>,
     requested: &[GenerateRequestItem],
     cancel: &Cancel,
     selected_items: &mut [Option<RequirementItem>],
     selections: &mut Vec<GenerateSelection>,
 ) -> Result<(), GenerateSettlement> {
+    use fsl_package_read::{bare::IdentityFileRefusal, source_read};
+
+    let mut supplies = None;
     for (request_index, item) in requested.iter().enumerate() {
         if cancel.poll() {
             return Err(incomplete_settlement(
@@ -736,18 +865,6 @@ fn select_source_generate_items(
                     .unwrap_or(filament_exact::CancelCause::Requested),
             ));
         }
-        let claim = match rows.claim_context(&item.claim) {
-            Ok(claim) => claim,
-            Err(error) => {
-                selected_items[request_index] = None;
-                selections.push(GenerateSelection::Settled(error.settlement_for_item(
-                    request_index,
-                    item,
-                    None,
-                )));
-                continue;
-            }
-        };
         let kind = match fsl_semantics_check::check::capability_from_wire(&item.kind) {
             Ok(kind) => kind,
             Err(_) => {
@@ -773,7 +890,76 @@ fn select_source_generate_items(
             },
             None => None,
         };
-        let all_for_name = items_from_requirements(requirement_map, registry, named.as_ref());
+        if let Ok(ClaimRoute::FunctionClause(claim)) = source.rows.claim_route(&item.claim, kind) {
+            let supply = supplies.get_or_insert_with(|| {
+                let identities =
+                    source_read::identity_rows(source.emission, source.package, source.budget)?;
+                let equality =
+                    source_read::equality_witness(source.emission, source.package, source.budget)?;
+                Ok::<_, IdentityFileRefusal>((identities, equality))
+            });
+            if let Some(cause) = cancel.cause() {
+                return Err(incomplete_settlement(cause));
+            }
+            let route = match supply {
+                Ok((identities, equality)) => GeneratePackageRequirementRows::with_supply(
+                    source.package,
+                    identities,
+                    Some(equality),
+                )
+                .function_clause_context(
+                    &claim,
+                    request_index,
+                    source.subject,
+                    source.budget,
+                ),
+                Err(error) => {
+                    let native_join = match error {
+                        IdentityFileRefusal::Native(native) => Some((**native).clone().into()),
+                        IdentityFileRefusal::Rows(rows) => {
+                            Some(fsl_package_base::NativeJoinFailure::from(*rows))
+                        }
+                        _ => None,
+                    };
+                    Err(GeneratePackageItemError::FunctionClauseUnread {
+                        function: item.claim.clone(),
+                        reason: error.to_string(),
+                        native_join: native_join
+                            .map(|failure| Box::new(failure.with_budget(source.budget))),
+                    })
+                }
+            };
+            let settlement = match route {
+                Ok((requirements, evidence, parts)) => {
+                    let candidates =
+                        route_candidates(&requirements, evidence, registry, named.as_ref());
+                    selected_items[request_index] =
+                        Some(RequirementItem::from_parts(parts, candidates));
+                    GenerateSettlement::unsupported(generic_unsupported_diagnostic(
+                        request_index,
+                        item,
+                        None,
+                        "selected backend generation adapter is not available for this target",
+                    ))
+                }
+                Err(error) => error.settlement_for_item(request_index, item, None),
+            };
+            selections.push(GenerateSelection::Settled(settlement));
+            continue;
+        }
+        let claim = match source.rows.claim_context(&item.claim) {
+            Ok(claim) => claim,
+            Err(error) => {
+                selected_items[request_index] = None;
+                selections.push(GenerateSelection::Settled(error.settlement_for_item(
+                    request_index,
+                    item,
+                    None,
+                )));
+                continue;
+            }
+        };
+        let all_for_name = items_from_requirements(source.requirements, registry, named.as_ref());
         let matches = all_for_name
             .into_iter()
             .filter(|candidate| {
@@ -917,7 +1103,14 @@ impl GenerateDriver<'_> {
         &self,
         source: &mut GenerateSourceInputs,
         cancel: &Cancel,
-    ) -> Result<(Arc<CheckedPackageV2>, RequirementMap), GenerateSettlement> {
+    ) -> Result<
+        (
+            Arc<CheckedPackageV2>,
+            RequirementMap,
+            fsl_replay_spine::spine::EmittedUnit,
+        ),
+        GenerateSettlement,
+    > {
         let parsed = match source.take_parsed_program() {
             Some(Ok(parsed)) => parsed,
             Some(Err(failure)) => return Err(front_end_failure_settlement(failure)),
@@ -999,7 +1192,7 @@ impl GenerateDriver<'_> {
         )
         .map_err(driver_refusal_settlement)?;
         let requirements = checked.package().checker_record().requirements().clone();
-        Ok((Arc::new(strict), requirements))
+        Ok((Arc::new(strict), requirements, emitted))
     }
 }
 
@@ -1546,7 +1739,7 @@ mod generation_error_tests {
                         .expect("positive proof ceiling"),
                     wall_clock: std::time::Duration::from_secs(30),
                 },
-                unwind: cg::kani::abi::KaniUnwind::Explicit(1),
+                unwind: 1_u32.into(),
                 requirement_records: &fixture.lowered.records,
             }),
         };
