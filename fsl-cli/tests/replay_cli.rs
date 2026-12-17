@@ -8,14 +8,25 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::{num::NonZeroU64, time::Duration};
 
+use filament_contract_codegen::{
+    state_frame_capture_support as frame_capture, ProofCeilings, WitnessDecodeLimits,
+};
+use filament_exact::{Cancel, Identifier};
 use filament_semantic_value::catalog::Category;
-use fsl_foundation::{BackendId, QualifiedName, SourceIdentity};
+use fsl_foundation::{
+    budget::{OutputAdmission, OutputAdmissionLimits},
+    BackendId, QualifiedName, SourceIdentity,
+};
 use fsl_package_base::wire_id::WireGraph;
-use fsl_replay::{ReplayContextRun, ReplayRequestWire};
+use fsl_replay::{CallerLimits, ReplayContextRun, ReplayRequestWire};
 use fsl_replay_spine::spine::{call_site::call_site, DependencyInput, SuppliedLibrary};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+
+#[path = "../src/frame_replay.rs"]
+mod frame_replay;
 
 #[path = "common/test_provider_path.rs"]
 mod test_provider_path;
@@ -871,7 +882,16 @@ fn a_claim_free_source_with_an_observation_refuses_source_unavailable() {
 fn retained_frame_validates_configuration_without_starting_a_provider_session() {
     let directory = tempfile::tempdir().expect("request directory");
     let started = directory.path().join("provider-started");
-    let config = starting_provider_config(directory.path(), &started);
+    let config = write(
+        directory.path(),
+        "providers.json",
+        &json!({
+            "format": "filament.provider-config/v1",
+            "providers": [{"path": "/usr/bin/touch", "arguments": [
+                started.to_str().expect("UTF-8 marker")
+            ]}]
+        }),
+    );
     let request = write(
         directory.path(),
         "frame.json",
@@ -935,6 +955,213 @@ fn retained_frame_validates_configuration_without_starting_a_provider_session() 
     assert_eq!(
         std::fs::read(&started).expect("generic replay starts its configured provider"),
         b"started"
+    );
+}
+
+/// A constructed, non-Kani Codegen producer pair crosses retained CLI intake and FSL replay
+/// without starting the configured provider. Reproduced, crossed-target, and tampered requests
+/// share one deterministic fixture.
+#[trace("FR-026-AC-5", "FR-026-AC-6", "FR-006-AC-34")]
+#[test]
+fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
+    let directory = tempfile::tempdir().expect("request directory");
+    let started = directory.path().join("provider-started");
+    let config = write(
+        directory.path(),
+        "providers.json",
+        &json!({
+            "format": "filament.provider-config/v1",
+            "providers": [{"path": "/usr/bin/touch", "arguments": [
+                started.to_str().expect("UTF-8 marker")
+            ]}]
+        }),
+    );
+    let harness = frame_capture::forbidden_harness(ProofCeilings {
+        memory_bytes: NonZeroU64::new(1_048_576).unwrap(),
+        wall_clock: Duration::from_secs(1),
+    })
+    .expect("current Codegen prepares the native frame harness");
+    let values = [5_i64, 0_i64];
+    let entries = values
+        .iter()
+        .map(|value| {
+            let bytes = value
+                .to_le_bytes()
+                .iter()
+                .map(u8::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("        // {value}\n        vec![{bytes}],\n")
+        })
+        .collect::<String>();
+    let transcript = format!(
+        "/// Test generated for harness `{}`\n\
+         /// Check for `assertion`: \"operation `deposit` changed `audit`, which its frame does not modify\"\n\
+         #[test]\n\
+         fn kani_concrete_playback_check_1() {{\n\
+         let concrete_vals: Vec<Vec<u8>> = vec![\n\
+         {entries}\
+         ];\n\
+         kani::concrete_playback_run(concrete_vals, check);\n\
+         }}\n",
+        harness.identity.harness_path()
+    );
+    let decode_limits = WitnessDecodeLimits {
+        bytes: 1_048_576,
+        values: 1_024,
+    };
+    let (pair, pre, post) =
+        frame_capture::forbidden_pair(&harness.identity, &transcript, decode_limits)
+            .expect("current Codegen producer creates a retained frame pair");
+    assert_eq!(pre, (5, 0));
+    assert_eq!(post.1, 1, "forbidden fixture reproduces the audit write");
+    let caller = CallerLimits::default();
+    let persist = |wire: &ReplayRequestWire,
+                   packet: &fsl_replay_base::witness::WitnessPacket<
+        fsl_replay_base::witness::FrameCounterexample,
+    >| {
+        let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: caller.accounting.0.work_units,
+            output_bytes: caller.spine.package.output_bytes,
+        });
+        frame_replay::persist::persist_producer_pair(
+            directory.path(),
+            wire,
+            packet,
+            &caller,
+            &mut output_owner,
+            &Cancel::new(),
+        )
+        .expect("producer pair persists through the current retained intake")
+        .request
+    };
+
+    let path = persist(&pair.wire, &pair.packet);
+    let original = std::fs::read(&path).expect("original retained input bytes");
+
+    let output = replay_configured(&path, &config);
+    assert_eq!(output.status.code(), Some(10), "{output:?}");
+    let projected = document(&output);
+    assert_eq!(projected["operation"], "replay", "{projected}");
+    assert_eq!(projected["last_stage"], "S8", "{projected}");
+    assert_eq!(projected["category"], "violation", "{projected}");
+    assert_eq!(projected["result"]["kind"], "replayed", "{projected}");
+    let row = &projected["result"]["results"][0];
+    assert_eq!(row["arm"], "witness", "{projected}");
+    assert_eq!(
+        row["settlement"], "reproduced-with-evaluated-witness",
+        "{projected}"
+    );
+    assert_eq!(row["category"], "violation", "{projected}");
+    assert_eq!(row["value"], false, "{projected}");
+    assert!(
+        !started.exists(),
+        "retained dispatch never starts a provider"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        original,
+        "CLI preserves original input"
+    );
+
+    let (refused_pair, _, _) =
+        frame_capture::forbidden_pair(&harness.identity, &transcript, decode_limits)
+            .expect("same current producer builds the typed-refusal input");
+    let mut crossed_wire = refused_pair.wire.clone();
+    crossed_wire
+        .replay_target
+        .members
+        .frame_operation
+        .as_mut()
+        .expect("producer selects frame operation")
+        .operation = Identifier::new("withdraw").unwrap();
+    let crossed_path = persist(&crossed_wire, &refused_pair.packet);
+    let refusal_output = replay_configured(&crossed_path, &config);
+    assert_eq!(
+        refusal_output.status.code(),
+        Some(refusal_code()),
+        "{refusal_output:?}"
+    );
+    let refusal = document(&refusal_output);
+    assert_eq!(refusal["operation"], "replay", "{refusal}");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["result"], Value::Null, "{refusal}");
+    assert_eq!(
+        refusal["diagnostics"][0]["cause"], "missing-name",
+        "{refusal}"
+    );
+    assert_eq!(
+        refusal["diagnostics"][0]["code"], "missing_declaration",
+        "{refusal}"
+    );
+    assert!(
+        refusal["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains(
+                "package test:state-frame-twin holds no operation frame Bank::Account::withdraw"
+            ),
+        "{refusal}"
+    );
+    assert!(
+        !started.exists(),
+        "typed refusal also bypasses provider startup"
+    );
+
+    let mut tampered_value: Value =
+        serde_json::from_slice(&original).expect("built retained request is JSON");
+    assert_eq!(
+        tampered_value["request"]["replay_target"]["members"]["frame_operation"]["operation"],
+        "deposit",
+        "{tampered_value}"
+    );
+    tampered_value["request"]["replay_target"]["members"]["frame_operation"]["operation"] =
+        json!("unknown");
+    let tampered = serde_json::to_vec(&tampered_value).expect("tampered request remains JSON");
+    assert_ne!(
+        tampered, original,
+        "post-build mutation changes request bytes"
+    );
+    let tampered_path = path.with_file_name("tampered-request.json");
+    std::fs::write(&tampered_path, &tampered).unwrap();
+    let tampered_output = replay_configured(&tampered_path, &config);
+    assert_eq!(
+        tampered_output.status.code(),
+        Some(refusal_code()),
+        "{tampered_output:?}"
+    );
+    let tampered_document = document(&tampered_output);
+    assert_eq!(
+        tampered_document["operation"], "replay",
+        "{tampered_document}"
+    );
+    assert_eq!(
+        tampered_document["category"], "refusal",
+        "{tampered_document}"
+    );
+    assert_eq!(
+        tampered_document["result"],
+        Value::Null,
+        "{tampered_document}"
+    );
+    assert_eq!(
+        tampered_document["diagnostics"][0]["cause"], "missing-name",
+        "{tampered_document}"
+    );
+    assert_eq!(
+        tampered_document["diagnostics"][0]["code"], "missing_declaration",
+        "{tampered_document}"
+    );
+    assert!(
+        tampered_document["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("holds no operation frame Bank::Account::unknown"),
+        "{tampered_document}"
+    );
+    assert!(
+        !started.exists(),
+        "tampered replay also bypasses provider startup"
     );
 }
 

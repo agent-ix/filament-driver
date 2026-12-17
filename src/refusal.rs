@@ -13,6 +13,7 @@ use filament_contract_model::{
     CheckedPackageLimit, CheckedPackageRefusal, CheckedPackageRefusalCause,
     CheckedPackageRefusalCode,
 };
+use filament_exact::CancelCause;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
@@ -22,7 +23,6 @@ use fsl_foundation::{BackendId, Code, EmptyBackendIdentity};
 use fsl_package_read::export::ExportRefusal;
 use fsl_replay_base::outcome::spine_stage::SpineStage;
 use fsl_replay_spine::spine::{BindRefusal, CompileRefusal, RunRefusal};
-use filament_exact::CancelCause;
 use fsl_route::RegistrationRefusal;
 use ix_trace_rs::implements;
 
@@ -1069,6 +1069,12 @@ fn oracle_code(error: &OracleGenerationError) -> Code {
                 Code::StageLimitExceeded
             }
         }
+        // CG retained an input-admission failure as a typed generation error;
+        // preserve its caller-facing package classification here. Serialization
+        // and emitted-input decoding are generator invariants.
+        OracleGenerationError::KaniInputRefused(_) => Code::InvalidPackage,
+        OracleGenerationError::KaniInputSerialization
+        | OracleGenerationError::KaniInputDecoding => Code::RuntimeInvariant,
         OracleGenerationError::KaniOwnerPathRefused { code } => owner_path_code(*code),
         OracleGenerationError::KaniUnsupportedBody { .. }
         | OracleGenerationError::KaniNestedCallBody { .. } => Code::InvalidRequest,
@@ -1293,6 +1299,15 @@ fn oracle_message(error: &OracleGenerationError) -> String {
         }
         OracleGenerationError::KaniReaderIncomplete(incomplete) => {
             format!("the Kani harness reader stopped at a limit: {incomplete:?}")
+        }
+        OracleGenerationError::KaniInputRefused(refusal) => {
+            format!("the Kani harness inputs were refused: {refusal:?}")
+        }
+        OracleGenerationError::KaniInputSerialization => {
+            "the Kani harness inputs could not be serialized".to_owned()
+        }
+        OracleGenerationError::KaniInputDecoding => {
+            "the emitted Kani harness inputs could not be decoded".to_owned()
         }
         OracleGenerationError::KaniReaderCatalogUnavailable(error) => {
             format!("the Kani harness reader could not read its operation catalog: {error:?}")

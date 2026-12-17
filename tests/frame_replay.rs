@@ -10,20 +10,21 @@ use filament_contract_codegen::{
     WitnessDecodeLimits,
 };
 use filament_driver::{
-    build_registry, drive, CompileInput, Driven, FrameReplayFailure, FslCg, GenerationInput,
+    build_registry, drive, replay_frame_e9, CompileInput, Driven, FrameReplayFailure, FslCg,
+    GenerationInput, KaniInput, ProviderManifest,
 };
-use filament_exact::{Origin, Role};
-use fsl_foundation::SourceIdentity;
-use fsl_replay_base::limits::spine_limits::SpineLimits;
-use fsl_replay_base::shared_wire::request_clocks::RequestClocks;
-use fsl_replay_spine::spine::{default_accounting, DependencyInput};
 use filament_exact::Cancel;
 use filament_exact::Identifier;
+use filament_exact::{Origin, Role};
+use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::call_site_refusal::ClauseName;
+use fsl_replay_base::shared_wire::request_clocks::RequestClocks;
 use fsl_replay_base::witness::ClaimedChange;
-use fsl_semantics_model::model::observation::{DocumentRef, SelectedObject};
 use fsl_replay_spine::spine::{call_site::CallSiteContext, OperationName};
+use fsl_replay_spine::spine::{default_accounting, DependencyInput};
+use fsl_semantics_model::model::observation::{DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -45,6 +46,8 @@ struct Fixture {
     driven: Driven,
     harness: cg::StateFrameIdentity,
     site: fsl_replay_spine::spine::call_site::OperationSite,
+    clause_node: filament_contract_model::CheckedNodeId,
+    clause_identity: fsl_package_base::obligation_identity::ObligationIdentity,
     index: usize,
     transcript: String,
 }
@@ -106,15 +109,40 @@ impl Fixture {
                 limits: SpineLimits::default(),
                 cancel: Cancel::new(),
             },
-            &build_registry(&[]).unwrap(),
+            &build_registry(&[ProviderManifest {
+                identity: "kani".to_owned(),
+                advertises: vec![(
+                    Some("operation-contract".to_owned()),
+                    Some("bounded".to_owned()),
+                )],
+                domains: Some(vec!["integer".to_owned()]),
+                bounds: None,
+                fairness_kinds: None,
+                wire: None,
+            }])
+            .unwrap(),
             None,
-            GenerationInput::default(),
+            GenerationInput {
+                kani: Some(KaniInput {
+                    ceilings: cg::ProofCeilings {
+                        memory_bytes: NonZeroU64::new(1_048_576).unwrap(),
+                        wall_clock: Duration::from_secs(1),
+                    },
+                    subject_path: "crate::subject",
+                    unwind: 1,
+                }),
+                scalar_execution: None,
+            },
         )
         .unwrap();
         let located = CallSiteContext::new()
             .call_site::<fsl_package_write::UseEmissionBudget, _>(
                 source(),
-                fsl_replay_spine::spine::call_site::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
+                fsl_replay_spine::spine::call_site::CallSiteUnit::new(
+                    "frame",
+                    "frame",
+                    unit.as_bytes(),
+                ),
                 &packages,
                 &DependencyInput::default(),
                 &RequestClocks::default(),
@@ -124,7 +152,11 @@ impl Fixture {
         let clause = CallSiteContext::new()
             .call_site::<fsl_package_write::UseEmissionBudget, _>(
                 source(),
-                fsl_replay_spine::spine::call_site::CallSiteUnit::new("frame", "frame", unit.as_bytes()),
+                fsl_replay_spine::spine::call_site::CallSiteUnit::new(
+                    "frame",
+                    "frame",
+                    unit.as_bytes(),
+                ),
                 &packages,
                 &DependencyInput::default(),
                 &RequestClocks::default(),
@@ -144,6 +176,19 @@ impl Fixture {
                     .expect("each admitted row retains its structural key");
                 keys.key(original).expect("native structural key converts") == clause.site.node
             })
+            .map(|(_, node)| node.node_id.clone())
+            .expect("the original FSL clause selects its admitted document-held node");
+        let harness_clause_node = package
+            .resolved_graph()
+            .nodes
+            .iter()
+            .enumerate()
+            .find(|(index, _)| {
+                let original = package
+                    .structural_key_at(*index)
+                    .expect("each admitted row retains its structural key");
+                keys.key(original).expect("native structural key converts") == clause.site.node
+            })
             .map(|(_, node)| &node.node_id)
             .expect("the original FSL clause selects its admitted document-held node");
         let harness = cg::generate_state_frame_obligations(
@@ -153,7 +198,7 @@ impl Fixture {
                     wall_clock: Duration::from_secs(1),
                 },
                 package: driven.checked(),
-                clause: clause_node,
+                clause: harness_clause_node,
                 state_path: "crate::State",
                 state_fields: &["balance"],
                 subject_path: "crate::touch",
@@ -180,12 +225,15 @@ impl Fixture {
             .index()
             .get();
         let transcript = format!("/// Test generated for harness `{}`\n/// Check for `assertion`: \"frame\"\n#[test]\nfn kani_concrete_playback_check_1() {{\n    let concrete_vals: Vec<Vec<u8>> = vec![\n        // 0\n        vec![0, 0, 0, 0, 0, 0, 0, 0],\n    ];\n    kani::concrete_playback_run(concrete_vals, check);\n}}\n", harness.harness_path());
+        let clause_identity = located.site.obligation_identity().clone();
         Self {
             unit,
             domain,
             driven,
             harness,
             site: located.site,
+            clause_node,
+            clause_identity,
             index,
             transcript,
         }
@@ -268,6 +316,65 @@ impl Fixture {
             requested_decode_limits: limits,
         }
     }
+
+    fn state_clause_inputs(&self) -> cg::StateClauseReplayInputs<'_> {
+        cg::StateClauseReplayInputs {
+            run: cg::ReplayInputs {
+                decode_limits: cg::WitnessDecodeLimits {
+                    bytes: 100_000,
+                    values: 100,
+                },
+                package_name: "frame".into(),
+                source: cg::LockedSource {
+                    authority: "driver".into(),
+                    identity: "frame".into(),
+                    bytes: self.unit.as_bytes().to_vec(),
+                },
+                invocation: filament_semantic_value::value_path::InvocationDocumentRef {
+                    authority: "driver".into(),
+                    identity: "invocation".into(),
+                    revision_namespace: "fixture".into(),
+                    revision: "frame-1".into(),
+                },
+                function_observation: None,
+                dependencies: Vec::new(),
+                accounting_limits: default_accounting(1_000_000),
+                stage_limits: BTreeMap::new(),
+                supplied_limits: None,
+                declared_domains: Vec::new(),
+                replay_limits: ReplayLimits::default(),
+                clocks: Default::default(),
+            },
+            packages: vec![ProvidedDocument {
+                bytes: self.domain.clone(),
+            }],
+            package: self.driven.checked(),
+            clause_node: &self.clause_node,
+            state_fields: vec!["balance".into()],
+            operation: operation("touch"),
+            clause: ClauseName(Identifier::new("Holds").unwrap()),
+            object: cg::replay::state_clause::StateObjectAddress {
+                population: "objects".into(),
+                key: "one".into(),
+                object_type: "ix://driver/model/Base".into(),
+            },
+            invocation_label: cg::replay::state_clause::DocumentLabel {
+                authority: "driver".into(),
+                identity: "invocation".into(),
+            },
+            pre_label: cg::replay::state_clause::DocumentLabel {
+                authority: "driver".into(),
+                identity: "pre".into(),
+            },
+            post_label: cg::replay::state_clause::DocumentLabel {
+                authority: "driver".into(),
+                identity: "post".into(),
+            },
+            playback: vec![("balance".into(), 0)],
+            post_state: vec![("balance".into(), 1)],
+            obligation_identity: self.clause_identity.clone(),
+        }
+    }
 }
 
 #[trace("FR-009-AC-17", "TC-016")]
@@ -283,21 +390,21 @@ fn frame_projection_preserves_inherited_and_redefined_declaring_owner() {
             .driven
             .prepare_frame_replay(fixture.inputs())
             .unwrap();
+        let (wire, _, envelope, _, _) = prepared.into_parts();
         assert_eq!(fixture.site.frame_operation.object.render_dotted(), owner);
+        assert!(matches!(
+            envelope.replay_target(),
+            fsl_replay::ReplayTarget::FrameOperation(operation)
+                if operation == &fixture.site.frame_operation
+        ));
         assert_eq!(
-            prepared.packet.replay_target.frame_operation,
+            wire.replay_target.members.frame_operation,
             Some(fixture.site.frame_operation.clone())
         );
-        assert!(prepared.packet.replay_target.function.is_none());
-        assert!(prepared.packet.replay_target.state_clause.is_none());
-        assert_eq!(
-            prepared.wire.replay_target.members.frame_operation,
-            Some(fixture.site.frame_operation.clone())
-        );
-        assert!(prepared.wire.replay_target.members.function.is_none());
-        assert!(prepared.wire.replay_target.members.state_clause.is_none());
-        assert!(!prepared.wire.replay_target.arguments);
-        assert!(prepared.wire.replay_target.occurrence_key.is_none());
+        assert!(wire.replay_target.members.function.is_none());
+        assert!(wire.replay_target.members.state_clause.is_none());
+        assert!(!wire.replay_target.arguments);
+        assert!(wire.replay_target.occurrence_key.is_none());
         assert_eq!(
             count,
             (
@@ -308,7 +415,56 @@ fn frame_projection_preserves_inherited_and_redefined_declaring_owner() {
     }
 }
 
-fn assert_join_fault(result: Result<cg::FrameReplay, FrameReplayFailure>) {
+#[trace("FR-009-AC-31", "TC-016")]
+#[test]
+fn driver_frame_dispatch_calls_fsl_and_returns_the_frame_result_family() {
+    let fixture = Fixture::new(false);
+    let prepared = fixture
+        .driven
+        .prepare_frame_replay(fixture.inputs())
+        .unwrap();
+    let result = replay_frame_e9(prepared);
+    assert!(matches!(
+        result,
+        Err(fsl_replay::ReplayRefusal::Admission(_))
+    ));
+}
+
+#[trace("FR-009-AC-31", "FR-009-AC-32", "TC-016")]
+#[test]
+fn driver_state_clause_derivation_preserves_fsl_refusal() {
+    let fixture = Fixture::new(false);
+    let preparation =
+        cg::replay::state_clause::StateClauseReplay::new(fixture.state_clause_inputs())
+            .expect("Codegen prepares the state-clause source context")
+            .prepare_e9()
+            .expect("Codegen validates the state-clause preparation");
+    let derived = filament_driver::derive_state_clause_e9_request(preparation);
+    let Err(cg::replay::state_clause::StateClauseReplayError::Refused(refusal)) = derived else {
+        panic!("FSL derivation refusal must remain typed through Driver");
+    };
+    assert!(format!("{refusal:?}").contains("wrong-role-mapping"));
+}
+
+#[trace("FR-009-AC-31", "TC-016")]
+#[test]
+fn driver_state_clause_dispatch_calls_fsl_and_preserves_typed_refusal() {
+    let fixture = Fixture::new(false);
+    let request = cg::replay::state_clause::StateClauseReplay::new(fixture.state_clause_inputs())
+        .expect("Codegen prepares the selected state-clause request")
+        .prepare_e9()
+        .expect("Codegen validates the prepared state-clause request")
+        .with_derived_witness(Ok(None))
+        .expect("Codegen finalizes the request with no separating witness");
+
+    let result = filament_driver::replay_state_clause_e9(request);
+    assert!(matches!(
+        result,
+        Err(fsl_replay::ReplayRefusal::Admission(_))
+    ));
+}
+
+fn assert_join_fault(result: Result<cg::replay::e9::FrameReplayRequest, FrameReplayFailure>) {
     let FrameReplayFailure::Driver(error) = result.err().expect("selection must fail closed")
     else {
         panic!("expected driver association fault");
@@ -378,7 +534,11 @@ fn frame_projection_preserves_fsl_refusal_before_any_join_or_codegen_check() {
     let expected = CallSiteContext::new()
         .call_site::<fsl_package_write::UseEmissionBudget, _>(
             source(),
-            fsl_replay_spine::spine::call_site::CallSiteUnit::new("frame", "frame", fixture.unit.as_bytes()),
+            fsl_replay_spine::spine::call_site::CallSiteUnit::new(
+                "frame",
+                "frame",
+                fixture.unit.as_bytes(),
+            ),
             &packages,
             &DependencyInput::default(),
             &RequestClocks::default(),

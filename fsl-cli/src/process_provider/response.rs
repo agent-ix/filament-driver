@@ -95,17 +95,17 @@ pub(super) fn retain_fr331_response(
                 "the provider answered request {request_index} more than once"
             ));
         }
-        items.push(ProviderItemResult {
+        items.push(ProviderItemResult::new(
             request_index,
-            backend: Candidate::new(BackendId::new(entry.backend)),
-            result: Ok(ProcessProviderOutcome {
+            Candidate::new(BackendId::new(entry.backend)),
+            Ok(ProcessProviderOutcome {
                 item: ProcessProviderItemOutcome::Result {
                     capability_kind: entry.kind,
                     kind: entry.result,
                 },
                 response: Arc::clone(&response),
             }),
-        });
+        ));
     }
     let mut dispositions = BTreeSet::new();
     for value in list("dispositions")? {
@@ -126,10 +126,10 @@ pub(super) fn retain_fr331_response(
         }
         // A supported disposition and its result are one item, not two answers.
         if !results.contains(&request_index) {
-            items.push(ProviderItemResult {
+            items.push(ProviderItemResult::new(
                 request_index,
-                backend: Candidate::new(backend.clone()),
-                result: Ok(ProcessProviderOutcome {
+                Candidate::new(backend.clone()),
+                Ok(ProcessProviderOutcome {
                     item: if value["disposition"] == "supported" {
                         ProcessProviderItemOutcome::SupportedWithoutResult
                     } else {
@@ -137,7 +137,7 @@ pub(super) fn retain_fr331_response(
                     },
                     response: Arc::clone(&response),
                 }),
-            });
+            ));
         }
     }
     let mut accounting = BTreeSet::new();

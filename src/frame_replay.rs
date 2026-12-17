@@ -14,6 +14,7 @@ fn call_site_context() -> &'static fsl_replay_spine::spine::call_site::CallSiteC
     CALL_SITE_CONTEXT.get_or_init(fsl_replay_spine::spine::call_site::CallSiteContext::new)
 }
 
+use filament_contract_codegen::replay::e9::FrameReplayRequest;
 use filament_contract_codegen::{
     FrameReplay, FrameReplayError, FrameReplayInputs, SelectedFrameTarget,
 };
@@ -46,7 +47,7 @@ pub enum FrameReplayFailure {
 }
 
 impl Driven {
-    /// Prepares one operation-frame replay using FSL's exact declaring-owner target.
+    /// Prepares one operation-frame E-9 request using FSL's exact declaring-owner target.
     ///
     /// `inputs.selected_target` must be `None`: the driver supplies that value from
     /// FSL. The selected item must name this run's admitted package and an original
@@ -54,8 +55,7 @@ impl Driven {
     /// that retained association. The source, domains and dependencies must reproduce
     /// this run's emitted package. No request item, settlement or terminal is created.
     ///
-    /// The returned CG preparation exposes its packet/request and may be replayed
-    /// through `FrameReplay::replay` under CG's refusal and settlement contracts.
+    /// The returned typed CG request can be executed with [`crate::replay_frame_e9`].
     ///
     /// # Errors
     /// Returns the unchanged FSL or CG failure, or a driver `runtime_invariant`
@@ -64,7 +64,7 @@ impl Driven {
     pub fn prepare_frame_replay(
         &self,
         mut inputs: FrameReplayInputs<'_>,
-    ) -> Result<FrameReplay, FrameReplayFailure> {
+    ) -> Result<FrameReplayRequest, FrameReplayFailure> {
         let dependencies = DependencyInput::new(
             inputs
                 .run
@@ -131,7 +131,10 @@ impl Driven {
             request_index: selected.request_index,
             occurrence: located.site.frame_occurrence,
         });
-        FrameReplay::new(inputs).map_err(FrameReplayFailure::Codegen)
+        FrameReplay::new(inputs)
+            .map_err(FrameReplayFailure::Codegen)?
+            .prepare_e9()
+            .map_err(FrameReplayFailure::Codegen)
     }
 }
 

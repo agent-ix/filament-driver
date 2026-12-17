@@ -1159,14 +1159,15 @@ fn export_partition_withholds_b_and_preserves_a_and_c_indices() {
         .items
         .iter()
         .map(|item| {
-            ProviderItemResult {
-                request_index: item.request_index,
-                backend: item.backend.clone(),
-                result: Ok(KaniExecutionEvidence {
+            ProviderItemResult::new(
+                item.request_index,
+                item.backend.clone(),
+                Ok(KaniExecutionEvidence {
                     ceilings: proof_ceilings(),
                     memory: MemoryObservation {
                         source: Some("fixture".to_owned()),
                         peak_resident_bytes: Some(16),
+                        enforcement_error: None,
                     },
                     symbolic_arguments: Vec::new(),
                     kind: None,
@@ -1188,7 +1189,7 @@ fn export_partition_withholds_b_and_preserves_a_and_c_indices() {
                     proof_phase: None,
                     shadow_size: None,
                 }),
-            }
+            )
             .terminal_record()
             .expect("fixture provider returns one terminal per generated item")
             .request_index()

@@ -217,8 +217,8 @@ when it is refused before Codegen receives an item.
   owning contract; it is not the driver's join-fault condition.
 - This driver mapping covers object-type operations selected through FSL's
   current call-site API. Process/state-machine operations are not selectable
-  through that API. State-clause target projection is outside this requirement
-  pending QSL-973 and its applicable CG contract.
+  through that API. State-clause target projection is specified by
+  FR-009-AC-32.
 - When FSL replay refuses, the driver SHALL preserve its typed replay cause.
 - When FSL replay faults, the driver SHALL settle the item as a failed
   internal result and SHALL NOT report a reproduced counterexample.
@@ -341,7 +341,7 @@ when it is refused before Codegen receives an item.
 | FR-009-AC-14 | For a Kani result, the driver passes the original CG `KaniExecutionEvidence` and optional replay settlement to CG `run_terminal_value`; it preserves the resulting typed terminal without adding a driver mapping. The map receives the evidence's actual optional `failure_cause`; the driver invents or infers no cause. | Test (`src/provider.rs::falsified_scalar_does_not_guess_a_replay_settlement`, `src/provider.rs::cg_terminal_mapping_reads_original_failure_cause_not_diagnostics`; TC-016) |
 | FR-009-AC-15 | Changing or omitting optional CG diagnostics while holding the outcome, success-check count, failure cause, and replay settlement fixed does not change the terminal produced by CG `run_terminal_value`; the driver does not parse diagnostic content to classify or map a result. | Test (`src/provider.rs::cg_terminal_mapping_reads_original_failure_cause_not_diagnostics`; TC-016; CG FR-017-AC-36 and FR-029) |
 | FR-009-AC-16 | On the generated-request path for the FR-010-AC-4 vector, the outcome holds one terminal record for each of A and C and none for B, whose refusal appears only in `Driven`'s per-item refusal member. | Test (TC-017) |
-| FR-009-AC-17 | For an operation-frame replay selected from an admitted package, the driver projects FSL's exact typed `OperationSite.frame_operation` value to the CG selected item associated with the same admitted package identity and request index, without changing the pair or deriving it from CG selection or caller spelling. FSL FR-121 owns pair shape and declaring-object resolution; FSpec FR-323 owns replay-target and packet/request shape. This driver criterion covers only object-type operations exposed by FSL's current call-site API; process/state-machine operations and state-clause projection are outside scope. | Test (`tests/frame_replay.rs::frame_projection_preserves_inherited_and_redefined_declaring_owner`; TC-016; bounded preparation only) |
+| FR-009-AC-17 | For an operation-frame replay selected from an admitted package, the driver projects FSL's exact typed `OperationSite.frame_operation` value to the CG selected item associated with the same admitted package identity and request index, without changing the pair or deriving it from CG selection or caller spelling. FSL FR-121 owns pair shape and declaring-object resolution; FSpec FR-323 owns replay-target and packet/request shape. This driver criterion covers only object-type operations exposed by FSL's current call-site API; process/state-machine operations are outside scope. State-clause target projection is specified by FR-009-AC-32. | Test (`tests/frame_replay.rs::frame_projection_preserves_inherited_and_redefined_declaring_owner`; TC-016; bounded preparation only) |
 | FR-009-AC-18 | When FSL call-site selection returns a typed refusal for a frame operation, the driver preserves that refusal unchanged and stops before CG frame-target construction, replay, settlement, or terminal creation; it does not recast the refusal as a driver join fault. | Test (`tests/frame_replay.rs::frame_projection_preserves_fsl_refusal_before_any_join_or_codegen_check`; TC-016) |
 | FR-009-AC-19 | When FSL call-site selection succeeds but the driver detects that its retained association of the FSL result to the CG selected item is missing or has a package identity, request index or complete occurrence that differs from the original run or the CG item, the driver returns FR-001's typed `runtime_invariant` fault and stops before CG frame-target construction, replay, settlement, or terminal creation. A typed refusal actually returned by CG is preserved under CG's contract and is not this driver-detected join fault. | Test (`tests/frame_replay.rs::frame_projection_rejects_missing_changed_and_caller_populated_associations`, `public_reporting_inventory_cannot_rebind_retained_frame_request`, `frame_projection_preserves_native_codegen_failure_and_admitted_package_equality`; TC-016; FR-001) |
 | FR-009-AC-20 | For a falsified function item with a complete valid transcript at the byte and value ceilings, the driver calls CG `parse_assertion_playback` once on exactly the retained `KaniRunOutcome::Falsified.counterexample`, with the selected item's retained source identity and context and the smaller caller/proving-run ceilings in each dimension. It passes the resulting typed `Playback`, exact proving-run identity and same admitted package to CG function replay. A reproducing replay remains subject to FR-009-AC-2 and CG terminal mapping. | Planned (TC-016; CG #621 typed function replay API merged; IR-610 E9 integration) |
@@ -355,6 +355,8 @@ when it is refused before Codegen receives an item.
 | FR-009-AC-28 | The healthy ConfigVersion selection settles `proved`, exit 0, with the Verus basis naming the bound function, actual verifier version and options, and `uncertified`. Requiring certification yields `inconclusive`/`proof-not-certified`, exit 22, carrying the same basis and `uncertified` in the cause. | Test |
 | FR-009-AC-29 | A ConfigVersion mutation leaving the selected obligation unproved without replay evidence settles `inconclusive`/`verus-obligation-unproved`, with no basis, certification, certificate or counterexample. The single-item command exits 22. An independently refused admitted item retains its accounting record, locus and typed disposition even if it never entered generation. | Test |
 | FR-009-AC-30 | A missing or unusable selected verifier or compiler, version mismatch, probe error or probe-budget exhaustion each preserves the `supported` disposition and records `unsupported` with `unsupported_projection`/`tool-unavailable` and the FR-290 warning. A mismatch reports both versions. Post-probe tool loss records `failed` with the same code and cause. A verification stop records `incomplete` with its actual cause. Generated artifacts and independent model-level settlements survive. Each admitted item has exactly one record, and FR-301 determines the aggregate command exit separately. | Test |
+| FR-009-AC-31 | For function, frame, state-clause and invariant E-9 routes, the driver owns the FSL replay or witness-derivation call. Codegen prepares the typed request and converts the typed replay result to the C-09 settlement, but does not invoke FSL replay or derivation. The driver passes caller-owned cancellation and output-admission contexts unchanged when the FSL entrypoint accepts them, preserves FSL replay refusals, and passes the original CG Kani execution evidence with the resulting settlement to CG's terminal map exactly once. | Test (`src/e9.rs`; `src/provider.rs`; TC-016) |
+| FR-009-AC-32 | For state-clause and invariant E-9 routes, the driver obtains the target from FSL's typed state-clause selection API (QSL-973), then associates it with the CG item using the same admitted package identity and request index checks as FR-009-AC-17..19. The driver does not derive the target from caller spelling or CG selection; it preserves FSL selection, derivation and replay refusals unchanged. Process/state-machine operations remain outside scope. | Test (`tests/state_clause_replay.rs`; TC-016) |
 
 ## Dependencies
 
@@ -370,8 +372,9 @@ when it is refused before Codegen receives an item.
   selected-item packet projection and its typed failure behavior. The public
   CG selected-item and selected-target input is available.
   FR-009-AC-17 through FR-009-AC-19 are implemented through the bounded
-  production preparation entry; full frame settlement remains outside it.
-  QSL-973 owns the separate state-clause target API.
+  production preparation entry; Driver's E-9 invocation and C-09 settlement
+  are specified by FR-009-AC-31. QSL-973 supplies the typed state-clause target
+  API used by FR-009-AC-32.
 - FSL ADR-029 LC-1, CB-4 and library operation `prove`; ADR-013 O-16 and
   C-09; FSL report-claim contract; CG FR-032
   native-observation and scalar-replay binding contract; CG FR-017 owns Kani
@@ -381,7 +384,7 @@ when it is refused before Codegen receives an item.
   FR-001-AC-16 specify the driver's production composition that supplies the
   same call and exact occurrence to them. IR-773 owns the planned
   same-artifact native-observation producer; IR-631 consumes its receipt for
-  replay conversion; IR-610 owns the later E9 integration. These criteria
+  replay conversion; IR-492 owns Driver's E-9 integration. These criteria
   remain planned until the production boundary and required reviewed CG APIs
   are implemented. The producer does not create replay settlement or terminal
   records.
