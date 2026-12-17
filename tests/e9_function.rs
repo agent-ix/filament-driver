@@ -10,7 +10,8 @@ use filament_contract_codegen::replay::function::{
 };
 use filament_contract_codegen::{parse_assertion_playback, WitnessDecodeLimits};
 use filament_contract_codegen::{
-    HarnessSymbol, KaniObligationIdentity, ModuleSymbol, ObligationKind, ProofCeilings,
+    HarnessSymbol, KaniObligationHarness, KaniObligationIdentity, ModuleSymbol, ObligationKind,
+    ProofCeilings,
 };
 use filament_contract_model::{ClauseId, ClauseRef, RequirementRef, SourceSpan};
 use filament_driver::{replay_function_e9, ReplayE9Result};
@@ -49,6 +50,20 @@ fn identity() -> KaniObligationIdentity {
         unwind: 2,
         options: Vec::new(),
         witness_options: Vec::new(),
+    }
+}
+
+fn harness(identity: &KaniObligationIdentity) -> KaniObligationHarness {
+    KaniObligationHarness {
+        identity: identity.clone(),
+        rust: filament_contract_codegen::core::artifact::Artifact::new(
+            "generated.rs",
+            "#[kani::proof] fn function_counterexample() {}",
+        ),
+        record: filament_contract_codegen::core::artifact::Artifact::new(
+            "obligation.json",
+            serde_json::to_string(identity).unwrap(),
+        ),
     }
 }
 
@@ -140,7 +155,7 @@ fn prepared_function() -> filament_contract_codegen::replay::e9::FunctionReplayR
     )
     .unwrap();
     package
-        .prepare_counterexample(&identity, &playback)
+        .prepare_counterexample(&harness(&identity), &playback)
         .unwrap()
 }
 

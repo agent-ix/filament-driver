@@ -1167,6 +1167,7 @@ fn export_partition_withholds_b_and_preserves_a_and_c_indices() {
                     memory: MemoryObservation {
                         source: Some("fixture".to_owned()),
                         peak_resident_bytes: Some(16),
+                        enforcement_error: None,
                     },
                     symbolic_arguments: Vec::new(),
                     kind: None,

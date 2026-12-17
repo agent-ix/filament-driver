@@ -661,6 +661,7 @@ mod tests {
                 memory: MemoryObservation {
                     source: Some("fixture".to_owned()),
                     peak_resident_bytes: Some(16),
+                    enforcement_error: None,
                 },
                 symbolic_arguments: vec![SymbolicArgumentBounds {
                     identifier: "value".to_owned(),

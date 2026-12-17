@@ -1087,14 +1087,20 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
     assert_eq!(refusal["category"], "refusal", "{refusal}");
     assert_eq!(refusal["result"], Value::Null, "{refusal}");
     assert_eq!(
-        refusal["diagnostics"][0]["code"], "invalid-request",
+        refusal["diagnostics"][0]["cause"], "missing-name",
+        "{refusal}"
+    );
+    assert_eq!(
+        refusal["diagnostics"][0]["code"], "missing_declaration",
         "{refusal}"
     );
     assert!(
         refusal["diagnostics"][0]["message"]
             .as_str()
             .unwrap()
-            .contains("retained frame intake: Collision(EnvelopeTarget)"),
+            .contains(
+                "package test:state-frame-twin holds no operation frame Bank::Account::withdraw"
+            ),
         "{refusal}"
     );
     assert!(
@@ -1102,8 +1108,20 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
         "typed refusal also bypasses provider startup"
     );
 
-    let mut tampered = original.clone();
-    tampered.extend_from_slice(b" trailing");
+    let mut tampered_value: Value =
+        serde_json::from_slice(&original).expect("built retained request is JSON");
+    assert_eq!(
+        tampered_value["request"]["replay_target"]["members"]["frame_operation"]["operation"],
+        "deposit",
+        "{tampered_value}"
+    );
+    tampered_value["request"]["replay_target"]["members"]["frame_operation"]["operation"] =
+        json!("unknown");
+    let tampered = serde_json::to_vec(&tampered_value).expect("tampered request remains JSON");
+    assert_ne!(
+        tampered, original,
+        "post-build mutation changes request bytes"
+    );
     let tampered_path = path.with_file_name("tampered-request.json");
     std::fs::write(&tampered_path, &tampered).unwrap();
     let tampered_output = replay_configured(&tampered_path, &config);
@@ -1127,23 +1145,23 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
         "{tampered_document}"
     );
     assert_eq!(
-        tampered_document["diagnostics"][0]["code"], "invalid-request",
+        tampered_document["diagnostics"][0]["cause"], "missing-name",
         "{tampered_document}"
     );
-    let tampered_message = tampered_document["diagnostics"][0]["message"]
-        .as_str()
-        .expect("typed tampered JSON refusal message");
-    assert!(
-        tampered_message.contains("invalid replay request JSON"),
+    assert_eq!(
+        tampered_document["diagnostics"][0]["code"], "missing_declaration",
         "{tampered_document}"
     );
     assert!(
-        tampered_message.contains("trailing characters"),
+        tampered_document["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("holds no operation frame Bank::Account::unknown"),
         "{tampered_document}"
     );
     assert!(
         !started.exists(),
-        "tampered intake also bypasses provider startup"
+        "tampered replay also bypasses provider startup"
     );
 }
 
