@@ -72,7 +72,7 @@ xtask = { git = "https://github.com/agent-ix/filament-spec-language", rev = "cb2
 fsl-qualification = { git = "https://github.com/agent-ix/filament-spec-language", rev = "cb24d5dc7d115f19eb438b8f0aa4a104bb6f5585" }
 tempfile = "=3.27.0"
 libc = "=0.2.191"
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "ea9e70861d28d52159b1ef8492813bf95f3307c9", features = ["test-support"] }
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "a310fe14060923356b37da3455c5df38d2c8ad3c", features = ["test-support"] }
 filament-contract-model = { version = "0.1.2", git = "https://github.com/agent-ix/filament-contract-ir", rev = "1208dd92122e55bb04a5689f76cac1469a51ed04" }
 regex = "=1.13.1"
 
