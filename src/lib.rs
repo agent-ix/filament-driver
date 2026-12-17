@@ -49,6 +49,7 @@
 mod analyze;
 pub mod cache;
 mod drive;
+mod e9;
 pub mod execute;
 mod frame_replay;
 mod handoff;
@@ -61,6 +62,7 @@ pub mod provider;
 pub mod qualification;
 mod refusal;
 mod registry;
+mod state_clause_replay;
 mod upstream;
 
 /// The version of this crate, the tool version the linked Kani manifest reports.
@@ -76,9 +78,14 @@ pub use drive::{
     drive, CompileInput, Driven, GenerateDriver, GeneratePreparedState, GenerationInput,
     ItemRefusal, KaniInput, Routed, ScalarExecution, ScalarExecutionInput, ScalarNativeInput,
 };
+pub use e9::{
+    derive_state_clause_e9_request, prepare_retained_frame_e9, replay_frame_e9, replay_function_e9,
+    replay_invariant_e9, replay_retained_frame_e9, replay_state_clause_e9,
+};
 pub use execute::{execute, ExecutionEngine, ExecutionFailure, ExecutionRequest, ExecutionResult};
+pub use filament_contract_codegen::replay::e9::ReplayE9Result;
+pub use filament_contract_codegen::replay::retained_frame::RetainedFrameReplayError;
 pub use filament_contract_codegen::RoutedItemOutput;
-pub use filament_contract_codegen::{replay_retained_frame, RetainedFrameReplayError};
 pub use filament_contract_codegen::{Candidate, ProofCeilings};
 pub use frame_replay::{FrameReplayFailure, FrameReplayFailureCode};
 pub use fsl_semantics_model::model::object_environment::ObjectEnvironment;
@@ -99,4 +106,5 @@ pub use registry::{
     build_linked_providers, build_registry, linked_set, AdmittedRegistry, LinkedProviders,
     LinkedSet, ProviderManifest,
 };
+pub use state_clause_replay::{StateClauseReplayFailure, StateClauseReplayFailureCode};
 pub use upstream::{FslCg, Upstream};

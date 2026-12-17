@@ -90,13 +90,48 @@ impl ProviderItemResult<KaniExecutionEvidence, KaniProviderFailure> {
     /// Compose a terminal record for a Kani result through CG's authoritative map. A
     /// falsification needs FSL replay first.
     pub fn terminal_record(&self) -> Result<TerminalRecord, ProviderTerminalError> {
-        let value = self.terminal_value_with_settlement(None)?;
+        self.terminal_record_with_optional_settlement(None)
+    }
+
+    /// Compose a terminal record by pairing this item's original CG evidence with the
+    /// Driver-executed E-9 replay result through CG's C-09 conversion.
+    ///
+    /// The replay result must have been produced from the selected item's Codegen-prepared
+    /// request. CG validates the request's proving-run identity; this method always supplies this
+    /// item's original evidence to CG's terminal map.
+    #[implements("FR-009-AC-14", "FR-009-AC-31")]
+    pub fn terminal_record_with_replay(
+        &self,
+        result: &Result<
+            filament_contract_codegen::replay::e9::ReplayE9Result,
+            fsl_replay::ReplayRefusal,
+        >,
+    ) -> Result<TerminalRecord, ProviderTerminalError> {
+        let settlement = filament_contract_codegen::replay::e9::replay_settlement(result);
+        self.terminal_record_with_settlement(settlement)
+    }
+
+    /// Compose a terminal record with a settlement already converted by CG from a replay
+    /// result or a typed replay-preparation failure.
+    #[implements("FR-009-AC-31")]
+    pub fn terminal_record_with_settlement(
+        &self,
+        settlement: ReplaySettlement<'_>,
+    ) -> Result<TerminalRecord, ProviderTerminalError> {
+        self.terminal_record_with_optional_settlement(Some(settlement))
+    }
+
+    fn terminal_record_with_optional_settlement(
+        &self,
+        settlement: Option<ReplaySettlement<'_>>,
+    ) -> Result<TerminalRecord, ProviderTerminalError> {
+        let value = self.terminal_value_with_settlement(settlement)?;
         let request_index = RequestIndex::new(self.request_index);
         let backend = self.backend.id().clone();
         Self::terminal_record_for_value(value, request_index, backend)
     }
 
-    #[implements("FSpec-FR-331-AC-77")]
+    #[implements("FSpec-FR-331-AC-77", "FR-009-AC-4")]
     fn terminal_record_for_value(
         value: TerminalValue,
         request_index: RequestIndex,
@@ -104,9 +139,11 @@ impl ProviderItemResult<KaniExecutionEvidence, KaniProviderFailure> {
     ) -> Result<TerminalRecord, ProviderTerminalError> {
         let effective = value.native_value();
         if let Some(basis) = effective.proof_basis() {
-            if !matches!(basis, ProofBasis::Checks { .. })
-                || effective.certification() != Some(Certification::Certified)
-            {
+            let accepted_certification = matches!(
+                effective.certification(),
+                Some(Certification::Certified | Certification::Uncertified)
+            );
+            if !matches!(basis, ProofBasis::Checks { .. }) || !accepted_certification {
                 return Err(ProviderTerminalError::UnsupportedProofBasis);
             }
         }
@@ -119,6 +156,14 @@ impl ProviderItemResult<KaniExecutionEvidence, KaniProviderFailure> {
                 backend,
                 success_checks,
             )),
+            TerminalValue::Proved {
+                basis: ProofBasis::Checks { .. },
+                certification: Certification::Uncertified,
+            }
+            | TerminalValue::Inconclusive(
+                fsl_replay_base::proof_result::InconclusiveCause::KaniVacuousProof,
+            ) => TerminalRecord::from_nonrefuting_value(request_index, backend, value)
+                .map_err(|_| ProviderTerminalError::UnsupportedTerminalValue),
             TerminalValue::Incomplete(cause) => {
                 let cause: IncompleteCause = cause;
                 Ok(TerminalRecord::incomplete(request_index, backend, cause))
@@ -1444,7 +1489,8 @@ mod tests {
         assert_eq!(items[1]["result"], "proved");
     }
 
-    /// Trace: FR-009-AC-4.
+    /// Trace: FR-009-AC-4, FR-009-AC-14, FR-009-AC-31, TC-016.
+    #[trace("FR-009-AC-4", "FR-009-AC-14", "FR-009-AC-31", "TC-016")]
     #[test]
     fn falsified_scalar_does_not_guess_a_replay_settlement() {
         let error = result(KaniRunOutcome::Falsified {
@@ -1456,6 +1502,22 @@ mod tests {
             error,
             ProviderTerminalError::ReplayUnavailableForScalarObligation
         );
+        let refusal = Err(fsl_replay::ReplayRefusal::Cancelled(CancelCause::Requested));
+        let refusal_code = refusal.as_ref().expect_err("the replay was refused").code();
+        let settlement = filament_contract_codegen::replay::e9::replay_settlement(&refusal);
+        let item = result(KaniRunOutcome::Falsified {
+            counterexample: "witness".to_owned(),
+        });
+        let value = item
+            .terminal_value_with_settlement(Some(settlement))
+            .expect("C-09 pairs the original evidence with the typed replay refusal");
+        assert!(matches!(
+            &value,
+            TerminalValue::Inconclusive(
+                fsl_replay_base::proof_result::InconclusiveCause::ReplayRefused(code)
+            ) if *code == refusal_code
+        ));
+        assert_eq!(item.request_index, 4);
         let results = ProviderResults {
             items: vec![result(KaniRunOutcome::Falsified {
                 counterexample: "witness".to_owned(),
@@ -1474,6 +1536,58 @@ mod tests {
         .terminal_value_with_settlement(Some(ReplaySettlement::Reproduced))
         .expect("the original CG evidence and FSL replay settlement reach CG's map");
         assert!(matches!(settled, TerminalValue::Refuted));
+    }
+
+    /// Trace: FR-009-AC-4, FR-009-AC-31, TC-016.
+    #[trace("FR-009-AC-4", "FR-009-AC-31", "TC-016")]
+    #[test]
+    fn uncertified_scalar_proofs_retain_their_basis_and_certification() {
+        let backend = BackendId::new("agent-ix/provider/kani");
+        let value = TerminalValue::Proved {
+            basis: ProofBasis::Checks { success_checks: 3 },
+            certification: Certification::Uncertified,
+        };
+        let terminal = ProviderItemResult::terminal_record_for_value(
+            value,
+            fsl_foundation::RequestIndex::new(4),
+            backend.clone(),
+        )
+        .expect("uncertified Kani checks retain their exact terminal value");
+
+        assert!(matches!(
+            terminal.value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Checks { success_checks: 3 },
+                certification: Certification::Uncertified,
+            }
+        ));
+        assert_eq!(terminal.request_index().get(), 4);
+        assert_eq!(terminal.backend(), Some(&backend));
+    }
+
+    /// Trace: FR-009-AC-4, FR-009-AC-31, TC-016.
+    #[trace("FR-009-AC-4", "FR-009-AC-31", "TC-016")]
+    #[test]
+    fn kani_vacuous_proof_inconclusive_value_is_retained() {
+        let backend = BackendId::new("agent-ix/provider/kani");
+        let value = TerminalValue::Inconclusive(
+            fsl_replay_base::proof_result::InconclusiveCause::KaniVacuousProof,
+        );
+        let terminal = ProviderItemResult::terminal_record_for_value(
+            value,
+            fsl_foundation::RequestIndex::new(4),
+            backend.clone(),
+        )
+        .expect("Kani vacuous proof keeps the typed inconclusive cause");
+
+        assert!(matches!(
+            terminal.value(),
+            TerminalValue::Inconclusive(
+                fsl_replay_base::proof_result::InconclusiveCause::KaniVacuousProof
+            )
+        ));
+        assert_eq!(terminal.request_index().get(), 4);
+        assert_eq!(terminal.backend(), Some(&backend));
     }
 
     /// Trace: FR-009-AC-4.

@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Driver-owned function E-9 dispatch controls.
+
+use std::collections::BTreeMap;
+use std::num::NonZeroU64;
+use std::time::Duration;
+
+use filament_contract_codegen::replay::function::{
+    FunctionSourceObservation, LockedSource, ReplayClocks, ReplayInputs, ReplayPackage,
+};
+use filament_contract_codegen::{parse_assertion_playback, WitnessDecodeLimits};
+use filament_contract_codegen::{
+    HarnessSymbol, KaniObligationIdentity, ModuleSymbol, ObligationKind, ProofCeilings,
+};
+use filament_contract_model::{ClauseId, ClauseRef, RequirementRef, SourceSpan};
+use filament_driver::{replay_function_e9, ReplayE9Result};
+use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_replay_base::bounds::ReplayLimits;
+use ix_trace_rs::trace;
+use serde_json::json;
+
+fn identity() -> KaniObligationIdentity {
+    let source_span: SourceSpan = serde_json::from_value(json!({
+        "start": {"source": {"document": "function-replay", "revision": 1}, "line": 1, "column": 1, "byte_offset": 0},
+        "end": {"source": {"document": "function-replay", "revision": 1}, "line": 1, "column": 2, "byte_offset": 1}
+    }))
+    .unwrap();
+    KaniObligationIdentity {
+        ceilings: ProofCeilings {
+            memory_bytes: NonZeroU64::new(1_048_576).unwrap(),
+            wall_clock: Duration::from_secs(1),
+        },
+        kind: ObligationKind::Postcondition,
+        clause: ClauseRef::new(
+            RequirementRef::parse("test/function-replay", "FR-009", 1).unwrap(),
+            ClauseId::new("falsified").unwrap(),
+        ),
+        source_span,
+        oracles: Vec::new(),
+        module_symbol: ModuleSymbol::try_from("function_replay").unwrap(),
+        harness_symbol: HarnessSymbol::try_from("function_counterexample").unwrap(),
+        contract_symbol: Some("f".to_owned()),
+        subject_path: Some("crate::f".to_owned()),
+        arguments: Vec::new(),
+        results: Vec::new(),
+        solver: filament_contract_codegen::kani::abi::KaniSolver::Cadical,
+        unwind: 2,
+        options: Vec::new(),
+        witness_options: Vec::new(),
+    }
+}
+
+fn prepared_function() -> filament_contract_codegen::replay::e9::FunctionReplayRequest {
+    let invocation = InvocationDocumentRef {
+        authority: "driver".to_owned(),
+        identity: "invocation".to_owned(),
+        revision_namespace: "fixture".to_owned(),
+        revision: "1".to_owned(),
+    };
+    let observation = ObservationIdentity {
+        authority: "driver".to_owned(),
+        identity: "pre".to_owned(),
+    };
+    let observation = FunctionSourceObservation {
+        identity: observation,
+        invocation_document: json!({
+            "format": "filament.state.invocation/v1",
+            "identity": {"authority": "driver", "identity": "invocation"},
+            "context": "test", "operation": "f", "self": null,
+            "pre": {"identity": {"authority": "driver", "identity": "pre"}},
+            "post": {"identity": {"authority": "driver", "identity": "post"}},
+            "parameters": {}, "result": null, "created": [], "deleted": []
+        })
+        .to_string()
+        .into_bytes(),
+        pre_snapshot_document: json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": "driver", "identity": "pre"},
+            "observation": "pre", "populations": []
+        })
+        .to_string()
+        .into_bytes(),
+    };
+    let limits = ScalarLimits {
+        integer_bits: u64::MAX,
+        decimal_digits: u64::MAX,
+        scale_expansion: u64::MAX,
+        text_input_bytes: u64::MAX,
+        text_scalars: u64::MAX,
+        normalized_scalars: u64::MAX,
+        unit_edges: u64::MAX,
+        value_occurrences: u64::MAX,
+        work_units: u64::MAX,
+        result_units: u64::MAX,
+        projection_bytes: u64::MAX,
+    };
+    let inputs = ReplayInputs {
+        decode_limits: WitnessDecodeLimits {
+            bytes: 16_384,
+            values: 16,
+        },
+        package_name: "function-replay".to_owned(),
+        source: LockedSource {
+            authority: "driver".to_owned(),
+            identity: "function-replay".to_owned(),
+            bytes: b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction f using v(): Boolean pure { false }\n".to_vec(),
+        },
+        invocation,
+        function_observation: Some(observation),
+        dependencies: Vec::new(),
+        accounting_limits: limits,
+        stage_limits: BTreeMap::new(),
+        supplied_limits: None,
+        declared_domains: Vec::new(),
+        replay_limits: ReplayLimits::default(),
+        clocks: ReplayClocks::default(),
+    };
+    let identity = identity();
+    let package = ReplayPackage::new(inputs, "f")
+        .unwrap()
+        .with_kani_identity(&identity)
+        .unwrap();
+    let transcript = format!(
+        "/// Test generated for harness `{}::{}`\n\
+         /// Check for `assertion`: \"false\"\n\
+         #[test]\nfn kani_concrete_playback_run_0() {{\n\
+             let concrete_vals: Vec<Vec<u8>> = vec![];\n\
+             kani::concrete_playback_run(concrete_vals, check);\n}}\n",
+        identity.module_symbol.as_str(),
+        identity.harness_symbol.as_str()
+    );
+    let playback = parse_assertion_playback(
+        &transcript,
+        identity.harness_symbol.as_str(),
+        identity.module_symbol.as_str(),
+        16_384,
+        16,
+    )
+    .unwrap();
+    package
+        .prepare_counterexample(&identity, &playback)
+        .unwrap()
+}
+
+#[trace("FR-009-AC-31", "TC-016")]
+#[test]
+fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
+    let request = prepared_function();
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let mut output = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+    let result = replay_function_e9(request, &mut output, &cancel);
+    assert!(matches!(
+        &result,
+        Err(fsl_replay::ReplayRefusal::Cancelled(CancelCause::Requested))
+    ));
+    assert!(!matches!(&result, Ok(ReplayE9Result::Function(_))));
+
+    let mut output = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+    let result = replay_function_e9(prepared_function(), &mut output, &Cancel::new());
+    assert!(
+        matches!(result, Ok(ReplayE9Result::Function(_))),
+        "{result:?}"
+    );
+}
