@@ -209,6 +209,41 @@ fn package_route_result_to(
     (result, directory)
 }
 
+/// A checked Boolean function rule reaches the typed Kani generator through the public package
+/// route and writes the retained harness files.
+#[trace("FSpec-FR-834-AC-1", "FSpec-FR-834-AC-14")]
+#[test]
+fn boolean_value_rule_generates_a_public_proof_harness() {
+    let directory = tempfile::tempdir().expect("a scratch directory");
+    let output = directory.path().join("proof-output");
+    let (result, _fixture) = package_route_result_to(&["Small"], Some(&output));
+
+    assert_eq!(result.exit_code, 0, "{}", result.outcome);
+    let item = &result.outcome.items()[0];
+    assert_eq!(item["result"], "generated", "{item}");
+    let artifacts = item["artifacts"].as_array().expect("artifact list");
+    assert!(
+        artifacts
+            .iter()
+            .any(|artifact| artifact["kind"] == "proof-harness"),
+        "{item}"
+    );
+    assert!(
+        artifacts
+            .iter()
+            .any(|artifact| artifact["kind"] == "proof-harness-record"),
+        "{item}"
+    );
+    let files = std::fs::read_dir(&output)
+        .expect("successful generation writes its output directory")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("read generated files");
+    assert!(
+        !files.is_empty(),
+        "the successful result writes harness files"
+    );
+}
+
 /// Each item's first diagnostic cause for `package_route_result`.
 fn package_route_causes(claims: &[&str]) -> Vec<String> {
     package_route_result(claims)

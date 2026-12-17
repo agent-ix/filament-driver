@@ -379,6 +379,58 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 GenerateInvariant::SelectedRequirementNodeAbsentStrictPackage,
             );
         };
+        let Some(memory_bytes) = std::num::NonZeroU64::new(kani.memory_bytes) else {
+            return internal_generate_execution(GenerateInvariant::AdmittedKaniMemoryCeilingZero);
+        };
+        let ceilings = cg::ProofCeilings {
+            memory_bytes,
+            wall_clock: std::time::Duration::from_millis(kani.wall_clock_ms),
+        };
+        let selected_occurrence =
+            match super::contract_occurrence(&prepared.checked, claim.occurrence(), packed_index) {
+                Ok(occurrence) => cg::RequirementOccurrence::from(&occurrence),
+                Err(_) => {
+                    return GenerateExecution {
+                        settlement: GenerateSettlement::unsupported(
+                            selected_unsupported_diagnostic(
+                                request_index,
+                                item,
+                                claim,
+                                backend,
+                                "the selected checked occurrence cannot be represented for Kani",
+                            ),
+                        ),
+                        artifacts: Vec::new(),
+                    };
+                }
+            };
+        let typed_rule = {
+            let mut context =
+                cg::GenerationContext::new(&mut prepared.generation_budget, &prepared.cancel);
+            super::checked_rule::generate_value_rule(
+                &mut context,
+                &prepared.checked,
+                request_item,
+                &item.claim,
+                &selected_occurrence,
+                ceilings,
+                u32::from(kani.unwind),
+            )
+        };
+        match typed_rule {
+            Ok(Some(outcome)) => {
+                return checked_value_rule_execution(request_index, item, backend, claim, &outcome);
+            }
+            Err(error) => {
+                return generation_error_execution(
+                    request_index,
+                    item,
+                    claim.occurrence(),
+                    cg::RoutedGenerationError::Kani(error),
+                );
+            }
+            Ok(None) => {}
+        }
         let routed = match cg::RoutedGenerationItem::from_descriptor(
             packed_index,
             node_id,
@@ -403,13 +455,6 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     GenerateInvariant::SelectedValueValidityMissingProjection,
                 );
             }
-        };
-        let Some(memory_bytes) = std::num::NonZeroU64::new(kani.memory_bytes) else {
-            return internal_generate_execution(GenerateInvariant::AdmittedKaniMemoryCeilingZero);
-        };
-        let ceilings = cg::ProofCeilings {
-            memory_bytes,
-            wall_clock: std::time::Duration::from_millis(kani.wall_clock_ms),
         };
         let contexts = cg::GenerationContexts {
             kani: Some(cg::KaniGenerationContext {
@@ -514,6 +559,66 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 internal_generate_execution(GenerateInvariant::PackageRefusalAfterSelectedBackend)
             }
         }
+    }
+}
+
+fn checked_value_rule_execution(
+    request_index: usize,
+    item: &GenerateRequestItem,
+    backend: &str,
+    claim: &GenerateClaimContext,
+    outcome: &cg::KaniObligationOutcome,
+) -> GenerateExecution {
+    let record = match outcome.records().first() {
+        Some(record) => record,
+        None => {
+            return internal_generate_execution(GenerateInvariant::SingletonOutputOmitted);
+        }
+    };
+    let Some(cg::CheckedRuleHarness::ValueClause(harness)) = outcome.checked_rule_harness(0) else {
+        return GenerateExecution {
+            settlement: GenerateSettlement::unsupported(selected_unsupported_diagnostic(
+                request_index,
+                item,
+                claim,
+                backend,
+                "Codegen did not emit a harness for the selected value rule",
+            )),
+            artifacts: Vec::new(),
+        };
+    };
+    let mut artifacts = Vec::new();
+    let mut add_artifact = |kind: &str, path: &str, bytes: Vec<u8>| {
+        let source_map = vec![GenerateSourceMapEntry::whole_artifact(
+            claim.occurrence(),
+            bytes.len(),
+        )];
+        artifacts.push(GenerateArtifact {
+            kind: kind.to_owned(),
+            identity: path.to_owned(),
+            bytes,
+            source_map,
+        });
+    };
+    add_artifact(
+        "proof-harness",
+        &harness.rust.path,
+        harness.rust.contents.as_bytes().to_vec(),
+    );
+    add_artifact(
+        "proof-harness-record",
+        &harness.record.path,
+        harness.record.contents.as_bytes().to_vec(),
+    );
+    match serde_json::to_vec(record) {
+        Ok(bytes) => add_artifact("obligation-record", "obligation-record.json", bytes),
+        Err(_) => {
+            return internal_generate_execution(GenerateInvariant::ObligationRecordEncodingFailed)
+        }
+    }
+    GenerateExecution {
+        settlement: GenerateSettlement::generated(backend),
+        artifacts,
     }
 }
 
