@@ -88,19 +88,18 @@ pub(super) fn select_checked_rule<'a>(
             name,
         });
     };
-    let occurrence_ordinal = match u32::try_from(occurrence.ordinal) {
-        Ok(ordinal) => ordinal,
-        Err(_) => return Some(CheckedRuleSelection::Unsupported {
-            package,
-            occurrence,
-            name,
-        }),
+    let obligation = match fsl_package_base::obligation_identity::ObligationIdentity::from_claim_occurrence(
+        item.occurrence(),
+    ) {
+        Ok(obligation) => obligation,
+        Err(_) => {
+            return Some(CheckedRuleSelection::Unsupported {
+                package,
+                occurrence,
+                name,
+            });
+        }
     };
-    let obligation = fsl_package_base::obligation_identity::ObligationIdentity::new(
-        item.occurrence().node().clone(),
-        None,
-        occurrence_ordinal,
-    );
     Some(CheckedRuleSelection::ValueClause {
         package,
         occurrence,
