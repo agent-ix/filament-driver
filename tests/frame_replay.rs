@@ -242,7 +242,7 @@ impl Fixture {
                     bound: &binding,
                     user_crate: user_crate.path(),
                 },
-                unwind: 2,
+                unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(2),
             },
             cg::StateFrameRoleIdentities::new(
                 fsl_package_base::obligation_identity::ObligationIdentity::new(
