@@ -15,9 +15,9 @@ Verify the available proved-provider terminal path uses FSL's canonical
 for every item in the CG request, including the routed scalar observation producer
 and report-claim guard, remains planned.
 
-Scope: FR-009-AC-1 through FR-009-AC-24 and FR-009-AC-26 and FR-001-AC-23/24.
-Planned native Verus cases also cover FR-009-AC-4, FR-009-AC-5 and
-FR-009-AC-28 through FR-009-AC-30.
+Scope: FR-009-AC-1 through FR-009-AC-24 and FR-009-AC-26 and
+FR-009-AC-31..FR-009-AC-32 and FR-001-AC-23/24. Planned native Verus cases
+also cover FR-009-AC-4, FR-009-AC-5 and FR-009-AC-28 through FR-009-AC-30.
 
 ## Test Procedure
 
@@ -199,6 +199,26 @@ produce no settlement or terminal. `tests/frame_replay.rs` verifies these
 preparation scenarios with real FSL compilation and CG-generated frame
 harness identities. Full frame settlement remains outside this check.
 
+For E-9 ownership, build typed function, frame, state-clause and invariant
+requests through Codegen, then record the FSL entrypoint each Driver route
+calls. Codegen must not invoke FSL replay or state-clause derivation. The
+function route passes the caller's original cancellation handle and
+OutputAdmission to FSL's ReplayJob; frame and state-clause routes pass only the
+contexts accepted by their FSL APIs. For state-clause and invariant requests,
+record one FSL `derive_state_clause_witness` call over the exact request wire,
+normalized packages, envelope and replay limits, pass its typed result to
+Codegen, then execute the resulting request through FSL. Pass every replay
+result through Codegen's C-09 settlement conversion once and pair it with the
+same original `KaniExecutionEvidence` once. A typed FSL refusal remains typed
+through C-09 and no replay result is guessed.
+
+For state-clause target projection, obtain the target from QSL-973's typed FSL
+selection result. Join it to the CG item with the admitted package identity
+and request index, and reject changed or missing associations before CG
+request construction. Preserve FSL selection, derivation and replay refusals
+unchanged. Do not infer the state-clause name from CG selection or caller
+spelling. Process and state-machine operations remain out of scope.
+
 ### Native Verus settlement
 
 For FR-009-AC-28 through FR-009-AC-30, run a native Verus prove request
@@ -274,6 +294,14 @@ The library's generated-request path accounts for items in the CG request.
   package identity and request index. FSL FR-121 defines the declaring-owner
   resolution and FSpec FR-323 defines the packet/request shape; this driver
   projection adds no target inference or routed item.
+- For function, frame, state-clause and invariant E-9 routes, Driver invokes
+  the FSL replay or derivation entrypoint; Codegen only prepares typed requests
+  and converts typed results to C-09. Function replay receives the original
+  caller cancellation and output-admission contexts; every route passes the
+  contexts its FSL API accepts unchanged.
+- State-clause and invariant replay use the typed target from QSL-973's FSL
+  selection result. The driver joins by admitted package identity and request
+  index, and preserves FSL selection, derivation and replay refusals.
 - A typed FSL call-site refusal is preserved unchanged. A successful FSL result
   that the driver detects cannot be joined to the CG item by equal package
   identity and request index returns FR-001's typed `runtime_invariant` fault.
