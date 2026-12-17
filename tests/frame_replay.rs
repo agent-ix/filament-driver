@@ -47,9 +47,7 @@ struct Fixture {
     harness: cg::StateFrameIdentity,
     site: fsl_replay_spine::spine::call_site::OperationSite,
     clause_node: filament_contract_model::CheckedNodeId,
-    clause_occurrence: filament_semantic_value::provenance::OccurrenceKey,
     clause_identity: fsl_package_base::obligation_identity::ObligationIdentity,
-    clause_index: usize,
     index: usize,
     transcript: String,
 }
@@ -113,12 +111,16 @@ impl Fixture {
             },
             &build_registry(&[ProviderManifest {
                 identity: "kani".to_owned(),
-                advertises: vec![(Some("operation-contract".to_owned()), Some("bounded".to_owned()))],
+                advertises: vec![(
+                    Some("operation-contract".to_owned()),
+                    Some("bounded".to_owned()),
+                )],
                 domains: Some(vec!["integer".to_owned()]),
                 bounds: None,
                 fairness_kinds: None,
                 wire: None,
-            }]).unwrap(),
+            }])
+            .unwrap(),
             None,
             GenerationInput {
                 kani: Some(KaniInput {
@@ -176,13 +178,6 @@ impl Fixture {
             })
             .map(|(_, node)| node.node_id.clone())
             .expect("the original FSL clause selects its admitted document-held node");
-        let clause_index = driven
-            .request_items
-            .iter()
-            .find(|item| item.occurrence() == &clause.site.occurrence)
-            .expect("the checked package retains the clause request")
-            .index()
-            .get();
         let harness_clause_node = package
             .resolved_graph()
             .nodes
@@ -238,9 +233,7 @@ impl Fixture {
             harness,
             site: located.site,
             clause_node,
-            clause_occurrence: clause.site.occurrence,
             clause_identity,
-            clause_index,
             index,
             transcript,
         }
@@ -441,12 +434,11 @@ fn driver_frame_dispatch_calls_fsl_and_returns_the_frame_result_family() {
 #[test]
 fn driver_state_clause_derivation_preserves_fsl_refusal() {
     let fixture = Fixture::new(false);
-    let preparation = cg::replay::state_clause::StateClauseReplay::new(
-        fixture.state_clause_inputs(),
-    )
-    .expect("Codegen prepares the state-clause source context")
-    .prepare_e9()
-    .expect("Codegen validates the state-clause preparation");
+    let preparation =
+        cg::replay::state_clause::StateClauseReplay::new(fixture.state_clause_inputs())
+            .expect("Codegen prepares the state-clause source context")
+            .prepare_e9()
+            .expect("Codegen validates the state-clause preparation");
     let derived = filament_driver::derive_state_clause_e9_request(preparation);
     let Err(cg::replay::state_clause::StateClauseReplayError::Refused(refusal)) = derived else {
         panic!("FSL derivation refusal must remain typed through Driver");

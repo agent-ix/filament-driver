@@ -95,8 +95,7 @@ pub use process_provider::{
 pub use provider::{
     KaniExecutionLimits, KaniProvider, KaniProviderFailure, KaniProviderResults, Provider,
     ProviderItemFailure, ProviderItemResult, ProviderLimits, ProviderOutcomeError, ProviderRequest,
-    PreparedProviderReplay, ProviderReplayError, ProviderResults, ProviderTerminalError,
-    ProviderReplayOutcome, ReplayedProviderItem,
+    ProviderResults, ProviderTerminalError,
 };
 pub use refusal::{
     DriverFault, DriverRefusal, DriverStage, OutcomeKind, PackageReadDiagnostic,
