@@ -1003,6 +1003,7 @@ fn kani_oracle_refusals_are_pairwise_distinct() {
         .collect::<Vec<_>>();
     for reason in [
         KaniUnsupportedReason::BodyShape,
+        KaniUnsupportedReason::CompositeEqualityProofUnavailable,
         KaniUnsupportedReason::QualifiedName,
         KaniUnsupportedReason::SourceIndex,
     ] {
@@ -1010,9 +1011,18 @@ fn kani_oracle_refusals_are_pairwise_distinct() {
             .push(generation(OracleGenerationError::KaniUnsupportedBody { reason }).to_string());
     }
     // BodyShape appears twice by construction; the rest must be unique.
-    messages.remove(messages.len() - 3);
+    messages.remove(messages.len() - 4);
     let unique = messages.iter().collect::<std::collections::BTreeSet<_>>();
     assert_eq!(unique.len(), messages.len(), "{messages:?}");
+
+    let composite_equality = generation(OracleGenerationError::KaniUnsupportedBody {
+        reason: KaniUnsupportedReason::CompositeEqualityProofUnavailable,
+    });
+    assert_eq!(composite_equality.code(), "invalid-request");
+    assert_eq!(composite_equality.kind(), OutcomeKind::Refused);
+    assert!(composite_equality
+        .to_string()
+        .contains("composite equality has no fieldwise equality proof against Exact"));
 }
 
 fn requirement_occurrence() -> filament_contract_codegen::RequirementOccurrence {

@@ -47,7 +47,7 @@ fn identity() -> KaniObligationIdentity {
         arguments: Vec::new(),
         results: Vec::new(),
         solver: filament_contract_codegen::kani::abi::KaniSolver::Cadical,
-        unwind: 2,
+        unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(2),
         options: Vec::new(),
         witness_options: Vec::new(),
     }

@@ -23,9 +23,10 @@ use filament_contract_codegen::{
     generate_routed, BackendKind, BackendProviderEnvelope, Candidates, Cause, ClaimDisposition,
     ContractItemSettlement, ContractNegotiationError, ContractRequestPosition, DerivedDomain,
     EnvelopeRefusal, GenerationContexts, KaniExecutionEvidence, KaniForm, KaniGenerationContext,
-    KaniRunOutcome, KaniSolver, KindOutput, MemoryObservation, NegotiationDescriptor,
-    ObligationDisposition, ProofCeilings, RequirementRecords, RoutedGeneration,
-    RoutedGenerationError, RoutedGenerationItem, SettlementDisposition, UnsupportedObligation,
+    KaniRequestInput, KaniRunOutcome, KaniSolver, KindOutput, MemoryObservation,
+    NegotiationDescriptor, ObligationDisposition, ProofCeilings, RequirementRecords,
+    RoutedGeneration, RoutedGenerationError, RoutedGenerationItem, SettlementDisposition,
+    UnsupportedObligation,
 };
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
@@ -250,6 +251,12 @@ enum Call {
     },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ExportOperationRefusal {
+    ForeignOperation,
+    MissingOperationFrame,
+}
+
 /// The real upstream, with a log of the calls the driver makes.
 #[derive(Default)]
 struct Recorder {
@@ -257,6 +264,8 @@ struct Recorder {
     source_matches: RefCell<Vec<bool>>,
     export_refused_at: Vec<usize>,
     export_whole_refusal: bool,
+    export_operation_refusal_at: Option<(usize, ExportOperationRefusal)>,
+    export_whole_operation_refusal: Option<ExportOperationRefusal>,
     export_unknown_at: Option<usize>,
     export_fault_at: Option<usize>,
     export_wrong_bound_at: Option<usize>,
@@ -308,6 +317,7 @@ struct Recorder {
         ) -> fsl_semantics_check::check::RequirementMap,
     >,
     generation_records: RefCell<Option<RequirementRecords>>,
+    generation_unwind: RefCell<Option<filament_contract_codegen::kani::abi::KaniUnwind>>,
 }
 
 impl Recorder {
@@ -341,6 +351,8 @@ impl Upstream for Recorder {
     fn has_abstraction_relation(&self, package: &fsl_package_base::CheckedPackage) -> bool {
         !self.export_refused_at.is_empty()
             || self.export_whole_refusal
+            || self.export_operation_refusal_at.is_some()
+            || self.export_whole_operation_refusal.is_some()
             || self.export_unknown_at.is_some()
             || self.export_fault_at.is_some()
             || self.export_wrong_bound_at.is_some()
@@ -358,6 +370,9 @@ impl Upstream for Recorder {
     > {
         self.calls.borrow_mut().push(Call::ExportBindings);
         *self.export_keys.borrow_mut() = items.to_vec();
+        if let Some(refusal) = self.export_whole_operation_refusal {
+            return Err(fixture_operation_refusal(refusal, &items[0]));
+        }
         if self.export_whole_refusal {
             return Err(fixture_unbound(&items[0]));
         }
@@ -367,6 +382,16 @@ impl Upstream for Recorder {
             .map(|(index, item)| {
                 if self.export_unknown_at == Some(index) {
                     Err(fsl_package_read::export::ExportRefusal::UnknownItem { item: item.clone() })
+                } else if let Some((refused_index, refusal)) = self.export_operation_refusal_at {
+                    if refused_index == index {
+                        Err(fixture_operation_refusal(refusal, item))
+                    } else {
+                        Ok(fsl_package_read::export::BoundItem {
+                            item: item.clone(),
+                            bindings: Vec::new(),
+                            value_views: Vec::new(),
+                        })
+                    }
                 } else if self.export_fault_at == Some(index) {
                     Err(fsl_package_read::export::ExportRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new("export", "fixture"),
@@ -383,6 +408,7 @@ impl Upstream for Recorder {
                             item.clone()
                         },
                         bindings: Vec::new(),
+                        value_views: Vec::new(),
                     })
                 }
             })
@@ -452,10 +478,10 @@ impl Upstream for Recorder {
             items: envelope.items.len(),
         });
         *self.envelope.borrow_mut() = Some(envelope.clone());
-        if let Some(KaniForm::V2ScalarClaim { package, .. }) = envelope
+        if let Some(KaniRequestInput::Projected(KaniForm::V2ScalarClaim { package, .. })) = envelope
             .items
             .first()
-            .and_then(|item| item.kani_form.as_ref())
+            .and_then(|item| item.kani_input.as_ref())
         {
             self.source_matches
                 .borrow_mut()
@@ -524,6 +550,7 @@ impl Upstream for Recorder {
         *self.generation_routed.borrow_mut() = routed.to_vec();
         *self.generation_records.borrow_mut() =
             contexts.kani.map(|kani| kani.requirement_records.clone());
+        *self.generation_unwind.borrow_mut() = contexts.kani.map(|kani| kani.unwind);
         self.source_matches.borrow_mut().push(
             self.source
                 .borrow()
@@ -576,6 +603,26 @@ fn fixture_unbound(
             ),
             package: "test/ir914".to_owned(),
         }],
+    }
+}
+
+fn fixture_operation_refusal(
+    refusal: ExportOperationRefusal,
+    item: &filament_semantic_value::provenance::OccurrenceKey,
+) -> fsl_package_read::export::ExportRefusal {
+    match refusal {
+        ExportOperationRefusal::ForeignOperation => {
+            fsl_package_read::export::ExportRefusal::ForeignOperation {
+                item: item.clone(),
+                operation: "test/Counter.increment".to_owned(),
+            }
+        }
+        ExportOperationRefusal::MissingOperationFrame => {
+            fsl_package_read::export::ExportRefusal::MissingOperationFrame {
+                item: item.clone(),
+                operation: "test/Counter.increment".to_owned(),
+            }
+        }
     }
 }
 
@@ -1070,6 +1117,33 @@ fn relationless_package_skips_export_and_has_no_item_refusals() {
 }
 
 #[test]
+#[trace("FR-001-AC-21", "TC-017")]
+fn kani_unwind_number_reaches_codegen_as_explicit_unchanged_value() {
+    let registry = build_registry(&[manifest("kani", &["value-validity"])])
+        .expect("the kani manifest registers");
+    let packages = fsl_model_intake::ModelPackageInput::new();
+    let recorder = Recorder::default();
+    let input = GenerationInput {
+        kani: Some(KaniInput {
+            ceilings: proof_ceilings(),
+            subject_path: "crate::subject",
+            unwind: 37,
+        }),
+        scalar_execution: None,
+    };
+
+    drive(&recorder, int_input(&packages), &registry, None, input)
+        .expect("the Kani request is generated");
+
+    assert_eq!(
+        *recorder.generation_unwind.borrow(),
+        Some(filament_contract_codegen::kani::abi::KaniUnwind::Explicit(
+            37,
+        ))
+    );
+}
+
+#[test]
 #[trace(
     "FR-010-AC-1",
     "FR-010-AC-2",
@@ -1186,7 +1260,7 @@ fn export_partition_withholds_b_and_preserves_a_and_c_indices() {
                     harness_path: "fixture::claim".to_owned(),
                     launcher_path: "/tools/cargo-kani".to_owned(),
                     arguments: Vec::new(),
-                    unwind: 1,
+                    unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                     solver: KaniSolver::Cadical,
                     tool_versions: filament_contract_codegen::KaniToolVersions::Unreported {
                         reason: filament_contract_codegen::KaniToolVersionsAbsence::NotProbed,
@@ -1271,6 +1345,86 @@ fn export_run_refusal_and_unknown_driver_key_keep_their_distinct_outcomes() {
     assert_eq!(fault.stage(), DriverStage::Handoff);
     assert_eq!(fault.kind(), OutcomeKind::Fault);
     assert_eq!(fault.code(), "runtime_invariant");
+}
+
+#[test]
+#[trace("FR-001-AC-19", "FR-001-AC-20", "TC-017")]
+fn operation_export_refusals_keep_the_missing_declaration_context() {
+    let registry = build_registry(&[manifest("kani", &["value-validity"])])
+        .expect("the kani manifest registers");
+    let packages = fsl_model_intake::ModelPackageInput::new();
+
+    for operation_refusal in [
+        ExportOperationRefusal::ForeignOperation,
+        ExportOperationRefusal::MissingOperationFrame,
+    ] {
+        let per_item = Recorder {
+            export_operation_refusal_at: Some((0, operation_refusal)),
+            ..Recorder::default()
+        };
+        let driven = drive(
+            &per_item,
+            int_input(&packages),
+            &registry,
+            None,
+            kani_input(),
+        )
+        .expect("the typed operation refusal remains item-local");
+        assert_eq!(driven.item_refusals.len(), 1);
+        assert_export_operation_refusal(
+            &driven.item_refusals[0].refusal,
+            operation_refusal,
+            &driven.item_refusals[0].occurrence,
+        );
+
+        let whole = Recorder {
+            export_whole_operation_refusal: Some(operation_refusal),
+            ..Recorder::default()
+        };
+        let refusal = drive(&whole, int_input(&packages), &registry, None, kani_input())
+            .expect_err("a whole-export operation refusal keeps its typed class");
+        let DriverRefusal::BindingsExport(actual) = &refusal else {
+            panic!("the full FSL export refusal must be retained");
+        };
+        assert_export_operation_refusal(actual, operation_refusal, &whole.export_keys.borrow()[0]);
+        assert_eq!(refusal.code(), actual.code().as_str());
+        assert_eq!(refusal.kind(), OutcomeKind::Refused);
+        let rendered = refusal.to_string();
+        assert!(rendered.contains("test/Counter.increment"), "{rendered}");
+        assert!(rendered.contains(&format!("item: {:?}", whole.export_keys.borrow()[0])));
+    }
+}
+
+fn assert_export_operation_refusal(
+    actual: &fsl_package_read::export::ExportRefusal,
+    expected: ExportOperationRefusal,
+    item: &filament_semantic_value::provenance::OccurrenceKey,
+) {
+    match actual {
+        fsl_package_read::export::ExportRefusal::ForeignOperation {
+            item: actual_item,
+            operation,
+        } => {
+            assert_eq!(expected, ExportOperationRefusal::ForeignOperation);
+            assert_eq!(actual_item, item);
+            assert_eq!(operation, "test/Counter.increment");
+            assert_eq!(actual.code().as_str(), "missing_declaration");
+        }
+        fsl_package_read::export::ExportRefusal::MissingOperationFrame {
+            item: actual_item,
+            operation,
+        } => {
+            assert_eq!(expected, ExportOperationRefusal::MissingOperationFrame);
+            assert_eq!(actual_item, item);
+            assert_eq!(operation, "test/Counter.increment");
+            assert_eq!(actual.code().as_str(), "missing_declaration");
+        }
+        fsl_package_read::export::ExportRefusal::UnknownItem { .. }
+        | fsl_package_read::export::ExportRefusal::Unbound { .. }
+        | fsl_package_read::export::ExportRefusal::Fault(_) => {
+            panic!("the typed refusal variant must be preserved: {actual:?}");
+        }
+    }
 }
 
 #[test]
@@ -1538,7 +1692,7 @@ fn tc_001_tc_006_steps_run_in_order_through_generation() {
         &GenerationContexts {
             kani: Some(KaniGenerationContext {
                 ceilings: proof_ceilings(),
-                unwind: 1,
+                unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &RequirementRecords::default(),
             }),
         },
@@ -1896,14 +2050,14 @@ fn tc_006_x_plus_1_generation_passes_through_unchanged() {
     let envelope = recorder.envelope();
     let (contract, positions) = recorder.generation_input();
     assert_eq!(
-        envelope.items[0].kani_form,
-        Some(KaniForm::V2ScalarClaim {
+        envelope.items[0].kani_input,
+        Some(KaniRequestInput::Projected(KaniForm::V2ScalarClaim {
             package: Arc::new(driven.checked().clone()),
             contract: Box::new(contract.clone()),
             positions: positions.clone(),
             request_index: 0,
             node_id: add.clone(),
-        }),
+        })),
         "CG receives the admitted package and the exact requirement node"
     );
 
@@ -1915,7 +2069,7 @@ fn tc_006_x_plus_1_generation_passes_through_unchanged() {
         &GenerationContexts {
             kani: Some(KaniGenerationContext {
                 ceilings: proof_ceilings(),
-                unwind: 1,
+                unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &RequirementRecords::default(),
             }),
         },
@@ -1953,7 +2107,9 @@ fn tc_006_kani_form_projects_exact_package_and_selected_node() {
         [true, true],
         "negotiation and generation borrow the same original admitted source"
     );
-    let Some(KaniForm::V2ScalarClaim { package, .. }) = &envelope.items[0].kani_form else {
+    let Some(KaniRequestInput::Projected(KaniForm::V2ScalarClaim { package, .. })) =
+        &envelope.items[0].kani_input
+    else {
         panic!("a scalar claim must retain its admitted source");
     };
     assert!(
@@ -1961,14 +2117,14 @@ fn tc_006_kani_form_projects_exact_package_and_selected_node() {
         "the completed driver retains the original source shared with the claim"
     );
     assert_eq!(
-        envelope.items[0].kani_form,
-        Some(KaniForm::V2ScalarClaim {
+        envelope.items[0].kani_input,
+        Some(KaniRequestInput::Projected(KaniForm::V2ScalarClaim {
             package: Arc::new(driven.checked().clone()),
             contract: Box::new(contract),
             positions,
             request_index: 0,
             node_id: add,
-        }),
+        })),
         "the typed form is projected from the admitted package and exact selected node"
     );
 }
@@ -2109,15 +2265,18 @@ fn tc_006_rr16_preserves_each_occurrence_conversion_context() {
     let envelope = recorder.envelope();
     assert_eq!(envelope.items.len(), 2);
     for (request_index, request) in envelope.items.iter().enumerate() {
-        let Some(KaniForm::V2ScalarClaim {
+        let Some(KaniRequestInput::Projected(KaniForm::V2ScalarClaim {
             package,
             contract,
             positions: form_positions,
             request_index: form_index,
             node_id,
-        }) = &request.kani_form
+        })) = &request.kani_input
         else {
-            panic!("expected a typed scalar claim, got {:?}", request.kani_form);
+            panic!(
+                "expected a typed scalar claim, got {:?}",
+                request.kani_input
+            );
         };
         let expected_node = positions
             .iter()
@@ -2206,7 +2365,7 @@ fn tc_006_rr16_preserves_each_occurrence_conversion_context() {
         &GenerationContexts {
             kani: Some(KaniGenerationContext {
                 ceilings: proof_ceilings(),
-                unwind: 1,
+                unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &RequirementRecords::default(),
             }),
         },
@@ -2433,7 +2592,7 @@ fn tc_006_x_plus_y_generation_passes_through_unchanged() {
         &GenerationContexts {
             kani: Some(KaniGenerationContext {
                 ceilings: proof_ceilings(),
-                unwind: 1,
+                unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &RequirementRecords::default(),
             }),
         },
@@ -2855,7 +3014,7 @@ fn tc_003_route_and_generate_skip_a_negotiation_unsupported_item_by_request_inde
         &GenerationContexts {
             kani: Some(KaniGenerationContext {
                 ceilings: proof_ceilings(),
-                unwind: 1,
+                unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &RequirementRecords::default(),
             }),
         },
@@ -3294,24 +3453,24 @@ fn tc_006_typed_form_refusal_preserves_supported_sibling() {
     let (contract, positions) = recorder.generation_input();
     assert_eq!(envelope.items.len(), 2);
     assert_eq!(
-        envelope.items[0].kani_form,
-        Some(KaniForm::V2ScalarClaim {
+        envelope.items[0].kani_input,
+        Some(KaniRequestInput::Projected(KaniForm::V2ScalarClaim {
             package: Arc::new(driven.checked().clone()),
             contract: Box::new(contract.clone()),
             positions: positions.clone(),
             request_index: 0,
             node_id: eq.clone(),
-        })
+        }))
     );
     assert_eq!(
-        envelope.items[1].kani_form,
-        Some(KaniForm::V2ScalarClaim {
+        envelope.items[1].kani_input,
+        Some(KaniRequestInput::Projected(KaniForm::V2ScalarClaim {
             package: Arc::new(driven.checked().clone()),
             contract: Box::new(contract),
             positions,
             request_index: 1,
             node_id: neg.clone(),
-        })
+        }))
     );
     assert!(matches!(
         &driven.settlements[0].backend.as_ref().expect("a lowered item settles").disposition,
@@ -3370,7 +3529,7 @@ fn tc_006_typed_form_refusal_preserves_supported_sibling() {
         &GenerationContexts {
             kani: Some(KaniGenerationContext {
                 ceilings: proof_ceilings(),
-                unwind: 1,
+                unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &RequirementRecords::default(),
             }),
         },
