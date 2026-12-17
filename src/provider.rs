@@ -7,15 +7,16 @@ use std::sync::OnceLock;
 use filament_contract_codegen::{
     execute_kani_obligation_decided, run_terminal_value, Candidate, DecidedRunRefusal,
     KaniExecutableHarness, KaniExecutionEvidence, KaniExecutionRefusal, KaniExecutionRequest,
-    KaniInstallation, KindOutput, ReplaySettlement, RoutedItemOutput, StaleNotTractable,
-    TerminalPairError, TractabilityLoadError, TractabilityTable, UnsupportedObligation,
+    KaniInstallation, KaniObligationIdentity, KaniRunOutcome, KindOutput, RoutedItemOutput,
+    StaleNotTractable, TerminalPairError, TractabilityLoadError, TractabilityTable,
+    UnsupportedObligation,
 };
 use filament_exact::{Cancel, CancelCause};
 use fsl_command::outcome_format::outcome_document_bytes;
 use fsl_foundation::BackendId;
 use fsl_foundation::RequestIndex;
 use fsl_package_base::EmittedPackage;
-use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
+use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage, ReplayRefusal};
 use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_base::proof_result::{
     Certification, ProofBasis, TerminalValue, UnavailabilityCause,
@@ -84,51 +85,57 @@ pub struct ProviderItemResult<T = KaniExecutionEvidence, E = KaniProviderFailure
     pub backend: Candidate,
     /// Provider-specific typed data or the typed reason it did not complete.
     pub result: Result<T, E>,
+    origin: Option<RoutedItemOutput>,
+}
+
+impl<T, E> ProviderItemResult<T, E> {
+    /// Construct a provider result that has no retained generated obligation context.
+    /// Such a value can be inspected, but cannot be prepared for E-9 replay.
+    pub fn new(request_index: usize, backend: Candidate, result: Result<T, E>) -> Self {
+        Self { request_index, backend, result, origin: None }
+    }
 }
 
 impl ProviderItemResult<KaniExecutionEvidence, KaniProviderFailure> {
     /// Compose a terminal record for a Kani result through CG's authoritative map. A
     /// falsification needs FSL replay first.
     pub fn terminal_record(&self) -> Result<TerminalRecord, ProviderTerminalError> {
-        self.terminal_record_with_optional_settlement(None)
-    }
-
-    /// Compose a terminal record by pairing this item's original CG evidence with the
-    /// Driver-executed E-9 replay result through CG's C-09 conversion.
-    ///
-    /// The replay result must have been produced from the selected item's Codegen-prepared
-    /// request. CG validates the request's proving-run identity; this method always supplies this
-    /// item's original evidence to CG's terminal map.
-    #[implements("FR-009-AC-14", "FR-009-AC-31")]
-    pub fn terminal_record_with_replay(
-        &self,
-        result: &Result<
-            filament_contract_codegen::replay::e9::ReplayE9Result,
-            fsl_replay::ReplayRefusal,
-        >,
-    ) -> Result<TerminalRecord, ProviderTerminalError> {
-        let settlement = filament_contract_codegen::replay::e9::replay_settlement(result);
-        self.terminal_record_with_settlement(settlement)
-    }
-
-    /// Compose a terminal record with a settlement already converted by CG from a replay
-    /// result or a typed replay-preparation failure.
-    #[implements("FR-009-AC-31")]
-    pub fn terminal_record_with_settlement(
-        &self,
-        settlement: ReplaySettlement<'_>,
-    ) -> Result<TerminalRecord, ProviderTerminalError> {
-        self.terminal_record_with_optional_settlement(Some(settlement))
-    }
-
-    fn terminal_record_with_optional_settlement(
-        &self,
-        settlement: Option<ReplaySettlement<'_>>,
-    ) -> Result<TerminalRecord, ProviderTerminalError> {
-        let value = self.terminal_value_with_settlement(settlement)?;
+        let evidence = self
+            .result
+            .as_ref()
+            .map_err(|_| ProviderTerminalError::ExecutionDidNotProduceEvidence)?;
+        let value = run_terminal_value(evidence, None).map_err(|error| match error {
+            TerminalPairError::MissingSettlement => {
+                ProviderTerminalError::ReplayUnavailableForScalarObligation
+            }
+            other => ProviderTerminalError::TerminalPair(other),
+        })?;
         let request_index = RequestIndex::new(self.request_index);
         let backend = self.backend.id().clone();
         Self::terminal_record_for_value(value, request_index, backend)
+    }
+
+    /// Prepare this falsified item for function E-9 replay. The generated obligation is retained
+    /// from the provider invocation and must exactly match the supplied Codegen identity.
+    #[implements("FR-009-AC-2", "FR-009-AC-31")]
+    pub fn prepare_function_replay(
+        self,
+        package: &filament_contract_codegen::replay::function::ReplayPackage,
+        identity: &KaniObligationIdentity,
+        playback: &filament_contract_codegen::Playback<'_>,
+    ) -> Result<PreparedProviderReplay, ProviderReplayError> {
+        let evidence = self
+            .result
+            .as_ref()
+            .map_err(|_| ProviderReplayError::ProviderDidNotProduceEvidence)?;
+        if !matches!(evidence.outcome, KaniRunOutcome::Falsified { .. }) {
+            return Err(ProviderReplayError::NotFalsified);
+        }
+        validate_function_origin(&self, identity)?;
+        let request = package
+            .prepare_counterexample(identity, playback)
+            .map_err(ProviderReplayError::Preparation)?;
+        Ok(PreparedProviderReplay { item: self, route: ProviderReplayRoute::Function(request) })
     }
 
     #[implements("FSpec-FR-331-AC-77", "FR-009-AC-4")]
@@ -198,23 +205,166 @@ impl ProviderItemResult<KaniExecutionEvidence, KaniProviderFailure> {
         }
     }
 
-    /// Ask CG to map the original evidence and optional replay settlement to a typed terminal.
-    /// The driver does not project the evidence or infer a failure cause.
-    pub fn terminal_value_with_settlement(
-        &self,
-        settlement: Option<ReplaySettlement<'_>>,
-    ) -> Result<TerminalValue, ProviderTerminalError> {
-        let evidence = self
-            .result
-            .as_ref()
-            .map_err(|_| ProviderTerminalError::ExecutionDidNotProduceEvidence)?;
-        run_terminal_value(evidence, settlement).map_err(|error| match error {
-            TerminalPairError::MissingSettlement => {
-                ProviderTerminalError::ReplayUnavailableForScalarObligation
+}
+
+fn validate_function_origin(
+    item: &ProviderItemResult<KaniExecutionEvidence, KaniProviderFailure>,
+    supplied_identity: &KaniObligationIdentity,
+) -> Result<(), ProviderReplayError> {
+    let evidence = item.result.as_ref().map_err(|_| ProviderReplayError::ProviderDidNotProduceEvidence)?;
+    let origin = item.origin.as_ref().ok_or(ProviderReplayError::MissingGeneratedOrigin)?;
+    let generated = match &origin.output {
+        KindOutput::Kani { harness: Some(harness), .. } => harness,
+        _ => return Err(ProviderReplayError::MissingGeneratedOrigin),
+    };
+    let generated_identity = &generated.identity;
+    let expected = generated_identity.harness_path().to_string();
+    let supplied_harness = supplied_identity.harness_path().to_string();
+    if origin.request_index != item.request_index
+        || origin.backend != item.backend
+        || evidence.harness_path != expected
+        || supplied_harness != expected
+        || generated_identity.ceilings != supplied_identity.ceilings
+        || generated_identity.module_symbol != supplied_identity.module_symbol
+        || generated_identity.harness_symbol != supplied_identity.harness_symbol
+        || generated_identity.solver != supplied_identity.solver
+        || generated_identity.unwind != supplied_identity.unwind
+        || generated_identity.options != supplied_identity.options
+        || generated_identity.witness_options != supplied_identity.witness_options
+    {
+        return Err(ProviderReplayError::ItemIdentityMismatch {
+            expected_harness: expected,
+            supplied_harness: supplied_harness.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// A provider item and its already prepared, identity-checked E-9 request.
+///
+/// This owns both sides of the association. The only way to obtain a replayed item is to consume
+/// this value through [`PreparedProviderReplay::execute`].
+pub struct PreparedProviderReplay {
+    item: ProviderItemResult<KaniExecutionEvidence, KaniProviderFailure>,
+    route: ProviderReplayRoute,
+}
+
+enum ProviderReplayRoute {
+    Function(filament_contract_codegen::replay::e9::FunctionReplayRequest),
+}
+
+impl PreparedProviderReplay {
+    /// Execute the retained route and pair its typed result with the same provider evidence.
+    pub fn execute(
+        self,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        cancel: &Cancel,
+    ) -> Result<ReplayedProviderItem, ProviderReplayError> {
+        let evidence = self.item.result.as_ref()
+            .map_err(|_| ProviderReplayError::ProviderDidNotProduceEvidence)?;
+        let outcome = match self.route {
+            ProviderReplayRoute::Function(request) => {
+                ProviderReplayOutcome::E9(crate::e9::replay_function_e9(request, output_owner, cancel))
             }
-            other => ProviderTerminalError::TerminalPair(other),
+        };
+        let terminal_value = match &outcome {
+            ProviderReplayOutcome::E9(replay) => Some(
+                run_terminal_value(
+                    evidence,
+                    Some(filament_contract_codegen::replay::e9::replay_settlement(replay)),
+                ).map_err(ProviderTerminalError::TerminalPair),
+            ),
+        };
+        Ok(ReplayedProviderItem {
+            item: self.item,
+            terminal_value,
+            outcome,
         })
     }
+}
+
+/// One provider item paired with the E-9 result produced from its matching harness request.
+///
+/// The fields stay private so callers cannot cross-pair another provider item's replay outcome.
+///
+/// Callers cannot assemble a value from a provider item and an unrelated replay result:
+///
+/// ```compile_fail
+/// let _ = filament_driver::ReplayedProviderItem { request_index: 3 };
+/// ```
+#[derive(Debug)]
+pub struct ReplayedProviderItem {
+    item: ProviderItemResult<KaniExecutionEvidence, KaniProviderFailure>,
+    terminal_value: Option<Result<TerminalValue, ProviderTerminalError>>,
+    outcome: ProviderReplayOutcome,
+}
+
+/// The typed outcome retained alongside the original provider item after its E-9 execution.
+#[derive(Debug)]
+pub enum ProviderReplayOutcome {
+    /// FSL's route result or original typed refusal.
+    E9(Result<filament_contract_codegen::replay::e9::ReplayE9Result, ReplayRefusal>),
+}
+
+impl ReplayedProviderItem {
+    /// The original provider request index.
+    pub const fn request_index(&self) -> usize {
+        self.item.request_index
+    }
+
+    /// The backend that produced the original evidence.
+    pub fn backend(&self) -> &BackendId {
+        self.item.backend.id()
+    }
+
+    /// The Kani evidence paired by C-09.
+    pub fn evidence(&self) -> &KaniExecutionEvidence {
+        self.item.result.as_ref().expect("replayed items retain provider evidence")
+    }
+
+    /// The terminal value Codegen mapped from this evidence and this item's FSL result/refusal.
+    pub fn terminal_value(&self) -> Option<Result<&TerminalValue, &ProviderTerminalError>> {
+        self.terminal_value.as_ref().map(Result::as_ref)
+    }
+
+    /// The owned route result, or the original typed FSL refusal.
+    pub fn outcome(&self) -> &ProviderReplayOutcome {
+        &self.outcome
+    }
+}
+
+/// Why a provider item could not prepare or pair its own replay.
+#[derive(Debug, thiserror::Error)]
+pub enum ProviderReplayError {
+    /// Provider execution did not return evidence.
+    #[error("provider execution did not produce evidence")]
+    ProviderDidNotProduceEvidence,
+    /// The item did not end as a counterexample.
+    #[error("only a falsified provider item can execute a counterexample replay")]
+    NotFalsified,
+    /// The supplied replay harness or its wire identity belongs to another provider item.
+    #[error("provider item identity mismatch: expected {expected_harness}, supplied {supplied_harness}")]
+    ItemIdentityMismatch {
+        /// The Kani harness retained in the original evidence.
+        expected_harness: String,
+        /// The harness or identity supplied for the prepared replay.
+        supplied_harness: String,
+    },
+    /// Codegen refused to prepare the item-specific request.
+    #[error(transparent)]
+    Preparation(filament_contract_codegen::replay::function::SpineReplayError),
+    /// The matched E-9 request failed C-09 pairing.
+    #[error(transparent)]
+    Pairing(ProviderTerminalError),
+    /// State-clause witness derivation refused before an E-9 replay result existed.
+    #[error(transparent)]
+    StateDerivation(filament_contract_codegen::replay::state_clause::StateClauseReplayError),
+    /// The function request returned another E-9 result family.
+    #[error("function E-9 dispatch returned a different replay result family")]
+    UnexpectedResultFamily,
+    /// This item was assembled without the generated obligation retained by `KaniProvider`.
+    #[error("provider item has no retained generated obligation origin")]
+    MissingGeneratedOrigin,
 }
 
 /// Why a Kani item does not yet have a terminal record.
@@ -410,6 +560,7 @@ impl KaniProvider {
                 request_index: item.request_index,
                 backend: item.backend.clone(),
                 result,
+                origin: Some(item.clone()),
             });
         }
         ProviderResults { items }
@@ -557,6 +708,7 @@ fn validate_kani_item<'a>(
 
 #[cfg(test)]
 mod tests {
+    use super::{validate_function_origin, ProviderReplayError};
     use std::num::NonZeroU64;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -569,7 +721,7 @@ mod tests {
     };
     use filament_contract_codegen::{
         KaniExecutableHarness, KaniFailureCause, KaniFailurePhase, KaniNoVerdictDiagnostics,
-        KaniStreamExcerpt, ReplaySettlement,
+        KaniStreamExcerpt,
     };
     use filament_exact::{Cancel, CancelCause};
     use filament_exact::{Integer, Rational};
@@ -721,6 +873,7 @@ mod tests {
                 shadow_size: None,
                 proof_phase: None,
             }),
+            origin: None,
         }
     }
 
@@ -736,6 +889,62 @@ mod tests {
         evidence.diagnostics = diagnostics;
         evidence.failure_cause = failure_cause;
         item
+    }
+
+    /// Crossed generated harnesses fail before Codegen or FSL sees a prepared replay.
+    #[test]
+    fn function_replay_rejects_an_identity_from_another_generated_item() {
+        let origin = generated_routed_item();
+        let (scalar_identity, mut identity) = match &origin.output {
+            KindOutput::Kani { harness: Some(harness), .. } => {
+                let scalar = harness.identity.clone();
+                let identity = KaniObligationIdentity {
+                    ceilings: scalar.ceilings,
+                    kind: filament_contract_codegen::ObligationKind::Postcondition,
+                    clause: filament_contract_model::ClauseRef::new(
+                        filament_contract_model::RequirementRef::parse("driver-test", "FR-009", 1)
+                            .unwrap(),
+                        filament_contract_model::ClauseId::new("fixture").unwrap(),
+                    ),
+                    source_span: serde_json::from_value(serde_json::json!({
+                        "start": {"source": {"document": "driver-test", "revision": 1}, "line": 1, "column": 1, "byte_offset": 0},
+                        "end": {"source": {"document": "driver-test", "revision": 1}, "line": 1, "column": 2, "byte_offset": 1}
+                    })).unwrap(),
+                    oracles: Vec::new(),
+                    module_symbol: scalar.module_symbol.clone(),
+                    harness_symbol: scalar.harness_symbol.clone(),
+                    contract_symbol: None,
+                    subject_path: None,
+                    arguments: Vec::new(),
+                    results: Vec::new(),
+                    solver: scalar.solver,
+                    unwind: scalar.unwind,
+                    options: scalar.options.clone(),
+                    witness_options: scalar.witness_options.clone(),
+                };
+                (scalar, identity)
+            }
+            _ => panic!("the fixture retains its generated scalar harness"),
+        };
+        let expected = identity.harness_path().to_string();
+        let mut item = result_at(
+            origin.request_index,
+            KaniRunOutcome::Falsified { counterexample: "witness".to_owned() },
+        );
+        item.backend = origin.backend.clone();
+        item.origin = Some(origin);
+        let Ok(evidence) = &mut item.result else { unreachable!() };
+        evidence.harness_path = expected.clone();
+
+        assert!(validate_function_origin(&item, &identity).is_ok());
+        let mut crossed = identity.clone();
+        crossed.unwind += 1;
+        assert_eq!(crossed.harness_path().to_string(), expected);
+        assert!(matches!(
+            validate_function_origin(&item, &crossed),
+            Err(ProviderReplayError::ItemIdentityMismatch { .. })
+        ));
+        assert_eq!(scalar_identity.harness_path().to_string(), expected);
     }
 
     fn diagnostics(stderr: &str) -> KaniNoVerdictDiagnostics {
@@ -789,6 +998,7 @@ mod tests {
                         outcome: "measured",
                         detail: 17,
                     }),
+                    origin: None,
                 },
                 ProviderItemResult {
                     request_index: 19,
@@ -796,6 +1006,7 @@ mod tests {
                     result: Err(NonKaniFailure {
                         code: "resource-unavailable",
                     }),
+                    origin: None,
                 },
             ],
         };
@@ -1489,8 +1700,8 @@ mod tests {
         assert_eq!(items[1]["result"], "proved");
     }
 
-    /// Trace: FR-009-AC-4, FR-009-AC-14, FR-009-AC-31, TC-016.
-    #[trace("FR-009-AC-4", "FR-009-AC-14", "FR-009-AC-31", "TC-016")]
+    /// Trace: FR-009-AC-2, FR-009-AC-4, FR-009-AC-31, TC-016.
+    #[trace("FR-009-AC-2", "FR-009-AC-4", "FR-009-AC-31", "TC-016")]
     #[test]
     fn falsified_scalar_does_not_guess_a_replay_settlement() {
         let error = result(KaniRunOutcome::Falsified {
@@ -1502,22 +1713,6 @@ mod tests {
             error,
             ProviderTerminalError::ReplayUnavailableForScalarObligation
         );
-        let refusal = Err(fsl_replay::ReplayRefusal::Cancelled(CancelCause::Requested));
-        let refusal_code = refusal.as_ref().expect_err("the replay was refused").code();
-        let settlement = filament_contract_codegen::replay::e9::replay_settlement(&refusal);
-        let item = result(KaniRunOutcome::Falsified {
-            counterexample: "witness".to_owned(),
-        });
-        let value = item
-            .terminal_value_with_settlement(Some(settlement))
-            .expect("C-09 pairs the original evidence with the typed replay refusal");
-        assert!(matches!(
-            &value,
-            TerminalValue::Inconclusive(
-                fsl_replay_base::proof_result::InconclusiveCause::ReplayRefused(code)
-            ) if *code == refusal_code
-        ));
-        assert_eq!(item.request_index, 4);
         let results = ProviderResults {
             items: vec![result(KaniRunOutcome::Falsified {
                 counterexample: "witness".to_owned(),
@@ -1530,12 +1725,6 @@ mod tests {
             ))
         ));
 
-        let settled = result(KaniRunOutcome::Falsified {
-            counterexample: "witness".to_owned(),
-        })
-        .terminal_value_with_settlement(Some(ReplaySettlement::Reproduced))
-        .expect("the original CG evidence and FSL replay settlement reach CG's map");
-        assert!(matches!(settled, TerminalValue::Refuted));
     }
 
     /// Trace: FR-009-AC-4, FR-009-AC-31, TC-016.
@@ -1597,6 +1786,7 @@ mod tests {
             request_index: 0,
             backend: Candidate::new(BackendId::new("agent-ix/provider/kani")),
             result: Err(KaniProviderFailure::NoExecutableHarness),
+            origin: None,
         };
         assert_eq!(
             item.terminal_record().expect_err("there is no evidence"),

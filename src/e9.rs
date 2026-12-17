@@ -14,7 +14,7 @@ use filament_contract_codegen::replay::CallerLimits;
 use filament_exact::Cancel;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::{FrameReplayResult, ReplayRefusal, ReplayRequestWire};
-use fsl_replay_base::witness::{FrameCounterexample, WitnessPacket};
+use fsl_replay_base::witness::{FrameCounterexample, NoPayload, WitnessEnvelope, WitnessPacket};
 use ix_trace_rs::implements;
 
 /// Runs a Codegen-prepared function request through FSL's E-9 replay entrypoint.
@@ -29,7 +29,18 @@ pub fn replay_function_e9(
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ReplayE9Result, ReplayRefusal> {
-    let (wire, model_packages, replay_limits, _envelope) = request.into_parts();
+    let (wire, model_packages, replay_limits, envelope) = request.into_parts();
+    replay_function_parts_e9(wire, model_packages, replay_limits, envelope, output_owner, cancel)
+}
+
+pub(crate) fn replay_function_parts_e9(
+    wire: ReplayRequestWire,
+    model_packages: fsl_model_intake::ModelPackageInput,
+    replay_limits: fsl_replay_base::bounds::ReplayLimits,
+    _envelope: WitnessEnvelope<NoPayload>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+) -> Result<ReplayE9Result, ReplayRefusal> {
     let decoded = fsl_replay::decode_replay_request(wire, replay_limits);
     let result = fsl_replay::replay(
         fsl_replay::ReplayJob::new(decoded, &model_packages, replay_limits, output_owner)

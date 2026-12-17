@@ -1,0 +1,5 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+model Bank = "test/bank";
+post BalanceNeverDrops using v on Bank::Account::deposit { self.balance >= pre(self.balance) }
+post AuditNeverDrops using v on Bank::Account::deposit { self.audit >= pre(self.audit) }

@@ -62,7 +62,6 @@ pub mod provider;
 pub mod qualification;
 mod refusal;
 mod registry;
-mod state_clause_replay;
 mod upstream;
 
 /// The version of this crate, the tool version the linked Kani manifest reports.
@@ -96,7 +95,8 @@ pub use process_provider::{
 pub use provider::{
     KaniExecutionLimits, KaniProvider, KaniProviderFailure, KaniProviderResults, Provider,
     ProviderItemFailure, ProviderItemResult, ProviderLimits, ProviderOutcomeError, ProviderRequest,
-    ProviderResults, ProviderTerminalError,
+    PreparedProviderReplay, ProviderReplayError, ProviderResults, ProviderTerminalError,
+    ProviderReplayOutcome, ReplayedProviderItem,
 };
 pub use refusal::{
     DriverFault, DriverRefusal, DriverStage, OutcomeKind, PackageReadDiagnostic,
@@ -106,5 +106,4 @@ pub use registry::{
     build_linked_providers, build_registry, linked_set, AdmittedRegistry, LinkedProviders,
     LinkedSet, ProviderManifest,
 };
-pub use state_clause_replay::{StateClauseReplayFailure, StateClauseReplayFailureCode};
 pub use upstream::{FslCg, Upstream};

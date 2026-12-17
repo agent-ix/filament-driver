@@ -871,7 +871,12 @@ fn a_claim_free_source_with_an_observation_refuses_source_unavailable() {
 fn retained_frame_validates_configuration_without_starting_a_provider_session() {
     let directory = tempfile::tempdir().expect("request directory");
     let started = directory.path().join("provider-started");
-    let config = starting_provider_config(directory.path(), &started);
+    let config = write(directory.path(), "providers.json", &json!({
+        "format": "filament.provider-config/v1",
+        "providers": [{"path": "/usr/bin/touch", "arguments": [
+            started.to_str().expect("UTF-8 marker")
+        ]}]
+    }));
     let request = write(
         directory.path(),
         "frame.json",
@@ -936,6 +941,75 @@ fn retained_frame_validates_configuration_without_starting_a_provider_session() 
         std::fs::read(&started).expect("generic replay starts its configured provider"),
         b"started"
     );
+}
+
+/// A real producer-built frame pair crosses CLI intake, retained Driver preparation, FSL replay,
+/// and the existing result projection without starting the configured provider.
+#[trace("FR-026-AC-5", "FR-026-AC-6", "FR-006-AC-34")]
+#[test]
+fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
+    let directory = tempfile::tempdir().expect("request directory");
+    let started = directory.path().join("provider-started");
+    let config = write(directory.path(), "providers.json", &json!({
+        "format": "filament.provider-config/v1",
+        "providers": [{"path": "/usr/bin/touch", "arguments": [
+            started.to_str().expect("UTF-8 marker")
+        ]}]
+    }));
+    let captured = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/retained-frame/reproduced");
+    std::fs::create_dir_all(directory.path().join("inputs")).unwrap();
+    for entry in std::fs::read_dir(captured.join("inputs")).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), directory.path().join("inputs").join(entry.file_name()))
+            .unwrap();
+    }
+    let input = std::fs::read(captured.join("request.json")).expect("authentic captured request");
+    let path = directory.path().join("request.json");
+    std::fs::write(&path, &input).unwrap();
+    let original = std::fs::read(&path).expect("original retained input bytes");
+
+    let output = replay_configured(&path, &config);
+    assert_eq!(output.status.code(), Some(10), "{output:?}");
+    let projected = document(&output);
+    assert_eq!(projected["operation"], "replay", "{projected}");
+    assert_eq!(projected["last_stage"], "S8", "{projected}");
+    assert_eq!(projected["category"], "violation", "{projected}");
+    assert_eq!(projected["result"]["kind"], "replayed", "{projected}");
+    let row = &projected["result"]["results"][0];
+    assert_eq!(row["arm"], "witness", "{projected}");
+    assert_eq!(row["settlement"], "reproduced-with-evaluated-witness", "{projected}");
+    assert_eq!(row["category"], "violation", "{projected}");
+    assert_eq!(row["value"], false, "{projected}");
+    assert!(!started.exists(), "retained dispatch never starts a provider");
+    assert_eq!(std::fs::read(&path).unwrap(), original, "CLI preserves original input");
+
+    let refused_fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/retained-frame/refused");
+    let refused_request: Value = serde_json::from_slice(
+        &std::fs::read(refused_fixture.join("request.json")).unwrap(),
+    ).unwrap();
+    let reproduced_request: Value = serde_json::from_slice(&input).unwrap();
+    assert_eq!(refused_request["request"], reproduced_request["request"]);
+    let mut expected_envelope = reproduced_request["envelope"].clone();
+    expected_envelope["replay_target"]["frame_operation"]["operation"] = json!("withdraw");
+    assert_eq!(refused_request["envelope"], expected_envelope);
+    for entry in std::fs::read_dir(refused_fixture.join("inputs")).unwrap() {
+        let entry = entry.unwrap();
+        let target = directory.path().join("inputs").join(entry.file_name());
+        assert_eq!(std::fs::read(entry.path()).unwrap(), std::fs::read(&target).unwrap());
+    }
+    let crossed_path = directory.path().join("refused-request.json");
+    std::fs::write(&crossed_path, serde_json::to_vec(&refused_request).unwrap()).unwrap();
+    let refusal_output = replay_configured(&crossed_path, &config);
+    assert_eq!(refusal_output.status.code(), Some(refusal_code()), "{refusal_output:?}");
+    let refusal = document(&refusal_output);
+    assert_eq!(refusal["operation"], "replay", "{refusal}");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["result"], Value::Null, "{refusal}");
+    assert_eq!(refusal["diagnostics"][0]["code"], "invalid-request", "{refusal}");
+    assert!(refusal["diagnostics"][0]["message"].as_str().unwrap().contains("EnvelopeTarget"), "{refusal}");
+    assert!(!started.exists(), "typed refusal also bypasses provider startup");
 }
 
 #[test]

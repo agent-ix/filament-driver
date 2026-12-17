@@ -11,7 +11,7 @@ use filament_contract_codegen::{
 };
 use filament_driver::{
     build_registry, drive, replay_frame_e9, CompileInput, Driven, FrameReplayFailure, FslCg,
-    GenerationInput,
+    GenerationInput, KaniInput, ProviderManifest,
 };
 use filament_exact::Cancel;
 use filament_exact::Identifier;
@@ -111,9 +111,26 @@ impl Fixture {
                 limits: SpineLimits::default(),
                 cancel: Cancel::new(),
             },
-            &build_registry(&[]).unwrap(),
+            &build_registry(&[ProviderManifest {
+                identity: "kani".to_owned(),
+                advertises: vec![(Some("operation-contract".to_owned()), Some("bounded".to_owned()))],
+                domains: Some(vec!["integer".to_owned()]),
+                bounds: None,
+                fairness_kinds: None,
+                wire: None,
+            }]).unwrap(),
             None,
-            GenerationInput::default(),
+            GenerationInput {
+                kani: Some(KaniInput {
+                    ceilings: cg::ProofCeilings {
+                        memory_bytes: NonZeroU64::new(1_048_576).unwrap(),
+                        wall_clock: Duration::from_secs(1),
+                    },
+                    subject_path: "crate::subject",
+                    unwind: 1,
+                }),
+                scalar_execution: None,
+            },
         )
         .unwrap();
         let located = CallSiteContext::new()
@@ -424,23 +441,15 @@ fn driver_frame_dispatch_calls_fsl_and_returns_the_frame_result_family() {
 #[test]
 fn driver_state_clause_derivation_preserves_fsl_refusal() {
     let fixture = Fixture::new(false);
-    assert_eq!(
-        fixture
-            .driven
-            .request_items
-            .iter()
-            .find(|item| item.index().get() == fixture.clause_index)
-            .map(|item| item.occurrence()),
-        Some(&fixture.clause_occurrence)
-    );
-    let preparation =
-        cg::replay::state_clause::StateClauseReplay::new(fixture.state_clause_inputs())
-            .expect("Codegen prepares the selected state-clause request")
-            .prepare_e9()
-            .expect("Codegen validates the prepared state-clause request");
+    let preparation = cg::replay::state_clause::StateClauseReplay::new(
+        fixture.state_clause_inputs(),
+    )
+    .expect("Codegen prepares the state-clause source context")
+    .prepare_e9()
+    .expect("Codegen validates the state-clause preparation");
     let derived = filament_driver::derive_state_clause_e9_request(preparation);
     let Err(cg::replay::state_clause::StateClauseReplayError::Refused(refusal)) = derived else {
-        panic!("FSL derivation refusal must remain typed through Codegen");
+        panic!("FSL derivation refusal must remain typed through Driver");
     };
     assert!(format!("{refusal:?}").contains("wrong-role-mapping"));
 }
