@@ -1362,6 +1362,9 @@ fn oracle_message(error: &OracleGenerationError) -> String {
             KaniUnsupportedReason::BodyShape => {
                 "the requested function body is not a supported integer scalar operator".to_owned()
             }
+            KaniUnsupportedReason::CompositeEqualityProofUnavailable => {
+                "composite equality has no fieldwise equality proof against Exact".to_owned()
+            }
             KaniUnsupportedReason::QualifiedName => {
                 "the requested function name is not a single segment".to_owned()
             }

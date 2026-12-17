@@ -675,7 +675,7 @@ mod tests {
                 harness_path: "generated::claim".to_owned(),
                 launcher_path: "/tools/cargo-kani".to_owned(),
                 arguments: Vec::new(),
-                unwind: 1,
+                unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 solver: KaniSolver::Cadical,
                 tool_versions: filament_contract_codegen::KaniToolVersions::Unreported {
                     reason: filament_contract_codegen::KaniToolVersionsAbsence::NotProbed,

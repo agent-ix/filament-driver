@@ -217,7 +217,7 @@ fn request_item(item: &ClaimItem, candidates: &CandidateOutcome) -> cg::RequestI
         }),
         named_backend,
         candidates,
-        kani_form: None,
+        kani_input: None,
         requirements,
     }
 }
@@ -317,6 +317,8 @@ fn unbounded(
             candidate: BackendId::new(backend),
             modes,
             bound: None,
+            // FSL emits None when an unbounded operation contract root has no name; Driver has only Codegen's disposition here, preserving its existing omitted integer_bound.
+            operation_contract_bound: None,
         },
     }
 }
@@ -718,6 +720,7 @@ mod tests {
                 candidate: BackendId::new("bounded-only"),
                 modes: vec![fsl_route::Mode::Bounded],
                 bound: None,
+                operation_contract_bound: None,
             }
         );
     }

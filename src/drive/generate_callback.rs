@@ -414,7 +414,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let contexts = cg::GenerationContexts {
             kani: Some(cg::KaniGenerationContext {
                 ceilings,
-                unwind: u32::from(kani.unwind),
+                unwind: cg::kani::abi::KaniUnwind::Explicit(u32::from(kani.unwind)),
                 requirement_records: &lowered.records,
             }),
         };
@@ -1437,7 +1437,7 @@ mod generation_error_tests {
                         .expect("positive proof ceiling"),
                     wall_clock: std::time::Duration::from_secs(30),
                 },
-                unwind: 1,
+                unwind: cg::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &fixture.lowered.records,
             }),
         };

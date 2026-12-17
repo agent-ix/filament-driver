@@ -600,9 +600,10 @@ pub fn drive(
                 ExportRefusal::UnknownItem { item } => {
                     DriverRefusal::Fault(DriverFault::ExportUnknownItem { item })
                 }
-                refusal @ (ExportRefusal::Unbound { .. } | ExportRefusal::Fault(_)) => {
-                    DriverRefusal::BindingsExport(refusal)
-                }
+                refusal @ (ExportRefusal::Unbound { .. }
+                | ExportRefusal::ForeignOperation { .. }
+                | ExportRefusal::MissingOperationFrame { .. }
+                | ExportRefusal::Fault(_)) => DriverRefusal::BindingsExport(refusal),
             })?;
         if results.len() != items.len() {
             return Err(DriverRefusal::Fault(DriverFault::ExportCount {
@@ -628,6 +629,28 @@ pub fn drive(
                     return Err(DriverRefusal::Fault(DriverFault::ExportUnknownItem {
                         item,
                     }));
+                }
+                Err(refusal @ ExportRefusal::ForeignOperation { .. })
+                | Err(refusal @ ExportRefusal::MissingOperationFrame { .. }) => {
+                    let refusal_item = match &refusal {
+                        ExportRefusal::ForeignOperation { item, .. }
+                        | ExportRefusal::MissingOperationFrame { item, .. } => item,
+                        ExportRefusal::UnknownItem { item } => item,
+                        ExportRefusal::Unbound { item, .. } => item,
+                        ExportRefusal::Fault(_) => {
+                            return Err(DriverRefusal::BindingsExport(refusal));
+                        }
+                    };
+                    if refusal_item != &keys[request_index] {
+                        return Err(DriverRefusal::Fault(DriverFault::ExportUnknownItem {
+                            item: refusal_item.clone(),
+                        }));
+                    }
+                    partition.item_refusals.push(ItemRefusal {
+                        request_index,
+                        occurrence: keys[request_index].clone(),
+                        refusal,
+                    });
                 }
                 Err(refusal @ ExportRefusal::Fault(_)) => {
                     return Err(DriverRefusal::BindingsExport(refusal));
@@ -1043,7 +1066,7 @@ fn generate(
     let contexts = cg::GenerationContexts {
         kani: generation.kani.map(|kani| cg::KaniGenerationContext {
             ceilings: kani.ceilings,
-            unwind: kani.unwind,
+            unwind: cg::kani::abi::KaniUnwind::Explicit(kani.unwind),
             requirement_records: &lowered.records,
         }),
     };
@@ -2191,7 +2214,7 @@ fn envelope(
                 .and_then(Option::as_ref)
                 .map(|id| id.as_str().to_owned()),
             candidates,
-            kani_form: Some(kani_form),
+            kani_input: Some(cg::KaniRequestInput::Projected(kani_form)),
             requirements: cg::ItemRequirements {
                 evidence,
                 ..cg::ItemRequirements::default()
