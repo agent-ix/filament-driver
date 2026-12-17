@@ -383,6 +383,7 @@ impl Upstream for Recorder {
                             item.clone()
                         },
                         bindings: Vec::new(),
+                        value_views: Vec::new(),
                     })
                 }
             })
