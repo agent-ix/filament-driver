@@ -236,6 +236,7 @@ mod tests {
     use fsl_replay_spine::spine::{CompileRefusal, RunRefusal};
     use fsl_semantics_model::model::dispatch::GeneralizationClosure;
     use fsl_semantics_model::model::domain_package::DomainPackageRecord;
+    use ix_trace_rs::trace;
     use fsl_semantics_model::model::object_environment::ObjectEnvironment;
     use fsl_semantics_model::model::population::{
         AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
@@ -718,12 +719,16 @@ mod tests {
         );
     }
 
-    /// Trace: FR-004-AC-3, unavailable engines are unsupported before work.
+    #[trace("FR-004-AC-3")]
     #[test]
     fn unavailable_engines_refuse_without_substitution() {
         for engine in [ExecutionEngine::Aot, ExecutionEngine::Jit] {
             let failure =
                 execute(request(engine, SpineLimits::default())).expect_err("engine is not linked");
+            assert!(matches!(
+                &failure,
+                ExecutionFailure::UnsupportedEngine(actual) if *actual == engine
+            ));
             assert_eq!(failure.category(), Category::Unsupported);
             let document = failure.into_document();
             assert_eq!(document.category(), Category::Unsupported);

@@ -255,7 +255,7 @@ implementation; FR-013 specifies the in-repository plugin host; FR-014 specifies
 | [FR-005](functional/FR-005-register-first-party-providers.md) | Register first-party providers through one typed interface |
 | [FR-006](functional/FR-006-host-provider-plugins.md) | Route negotiated items to process providers |
 | [FR-007](functional/FR-007-cache-results-by-content-identity.md) | Integrate eligible operations through the cache interface |
-| [FR-008](functional/FR-008-aot-execution-backend.md) | Invoke the selected AOT execution backend |
+| [FR-008](functional/FR-008-aot-execution-backend.md) | Admit execution provider records |
 | [FR-009](functional/FR-009-settle-execute-and-replay-results.md) | Settle executions after replaying counterexamples |
 | [FR-010](functional/FR-010-send-only-bound-items-to-codegen.md) | Send only abstraction-relation-bound items to code generation |
 | [FR-011](functional/FR-011-cancel-a-driver-library-operation.md) | Cancel driver lifecycle stages through a caller-owned handle |
@@ -303,7 +303,7 @@ implementation; FR-013 specifies the in-repository plugin host; FR-014 specifies
 | [TC-012](test-cases/TC-012-first-party-provider-interface.md) | Register and invoke a first-party provider through Provider |
 | [TC-013](test-cases/TC-013-plugin-host-protocol-and-failures.md) | Dispatch process-provider results through the driver |
 | [TC-014](test-cases/TC-014-cache-content-identity-and-validation.md) | Exercise driver calls through a recording cache interface |
-| [TC-015](test-cases/TC-015-aot-matches-interpreter.md) | Invoke AOT with current checked request inputs |
+| [TC-015](test-cases/TC-015-aot-matches-interpreter.md) | Admit execution provider records through native and process boundaries |
 | [TC-016](test-cases/TC-016-execute-replay-and-terminal-records.md) | Settle one terminal record per item after replay |
 | [TC-017](test-cases/TC-017-only-bound-items-reach-codegen.md) | Send only abstraction-relation-bound items to code generation |
 | [TC-018](test-cases/TC-018-binary-process-boundary.md) | Preserve the FSL outcome at the binary process boundary |
