@@ -13,6 +13,7 @@ pub enum Case {
     Denied,
     Cancelled,
     Unavailable,
+    UnsupportedHardware,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -58,6 +59,7 @@ pub enum Stop {
 #[serde(rename_all = "kebab-case")]
 pub enum PreparationFailure {
     ToolchainUnavailable,
+    UnsupportedHardware,
 }
 
 pub type Settlement = ExecutionSettlement<Event, u64, Outcome, Stop, String, PreparationFailure>;

@@ -27,6 +27,7 @@ fn request() -> Request {
             Case::Denied,
             Case::Cancelled,
             Case::Unavailable,
+            Case::UnsupportedHardware,
         ]
         .into_iter()
         .enumerate()
@@ -50,11 +51,13 @@ fn check_owner(
     item: &ExecutionItem<String, Input, u64>,
     settlement: &Settlement,
 ) -> Result<(), &'static str> {
-    if item.input.case == Case::Unavailable {
-        return if *settlement
-            == (ExecutionSettlement::PreparationFailed {
-                failure: PreparationFailure::ToolchainUnavailable,
-            }) {
+    let unavailable = match item.input.case {
+        Case::Unavailable => Some(PreparationFailure::ToolchainUnavailable),
+        Case::UnsupportedHardware => Some(PreparationFailure::UnsupportedHardware),
+        _ => None,
+    };
+    if let Some(failure) = unavailable {
+        return if *settlement == (ExecutionSettlement::PreparationFailed { failure }) {
             Ok(())
         } else {
             Err("expected preparation failure")
@@ -194,8 +197,8 @@ fn execution_provider_real_reader_preserves_exact_typed_items() {
         check_owner(item, settlement)
     })
     .unwrap();
-    assert_eq!(checked, [0, 1, 2, 3, 4]);
-    assert_eq!(native.len(), 5);
+    assert_eq!(checked, [0, 1, 2, 3, 4, 5]);
+    assert_eq!(native.len(), 6);
     for (requested, admitted) in request.items().iter().zip(native.iter()) {
         let ItemAdmission::Answered(answer) = admitted else {
             panic!("fixture omitted an item");
@@ -256,7 +259,11 @@ fn execution_provider_rejects_record_and_identity_corruption() {
     }
     let mut malformed = body;
     // The last item on the wire is the first requested item.
-    malformed["items"][4]["settlement"]["grants"][0]["ordinal"] = json!(1);
+    malformed["items"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["settlement"]["grants"][0]["ordinal"] = json!(1);
     let wrong: Reply = serde_json::from_value(malformed).unwrap();
     assert_eq!(
         admit_execution_reply(&request, &wrong, &cancel, check_owner),

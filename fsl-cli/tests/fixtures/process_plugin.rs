@@ -116,6 +116,9 @@ fn run_execution_fixture() {
                 Case::Unavailable => ExecutionSettlement::PreparationFailed {
                     failure: PreparationFailure::ToolchainUnavailable,
                 },
+                Case::UnsupportedHardware => ExecutionSettlement::PreparationFailed {
+                    failure: PreparationFailure::UnsupportedHardware,
+                },
             };
             ExecutionReplyItem {
                 request_index: item.request_index,
