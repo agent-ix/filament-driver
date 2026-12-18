@@ -877,26 +877,17 @@ fn a_claim_free_source_with_an_observation_refuses_source_unavailable() {
     );
 }
 
-#[trace("FR-006-AC-34", "FR-026-AC-6")]
+#[trace("FR-006-AC-34", "FR-026-AC-6", "FR-026-AC-9", "FSpec-FR-323-AC-54")]
 #[test]
 fn retained_frame_validates_configuration_without_starting_a_provider_session() {
     let directory = tempfile::tempdir().expect("request directory");
     let started = directory.path().join("provider-started");
-    let config = write(
-        directory.path(),
-        "providers.json",
-        &json!({
-            "format": "filament.provider-config/v1",
-            "providers": [{"path": "/usr/bin/touch", "arguments": [
-                started.to_str().expect("UTF-8 marker")
-            ]}]
-        }),
-    );
+    let config = starting_provider_config(directory.path(), &started);
     let request = write(
         directory.path(),
         "frame.json",
         &json!({
-            "format": "native-frame-replay/1", "request": {}, "envelope": {}
+            "format": "native-frame-replay/2", "request": {}, "envelope": {}
         }),
     );
     let output = replay_configured(&request, &config);
@@ -905,10 +896,30 @@ fn retained_frame_validates_configuration_without_starting_a_provider_session() 
         document(&output)["diagnostics"][0]["code"],
         "invalid-request"
     );
+    assert!(document(&output)["diagnostics"][0]["message"]
+        .as_str().unwrap().contains("/accounting_identity"));
     assert!(
         !started.exists(),
         "retained frame admission must not start a provider"
     );
+
+    let old = write(
+        directory.path(),
+        "retired-frame.json",
+        &json!({"format": "native-frame-replay/1", "request": {}, "envelope": {}}),
+    );
+    let output = replay_configured(&old, &config);
+    assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
+    let refusal = document(&output);
+    assert_eq!(refusal["diagnostics"][0]["code"], "invalid-request");
+    assert_eq!(refusal["diagnostics"][0]["cause"], "unknown-format");
+    assert_eq!(refusal["last_stage"], Value::Null);
+    assert_eq!(refusal["result"], Value::Null);
+    assert_eq!(output.status.code(), Some(20));
+    let message = refusal["diagnostics"][0]["message"].as_str().unwrap();
+    assert!(message.contains("has format `native-frame-replay/1`"), "{message}");
+    assert!(message.contains("`native-frame-replay/2`"), "{message}");
+    assert!(!started.exists(), "unknown format must not start a provider");
 
     let malformed = write(
         directory.path(),
@@ -947,7 +958,7 @@ fn retained_frame_validates_configuration_without_starting_a_provider_session() 
         directory.path(),
         "generic.json",
         &json!({
-            "format": "native-replay/1", "request": {}
+            "format": fsl_foundation::wire_format::WireFormat::ReplayRequest.as_str(), "request": {}
         }),
     );
     let output = replay_configured(&generic, &config);
@@ -1258,8 +1269,8 @@ fn duplicate_retained_formats_refuse_before_configured_provider_start() {
     let config = starting_provider_config(directory.path(), &started);
     let request = directory.path().join("ambiguous.json");
     for bytes in [
-        br#"{"format":"native-frame-replay/1","format":"native-replay/1"}"#.as_slice(),
-        br#"{"format":"native-replay/1","format":"native-frame-replay/1"}"#.as_slice(),
+        br#"{"format":"native-frame-replay/2","format":"native-replay/2"}"#.as_slice(),
+        br#"{"format":"native-replay/2","format":"native-frame-replay/2"}"#.as_slice(),
     ] {
         std::fs::write(&request, bytes).unwrap();
         let output = replay_configured(&request, &config);

@@ -20,7 +20,7 @@ use ix_trace_rs::implements;
 use serde::ser::{Error as _, SerializeMap, SerializeSeq, SerializeStruct};
 use serde::{Serialize, Serializer};
 
-use super::FrameTransport;
+use super::{FrameTransport, FRAME_ACCOUNTING_IDENTITY, FRAME_REPLAY_FORMAT};
 
 /// Failure before a complete retained capture is published.
 #[derive(Debug, thiserror::Error)]
@@ -69,7 +69,7 @@ struct Provision<'a> {
 
 /// Persist the actual producer pair by borrow, before its replay consumes it.
 /// This capture entry accepts backend Witness data, not synthetic Input evidence.
-#[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
+#[implements("FR-026-AC-8", "FR-026-AC-9", "FSpec-FR-336-AC-24")]
 pub(crate) fn persist_producer_pair(
     root: &Path,
     wire: &ReplayRequestWire,
@@ -129,7 +129,8 @@ pub(crate) fn persist_producer_pair(
         node_failure: RefCell::new(None),
     };
     let view = FrameTransport {
-        format: "native-frame-replay/1".into(),
+        format: FRAME_REPLAY_FORMAT.into(),
+        accounting_identity: FRAME_ACCOUNTING_IDENTITY.into(),
         request: RequestView {
             wire,
             rows: &rows,
@@ -951,7 +952,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[trace("FR-026-AC-5", "FR-026-AC-8", "FSpec-FR-336-AC-24")]
+    #[trace("FR-026-AC-5", "FR-026-AC-8", "FR-026-AC-9", "FSpec-FR-336-AC-24")]
     fn serialized_witness_keeps_exact_text_at_the_original_envelope_bound() {
         use fsl_replay_base::witness::EnvelopeSource;
         use serde_json::Value;
@@ -978,12 +979,12 @@ mod tests {
             (
                 "<<<assertion|h|plain check|x=1>>>",
                 "plain-backend",
-                "native-frame-replay/1",
+                FRAME_REPLAY_FORMAT,
             ),
             (
                 "<<<assertion|h|first line\nsecond \"quoted\" \\ line|x=1>>>",
                 "backend-\"quoted\"",
-                r"native\u002dframe-replay/1",
+                r"native\u002dframe-replay/2",
             ),
         ] {
             let mut envelope: Value = serde_json::from_slice(fixture).unwrap();
@@ -992,16 +993,18 @@ mod tests {
             envelope["declared_domains"] = json!([]);
             assert!(schema.is_valid(&envelope), "{envelope}");
             let encoded = serde_json::to_string(&FrameTransport {
-                format: "native-frame-replay/1".into(),
+                format: FRAME_REPLAY_FORMAT.into(),
+                accounting_identity: FRAME_ACCOUNTING_IDENTITY.into(),
                 request: json!({}),
                 envelope,
             })
             .unwrap()
-            .replacen("native-frame-replay/1", wire_format, 1);
+            .replacen(FRAME_REPLAY_FORMAT, wire_format, 1);
             let raw = super::super::read_from(encoded.as_bytes(), encoded.len(), &cancel).unwrap();
-            assert_eq!(raw.value()["format"], "native-frame-replay/1");
+            assert_eq!(raw.value()["format"], FRAME_REPLAY_FORMAT);
             let transport: FrameTransport<'_> = raw.decode().unwrap();
-            assert_eq!(transport.format, "native-frame-replay/1");
+            assert_eq!(transport.format, FRAME_REPLAY_FORMAT);
+            assert_eq!(transport.accounting_identity, FRAME_ACCOUNTING_IDENTITY);
             let bound = u64::try_from(transport.envelope.get().len()).unwrap();
             let limits = fsl_replay::ReplayLimits::default();
             assert!(matches!(

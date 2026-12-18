@@ -1292,6 +1292,7 @@ fn run_with_providers(
 #[implements("FR-026-AC-1")]
 #[implements("FR-026-AC-2")]
 #[implements("FR-006-AC-34", "FR-026-AC-5", "FR-026-AC-6", "FR-026-AC-7")]
+#[implements("FR-026-AC-9", "FSpec-FR-323-AC-54")]
 pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandResult {
     use crate::frame_replay::IntakeError;
     use fsl_foundation::unique_json::UniqueJsonError;
@@ -1332,23 +1333,26 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
             .value()
             .get("format")
             .and_then(serde_json::Value::as_str);
-        if selected == Some("native-frame-replay/1") {
+        if selected == Some(crate::frame_replay::FRAME_REPLAY_FORMAT) {
             return Some(replay_frame(options, &caller, &raw, &cancel, format));
         }
         if let Some(other) =
             selected.filter(|selected| *selected != WireFormat::ReplayRequest.as_str())
         {
-            return Some(with_format(
-                CommandResult::input_refusal(
-                    Operation::Replay,
-                    format!(
-                        "`replay` reads a `{}` or `native-frame-replay/1` request; `{}` has format `{other}`",
-                        WireFormat::ReplayRequest.as_str(),
-                        options.path.display()
-                    ),
-                ),
-                format,
-            ));
+            let message = format!(
+                "`replay` reads a `{}` or `{}` request; `{}` has format `{other}`",
+                WireFormat::ReplayRequest.as_str(),
+                crate::frame_replay::FRAME_REPLAY_FORMAT,
+                options.path.display()
+            );
+            let refusal = OutcomeDocument::new(Operation::Replay, None, Category::Refusal)
+                .with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some("unknown-format"),
+                    Code::InvalidRequest.as_str(),
+                    None,
+                    message,
+                )]);
+            return Some(with_format(CommandResult::document(refusal), format));
         }
         None
     }) {

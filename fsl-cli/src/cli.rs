@@ -260,7 +260,7 @@ impl Verb {
                 "Executes a native-monitor/1 request over a record stream; --format json or text."
             }
             Self::Export => "Executes an export request; --output names its target file.",
-            Self::Replay => "Executes a native-replay/1 or retained native-frame-replay/1 request; --format json or text.",
+            Self::Replay => "Executes a native replay or retained native-frame-replay/2 request; --format json or text.",
             Self::Generate => {
                 "Executes a native-generate/1 request and returns typed per-item generation results; --output names the artifact directory."
             }

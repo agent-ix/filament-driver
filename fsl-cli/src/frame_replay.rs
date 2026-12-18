@@ -10,6 +10,12 @@ use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::unique_json::{self, Deep, UniqueJsonError};
 use ix_trace_rs::implements;
 
+/// The sole retained-frame document type admitted by the Driver.
+pub(crate) const FRAME_REPLAY_FORMAT: &str = "native-frame-replay/2";
+/// The accounting definition fixed by FR-336's retained-frame transport.
+pub(crate) const FRAME_ACCOUNTING_IDENTITY: &str = "filament.value.accounting/v2";
+const CHECKED_PACKAGE_FORMAT: &str = "filament.checked-package/v3";
+
 #[path = "frame_replay/decode.rs"]
 pub(crate) mod decode;
 
@@ -93,6 +99,8 @@ pub(crate) struct FrameTransport<
 > {
     #[serde(borrow)]
     pub(crate) format: Cow<'a, str>,
+    #[serde(borrow)]
+    pub(crate) accounting_identity: Cow<'a, str>,
     pub(crate) request: R,
     pub(crate) envelope: E,
 }
@@ -389,8 +397,10 @@ fn provision_path(root: &Path, path: &str) -> Result<PathBuf, IntakeError> {
 }
 
 /// Validate the exact published closed transport after raw duplicate admission.
-#[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
+#[implements("FR-026-AC-6", "FR-026-AC-9", "FSpec-FR-336-AC-24")]
 pub(crate) fn validate(document: &RawDocument, cancel: &Cancel) -> Result<(), IntakeError> {
+    poll(cancel)?;
+    validate_binding(document.value())?;
     poll(cancel)?;
     static SCHEMA: OnceLock<Result<jsonschema::Validator, String>> = OnceLock::new();
     let schema = SCHEMA
@@ -404,6 +414,39 @@ pub(crate) fn validate(document: &RawDocument, cancel: &Cancel) -> Result<(), In
         });
     }
     poll(cancel)
+}
+
+/// Check each identity and scalar limit before the request's provisions may
+/// be opened. The full schema also closes the two objects; decoding here
+/// checks the decimal-string domain and supplies the exact failed member.
+#[implements("FR-026-AC-9", "FSpec-FR-336-AC-24")]
+fn validate_binding(value: &serde_json::Value) -> Result<(), IntakeError> {
+    use decode::{member, scalars, text};
+
+    let fixed_member = |object, name, pointer, expected| {
+        let actual = text(member(object, name, pointer)?, &format!("{pointer}/{name}"))?;
+        if actual == expected {
+            Ok(())
+        } else {
+            Err(IntakeError::Shape {
+                pointer: format!("{pointer}/{name}"),
+                message: format!("expected {expected}, found {actual}"),
+            })
+        }
+    };
+    fixed_member(value, "format", "", FRAME_REPLAY_FORMAT)?;
+    fixed_member(value, "accounting_identity", "", FRAME_ACCOUNTING_IDENTITY)?;
+    let request = member(value, "request", "")?;
+    let package = member(request, "package", "/request")?;
+    fixed_member(package, "contract_version", "/request/package", CHECKED_PACKAGE_FORMAT)?;
+    fixed_member(package, "accounting_policy", "/request/package", FRAME_ACCOUNTING_IDENTITY)?;
+    let envelope = member(value, "envelope", "")?;
+    scalars(
+        member(request, "accounting_limits", "/request")?,
+        "/request/accounting_limits",
+    )?;
+    scalars(member(envelope, "run_limits", "/envelope")?, "/envelope/run_limits")?;
+    Ok(())
 }
 
 #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
@@ -421,7 +464,7 @@ fn schema_for(definition: &'static str) -> Result<jsonschema::Validator, String>
     let corpus = published("proposals/conformance-corpus-v1/schema.json")?;
     let package = published("proposals/checked-package-v2/schema.json")?;
     let registry = jsonschema::Registry::new()
-        .add("urn:filament:checked-package:v2", package)
+        .add("urn:filament:checked-package:v3", package)
         .map_err(|error| error.to_string())?
         .prepare()
         .map_err(|error| error.to_string())?;
@@ -518,9 +561,9 @@ mod tests {
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
     fn repeated_format_is_refused_in_both_lexical_orders_before_classification() {
         for bytes in [
-            br#"{"format":"native-frame-replay/1","format":"native-replay/1"}"#.as_slice(),
-            br#"{"format":"native-replay/1","format":"native-frame-replay/1"}"#.as_slice(),
-            br#"{"format":"native-frame-replay/1","request":{"x":{"a":1,"a":2}}}"#.as_slice(),
+            br#"{"format":"native-frame-replay/2","format":"native-replay/2"}"#.as_slice(),
+            br#"{"format":"native-replay/2","format":"native-frame-replay/2"}"#.as_slice(),
+            br#"{"format":"native-frame-replay/2","request":{"x":{"a":1,"a":2}}}"#.as_slice(),
         ] {
             let result = read_from(Cursor::new(bytes), bytes.len(), &Cancel::new());
             assert!(matches!(
@@ -533,10 +576,10 @@ mod tests {
     #[test]
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-27")]
     fn raw_bytes_accept_exact_ceiling_and_refuse_one_short_before_json() {
-        let bytes = br#"{"format":"native-frame-replay/1"}"#;
+        let bytes = br#"{"format":"native-frame-replay/2"}"#;
         let admitted = read_from(Cursor::new(bytes), bytes.len(), &Cancel::new())
             .expect("exactly admitted JSON");
-        assert_eq!(admitted.value()["format"], "native-frame-replay/1");
+        assert_eq!(admitted.value()["format"], FRAME_REPLAY_FORMAT);
         assert!(matches!(
             read_from(Cursor::new(bytes), bytes.len() - 1, &Cancel::new()),
             Err(IntakeError::Bytes { limit }) if limit == bytes.len() - 1
@@ -584,7 +627,7 @@ mod tests {
     #[trace("FR-026-AC-6", "FR-026-AC-7", "FSpec-FR-336-AC-27")]
     fn packet_original_byte_bound_and_cancel_precede_structural_decoding() {
         let admitted = read_from(
-            Cursor::new(br#"{"format":"native-frame-replay/1","request":{},"envelope":{}}"#),
+            Cursor::new(br#"{"format":"native-frame-replay/2","accounting_identity":"filament.value.accounting/v2","request":{},"envelope":{}}"#),
             256,
             &Cancel::new(),
         )
@@ -617,18 +660,96 @@ mod tests {
     #[trace("FR-026-AC-5", "FSpec-FR-336-AC-24")]
     fn admitted_transport_keeps_original_package_and_request_lexemes() {
         let bytes = br#"{
-          "format": "native-frame-replay/1",
+          "format": "native-frame-replay/2",
+          "accounting_identity": "filament.value.accounting/v2",
           "request": { "package" : { "node" : 123 }, "accounting_limits": {} },
           "envelope": {}
         }"#;
         let admitted = read_from(Cursor::new(bytes), bytes.len(), &Cancel::new())
             .expect("raw structural JSON admits without semantic dispatch");
         let transport: FrameTransport<'_> = admitted.decode().expect("borrow original members");
+        assert_eq!(transport.accounting_identity, FRAME_ACCOUNTING_IDENTITY);
         assert_eq!(
             transport.request.get(),
             r#"{ "package" : { "node" : 123 }, "accounting_limits": {} }"#
         );
         assert_eq!(transport.envelope.get(), "{}");
+    }
+
+    fn frame_binding_fixture() -> serde_json::Value {
+        let limits = serde_json::json!({
+            "integer_bits": "64", "decimal_digits": "20", "scale_expansion": "32",
+            "text_input_bytes": "128", "text_scalars": "64", "normalized_scalars": "64",
+            "unit_edges": "32", "value_occurrences": "64", "work_units": "77",
+            "result_units": "128", "projection_bytes": "256"
+        });
+        serde_json::json!({
+            "format": FRAME_REPLAY_FORMAT,
+            "accounting_identity": FRAME_ACCOUNTING_IDENTITY,
+            "request": {
+                "package": {
+                    "contract_version": CHECKED_PACKAGE_FORMAT,
+                    "accounting_policy": FRAME_ACCOUNTING_IDENTITY,
+                },
+                "accounting_limits": limits.clone(),
+                "byte_provision": [{"bytes_path": "missing-input-must-not-be-read.json"}],
+            },
+            "envelope": {"run_limits": limits},
+        })
+    }
+
+    #[test]
+    #[trace("FR-026-AC-9", "FSpec-FR-336-AC-24")]
+    fn frame_binding_refuses_invalid_formats_identities_and_limits_before_provision() {
+        use serde_json::json;
+
+        let fixture = frame_binding_fixture();
+        validate_binding(&fixture).expect("both complete limit objects and fixed identities admit");
+        for (pointer, replacement) in [
+            ("/format", Some(json!("native-frame-replay/1"))),
+            ("/accounting_identity", None),
+            ("/accounting_identity", Some(json!(17))),
+            ("/accounting_identity", Some(json!("filament.value.accounting/v1"))),
+            ("/request/package/contract_version", Some(json!("filament.checked-package/v2"))),
+            ("/request/package/accounting_policy", None),
+            ("/request/package/accounting_policy", Some(json!("filament.value.accounting/v99"))),
+            ("/request/accounting_limits/work_units", None),
+            ("/request/accounting_limits/projection_bytes", Some(json!("18446744073709551616"))),
+            ("/envelope/run_limits/projection_bytes", None),
+            ("/envelope/run_limits/work_units", Some(json!(77))),
+            ("/envelope/run_limits/work_units", Some(json!("077"))),
+        ] {
+            let mut invalid = fixture.clone();
+            if let Some(replacement) = replacement {
+                *invalid.pointer_mut(pointer).expect("existing fixture member") = replacement;
+            } else {
+                let (parent, member) = pointer.rsplit_once('/').expect("member pointer");
+                invalid.pointer_mut(parent).expect("fixture object")
+                    .as_object_mut().expect("member's object").remove(member).unwrap();
+            }
+            let bytes = serde_json::to_vec(&invalid).unwrap();
+            let raw = read_from(Cursor::new(&bytes), bytes.len(), &Cancel::new()).unwrap();
+            assert!(matches!(
+                raw.frame(&Cancel::new()),
+                Err(IntakeError::Shape { pointer: actual, .. }) if actual == pointer
+            ), "invalid member {pointer} must refuse before provision or schema admission");
+        }
+    }
+
+    #[test]
+    #[trace("FR-026-AC-9", "FSpec-FR-336-AC-24")]
+    fn frame_binding_keeps_both_original_scalar_limit_objects() {
+        let mut fixture = frame_binding_fixture();
+        fixture["envelope"]["run_limits"]["work_units"] = serde_json::json!("91");
+        validate_binding(&fixture).expect("shape admission does not compare admitted numbers");
+        let bytes = serde_json::to_vec(&fixture).unwrap();
+        let raw = read_from(Cursor::new(&bytes), bytes.len(), &Cancel::new()).unwrap();
+        let transport: FrameTransport<'_> = raw.decode().unwrap();
+        let request: serde_json::Value = serde_json::from_str(transport.request.get()).unwrap();
+        let packet: serde_json::Value = serde_json::from_str(transport.envelope.get()).unwrap();
+        assert_eq!(request["accounting_limits"], fixture["request"]["accounting_limits"]);
+        assert_eq!(packet["run_limits"], fixture["envelope"]["run_limits"]);
+        assert_ne!(request["accounting_limits"], packet["run_limits"]);
     }
 
     #[test]
