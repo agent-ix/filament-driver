@@ -1,31 +1,23 @@
 ---
 id: TC-015
-title: "Invoke AOT with current checked request inputs"
+title: "Admit execution provider records through native and process boundaries"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-driver/FR-008
     type: verifies
 ---
-# TC-015: Invoke AOT with current checked request inputs
+# TC-015: Admit execution provider records through native and process boundaries
 
 ## Description
 
-Verify that the driver dispatches an AOT-selected request to FSL's AOT
-backend with the checked package and settings from that request and preserves
-the backend's typed result.
+Verify that native and framed process execution reply admission preserve the
+owner's typed records and original request indices.
 
-Scope: FR-008-AC-1 through FR-008-AC-5.
+Scope: FR-008-AC-3 through FR-008-AC-5.
 
 ## Test Procedure
 
-Use a recording AOT backend and submit a request with a checked package,
-selected entries, accounting and preparation limits, cancellation handle and
-named toolchain. Have the backend return a typed evaluation. Repeat with a
-typed preparation failure, and with the prepared executable unavailable
-before execution. In the last case the backend shall return a typed fault.
-Record all backend calls.
-
-Independently exercise the execution exchange carrier through native admission
+Exercise the execution exchange carrier through native admission
 and a Rust fixture child using the real PL-3 frame reader. Return sparse,
 out-of-order item replies and then inject duplicate, unexpected and mismatched
 identities, unknown format/identity, a grant ordinal gap, an unequal final
@@ -40,20 +32,13 @@ This is a fixture of the vector's records; the real checked source and
 generated executable comparison remains part of AOT conformance.
 
 Test location: fixture-provider qualification in the Driver and CLI. Real
-generator/child execution and interpreter parity require the FSL AOT backend.
+generator/child execution and interpreter parity require the FSL AOT backend
+owned by QSL-1956.
 
 ## Expected Results
 
-- The AOT backend receives only the checked package and entries produced for
-  the current request, with its exact limits, cancellation handle and named
-  toolchain.
-- The driver's result equals the backend's typed evaluation or typed
-  preparation failure, including the typed fault when the prepared
-  executable is unavailable.
-- The driver makes no interpreter or alternate-engine call after either
-  failure.
-- AOT/interpreter semantic parity is verified by the FSL ADR-029 EB-5
-  conformance evidence, not re-specified by this driver-boundary test.
+- AOT/interpreter semantic parity belongs to the FSL ADR-029 EB-5 conformance
+  evidence and the QSL-1956 backend implementation.
 - Both admission paths retain the same ordered per-item settlements and exact
   owner result, grant, paid-prefix, loss and stop data. Missing items retain
   their index, and malformed bodies never publish an admitted result.
