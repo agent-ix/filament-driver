@@ -306,3 +306,68 @@ pub fn admit_execution_reply<'a, E: Eq, I, P: Eq, G, O, S, L, F, V>(
     check_cancel()?;
     Ok(admitted)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        admit_execution_reply, AdmissionError, CommittedGrant, ExecutionBatch, ExecutionReply,
+        ExecutionReplyItem, ExecutionSettlement, Terminal,
+    };
+    use filament_exact::Cancel;
+
+    fn request() -> ExecutionBatch<&'static str, (), u64> {
+        ExecutionBatch::new(vec![super::ExecutionItem {
+            request_index: 0,
+            entry: "entry",
+            input: (),
+            initial_paid: 0,
+        }])
+        .expect("the fixture request index is valid")
+    }
+
+    fn stopped_reply(
+        grants: Vec<CommittedGrant<(), u64>>,
+        prefix_length: u64,
+        paid: u64,
+    ) -> ExecutionReply<&'static str, ExecutionSettlement<(), u64, (), &'static str, (), ()>> {
+        ExecutionReply::new(vec![ExecutionReplyItem {
+            request_index: 0,
+            entry: "entry",
+            settlement: ExecutionSettlement::Evaluated {
+                grants,
+                prefix_length,
+                paid,
+                terminal: Terminal::Stopped { stop: "work-limit" },
+                losses: Vec::new(),
+            },
+        }])
+    }
+
+    #[test]
+    fn refuses_prefix_length_larger_than_grant_count() {
+        let reply = stopped_reply(
+            vec![CommittedGrant {
+                ordinal: 0,
+                record: (),
+                paid: 1,
+            }],
+            3,
+            1,
+        );
+
+        let result =
+            admit_execution_reply(&request(), &reply, &Cancel::new(), |_, _| Ok::<(), ()>(()));
+
+        assert_eq!(result, Err(AdmissionError::PaidPrefix(0)));
+    }
+
+    #[test]
+    fn refuses_zero_grant_stop_with_paid_snapshot_changed_from_initial() {
+        let reply = stopped_reply(Vec::new(), 0, 1);
+
+        let result =
+            admit_execution_reply(&request(), &reply, &Cancel::new(), |_, _| Ok::<(), ()>(()));
+
+        assert_eq!(result, Err(AdmissionError::PaidPrefix(0)));
+    }
+}
