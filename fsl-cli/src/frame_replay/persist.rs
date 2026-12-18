@@ -561,8 +561,7 @@ impl Serialize for RequestView<'_> {
             occurrence_key: Option<()>,
             over: Option<()>,
         }
-        let mut object = serializer.serialize_struct("ReplayRequest", 15)?;
-        object.serialize_field("accounting_policy", FRAME_ACCOUNTING_IDENTITY)?;
+        let mut object = serializer.serialize_struct("ReplayRequest", 14)?;
         object.serialize_field("package", &package)?;
         object.serialize_field("profile_selections", &Profiles(&wire.profile_selections))?;
         object.serialize_field("dependencies", &Dependencies(&wire.dependencies))?;
@@ -1077,7 +1076,11 @@ mod tests {
         assert_eq!(transport.accounting_identity, FRAME_ACCOUNTING_IDENTITY);
         let request: serde_json::Value = serde_json::from_str(transport.request.get()).unwrap();
         let envelope: serde_json::Value = serde_json::from_str(transport.envelope.get()).unwrap();
-        assert_eq!(request["accounting_policy"], FRAME_ACCOUNTING_IDENTITY);
+        assert!(request.get("accounting_policy").is_none());
+        assert_eq!(
+            request["package"]["accounting_identity"],
+            FRAME_ACCOUNTING_IDENTITY
+        );
         assert_eq!(
             request["accounting_limits"],
             serde_json::to_value(Scalars(&accounting_limits)).unwrap()
