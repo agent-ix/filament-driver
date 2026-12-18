@@ -35,8 +35,9 @@ stderr (FR-002). The process exits with the outcome's FR-285 exit code. FR-023 s
 the request's `clocks` refusal; this requirement states the verb's output.
 
 For `native-frame-replay/2`, the driver SHALL admit the closed retained
-request/envelope transport with its required `accounting_identity` set to
-`filament.value.accounting/v2`. The fixed identity describes the one accounting
+request/envelope transport with its required `accounting_identity` and nested
+`request.accounting_policy` set to `filament.value.accounting/v2`.
+The fixed identity describes the one accounting
 definition. Before provisioning any original input, the driver SHALL refuse an
 unknown transport format, a missing or invalid accounting identity, a package
 whose version or accounting identity differs from the current checked-package
@@ -151,7 +152,7 @@ its input arm.
 | FR-026-AC-6 | Duplicate members at any retained-frame transport depth, including both lexical orders of duplicate `format`, unknown members, malformed scalars and unavailable independently selected inputs refuse before frame dispatch; machine/text outcomes retain the existing stream and exit discipline. | Test (TC-042) |
 | FR-026-AC-7 | Unequal raw request/envelope accounting values refuse correspondence before a stage replacement can hide the mismatch; equal raw values with an above-grant effective replacement refuse bounds. Both perform zero frame dispatches. Cancellation observed at the final pre-dispatch poll likewise performs zero dispatches. | Test (TC-042) |
 | FR-026-AC-8 | The codec persists the actual typed producer wire/packet before replay consumes it, retaining original sources/documents and complete ordered identities. A fresh reader recovers the same native selection and packet semantics. Exact configured output admission succeeds; one-short admission, cancellation or I/O failure leaves no completed partial artifact. The capture records actual output size and grant without substituting a backend stream bound. | Test (TC-042) |
-| FR-026-AC-9 | The writer produces a `native-frame-replay/2` transport with the fixed `accounting_identity` and both complete scalar limit objects. An old `native-frame-replay/1` format refuses as `invalid-request`/`unknown-format` (exit 20) at intake before package resolution or backend selection. An absent, malformed or foreign outer accounting identity, a foreign checked-package format or accounting binding in the nested request, and an absent or malformed member of either `request.accounting_limits` or `envelope.run_limits` each refuse at that member before a request-relative provision is read or a frame replay dispatches. | Test |
+| FR-026-AC-9 | The writer produces a `native-frame-replay/2` transport with the fixed `accounting_identity` and `request.accounting_policy` and both complete scalar limit objects. An old `native-frame-replay/1` format refuses as `invalid-request`/`unknown-format` (exit 20) at intake before package resolution or backend selection. An absent, malformed or foreign outer or nested request accounting identity, a foreign checked-package format or accounting binding in the nested request, and an absent or malformed member of either `request.accounting_limits` or `envelope.run_limits` each refuse at that member before a request-relative provision is read or a frame replay dispatches. | Test |
 
 ## Dependencies
 

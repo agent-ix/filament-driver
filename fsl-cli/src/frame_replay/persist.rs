@@ -561,7 +561,8 @@ impl Serialize for RequestView<'_> {
             occurrence_key: Option<()>,
             over: Option<()>,
         }
-        let mut object = serializer.serialize_struct("ReplayRequest", 14)?;
+        let mut object = serializer.serialize_struct("ReplayRequest", 15)?;
+        object.serialize_field("accounting_policy", FRAME_ACCOUNTING_IDENTITY)?;
         object.serialize_field("package", &package)?;
         object.serialize_field("profile_selections", &Profiles(&wire.profile_selections))?;
         object.serialize_field("dependencies", &Dependencies(&wire.dependencies))?;
@@ -950,6 +951,146 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    #[trace("FR-026-AC-8", "FR-026-AC-9", "FSpec-FR-336-AC-24")]
+    fn typed_transport_writer_keeps_the_fixed_identity_and_independent_limits() {
+        use filament_exact::Identifier;
+        use fsl_foundation::QualifiedName;
+        use fsl_replay::{Origin, ReplayPackage, RequestTargetWire, Role};
+        use fsl_replay_base::witness::Witness;
+        use fsl_semantics_model::model::observation::DocumentRef;
+
+        // This fixture exercises the transport serializer only. Native package
+        // and replay admission belong to the typed reader and Codegen.
+        let package_bytes = br#"{"accounting_policy":"filament.value.accounting/v2","contract_version":"filament.checked-package/v3","name":"fixture"}"#;
+        let package = ReplayPackage::read(package_bytes, u64::MAX).unwrap();
+        let node = NodeKey::new(
+            "fixture",
+            vec![filament_exact::PathSegment::Text("frame".into())],
+            0,
+        )
+        .unwrap();
+        let id = fsl_package_base::wire_id::structural_id(&node);
+        let graph = WireGraph::new([&id]).unwrap();
+        let identity = fsl_package_base::ObligationIdentity::new(node.clone(), None, 0);
+        let occurrence = OccurrenceKey::new(node.clone(), Origin::new(Role::new("generated"), 0));
+        let target = ReplayTargetMembers {
+            frame_operation: Some(FrameOperation {
+                object: QualifiedName::new(vec![
+                    Identifier::new("M").unwrap(),
+                    Identifier::new("T").unwrap(),
+                ])
+                .unwrap(),
+                operation: Identifier::new("deposit").unwrap(),
+            }),
+            ..Default::default()
+        };
+        let witness = Witness::parse("<<<assertion|h|plain check|x=1>>>").unwrap();
+        let accounting_limits = ScalarLimits {
+            integer_bits: 64,
+            decimal_digits: 20,
+            scale_expansion: 32,
+            text_input_bytes: 128,
+            text_scalars: 64,
+            normalized_scalars: 64,
+            unit_edges: 32,
+            value_occurrences: 64,
+            work_units: 71,
+            result_units: 128,
+            projection_bytes: 256,
+        };
+        let run_limits = ScalarLimits {
+            work_units: 83,
+            ..accounting_limits
+        };
+        let wire = ReplayRequestWire {
+            package,
+            profile_selections: Vec::new(),
+            dependencies: Vec::new(),
+            replay_target: RequestTargetWire {
+                members: target.clone(),
+                ..Default::default()
+            },
+            source: ReplaySource::Witness(witness.clone()),
+            invocation: None,
+            observation: None,
+            source_invocation: None,
+            certificate: None,
+            obligation_identity: identity.clone(),
+            backend: "fixture-backend".into(),
+            state_environment: Default::default(),
+            accounting_limits,
+            stage_limits: Default::default(),
+            supplied_limits: None,
+            object_environment: None,
+            declared_domains: Vec::new(),
+            byte_provision: Vec::new(),
+            documents: Vec::new(),
+        };
+        let packet = WitnessPacket {
+            obligation_identity: Some(identity),
+            occurrence_key: Some(occurrence.clone()),
+            clause_node: Some(node.clone()),
+            replay_target: target,
+            profile_selections: Some(Vec::new()),
+            run_limits: Some(run_limits),
+            declared_domains: Some(Vec::new()),
+            backend: Some("fixture-backend".into()),
+            trace_position: Some(None),
+            source: Some(EnvelopeSource::Witness(witness)),
+            family_payload: Some(FrameCounterexample {
+                anchor: node.clone(),
+                frame: node,
+                occurrence,
+                invocation: DocumentRef {
+                    authority: "fixture".into(),
+                    identity: "invocation".into(),
+                },
+                change: ClaimedChange::FieldWrite {
+                    object: object("account"),
+                    field: "audit".into(),
+                },
+            }),
+        };
+        let context = Context {
+            graph: &graph,
+            node_failure: RefCell::new(None),
+        };
+        let rows = provisions(&wire).unwrap();
+        let view = FrameTransport {
+            format: FRAME_REPLAY_FORMAT.into(),
+            accounting_identity: FRAME_ACCOUNTING_IDENTITY.into(),
+            request: RequestView {
+                wire: &wire,
+                rows: &rows,
+                context: &context,
+            },
+            envelope: PacketView {
+                packet: &packet,
+                context: &context,
+            },
+        };
+        let bytes = serde_json::to_vec(&view).unwrap();
+        let raw = super::super::read_from(bytes.as_slice(), bytes.len(), &Cancel::new()).unwrap();
+        let transport: FrameTransport<'_> = raw.decode().unwrap();
+        assert_eq!(transport.accounting_identity, FRAME_ACCOUNTING_IDENTITY);
+        let request: serde_json::Value = serde_json::from_str(transport.request.get()).unwrap();
+        let envelope: serde_json::Value = serde_json::from_str(transport.envelope.get()).unwrap();
+        assert_eq!(request["accounting_policy"], FRAME_ACCOUNTING_IDENTITY);
+        assert_eq!(
+            request["accounting_limits"],
+            serde_json::to_value(Scalars(&accounting_limits)).unwrap()
+        );
+        assert_eq!(
+            envelope["run_limits"],
+            serde_json::to_value(Scalars(&run_limits)).unwrap()
+        );
+        assert_ne!(request["accounting_limits"], envelope["run_limits"]);
+        let request_raw: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
+            serde_json::from_str(transport.request.get()).unwrap();
+        assert_eq!(request_raw["package"].get().as_bytes(), package_bytes);
+    }
 
     #[test]
     #[trace("FR-026-AC-5", "FR-026-AC-8", "FR-026-AC-9", "FSpec-FR-336-AC-24")]

@@ -437,15 +437,34 @@ fn validate_binding(value: &serde_json::Value) -> Result<(), IntakeError> {
     fixed_member(value, "format", "", FRAME_REPLAY_FORMAT)?;
     fixed_member(value, "accounting_identity", "", FRAME_ACCOUNTING_IDENTITY)?;
     let request = member(value, "request", "")?;
+    fixed_member(
+        request,
+        "accounting_policy",
+        "/request",
+        FRAME_ACCOUNTING_IDENTITY,
+    )?;
     let package = member(request, "package", "/request")?;
-    fixed_member(package, "contract_version", "/request/package", CHECKED_PACKAGE_FORMAT)?;
-    fixed_member(package, "accounting_policy", "/request/package", FRAME_ACCOUNTING_IDENTITY)?;
+    fixed_member(
+        package,
+        "contract_version",
+        "/request/package",
+        CHECKED_PACKAGE_FORMAT,
+    )?;
+    fixed_member(
+        package,
+        "accounting_policy",
+        "/request/package",
+        FRAME_ACCOUNTING_IDENTITY,
+    )?;
     let envelope = member(value, "envelope", "")?;
     scalars(
         member(request, "accounting_limits", "/request")?,
         "/request/accounting_limits",
     )?;
-    scalars(member(envelope, "run_limits", "/envelope")?, "/envelope/run_limits")?;
+    scalars(
+        member(envelope, "run_limits", "/envelope")?,
+        "/envelope/run_limits",
+    )?;
     Ok(())
 }
 
@@ -687,6 +706,7 @@ mod tests {
             "format": FRAME_REPLAY_FORMAT,
             "accounting_identity": FRAME_ACCOUNTING_IDENTITY,
             "request": {
+                "accounting_policy": FRAME_ACCOUNTING_IDENTITY,
                 "package": {
                     "contract_version": CHECKED_PACKAGE_FORMAT,
                     "accounting_policy": FRAME_ACCOUNTING_IDENTITY,
@@ -709,30 +729,58 @@ mod tests {
             ("/format", Some(json!("native-frame-replay/1"))),
             ("/accounting_identity", None),
             ("/accounting_identity", Some(json!(17))),
-            ("/accounting_identity", Some(json!("filament.value.accounting/v1"))),
-            ("/request/package/contract_version", Some(json!("filament.checked-package/v2"))),
+            (
+                "/accounting_identity",
+                Some(json!("filament.value.accounting/v1")),
+            ),
+            ("/request/accounting_policy", None),
+            ("/request/accounting_policy", Some(json!(17))),
+            (
+                "/request/accounting_policy",
+                Some(json!("filament.value.accounting/v1")),
+            ),
+            (
+                "/request/package/contract_version",
+                Some(json!("filament.checked-package/v2")),
+            ),
             ("/request/package/accounting_policy", None),
-            ("/request/package/accounting_policy", Some(json!("filament.value.accounting/v99"))),
+            (
+                "/request/package/accounting_policy",
+                Some(json!("filament.value.accounting/v99")),
+            ),
             ("/request/accounting_limits/work_units", None),
-            ("/request/accounting_limits/projection_bytes", Some(json!("18446744073709551616"))),
+            (
+                "/request/accounting_limits/projection_bytes",
+                Some(json!("18446744073709551616")),
+            ),
             ("/envelope/run_limits/projection_bytes", None),
             ("/envelope/run_limits/work_units", Some(json!(77))),
             ("/envelope/run_limits/work_units", Some(json!("077"))),
         ] {
             let mut invalid = fixture.clone();
             if let Some(replacement) = replacement {
-                *invalid.pointer_mut(pointer).expect("existing fixture member") = replacement;
+                *invalid
+                    .pointer_mut(pointer)
+                    .expect("existing fixture member") = replacement;
             } else {
                 let (parent, member) = pointer.rsplit_once('/').expect("member pointer");
-                invalid.pointer_mut(parent).expect("fixture object")
-                    .as_object_mut().expect("member's object").remove(member).unwrap();
+                invalid
+                    .pointer_mut(parent)
+                    .expect("fixture object")
+                    .as_object_mut()
+                    .expect("member's object")
+                    .remove(member)
+                    .unwrap();
             }
             let bytes = serde_json::to_vec(&invalid).unwrap();
             let raw = read_from(Cursor::new(&bytes), bytes.len(), &Cancel::new()).unwrap();
-            assert!(matches!(
-                raw.frame(&Cancel::new()),
-                Err(IntakeError::Shape { pointer: actual, .. }) if actual == pointer
-            ), "invalid member {pointer} must refuse before provision or schema admission");
+            assert!(
+                matches!(
+                    raw.frame(&Cancel::new()),
+                    Err(IntakeError::Shape { pointer: actual, .. }) if actual == pointer
+                ),
+                "invalid member {pointer} must refuse before provision or schema admission"
+            );
         }
     }
 
@@ -747,7 +795,10 @@ mod tests {
         let transport: FrameTransport<'_> = raw.decode().unwrap();
         let request: serde_json::Value = serde_json::from_str(transport.request.get()).unwrap();
         let packet: serde_json::Value = serde_json::from_str(transport.envelope.get()).unwrap();
-        assert_eq!(request["accounting_limits"], fixture["request"]["accounting_limits"]);
+        assert_eq!(
+            request["accounting_limits"],
+            fixture["request"]["accounting_limits"]
+        );
         assert_eq!(packet["run_limits"], fixture["envelope"]["run_limits"]);
         assert_ne!(request["accounting_limits"], packet["run_limits"]);
     }
