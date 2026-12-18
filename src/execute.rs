@@ -236,6 +236,7 @@ mod tests {
     use fsl_replay_spine::spine::{CompileRefusal, RunRefusal};
     use fsl_semantics_model::model::dispatch::GeneralizationClosure;
     use fsl_semantics_model::model::domain_package::DomainPackageRecord;
+    use ix_trace_rs::trace;
     use fsl_semantics_model::model::object_environment::ObjectEnvironment;
     use fsl_semantics_model::model::population::{
         AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
@@ -718,7 +719,7 @@ mod tests {
         );
     }
 
-    /// Trace: FR-004-AC-3, unavailable engines are unsupported before work.
+    #[trace("FR-004-AC-3")]
     #[test]
     fn unavailable_engines_refuse_without_substitution() {
         for engine in [ExecutionEngine::Aot, ExecutionEngine::Jit] {
