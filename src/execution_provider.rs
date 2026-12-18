@@ -237,7 +237,8 @@ fn prefix_matches<G, P: Eq, O, S, L, F>(
 /// the stop or outcome, losses and caller inputs. It validates the actual
 /// accounting schedule and semantic payload, which this carrier cannot infer.
 /// Successful admission returns borrowed records in request order and never
-/// reconstructs an owner result. A body failure publishes no settlements.
+/// reconstructs an owner result. The checker is a validation-only operation;
+/// a body failure publishes no settlements.
 #[implements("FR-008-AC-3", "FR-008-AC-4", "FR-008-AC-5")]
 pub fn admit_execution_reply<'a, E: Eq, I, P: Eq, G, O, S, L, F, V>(
     request: &ExecutionBatch<E, I, P>,
@@ -271,24 +272,26 @@ pub fn admit_execution_reply<'a, E: Eq, I, P: Eq, G, O, S, L, F, V>(
         if item.entry != expected.entry {
             return Err(AdmissionError::WrongEntry(index));
         }
+        answered.insert(index, item);
+    }
+    let mut admitted = Vec::with_capacity(request.items.len());
+    for expected in &request.items {
+        check_cancel()?;
+        let index = expected.request_index;
+        let Some(item) = answered.get(&index) else {
+            admitted.push(ItemAdmission::MissingTerminalRecord {
+                request_index: index,
+            });
+            continue;
+        };
         if !prefix_matches(&expected.initial_paid, &item.settlement) {
             return Err(AdmissionError::PaidPrefix(index));
         }
-        check_owner(expected, &item.settlement)
-            .map_err(|cause| AdmissionError::Owner { index, cause })?;
-        answered.insert(index, item);
+        let checked = check_owner(expected, &item.settlement);
+        check_cancel()?;
+        checked.map_err(|cause| AdmissionError::Owner { index, cause })?;
+        admitted.push(ItemAdmission::Answered(*item));
     }
     check_cancel()?;
-    Ok(request
-        .items
-        .iter()
-        .map(|item| {
-            answered.get(&item.request_index).map_or(
-                ItemAdmission::MissingTerminalRecord {
-                    request_index: item.request_index,
-                },
-                |answer| ItemAdmission::Answered(*answer),
-            )
-        })
-        .collect())
+    Ok(admitted)
 }

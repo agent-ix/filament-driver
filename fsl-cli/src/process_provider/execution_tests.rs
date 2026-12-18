@@ -188,7 +188,13 @@ fn execution_provider_real_reader_preserves_exact_typed_items() {
     let mut session = start("ordinary", None);
     let reply = exchange(&mut session, &request, &cancel).unwrap();
     session.shutdown().unwrap();
-    let native = admit_execution_reply(&request, &reply, &cancel, check_owner).unwrap();
+    let mut checked = Vec::new();
+    let native = admit_execution_reply(&request, &reply, &cancel, |item, settlement| {
+        checked.push(item.request_index);
+        check_owner(item, settlement)
+    })
+    .unwrap();
+    assert_eq!(checked, [0, 1, 2, 3, 4]);
     assert_eq!(native.len(), 5);
     for (requested, admitted) in request.items().iter().zip(native.iter()) {
         let ItemAdmission::Answered(answer) = admitted else {
@@ -208,6 +214,15 @@ fn execution_provider_real_reader_preserves_exact_typed_items() {
         ItemAdmission::MissingTerminalRecord { request_index: 0 }
     );
     assert_eq!(&partial[1..], &native[1..]);
+    let during_admission = Cancel::new();
+    let result = admit_execution_reply(&request, &reply, &during_admission, |_, _| {
+        during_admission.cancel(CancelCause::Requested);
+        Err("owner rejection concurrent with caller cancellation")
+    });
+    assert_eq!(
+        result,
+        Err(AdmissionError::Cancelled(CancelCause::Requested))
+    );
 }
 
 #[trace("FR-008-AC-3", "FR-008-AC-4")]
