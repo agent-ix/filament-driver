@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Execution provider exchange and admission, shared by native and process adapters.
+//!
+//! The owning evaluator supplies the typed semantic payloads and checks their
+//! meaning. This boundary joins items and validates the structural paid prefix.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use filament_exact::{Cancel, CancelCause};
+use ix_trace_rs::implements;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+enum Format {
+    #[serde(rename = "filament.execution-provider/v1")]
+    Execution,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+enum AccountingIdentity {
+    #[serde(rename = "filament.value.accounting/v2")]
+    Coarse,
+}
+
+/// An ordered batch of the owner's admitted execution inputs.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionBatch<E, I, P> {
+    format: Format,
+    accounting_identity: AccountingIdentity,
+    items: Vec<ExecutionItem<E, I, P>>,
+}
+
+impl<E, I, P> ExecutionBatch<E, I, P> {
+    /// Bind the inputs to the sole execution exchange format and accounting identity.
+    pub fn new(items: Vec<ExecutionItem<E, I, P>>) -> Result<Self, IndexError> {
+        validate_indices(items.iter().map(|item| item.request_index))?;
+        Ok(Self {
+            format: Format::Execution,
+            accounting_identity: AccountingIdentity::Coarse,
+            items,
+        })
+    }
+
+    /// The items in the caller's request order.
+    pub fn items(&self) -> &[ExecutionItem<E, I, P>] {
+        &self.items
+    }
+}
+
+/// The owner-supplied identity and execution inputs of one requested entry.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionItem<E, I, P> {
+    /// The original request index, independent of reply order.
+    pub request_index: u64,
+    /// Exact owner-supplied prepared entry binding.
+    pub entry: E,
+    /// Owner's admitted arguments, limits and other execution inputs.
+    pub input: I,
+    /// Paid snapshot before the first reported grant.
+    pub initial_paid: P,
+}
+
+/// One committed logical grant in the owner's reference order.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommittedGrant<G, P> {
+    /// Zero-based ordinal in the paid prefix of this item.
+    pub ordinal: u64,
+    /// Exact typed owner grant data.
+    pub record: G,
+    /// Owner's immutable paid snapshot after this grant.
+    pub paid: P,
+}
+
+/// Typed terminal data. A stopped evaluation cannot contain a completed value.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Terminal<O, S> {
+    /// Owner's completed, undefined or otherwise ordinarily settled outcome.
+    Settled {
+        /// Exact typed outcome.
+        outcome: O,
+    },
+    /// Owner's typed stop at the denied or fixed pending event.
+    Stopped {
+        /// Exact typed stop data.
+        stop: S,
+    },
+}
+
+/// The two different stages at which the selected entry can settle.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "stage", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum ExecutionSettlement<G, P, O, S, L, F> {
+    /// Evaluation data produced by the owner's logical cursor.
+    Evaluated {
+        /// Successful grants, in the canonical event order.
+        grants: Vec<CommittedGrant<G, P>>,
+        /// Length of the paid event prefix at settlement.
+        prefix_length: u64,
+        /// Paid snapshot at settlement, unchanged for a denied or cancelled event.
+        paid: P,
+        /// The typed outcome or stop supplied by the owner.
+        terminal: Terminal<O, S>,
+        /// Located losses supplied by the owner.
+        losses: Vec<L>,
+    },
+    /// Preparation stopped before logical evaluation.
+    PreparationFailed {
+        /// Owner's typed preparation failure, including unavailable tool or target.
+        failure: F,
+    },
+}
+
+/// A reply item travels with its original request index and entry identity.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionReplyItem<E, R> {
+    /// Request index from the corresponding input item.
+    pub request_index: u64,
+    /// Exact prepared entry binding from that input.
+    pub entry: E,
+    /// Owner-supplied execution settlement.
+    pub settlement: R,
+}
+
+/// One execution provider body, with no semantic policy selector.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionReply<E, R> {
+    format: Format,
+    accounting_identity: AccountingIdentity,
+    items: Vec<ExecutionReplyItem<E, R>>,
+}
+
+impl<E, R> ExecutionReply<E, R> {
+    /// Construct the provider reply. Admission checks item completeness and identity.
+    pub fn new(items: Vec<ExecutionReplyItem<E, R>>) -> Self {
+        Self {
+            format: Format::Execution,
+            accounting_identity: AccountingIdentity::Coarse,
+            items,
+        }
+    }
+}
+
+/// Invalid index in an input or response body.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum IndexError {
+    /// An index cannot round-trip in the canonical JSON integer range.
+    #[error("request index {0} is outside the wire count range")]
+    OutOfRange(u64),
+    /// Two records share one request index.
+    #[error("duplicate request index {0}")]
+    Duplicate(u64),
+}
+
+fn validate_indices(indices: impl Iterator<Item = u64>) -> Result<(), IndexError> {
+    let mut seen = BTreeSet::new();
+    for index in indices {
+        if index > fsl_analyze::provider::ProviderLimits::MAX_VALUE {
+            return Err(IndexError::OutOfRange(index));
+        }
+        if !seen.insert(index) {
+            return Err(IndexError::Duplicate(index));
+        }
+    }
+    Ok(())
+}
+
+/// Admission failure invalidating the complete reply body.
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
+pub enum AdmissionError<V> {
+    /// The caller cancelled before publication.
+    #[error("execution exchange cancelled: {0:?}")]
+    Cancelled(CancelCause),
+    /// The request or response contains invalid indices.
+    #[error(transparent)]
+    Index(#[from] IndexError),
+    /// Reply to an index not in the request.
+    #[error("unrequested execution result at index {0}")]
+    Unexpected(u64),
+    /// Reply entry identity differs from the admitted request.
+    #[error("wrong execution entry at index {0}")]
+    WrongEntry(u64),
+    /// Logical prefix has an ordinal gap, inconsistent length or unequal final snapshot.
+    #[error("inconsistent paid prefix at index {0}")]
+    PaidPrefix(u64),
+    /// The evaluator rejected the typed logical or preparation data.
+    #[error("owner rejected execution result {index}: {cause}")]
+    Owner {
+        /// Original request index.
+        index: u64,
+        /// Owner's rejection data.
+        cause: V,
+    },
+}
+
+/// Each original request has an admitted reply or a typed missing terminal record.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ItemAdmission<'a, E, R> {
+    /// Exact original reply after all records in the body have passed admission.
+    Answered(&'a ExecutionReplyItem<E, R>),
+    /// The provider omitted this requested item.
+    MissingTerminalRecord {
+        /// Original request index.
+        request_index: u64,
+    },
+}
+
+fn prefix_matches<G, P: Eq, O, S, L, F>(
+    initial: &P,
+    settlement: &ExecutionSettlement<G, P, O, S, L, F>,
+) -> bool {
+    let ExecutionSettlement::Evaluated {
+        grants,
+        prefix_length,
+        paid,
+        ..
+    } = settlement
+    else {
+        return true;
+    };
+    u64::try_from(grants.len()) == Ok(*prefix_length)
+        && grants
+            .iter()
+            .enumerate()
+            .all(|(index, grant)| u64::try_from(index) == Ok(grant.ordinal))
+        && grants.last().map_or(initial, |grant| &grant.paid) == paid
+}
+
+/// Admit an execution reply with the owning evaluator's required semantic check.
+///
+/// The checker receives the complete original records, including every grant,
+/// the stop or outcome, losses and caller inputs. It validates the actual
+/// accounting schedule and semantic payload, which this carrier cannot infer.
+/// Successful admission returns borrowed records in request order and never
+/// reconstructs an owner result. A body failure publishes no settlements.
+#[implements("FR-008-AC-3", "FR-008-AC-4", "FR-008-AC-5")]
+pub fn admit_execution_reply<'a, E: Eq, I, P: Eq, G, O, S, L, F, V>(
+    request: &ExecutionBatch<E, I, P>,
+    reply: &'a ExecutionReply<E, ExecutionSettlement<G, P, O, S, L, F>>,
+    cancel: &Cancel,
+    mut check_owner: impl FnMut(
+        &ExecutionItem<E, I, P>,
+        &ExecutionSettlement<G, P, O, S, L, F>,
+    ) -> Result<(), V>,
+) -> Result<Vec<ItemAdmission<'a, E, ExecutionSettlement<G, P, O, S, L, F>>>, AdmissionError<V>> {
+    let check_cancel = || {
+        cancel
+            .cause()
+            .map_or(Ok(()), |cause| Err(AdmissionError::Cancelled(cause)))
+    };
+    check_cancel()?;
+    validate_indices(request.items.iter().map(|item| item.request_index))?;
+    validate_indices(reply.items.iter().map(|item| item.request_index))?;
+    let requested: BTreeMap<_, _> = request
+        .items
+        .iter()
+        .map(|item| (item.request_index, item))
+        .collect();
+    let mut answered = BTreeMap::new();
+    for item in &reply.items {
+        check_cancel()?;
+        let index = item.request_index;
+        let expected = requested
+            .get(&index)
+            .ok_or(AdmissionError::Unexpected(index))?;
+        if item.entry != expected.entry {
+            return Err(AdmissionError::WrongEntry(index));
+        }
+        if !prefix_matches(&expected.initial_paid, &item.settlement) {
+            return Err(AdmissionError::PaidPrefix(index));
+        }
+        check_owner(expected, &item.settlement)
+            .map_err(|cause| AdmissionError::Owner { index, cause })?;
+        answered.insert(index, item);
+    }
+    check_cancel()?;
+    Ok(request
+        .items
+        .iter()
+        .map(|item| {
+            answered.get(&item.request_index).map_or(
+                ItemAdmission::MissingTerminalRecord {
+                    request_index: item.request_index,
+                },
+                |answer| ItemAdmission::Answered(*answer),
+            )
+        })
+        .collect())
+}

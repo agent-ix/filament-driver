@@ -2,6 +2,8 @@
 //! Generic `filament-plugin-host` adapter for the driver's process-provider seam.
 
 mod response;
+#[cfg(test)]
+mod execution_tests;
 use response::retain_fr331_response;
 
 use std::convert::Infallible;

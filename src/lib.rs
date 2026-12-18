@@ -51,6 +51,7 @@ pub mod cache;
 mod drive;
 mod e9;
 pub mod execute;
+pub mod execution_provider;
 mod frame_replay;
 mod handoff;
 pub mod limits;

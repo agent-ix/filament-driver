@@ -8,17 +8,148 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod execution_wire;
+
 fn main() {
     let Some(kind) = std::env::args().nth(1) else {
         return;
     };
     if kind == "descendant" {
         run_descendant();
+    } else if kind == "execution" {
+        run_execution_fixture();
     } else if matches!(
         kind.as_str(),
         "echo" | "fr331" | "wrong-result" | "signal" | "temporal-exit"
     ) {
         run_plugin_fixture(&kind);
+    }
+}
+
+fn run_execution_fixture() {
+    use execution_wire::{Case, Event, Outcome, PreparationFailure, Reply, Request, Stop};
+    use filament_driver::execution_provider::{
+        CommittedGrant, ExecutionReplyItem, ExecutionSettlement, Terminal,
+    };
+
+    let mode = std::env::args().nth(2).unwrap_or_default();
+    write_frame(&wire_frame(
+        0,
+        "hello",
+        json!({"identity":"execution-fixture"}),
+    ));
+    let envelope = read_frame();
+    let id = envelope["id"].as_u64().expect("request frame id");
+    let request: Request =
+        serde_json::from_value(envelope["body"].clone()).expect("typed execution request");
+    if mode == "exit" {
+        std::process::exit(7);
+    }
+    if mode == "wait-cancel" {
+        let marker = std::env::args().nth(3).expect("cancellation marker");
+        std::fs::write(marker, b"request received").expect("write cancellation marker");
+        let cancel = read_frame();
+        assert_eq!(cancel["kind"], "cancel");
+        // Deliberately send a result after receiving the host cancellation.
+    }
+    let mut items: Vec<_> = request
+        .items()
+        .iter()
+        .map(|item| {
+            let call = Event {
+                family: "evaluation.call".into(),
+                occurrence: "root-application".into(),
+            };
+            let span = Event {
+                family: "evaluation.span".into(),
+                occurrence: "body-root".into(),
+            };
+            let evaluated = |terminal, losses| ExecutionSettlement::Evaluated {
+                grants: vec![CommittedGrant {
+                    ordinal: 0,
+                    record: call.clone(),
+                    paid: 1,
+                }],
+                prefix_length: 1,
+                paid: 1,
+                terminal,
+                losses,
+            };
+            let settlement = match item.input.case {
+                Case::Healthy => evaluated(
+                    Terminal::Settled {
+                        outcome: Outcome::True,
+                    },
+                    vec![],
+                ),
+                Case::Undefined => evaluated(
+                    Terminal::Settled {
+                        outcome: Outcome::UndefinedDivisionByZero,
+                    },
+                    vec!["division-loss".into()],
+                ),
+                Case::Denied => evaluated(
+                    Terminal::Stopped {
+                        stop: Stop::Denied {
+                            event: span,
+                            ordinal: 1,
+                            limit: item.input.work_limit,
+                            next: 1,
+                        },
+                    },
+                    vec![],
+                ),
+                Case::Cancelled => evaluated(
+                    Terminal::Stopped {
+                        stop: Stop::Cancelled {
+                            pending: span,
+                            ordinal: 1,
+                        },
+                    },
+                    vec![],
+                ),
+                Case::Unavailable => ExecutionSettlement::PreparationFailed {
+                    failure: PreparationFailure::ToolchainUnavailable,
+                },
+            };
+            ExecutionReplyItem {
+                request_index: item.request_index,
+                entry: item.entry.clone(),
+                settlement,
+            }
+        })
+        .collect();
+    items.reverse();
+    if mode == "missing" {
+        items.pop();
+    }
+    let reply = Reply::new(items);
+    let mut body = serde_json::to_value(reply).expect("serialize typed reply");
+    match mode.as_str() {
+        "unknown" => body["accounting_identity"] = json!("filament.value.accounting/v99"),
+        "unknown-format" => body["format"] = json!("filament.execution-provider/v99"),
+        "loss" => {
+            body["items"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|item| item["request_index"] == 1)
+                .unwrap()["settlement"]["losses"] = json!([])
+        }
+        "prefix" => {
+            body["items"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|item| item["request_index"] == 2)
+                .unwrap()["settlement"]["paid"] = json!(2)
+        }
+        _ => {}
+    }
+    write_frame(&wire_frame(id, "result", body));
+    if mode != "wait-cancel" {
+        let shutdown = read_frame();
+        assert_eq!(shutdown["kind"], "shutdown");
     }
 }
 
