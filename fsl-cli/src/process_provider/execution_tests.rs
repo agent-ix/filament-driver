@@ -76,7 +76,8 @@ fn check_owner(
     if grant.ordinal != 0
         || grant.paid != 1
         || grant.record.family != "evaluation.call"
-        || grant.record.occurrence != "root-application"
+        || grant.record.occurrence != "p(3)"
+        || grant.record.span_ordinal.is_some()
         || *prefix_length != 1
         || *paid != 1
     {
@@ -103,15 +104,20 @@ fn check_owner(
                         event,
                         ordinal,
                         limit,
+                        consumed,
                         next,
+                        attempted_total,
                     },
             },
         ) => {
             event.family == "evaluation.span"
-                && event.occurrence == "body-root"
+                && event.occurrence == "p.body.and"
+                && event.span_ordinal == Some(0)
                 && *ordinal == 1
                 && *limit == item.input.work_limit
+                && *consumed == 1
                 && *next == 1
+                && *attempted_total == 2
                 && losses.is_empty()
         }
         (
@@ -121,7 +127,8 @@ fn check_owner(
             },
         ) => {
             pending.family == "evaluation.span"
-                && pending.occurrence == "body-root"
+                && pending.occurrence == "p.body.and"
+                && pending.span_ordinal == Some(0)
                 && *ordinal == 1
                 && losses.is_empty()
         }

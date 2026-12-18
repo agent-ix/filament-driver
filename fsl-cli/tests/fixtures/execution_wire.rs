@@ -27,6 +27,7 @@ pub struct Input {
 pub struct Event {
     pub family: String,
     pub occurrence: String,
+    pub span_ordinal: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -43,7 +44,9 @@ pub enum Stop {
         event: Event,
         ordinal: u64,
         limit: u64,
+        consumed: u64,
         next: u64,
+        attempted_total: u64,
     },
     Cancelled {
         pending: Event,

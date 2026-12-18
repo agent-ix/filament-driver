@@ -58,11 +58,14 @@ fn run_execution_fixture() {
         .map(|item| {
             let call = Event {
                 family: "evaluation.call".into(),
-                occurrence: "root-application".into(),
+                occurrence: "p(3)".into(),
+                span_ordinal: None,
             };
+            // FSpec TC-226 EB-14 (TC-921): the first span is the body-root and.
             let span = Event {
                 family: "evaluation.span".into(),
-                occurrence: "body-root".into(),
+                occurrence: "p.body.and".into(),
+                span_ordinal: Some(0),
             };
             let evaluated = |terminal, losses| ExecutionSettlement::Evaluated {
                 grants: vec![CommittedGrant {
@@ -94,7 +97,9 @@ fn run_execution_fixture() {
                             event: span,
                             ordinal: 1,
                             limit: item.input.work_limit,
+                            consumed: 1,
                             next: 1,
+                            attempted_total: 2,
                         },
                     },
                     vec![],

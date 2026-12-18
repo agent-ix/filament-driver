@@ -32,6 +32,12 @@ identities, unknown format/identity, a grant ordinal gap, an unequal final
 paid snapshot and a missing loss rejected by the owner checker. Use typed
 completed, undefined, denied, cancelled and unavailable-preparation fixtures;
 also cancel a live process exchange and terminate a child before its result.
+For the denied transport fixture, use the logical records of FSpec TC-226
+EB-14 (TC-921/FR-263-AC-5): the root of `p(3)` grants one call and the
+body-root `and` occurrence is the denied first span. The paid work count is
+one, the next charge is one, the attempted total is two, and the limit is one.
+This is a fixture of the vector's records; the real checked source and
+generated executable comparison remains part of AOT conformance.
 
 Test location: fixture-provider qualification in the Driver and CLI. Real
 generator/child execution and interpreter parity require the FSL AOT backend.
