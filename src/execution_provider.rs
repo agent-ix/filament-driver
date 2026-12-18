@@ -33,6 +33,7 @@ pub struct ExecutionBatch<E, I, P> {
 
 impl<E, I, P> ExecutionBatch<E, I, P> {
     /// Bind the inputs to the sole execution exchange format and accounting identity.
+    #[implements("FR-008-AC-3")]
     pub fn new(items: Vec<ExecutionItem<E, I, P>>) -> Result<Self, IndexError> {
         validate_indices(items.iter().map(|item| item.request_index))?;
         Ok(Self {
@@ -157,6 +158,7 @@ pub enum IndexError {
     Duplicate(u64),
 }
 
+#[implements("FR-008-AC-3")]
 fn validate_indices(indices: impl Iterator<Item = u64>) -> Result<(), IndexError> {
     let mut seen = BTreeSet::new();
     for index in indices {
@@ -210,6 +212,11 @@ pub enum ItemAdmission<'a, E, R> {
     },
 }
 
+/// Borrowed admitted items for one execution batch, in request order.
+pub type AdmittedExecution<'a, E, G, P, O, S, L, F> =
+    Vec<ItemAdmission<'a, E, ExecutionSettlement<G, P, O, S, L, F>>>;
+
+#[implements("FR-008-AC-4")]
 fn prefix_matches<G, P: Eq, O, S, L, F>(
     initial: &P,
     settlement: &ExecutionSettlement<G, P, O, S, L, F>,
@@ -248,7 +255,7 @@ pub fn admit_execution_reply<'a, E: Eq, I, P: Eq, G, O, S, L, F, V>(
         &ExecutionItem<E, I, P>,
         &ExecutionSettlement<G, P, O, S, L, F>,
     ) -> Result<(), V>,
-) -> Result<Vec<ItemAdmission<'a, E, ExecutionSettlement<G, P, O, S, L, F>>>, AdmissionError<V>> {
+) -> Result<AdmittedExecution<'a, E, G, P, O, S, L, F>, AdmissionError<V>> {
     let check_cancel = || {
         cancel
             .cause()
