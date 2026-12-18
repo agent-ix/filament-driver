@@ -216,6 +216,10 @@ pub enum ItemAdmission<'a, E, R> {
 pub type AdmittedExecution<'a, E, G, P, O, S, L, F> =
     Vec<ItemAdmission<'a, E, ExecutionSettlement<G, P, O, S, L, F>>>;
 
+/// Complete execution reply admission, or the typed reason publication failed.
+pub type ExecutionAdmissionResult<'a, E, G, P, O, S, L, F, V> =
+    Result<AdmittedExecution<'a, E, G, P, O, S, L, F>, AdmissionError<V>>;
+
 #[implements("FR-008-AC-4")]
 fn prefix_matches<G, P: Eq, O, S, L, F>(
     initial: &P,
@@ -255,7 +259,7 @@ pub fn admit_execution_reply<'a, E: Eq, I, P: Eq, G, O, S, L, F, V>(
         &ExecutionItem<E, I, P>,
         &ExecutionSettlement<G, P, O, S, L, F>,
     ) -> Result<(), V>,
-) -> Result<AdmittedExecution<'a, E, G, P, O, S, L, F>, AdmissionError<V>> {
+) -> ExecutionAdmissionResult<'a, E, G, P, O, S, L, F, V> {
     let check_cancel = || {
         cancel
             .cause()
