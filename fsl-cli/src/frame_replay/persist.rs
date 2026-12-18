@@ -963,7 +963,7 @@ mod tests {
 
         // This fixture exercises the transport serializer only. Native package
         // and replay admission belong to the typed reader and Codegen.
-        let package_bytes = br#"{"accounting_policy":"filament.value.accounting/v2","contract_version":"filament.checked-package/v3","name":"fixture"}"#;
+        let package_bytes = br#"{"accounting_identity":"filament.value.accounting/v2","contract_version":"filament.checked-package/v3","name":"fixture"}"#;
         let package = ReplayPackage::read(package_bytes, u64::MAX).unwrap();
         let node = NodeKey::new(
             "fixture",
