@@ -724,6 +724,10 @@ mod tests {
         for engine in [ExecutionEngine::Aot, ExecutionEngine::Jit] {
             let failure =
                 execute(request(engine, SpineLimits::default())).expect_err("engine is not linked");
+            assert!(matches!(
+                &failure,
+                ExecutionFailure::UnsupportedEngine(actual) if *actual == engine
+            ));
             assert_eq!(failure.category(), Category::Unsupported);
             let document = failure.into_document();
             assert_eq!(document.category(), Category::Unsupported);
