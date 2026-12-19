@@ -1372,9 +1372,9 @@ fn replay_generic(
     let ran = with_started_providers(
         config,
         &options.providers,
-        false,
-        move |_negotiation, _engines, _provider_options, _cancel, _signals| {
-            command::replay_with_limits(&path, RunLimits::default(), &caller)
+        true,
+        move |_negotiation, _engines, _provider_options, cancel, _signals| {
+            command::replay_with_limits_and_cancel(&path, RunLimits::default(), &caller, cancel)
         },
     );
     let written = match ran {
