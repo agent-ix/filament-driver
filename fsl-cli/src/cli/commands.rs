@@ -1291,7 +1291,13 @@ fn run_with_providers(
 /// and FSL reader still own its refusal (FR-006).
 #[implements("FR-026-AC-1")]
 #[implements("FR-026-AC-2")]
-#[implements("FR-006-AC-34", "FR-026-AC-5", "FR-026-AC-6", "FR-026-AC-7")]
+#[implements(
+    "FR-006-AC-34",
+    "FR-026-AC-5",
+    "FR-026-AC-6",
+    "FR-026-AC-7",
+    "FR-026-AC-9"
+)]
 pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandResult {
     use crate::frame_replay::IntakeError;
     use fsl_foundation::unique_json::UniqueJsonError;
@@ -1339,7 +1345,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
             selected.filter(|selected| *selected != WireFormat::ReplayRequest.as_str())
         {
             return Some(with_format(
-                CommandResult::input_refusal(
+                CommandResult::unknown_format_refusal(
                     Operation::Replay,
                     format!(
                         "`replay` reads a `{}` or `native-frame-replay/1` request; `{}` has format `{other}`",

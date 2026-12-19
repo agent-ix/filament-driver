@@ -1208,6 +1208,25 @@ impl CommandResult {
         result
     }
 
+    /// An input refusal that names the format of a request no verb route reads:
+    /// `invalid-request` with cause `unknown-format`, raised before any
+    /// provider or backend starts.
+    fn unknown_format_refusal(operation: Operation, message: impl Into<String>) -> Self {
+        let message = message.into();
+        let mut result = Self::document(
+            OutcomeDocument::new(operation, None, Code::InvalidRequest.category())
+                .with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some("unknown-format"),
+                    Code::InvalidRequest.as_str(),
+                    None,
+                    message.clone(),
+                )]),
+        )
+        .with_diagnostic(message);
+        result.diagnostic_on_stderr = true;
+        result
+    }
+
     fn catalog_failure_for(operation: Operation, code: Code, message: impl Into<String>) -> Self {
         let message = message.into();
         Self::document(

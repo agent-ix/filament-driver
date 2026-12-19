@@ -877,6 +877,50 @@ fn a_claim_free_source_with_an_observation_refuses_source_unavailable() {
     );
 }
 
+/// An unknown request format refuses with the typed `unknown-format` cause
+/// before any provider session starts.
+#[trace("FR-026-AC-9")]
+#[test]
+fn unknown_replay_format_refuses_typed_before_any_provider_starts() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let started = directory.path().join("started");
+    let config = starting_provider_config(directory.path(), &started);
+    for format in [
+        "native-frame-replay/2",
+        "native-run/1",
+        "native-frame-replay",
+    ] {
+        let request = write(
+            directory.path(),
+            "request.json",
+            &json!({"format": format, "request": {}, "envelope": {}}),
+        );
+        let output = replay_configured(&request, &config);
+        assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
+        assert_eq!(output.status.code(), Some(20), "{output:?}");
+        let refusal = document(&output);
+        assert_eq!(refusal["category"], "refusal", "{refusal}");
+        assert_eq!(refusal["operation"], "replay", "{refusal}");
+        assert_eq!(refusal["last_stage"], Value::Null, "{refusal}");
+        assert_eq!(refusal["result"], Value::Null, "{refusal}");
+        let diagnostics = refusal["diagnostics"].as_array().expect("diagnostics");
+        assert_eq!(diagnostics.len(), 1, "{refusal}");
+        assert_eq!(diagnostics[0]["code"], "invalid-request", "{refusal}");
+        assert_eq!(diagnostics[0]["cause"], "unknown-format", "{refusal}");
+        let message = diagnostics[0]["message"].as_str().expect("message");
+        assert!(
+            message.contains(&format!("has format `{format}`")),
+            "{message}"
+        );
+        assert!(message.contains("`native-replay/1`"), "{message}");
+        assert!(message.contains("`native-frame-replay/1`"), "{message}");
+        assert!(
+            !started.exists(),
+            "an unknown format must not start a provider"
+        );
+    }
+}
+
 #[trace("FR-006-AC-34", "FR-026-AC-6")]
 #[test]
 fn retained_frame_validates_configuration_without_starting_a_provider_session() {
