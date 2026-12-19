@@ -229,7 +229,9 @@ settlement path used for first-party providers.
   settle each affected item `failed` with the corresponding FSpec FR-462 tool
   failure.
 - The caller-owned cancellation cause SHALL take precedence over a host
-  failure reported while the request ends.
+  failure reported while the request ends. A host-reported cancellation that
+  the handle has not recorded SHALL settle each open item cancelled with cause
+  `requested`, recorded on the handle, and never as a malformed frame.
 - The general process-provider path SHALL preserve a returned item's request
   index and capability kind for FSL result admission.
 - A wrong-kind or unrouted result SHALL settle `failed` under FSpec FR-462-AC-4.
@@ -302,6 +304,7 @@ settlement path used for first-party providers.
 | FR-006-AC-32 | A process provider's result naming a capability kind other than the routed item's kind, or a request index that was not routed to that provider, reaches FSL's result admission unchanged in those fields and settles `failed` under FSpec FR-462-AC-4. | Test (TC-028) |
 | FR-006-AC-33 | Configured process providers register with `ProviderParty::ThirdParty`; built-in linked providers register with `ProviderParty::FirstParty`. Origin remains a separate descriptor property and FSL owns certification admission. | Inspection (hello admission and linked registry construction) |
 | FR-006-AC-34 | A `native-frame-replay/1` invocation with a valid provider configuration performs zero provider/session/backend starts and reaches the retained reader under the original request limits and Cancel; a malformed provider configuration instead produces its original configuration refusal before request reading, with no starts. Generic `native-replay/1` retains its existing configured-provider lifecycle. | Test (TC-042) |
+| FR-006-AC-35 | When the host ends an open process-provider request because it was cancelled and the run's cancellation handle has recorded no cause, the driver records `requested` on that handle and the open items settle cancelled with that cause; they never settle `failed` with a malformed frame. A cause the handle already holds is kept. | Test (TC-028) |
 
 ## Dependencies
 
