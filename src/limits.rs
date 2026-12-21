@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Resolve and apply FR-003's caller-selected FSL limit settings through FSL.
 
-use fsl_foundation::{Setting, SettingLimits, SettingName, UsageRefusal};
-use fsl_replay_base::limits::{AccountingLimits, CallerLimits};
+use fsl_foundation::{Setting, SettingLimits, UsageRefusal};
+use fsl_replay_base::limits::CallerLimits;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
-use fsl_semantics_model::model::observation::ObservationLimits;
 use fsl_replay_spine::spine::{Call, ClauseRunRequest};
+use fsl_semantics_model::model::observation::ObservationLimits;
 
 /// A recognized caller-selected setting unavailable to the selected operation.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -14,7 +14,7 @@ pub enum LimitError {
     #[error("limit setting `{}` is unavailable for the `{operation}` operation", setting.name())]
     OperationUnavailable {
         /// The recognized setting absent from the operation's bounds.
-        setting: SettingName,
+        setting: Setting,
         /// The operation that refused the setting.
         operation: &'static str,
     },
@@ -22,7 +22,7 @@ pub enum LimitError {
 
 /// Named, non-negative settings supplied with repeatable `--limit` options.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct LimitOverrides(Vec<(SettingName, u64)>);
+pub struct LimitOverrides(Vec<(Setting, u64)>);
 
 impl LimitOverrides {
     /// Parse operands with FSL's canonical setting grammar.
@@ -46,13 +46,13 @@ impl LimitOverrides {
             ..CallerLimits::default()
         };
         for (name, value) in &self.0 {
-            let SettingName::Stage(setting) = name else {
+            if is_value_setting(*name) {
                 return Err(LimitError::OperationUnavailable {
                     setting: *name,
                     operation,
                 });
-            };
-            if !caller_limits.set_bound(*setting, *value) {
+            }
+            if !caller_limits.set_bound(*name, *value) {
                 return Err(LimitError::OperationUnavailable {
                     setting: *name,
                     operation,
@@ -71,17 +71,17 @@ impl LimitOverrides {
     ) -> Result<(), LimitError> {
         let mut updates = Vec::with_capacity(self.0.len());
         for (name, value) in &self.0 {
-            let SettingName::Stage(setting) = name else {
+            if is_value_setting(*name) {
                 return Err(LimitError::OperationUnavailable {
                     setting: *name,
                     operation,
                 });
-            };
+            }
             let Some((index, previous)) = limits.iter().enumerate().find_map(|(index, target)| {
                 target
                     .bounds()
                     .into_iter()
-                    .find(|(candidate, _)| candidate == setting)
+                    .find(|(candidate, _)| candidate == name)
                     .map(|(_, previous)| (index, previous))
             }) else {
                 return Err(LimitError::OperationUnavailable {
@@ -89,7 +89,7 @@ impl LimitOverrides {
                     operation,
                 });
             };
-            updates.push((index, *setting, previous, *value));
+            updates.push((index, *name, previous, *value));
         }
 
         let mut applied: Vec<(usize, Setting, u64)> = Vec::with_capacity(updates.len());
@@ -99,10 +99,7 @@ impl LimitOverrides {
                     let restored = limits[index].set_bound(setting, previous);
                     debug_assert!(restored, "a previously applied bound must be restorable");
                 }
-                return Err(LimitError::OperationUnavailable {
-                    setting: SettingName::Stage(setting),
-                    operation,
-                });
+                return Err(LimitError::OperationUnavailable { setting, operation });
             }
             applied.push((index, setting, previous));
         }
@@ -111,7 +108,7 @@ impl LimitOverrides {
 
     /// Apply stage settings to the bounds an operation accepts.
     ///
-    /// Accounting settings require a call and are unavailable to front-end
+    /// Value settings require a run call and are unavailable to front-end
     /// operations such as parse and check.
     pub fn apply_to_limits<T: SettingLimits>(
         &self,
@@ -122,20 +119,15 @@ impl LimitOverrides {
         let mut updates = Vec::with_capacity(self.0.len());
         for (name, value) in &self.0 {
             match name {
-                SettingName::Stage(setting)
-                    if available.iter().any(|(available, _)| available == setting) =>
+                setting
+                    if !is_value_setting(*setting)
+                        && available.iter().any(|(available, _)| available == setting) =>
                 {
                     updates.push((*setting, *value));
                 }
-                SettingName::Stage(setting) => {
+                setting => {
                     return Err(LimitError::OperationUnavailable {
-                        setting: SettingName::Stage(*setting),
-                        operation,
-                    });
-                }
-                SettingName::Accounting(_) => {
-                    return Err(LimitError::OperationUnavailable {
-                        setting: *name,
+                        setting: *setting,
                         operation,
                     });
                 }
@@ -147,10 +139,7 @@ impl LimitOverrides {
             let updated = limits.set_bound(setting, value);
             debug_assert!(updated, "FSL bound listed by bounds() must be settable");
             if !updated {
-                return Err(LimitError::OperationUnavailable {
-                    setting: SettingName::Stage(setting),
-                    operation,
-                });
+                return Err(LimitError::OperationUnavailable { setting, operation });
             }
         }
         Ok(())
@@ -164,13 +153,13 @@ impl LimitOverrides {
         let mut compile = Vec::new();
         for (name, value) in &self.0 {
             match name {
-                SettingName::Stage(Setting::ExportOutputBytes) => {
+                Setting::ExportOutputBytes => {
                     export.output_bytes = Some(*value);
                 }
-                SettingName::Stage(Setting::ExportNodes) => {
+                Setting::ExportNodes => {
                     export.nodes = Some(*value);
                 }
-                SettingName::Stage(Setting::ExportWorkUnits) => {
+                Setting::ExportWorkUnits => {
                     export.work_units = Some(*value);
                 }
                 _ => compile.push((*name, *value)),
@@ -195,7 +184,7 @@ impl LimitOverrides {
         &self,
         limits: &mut SpineLimits,
         mut observation: Option<&mut ObservationLimits>,
-        accounting: &mut filament_exact::ScalarLimits,
+        accounting: &mut filament_exact::ValueLimits,
         operation: &'static str,
     ) -> Result<(), LimitError> {
         let mut available: Vec<Setting> = limits
@@ -206,7 +195,6 @@ impl LimitOverrides {
         if let Some(observation) = observation.as_deref() {
             available.extend(observation.bounds().into_iter().map(|(setting, _)| setting));
         }
-        let mut updated_accounting = AccountingLimits(*accounting);
         let mut caller_limits = CallerLimits {
             spine: *limits,
             ..CallerLimits::default()
@@ -214,34 +202,34 @@ impl LimitOverrides {
         if let Some(observation) = observation.as_deref() {
             caller_limits.observation = *observation;
         }
+        let mut updated_accounting = *accounting;
         for (setting, value) in &self.0 {
-            match setting {
-                SettingName::Stage(setting) => {
-                    if !available.contains(setting) {
-                        return Err(LimitError::OperationUnavailable {
-                            setting: SettingName::Stage(*setting),
-                            operation,
-                        });
-                    }
-                    // `bounds()` and `set_bound()` are the paired FSL API for
-                    // the selected operation; an exposed setting must be writable.
-                    let updated = caller_limits.set_bound(*setting, *value);
-                    debug_assert!(updated, "FSL bound listed by bounds() must be settable");
-                    if !updated {
-                        return Err(LimitError::OperationUnavailable {
-                            setting: SettingName::Stage(*setting),
-                            operation,
-                        });
-                    }
+            if is_value_setting(*setting) {
+                let Some(bound) =
+                    fsl_foundation::setting::value_limit_field(&mut updated_accounting, *setting)
+                else {
+                    return Err(LimitError::OperationUnavailable {
+                        setting: *setting,
+                        operation,
+                    });
+                };
+                *bound = *value;
+            } else {
+                if !available.contains(setting) {
+                    return Err(LimitError::OperationUnavailable {
+                        setting: *setting,
+                        operation,
+                    });
                 }
-                SettingName::Accounting(setting) => {
-                    if operation != "run" {
-                        return Err(LimitError::OperationUnavailable {
-                            setting: SettingName::Accounting(*setting),
-                            operation,
-                        });
-                    }
-                    updated_accounting.set_bound(*setting, *value);
+                // `bounds()` and `set_bound()` are the paired FSL API for
+                // the selected operation; an exposed setting must be writable.
+                let updated = caller_limits.set_bound(*setting, *value);
+                debug_assert!(updated, "FSL bound listed by bounds() must be settable");
+                if !updated {
+                    return Err(LimitError::OperationUnavailable {
+                        setting: *setting,
+                        operation,
+                    });
                 }
             }
         }
@@ -249,14 +237,28 @@ impl LimitOverrides {
         if let Some(observation) = observation.as_mut() {
             **observation = caller_limits.observation;
         }
-        *accounting = updated_accounting.0;
+        *accounting = updated_accounting;
         Ok(())
     }
 
     /// The parsed FSL settings, for caller inspection.
-    pub fn values(&self) -> &[(SettingName, u64)] {
+    pub fn values(&self) -> &[(Setting, u64)] {
         &self.0
     }
+}
+
+fn is_value_setting(setting: Setting) -> bool {
+    matches!(
+        setting,
+        Setting::ValueIntegerBits
+            | Setting::ValueDecimalDigits
+            | Setting::ValueScaleExpansion
+            | Setting::ValueTextInputBytes
+            | Setting::ValueTextScalars
+            | Setting::ValueNormalizedScalars
+            | Setting::ValueUnitEdges
+            | Setting::ValueValueOccurrences
+    )
 }
 
 impl LimitError {
@@ -278,12 +280,9 @@ impl LimitError {
     reason = "a failed assertion is the test failure report"
 )]
 mod tests {
-    use fsl_foundation::{
-        AccountingSetting, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
-    };
-    use fsl_replay_base::limits::AccountingLimits;
+    use fsl_foundation::{Setting, SettingLimits, UsageCause, UsageRefusal};
     use fsl_replay_base::limits::spine_limits::SpineLimits;
-    use fsl_replay_spine::spine::{Call, default_accounting};
+    use fsl_replay_spine::spine::Call;
 
     use super::{LimitError, LimitOverrides};
 
@@ -294,7 +293,7 @@ mod tests {
             wire_arguments: Vec::new(),
             canonical_values: false,
             snapshot: None,
-            accounting: default_accounting(100),
+            accounting: fsl_foundation::setting::default_value_limits(),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: Default::default(),
             clocks: Default::default(),
@@ -324,27 +323,28 @@ mod tests {
                 snapshot_path: None,
             },
             limits: SpineLimits::default(),
-            observation_limits: fsl_semantics_model::model::observation::ObservationLimits::default(),
-            accounting: default_accounting(17),
+            observation_limits: fsl_semantics_model::model::observation::ObservationLimits::default(
+            ),
+            accounting: fsl_foundation::setting::default_value_limits(),
             clocks: Default::default(),
         }
     }
 
     #[ix_trace_rs::trace("TC-010", "FR-003-AC-4")]
     #[test]
-    fn clause_limits_apply_to_the_actual_observation_and_accounting_bounds() {
+    fn clause_limits_apply_to_the_actual_observation_and_value_bounds() {
         let mut request = clause_request();
         let original = request.observation_limits;
         let (setting, value) = original.bounds()[0];
         let value = value.saturating_sub(1);
         let limits = LimitOverrides::parse(&[
             format!("{}={value}", setting.name()),
-            "accounting.work_units=3".to_owned(),
+            "value.integer_bits=3".to_owned(),
         ])
         .expect("parse owner setting names");
         limits
             .apply_to_clause(&mut request)
-            .expect("clause exposes observation and accounting");
+            .expect("clause exposes observation and value bounds");
         assert_eq!(
             request
                 .observation_limits
@@ -353,14 +353,7 @@ mod tests {
                 .find(|(name, _)| *name == setting),
             Some((setting, value))
         );
-        assert_eq!(
-            AccountingLimits(request.accounting)
-                .bounds()
-                .into_iter()
-                .find(|(name, _)| *name == fsl_foundation::AccountingSetting::WorkUnits)
-                .map(|(_, value)| value),
-            Some(3)
-        );
+        assert_eq!(request.accounting.integer_bits, 3);
         assert_eq!(request.limits, SpineLimits::default());
     }
 
@@ -373,7 +366,7 @@ mod tests {
         let original_accounting = request.accounting;
         let limits = LimitOverrides::parse(&[
             "s1.input_bytes=1".to_owned(),
-            "accounting.work_units=0".to_owned(),
+            "value.integer_bits=0".to_owned(),
             "explore.states=1".to_owned(),
         ])
         .expect("all settings are recognized");
@@ -395,21 +388,15 @@ mod tests {
         ));
         let mut limits = before;
         let mut call = call();
-        let before_accounting = AccountingLimits(call.accounting).bounds();
+        let before_accounting = call.accounting;
         let override_ = LimitOverrides::parse(&["s1.input_bytes=5".to_owned()])
             .expect("FSL parses its setting operand");
-        assert_eq!(
-            override_.values(),
-            &[(SettingName::Stage(Setting::S1InputBytes), 5)]
-        );
+        assert_eq!(override_.values(), &[(Setting::S1InputBytes, 5)]);
         override_
             .apply_to(&mut limits, &mut call)
             .expect("setting is exposed");
         assert_eq!(limits.source.source_bytes, 5);
-        assert_eq!(
-            AccountingLimits(call.accounting).bounds(),
-            before_accounting
-        );
+        assert_eq!(call.accounting, before_accounting);
         assert_eq!(limits.source.tokens, before.source.tokens);
         assert_eq!(limits.checking, before.checking);
         assert_eq!(limits.model, before.model);
@@ -421,7 +408,7 @@ mod tests {
         let before = SpineLimits::default();
         let mut limits = before;
         let mut call = call();
-        let before_accounting = AccountingLimits(call.accounting).bounds();
+        let before_accounting = call.accounting;
         let overrides = LimitOverrides::parse(&[
             "s1.input_bytes=5".to_owned(),
             "explore.states=11".to_owned(),
@@ -431,15 +418,12 @@ mod tests {
         assert_eq!(
             overrides.apply_to(&mut limits, &mut call),
             Err(LimitError::OperationUnavailable {
-                setting: SettingName::Stage(Setting::ExploreStates),
+                setting: Setting::ExploreStates,
                 operation: "run",
             })
         );
         assert_eq!(limits, before);
-        assert_eq!(
-            AccountingLimits(call.accounting).bounds(),
-            before_accounting
-        );
+        assert_eq!(call.accounting, before_accounting);
     }
 
     /// Trace: FR-003-AC-5, a later unavailable group setting is atomic.
@@ -458,7 +442,7 @@ mod tests {
         assert_eq!(
             overrides.apply_to_setting_group(&mut groups, "check"),
             Err(LimitError::OperationUnavailable {
-                setting: SettingName::Stage(Setting::ObservationInputBytes),
+                setting: Setting::ObservationInputBytes,
                 operation: "check",
             })
         );
@@ -538,7 +522,7 @@ mod tests {
         assert_eq!(
             overrides.apply_to(&mut limits, &mut call),
             Err(LimitError::OperationUnavailable {
-                setting: SettingName::Stage(Setting::ExploreStates),
+                setting: Setting::ExploreStates,
                 operation: "run",
             })
         );
@@ -558,35 +542,35 @@ mod tests {
         assert_eq!(limits.checking, original_checking.with_nodes(7));
     }
 
-    /// Trace: FR-003-AC-9, FR-003-AC-10. FSL-named accounting settings update only the call.
+    /// Trace: FR-003-AC-9, FR-003-AC-10. Named value settings update only the call.
     #[test]
-    fn each_named_accounting_setting_updates_only_call_accounting() {
+    fn each_named_value_setting_updates_only_call_limits() {
         let defaults = call().accounting;
-        let default_bounds = AccountingLimits(defaults).bounds();
-        for setting in AccountingSetting::ALL {
+        let settings = [
+            Setting::ValueIntegerBits,
+            Setting::ValueDecimalDigits,
+            Setting::ValueScaleExpansion,
+            Setting::ValueTextInputBytes,
+            Setting::ValueTextScalars,
+            Setting::ValueNormalizedScalars,
+            Setting::ValueUnitEdges,
+            Setting::ValueValueOccurrences,
+        ];
+        for setting in settings {
             let operand = format!("{}=7", setting.name());
-            let overrides = LimitOverrides::parse(&[operand]).expect("FSL parses counter name");
-            assert_eq!(overrides.values(), &[(SettingName::Accounting(setting), 7)]);
+            let overrides = LimitOverrides::parse(&[operand]).expect("FSL parses value name");
+            assert_eq!(overrides.values(), &[(setting, 7)]);
             let mut limits = SpineLimits::default();
             let before_limits = limits;
             let mut call = call();
             overrides
                 .apply_to(&mut limits, &mut call)
-                .expect("accounting budgets are available to execute");
+                .expect("value bounds are available to execute");
             assert_eq!(limits, before_limits);
-            for (observed, bound) in AccountingLimits(call.accounting).bounds() {
-                let expected = if observed == setting {
-                    7
-                } else {
-                    default_bounds
-                        .iter()
-                        .find_map(|(default_setting, bound)| {
-                            (*default_setting == observed).then_some(*bound)
-                        })
-                        .expect("FSL exposes every accounting default")
-                };
-                assert_eq!(bound, expected, "only {setting} should change");
-            }
+            let mut expected = defaults;
+            *fsl_foundation::setting::value_limit_field(&mut expected, setting)
+                .expect("named value setting has a field") = 7;
+            assert_eq!(call.accounting, expected, "only {setting} should change");
         }
     }
 
