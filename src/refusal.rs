@@ -287,7 +287,7 @@ pub enum DriverFault {
     },
     /// CG's receipt does not consistently attest the request's original
     /// scalar limits.
-    #[error("CG's native receipt does not attest the retained ScalarLimits")]
+    #[error("CG's native receipt does not attest the retained value limits")]
     NativeExecutionLimitsMismatch,
     /// A receipt failed the driver's artifact identity or retained-byte check.
     #[error("CG's native receipt failed the retained artifact identity check")]

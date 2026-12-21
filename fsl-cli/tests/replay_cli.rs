@@ -11,19 +11,19 @@ use std::process::{Command, Output};
 use std::{num::NonZeroU64, time::Duration};
 
 use filament_contract_codegen::{
-    state_frame_capture_support as frame_capture, ProofCeilings, WitnessDecodeLimits,
+    ProofCeilings, WitnessDecodeLimits, state_frame_capture_support as frame_capture,
 };
 use filament_exact::{Cancel, Identifier};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{
-    budget::{OutputAdmission, OutputAdmissionLimits},
     BackendId, QualifiedName, SourceIdentity,
+    budget::{OutputAdmission, OutputAdmissionLimits},
 };
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::{CallerLimits, ReplayContextRun, ReplayRequestWire};
-use fsl_replay_spine::spine::{call_site::call_site, DependencyInput, SuppliedLibrary};
+use fsl_replay_spine::spine::{DependencyInput, SuppliedLibrary, call_site::call_site};
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[path = "../src/frame_replay.rs"]
 mod frame_replay;
@@ -234,7 +234,7 @@ fn source(file: &str, identity: &str) -> Value {
 
 fn entry() -> QualifiedName {
     QualifiedName::new(vec![
-        filament_exact::Identifier::new("entry").expect("a name")
+        filament_exact::Identifier::new("entry").expect("a name"),
     ])
     .expect("a qualified name")
 }
@@ -611,8 +611,7 @@ fn replay_input(wire: ReplayRequestWire) -> fsl_replay::InputArmResult {
 
     let caller = fsl_replay::CallerLimits::default();
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: wire.accounting_limits.work_units,
-        output_bytes: caller.spine.package.output_bytes,
+        projected_nodes: caller.spine.package.projected_nodes,
     });
     let result = fsl_replay::replay(ReplayJob::new(
         fsl_replay::decode_replay_request(wire, caller.replay),
@@ -1064,16 +1063,16 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
                    packet: &fsl_replay_base::witness::WitnessPacket<
         fsl_replay_base::witness::FrameCounterexample,
     >| {
-        let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: caller.accounting.0.work_units,
-            output_bytes: caller.spine.package.output_bytes,
-        });
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Retained,
+            caller.spine.package.output_bytes,
+        );
         frame_replay::persist::persist_producer_pair(
             directory.path(),
             wire,
             packet,
             &caller,
-            &mut output_owner,
+            &storage,
             &Cancel::new(),
         )
         .expect("producer pair persists through the current retained intake")
@@ -1213,7 +1212,7 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
 #[trace("FR-006-AC-34")]
 fn generic_replay_delegates_unclassifiable_intake_after_configured_provider_start() {
     use fsl_command::command::{
-        replay_with_limits, CommandLimits, IntakeLimitKind, RunCause, RunLimits,
+        CommandLimits, IntakeLimitKind, RunCause, RunLimits, replay_with_limits,
     };
     use fsl_command::outcome_format::outcome_document_bytes;
 

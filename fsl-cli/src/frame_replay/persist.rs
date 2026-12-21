@@ -6,9 +6,10 @@ use std::cell::RefCell;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use filament_exact::{Cancel, CancelCause, NodeKey, ValueLimits};
+use filament_exact::{
+    Cancel, CancelCause, NodeKey, Stop, StorageBudget, StorageLease, ValueLimits,
+};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_package_base::wire_id::{WireGraph, WireGraphError, WireIdError};
 use fsl_replay::{CallerLimits, ReplayRequestWire};
 use fsl_replay_base::identity::{DeclaredDomain, ProfileSelection};
@@ -31,8 +32,8 @@ pub(crate) enum PersistenceError {
     SourceFamily,
     #[error("capture output exceeded {bound} bytes at {actual} bytes")]
     OutputBytes { bound: u64, actual: u128 },
-    #[error("capture output admission refused: {0:?}")]
-    Admission(OutputAdmissionFailure),
+    #[error("capture storage budget stopped: {0:?}")]
+    Storage(Stop),
     #[error("capture persistence cancelled: {0:?}")]
     Cancelled(CancelCause),
     #[error("capture cancellation has no original cause")]
@@ -58,6 +59,7 @@ pub(crate) struct PersistedPair {
     pub(crate) transport_bytes: u64,
     pub(crate) provision_bytes: u64,
     pub(crate) output_grant: u64,
+    _storage: StorageLease,
 }
 
 struct Provision<'a> {
@@ -75,7 +77,7 @@ pub(crate) fn persist_producer_pair(
     wire: &ReplayRequestWire,
     packet: &WitnessPacket<FrameCounterexample>,
     caller: &CallerLimits,
-    output: &mut OutputAdmission,
+    storage: &StorageBudget,
     cancel: &Cancel,
 ) -> Result<PersistedPair, PersistenceError> {
     poll(cancel)?;
@@ -107,10 +109,10 @@ pub(crate) fn persist_producer_pair(
             total.checked_add(u64::try_from(row.bytes.len()).unwrap_or(u64::MAX))
         })
         .ok_or(PersistenceError::OutputBytes {
-            bound: output.output_limit(),
+            bound: storage.bound(),
             actual: u128::MAX,
         })?;
-    let available = output.output_limit().saturating_sub(output.output_bytes());
+    let available = storage.bound().saturating_sub(storage.live());
     if provision_bytes > available {
         return Err(PersistenceError::OutputBytes {
             bound: available,
@@ -144,7 +146,6 @@ pub(crate) fn persist_producer_pair(
         io::sink(),
         &view,
         available - provision_bytes,
-        output,
         cancel,
         &context,
     )?;
@@ -155,14 +156,7 @@ pub(crate) fn persist_producer_pair(
                 bound: available,
                 actual: u128::MAX,
             })?;
-    output
-        .admit_output_bytes(
-            usize::try_from(total).map_err(|_| PersistenceError::OutputBytes {
-                bound: available,
-                actual: u128::from(total),
-            })?,
-        )
-        .map_err(PersistenceError::Admission)?;
+    let storage_lease = storage.reserve(total).map_err(PersistenceError::Storage)?;
     poll(cancel)?;
     // Both directories are uniquely created and owned here. Replacing our own
     // empty reservation publishes all completed files in one rename.
@@ -175,16 +169,13 @@ pub(crate) fn persist_producer_pair(
     std::fs::create_dir(staging.path().join("inputs"))?;
     for row in &rows {
         poll(cancel)?;
-        output
-            .admit_work(u64::try_from(row.bytes.len()).unwrap_or(u64::MAX))
-            .map_err(PersistenceError::Admission)?;
         let mut file = std::fs::File::create(staging.path().join(&row.path))?;
         file.write_all(row.bytes)?;
         file.sync_all()?;
         poll(cancel)?;
     }
     let mut file = std::fs::File::create(staging.path().join("request.json"))?;
-    let written = encode_to(&mut file, &view, transport_bytes, output, cancel, &context)?;
+    let written = encode_to(&mut file, &view, transport_bytes, cancel, &context)?;
     file.sync_all()?;
     if written != transport_bytes {
         return Err(PersistenceError::OutputBytes {
@@ -209,7 +200,8 @@ pub(crate) fn persist_producer_pair(
         directory,
         transport_bytes,
         provision_bytes,
-        output_grant: output.output_limit(),
+        output_grant: storage.bound(),
+        _storage: storage_lease,
     })
 }
 
@@ -289,7 +281,6 @@ struct LimitedWriter<'a, W> {
     inner: W,
     limit: u64,
     written: u64,
-    output: &'a mut OutputAdmission,
     cancel: &'a Cancel,
     failure: Option<PersistenceError>,
 }
@@ -306,9 +297,6 @@ impl<W: Write> Write for LimitedWriter<'_, W> {
                     actual,
                 });
             }
-            self.output
-                .admit_work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
-                .map_err(PersistenceError::Admission)?;
             self.inner.write_all(bytes)?;
             poll(self.cancel)?;
             self.written = u64::try_from(actual).map_err(|_| PersistenceError::OutputBytes {
@@ -333,7 +321,6 @@ fn encode_to(
     sink: impl Write,
     value: &impl Serialize,
     limit: u64,
-    output: &mut OutputAdmission,
     cancel: &Cancel,
     context: &Context<'_>,
 ) -> Result<u64, PersistenceError> {
@@ -341,7 +328,6 @@ fn encode_to(
         inner: sink,
         limit,
         written: 0,
-        output,
         cancel,
         failure: None,
     };

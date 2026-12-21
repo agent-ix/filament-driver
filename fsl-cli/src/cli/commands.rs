@@ -778,7 +778,7 @@ impl ProviderStartFailure {
 /// operating system's reason when it did not launch, the admission refusal
 /// when its hello was refused, otherwise what the host saw it do.
 fn start_failure_message(name: &str, error: &CliProviderError) -> String {
-    use crate::process_provider::{describe_host_failure, AdapterError};
+    use crate::process_provider::{AdapterError, describe_host_failure};
     use filament_plugin_host::PluginError;
 
     let detail = match error {
@@ -1223,9 +1223,13 @@ pub(super) fn with_started_providers<T>(
 fn with_started_generation_providers<T: Send + 'static>(
     config: crate::provider_config::ProviderConfig,
     arguments: &ProviderArguments,
-    entry: impl FnOnce(&[fsl_route::BackendDescriptor], &[filament_driver::ProviderManifest], &Cancel) -> T
-        + Send
-        + 'static,
+    entry: impl FnOnce(
+        &[fsl_route::BackendDescriptor],
+        &[filament_driver::ProviderManifest],
+        &Cancel,
+    ) -> T
+    + Send
+    + 'static,
 ) -> io::Result<Result<T, ProviderStartFailure>> {
     let limits = arguments.limits;
     let memory_limit_requested = arguments.memory_limit_requested();
@@ -1424,7 +1428,7 @@ fn frame_intake_refusal(
             return with_format(
                 CommandResult::input_refusal(Operation::Replay, other.to_string()),
                 format,
-            )
+            );
         }
     };
     frame_native_refusal(&native, path, format)
@@ -1454,20 +1458,18 @@ fn replay_frame(
     format: OutputFormat,
 ) -> CommandResult {
     let mut caller = fsl_replay::CallerLimits::default();
-    for (name, value) in options.limits.values() {
-        match name {
-            SettingName::Stage(setting) => {
-                if !caller.set_bound(*setting, *value) {
-                    return with_format(
-                        CommandResult::input_refusal(
-                            Operation::Replay,
-                            format!("retained replay has no caller grant for {}", setting.name()),
-                        ),
-                        format,
-                    );
-                }
-            }
-            SettingName::Accounting(setting) => caller.accounting.set_bound(*setting, *value),
+    for (setting, value) in options.limits.values() {
+        if let Some(bound) = fsl_foundation::setting::value_limit_field(&mut caller.value, *setting)
+        {
+            *bound = *value;
+        } else if !caller.set_bound(*setting, *value) {
+            return with_format(
+                CommandResult::input_refusal(
+                    Operation::Replay,
+                    format!("retained replay has no caller grant for {}", setting.name()),
+                ),
+                format,
+            );
         }
     }
     let intake = || {
@@ -1508,31 +1510,39 @@ fn replay_frame(
             return CommandResult::failure(
                 Category::InternalFailure,
                 "retained frame replay returned a different replay family",
-            )
+            );
         }
         Err(refusal) => return frame_native_refusal(&refusal, &options.path, format),
     };
     let mut output = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: caller.accounting.0.work_units,
-            output_bytes: command_limits.emit_output_bytes(),
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    let row =
-        match fsl_replay::settle::replay_result_function_json(result.result(), Some(&mut output)) {
-            Ok(row) => row,
-            Err(error) => {
-                let error = command::RunError::new(
-                    Operation::Replay,
-                    command::RunCause::ReplayOutput {
-                        row_position: 0,
-                        error: Box::pin(error),
-                    },
-                    fsl_command::Sources::default(),
-                );
-                return with_format(CommandResult::document(error.outcome_document()), format);
-            }
-        };
+    let bounds = filament_exact::Bounds::new(caller.value, cancel.clone());
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Retained,
+        command_limits.emit_output_bytes(),
+    );
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
+    let row = match fsl_replay::settle::replay_result_function_json(
+        result.result(),
+        Some(&mut output),
+        &wire_limits,
+    ) {
+        Ok(row) => row,
+        Err(error) => {
+            let error = command::RunError::new(
+                Operation::Replay,
+                command::RunCause::ReplayOutput {
+                    row_position: 0,
+                    error: Box::pin(error),
+                },
+                fsl_command::Sources::default(),
+            );
+            return with_format(CommandResult::document(error.outcome_document()), format);
+        }
+    };
     match serde_json::from_str(&row) {
         Ok(row) => with_format(
             CommandResult::document(OutcomeDocument::from_replay_with_row(result.result(), row)),
@@ -1748,7 +1758,7 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
 mod provider_message_tests {
     use ix_trace_rs::trace;
 
-    use super::{driver_refusal_message, start_failure_message, CliProviderError};
+    use super::{CliProviderError, driver_refusal_message, start_failure_message};
     use crate::process_provider::{AdapterError, AdmissionFailure};
     use filament_plugin_host::PluginError;
 
