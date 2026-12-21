@@ -573,14 +573,12 @@ fn replay_transport(directory: &Path, package: &Value, wire: &ReplayRequestWire)
         .map(|(name, bound)| (name.clone(), Value::String(bound.to_string())))
         .collect::<serde_json::Map<_, _>>()
         .into();
-    let limits = wire.accounting_limits;
-    request["accounting_limits"] = json!({
+    let limits = wire.value_limits;
+    request["value_limits"] = json!({
         "integer_bits":limits.integer_bits.to_string(), "decimal_digits":limits.decimal_digits.to_string(),
         "scale_expansion":limits.scale_expansion.to_string(), "text_input_bytes":limits.text_input_bytes.to_string(),
         "text_scalars":limits.text_scalars.to_string(), "normalized_scalars":limits.normalized_scalars.to_string(),
         "unit_edges":limits.unit_edges.to_string(), "value_occurrences":limits.value_occurrences.to_string(),
-        "work_units":limits.work_units.to_string(), "result_units":limits.result_units.to_string(),
-        "projection_bytes":limits.projection_bytes.to_string(),
     });
     assert!(wire.declared_domains.is_empty() && wire.profile_selections.is_empty());
     assert!(

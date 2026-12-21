@@ -210,17 +210,10 @@ fn run_jit_limit_overrides() {
     for configured in [false, true] {
         for (setting, bound, raised, other, cause) in [
             (
-                "prepare.compile_work_units",
-                0,
-                16777216,
-                "prepare.code_bytes=67108864",
-                "work-budget-exceeded",
-            ),
-            (
                 "prepare.code_bytes",
                 1,
                 67108864,
-                "prepare.compile_work_units=16777216",
+                "s1.nodes=50000",
                 "input-bytes-exceeded",
             ),
         ] {
@@ -268,18 +261,18 @@ fn run_jit_limit_overrides() {
     }
 }
 
-#[trace("FR-004-AC-11", "FR-003-AC-9")]
+#[trace("FR-004-AC-11", "bounded-execution-value-limit")]
 #[test]
-fn jit_evaluation_budget_is_distinct_from_preparation() {
+fn jit_value_limit_is_distinct_from_preparation() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     write_input(root, &fixture(root, false));
-    let args = ["--limit", "accounting.work_units=0"];
+    let args = ["--limit", "value.value_occurrences=0"];
     let (document, expected) = run(root, false, &args, 22);
     assert_eq!(document["result"]["kind"], "incomplete");
     assert_eq!(
         document["result"]["limit"]["setting"],
-        "accounting.work_units"
+        "value.value_occurrences"
     );
     assert_eq!(
         run(root, false, &["--engine", "jit", "--limit", args[1]], 22).1,

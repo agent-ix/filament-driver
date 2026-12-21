@@ -239,7 +239,6 @@ fn write_counter_clause_request(
     directory: &Path,
     expression: &str,
     current_value: u64,
-    accounting_work_units: Option<u64>,
 ) -> PathBuf {
     std::fs::copy(COUNTER_MODEL, directory.join("counter-model.json"))
         .expect("write the driver-owned Counter model");
@@ -284,9 +283,6 @@ fn write_counter_clause_request(
         }},
         "observations": {"current": "current.json"}
     });
-    if let Some(work_units) = accounting_work_units {
-        clause["accounting"] = serde_json::json!({"work_units": work_units});
-    }
     let request = serde_json::json!({
         "format": "native-run/1",
         "request": {
@@ -1695,7 +1691,7 @@ fn compile_empty_program_is_invalid_package() {
 #[test]
 fn run_paid_short_json_contains_the_state_rule_witness() {
     let directory = TemporaryDirectory::new("state-rule-witness");
-    let request = write_counter_clause_request(&directory.0, "self.value = 3", 2, None);
+    let request = write_counter_clause_request(&directory.0, "self.value = 3", 2);
     let output = Command::new(FSL)
         .arg("run")
         .arg(&request)
@@ -2238,7 +2234,7 @@ fn compile_accepts_limit_settings() {
         .expect("limit refusal has a message");
     assert!(message.contains("unknown.limit"), "{message}");
     assert!(
-        message.contains("s1 (input_bytes, tokens, nodes, work_units, diagnostics)"),
+        message.contains("s1 (input_bytes, tokens, nodes, diagnostics)"),
         "{message}"
     );
     assert!(message.contains("s3 (nodes, "), "{message}");
@@ -2254,7 +2250,7 @@ fn compile_refuses_recognized_unavailable_limit_setting() {
     let output = Command::new(FSL)
         .arg("compile")
         .arg(&missing_request)
-        .args(["--limit", "admission.work_units=5", "--format", "json"])
+        .args(["--limit", "admission.population_members=5", "--format", "json"])
         .output()
         .expect("compile with a recognized but unavailable limit");
 
@@ -2266,7 +2262,7 @@ fn compile_refuses_recognized_unavailable_limit_setting() {
     let message = refusal["diagnostics"][0]["message"]
         .as_str()
         .expect("limit refusal has a message");
-    assert!(message.contains("admission.work_units"), "{message}");
+    assert!(message.contains("admission.population_members"), "{message}");
     assert!(
         message.contains("unavailable for the `compile` operation"),
         "{message}"
@@ -2276,7 +2272,7 @@ fn compile_refuses_recognized_unavailable_limit_setting() {
         .map(|(_, accepted)| accepted)
         .expect("refusal lists the command's accepted settings");
     assert!(
-        accepted.contains("s1 (input_bytes, tokens, nodes, work_units, diagnostics)"),
+        accepted.contains("s1 (input_bytes, tokens, nodes, diagnostics)"),
         "{accepted}"
     );
     assert!(accepted.contains("s3 (nodes, "), "{accepted}");
@@ -2308,7 +2304,7 @@ fn frontend_limit_unknown_setting_names_accepted_settings() {
         .expect("limit refusal has a message");
     assert!(message.contains("unknown.limit"), "{message}");
     assert!(
-        message.contains("s1 (input_bytes, tokens, nodes, work_units, diagnostics)"),
+        message.contains("s1 (input_bytes, tokens, nodes, diagnostics)"),
         "{message}"
     );
 }
@@ -2851,7 +2847,7 @@ fn unknown_limit_setting_lists_accepted_settings() {
     let document = String::from_utf8_lossy(&output.stdout);
     assert!(document.contains("not.a.setting"), "{document}");
     assert!(
-        document.contains("s1 (input_bytes, tokens, nodes, work_units, diagnostics)"),
+        document.contains("s1 (input_bytes, tokens, nodes, diagnostics)"),
         "{document}"
     );
 }
@@ -2879,55 +2875,6 @@ fn run_limit_message_names_the_cli_setting_only() {
         "{document}"
     );
     assert!(!document.contains("stage_limits"), "{document}");
-}
-
-#[test]
-fn accounting_work_units_item_setting_can_be_raised_to_finish_the_run() {
-    let directory = TemporaryDirectory::new("accounting-work-units");
-    let request = write_counter_clause_request(&directory.0, "self.value = 0", 0, Some(0));
-    let limited = Command::new(FSL)
-        .arg("run")
-        .arg(&request)
-        .args(["--format", "json"])
-        .output()
-        .expect("run with the request's accounting.work_units bound");
-    assert_eq!(limited.status.code(), Some(22));
-    assert!(limited.stderr.is_empty());
-
-    let limited_document: serde_json::Value =
-        serde_json::from_slice(&limited.stdout).expect("limited run outcome JSON");
-    assert_eq!(
-        limited_document["category"], "incomplete",
-        "{limited_document}"
-    );
-    let cause = &limited_document["items"][0]["cause"];
-    assert_eq!(cause["code"], "resource_exhausted", "{cause}");
-    let setting = cause["setting"]
-        .as_str()
-        .expect("the stopped state-rule item names its setting");
-    assert_eq!(setting, "accounting.work_units");
-
-    let raised_limit = format!("{setting}=100000");
-    let completed = Command::new(FSL)
-        .args([
-            "run",
-            request.to_str().expect("request path is valid UTF-8"),
-            "--limit",
-            &raised_limit,
-            "--format",
-            "json",
-        ])
-        .output()
-        .expect("run with the item's named accounting limit raised");
-    assert_eq!(completed.status.code(), Some(0));
-    assert!(completed.stderr.is_empty());
-
-    let completed_document: serde_json::Value =
-        serde_json::from_slice(&completed.stdout).expect("completed run outcome JSON");
-    assert_eq!(
-        completed_document["category"], "success",
-        "{completed_document}"
-    );
 }
 
 fn run_fsl(arguments: &[&std::ffi::OsStr]) -> std::process::Output {
@@ -2993,7 +2940,7 @@ fn inspect_handoff_verifies_the_package_and_sidecar() {
         "program": {"source": {"file": "program.native", "authority": "agent-ix",
             "identity": "test:spine", "document": "Spine", "formal_revision": 1}},
         "handoff": {"directory": "handoff", "package_name": "spine",
-            "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}
+            "native_join": {"storage": 1_000_000}}
     }});
     std::fs::write(root.join("compile.json"), request.to_string()).expect("write request");
     let compiled = run_fsl(&[
@@ -3402,20 +3349,6 @@ fn run_routes_requirement_items_with_caller_spine_limits() {
         text.contains("unit.native:3"),
         "the diagnostic names the authored source locus: {text}"
     );
-
-    let accounting = Command::new(FSL)
-        .arg("run")
-        .arg(&request_path)
-        .args([
-            "--limit",
-            "accounting.work_units=1000000",
-            "--format",
-            "json",
-        ])
-        .output()
-        .expect("run requirement request with an accounting limit");
-    assert_eq!(accounting.status.code(), Some(0), "{accounting:?}");
-    assert_eq!(accounting.stdout, without_limit.stdout);
 
     let observation = Command::new(FSL)
         .arg("run")

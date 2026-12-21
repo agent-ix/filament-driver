@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use fsl_command::command::{self, RequestOverrides, RunLimits};
-use fsl_foundation::{AccountingSetting, Setting};
+use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -69,73 +69,8 @@ fn source(file: &str) -> Value {
         "document":"CanonicalRun","formal_revision":1})
 }
 
-/// The effective caller budget replaces request accounting for calls and ordered items.
-#[trace("FR-002-AC-27", "FR-003-AC-1", "FR-003-AC-12")]
-#[test]
-fn canonical_run_overrides_reach_calls_and_ordered_items() {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    std::fs::write(directory.path().join("unit.fsl"),
-        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Remaining using v(total: Integer, held: Integer): Integer pure { total - held }\n")
-        .expect("source fixture");
-    let call = json!({"function":"Remaining","arguments":[
-        {"parameter":"total","value":{"type":"integer","value":"17"}},
-        {"parameter":"held","value":{"type":"integer","value":"5"}}],
-        "accounting":{"work_units":u64::MAX}});
-    let mut job = json!({"format":"native-run/1","request":{
-        "models":[],"program":{"source":source("unit.fsl")},"call":call}});
-    let path = directory.path().join("run.json");
-    let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    let overrides = RequestOverrides {
-        accounting: Some(&accounting),
-        ..Default::default()
-    };
-    // An explicit provider context must carry the same overrides as a plain run.
-    let config = directory.path().join("providers.json");
-    write(
-        &config,
-        &json!({"format":"filament.provider-config/v1","providers":[]}),
-    );
-    for items in [false, true] {
-        if items {
-            job["request"]
-                .as_object_mut()
-                .expect("request")
-                .remove("call");
-            job["request"]["items"] = json!({"selections":[{"call":call},{"call":call}]});
-        }
-        write(&path, &job);
-        let control = cli(&path, &[]);
-        assert_eq!(control.status.code(), Some(0), "{control:?}");
-        let limited = cli(&path, &["--limit", "accounting.work_units=0"]);
-        assert_eq!(limited.status.code(), Some(22), "{limited:?}");
-        assert_owner_parity(&path, &overrides, &limited);
-        let configured = cli(
-            &path,
-            &[
-                "--limit",
-                "accounting.work_units=0",
-                "--provider-config",
-                config.to_str().expect("config path"),
-            ],
-        );
-        assert_eq!(configured.status.code(), limited.status.code());
-        assert_eq!(configured.stdout, limited.stdout);
-        let outcome = document(&limited);
-        if items {
-            let rows = outcome["items"].as_array().expect("ordered items");
-            assert_eq!(rows.len(), 2, "{outcome}");
-            for (index, row) in rows.iter().enumerate() {
-                assert_eq!(row["selection"], index, "{row}");
-                assert!(row["result"].to_string().contains("work_units"), "{row}");
-            }
-        } else {
-            assert!(outcome.to_string().contains("work_units"), "{outcome}");
-        }
-    }
-}
-
-/// Plan compilation, initial-state admission, execution and duplicate clocks use owner overrides.
-#[trace("FR-002-AC-27", "FR-003-AC-1", "FR-003-AC-12", "FR-023-AC-5")]
+/// Plan compilation, initial-state admission and duplicate clocks use owner overrides.
+#[trace("FR-002-AC-27", "FR-003-AC-1", "FR-023-AC-5", "bounded-execution-retired-accounting")]
 #[test]
 fn canonical_run_overrides_reach_plan_stages_observations_accounting_and_clocks() {
     let directory = tempfile::tempdir().expect("fixture directory");
@@ -198,21 +133,6 @@ fn canonical_run_overrides_reach_plan_stages_observations_accounting_and_clocks(
     job["request"]["verification_plan"]["execute"] = json!(true);
     job["request"]["requirements"] = json!({"backend":"en-1"});
     write(&path, &job);
-    let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    let limited = cli(&path, &["--limit", "accounting.work_units=0"]);
-    assert_eq!(limited.status.code(), Some(22), "{limited:?}");
-    assert!(
-        document(&limited).to_string().contains("work_units"),
-        "{limited:?}"
-    );
-    assert_owner_parity(
-        &path,
-        &RequestOverrides {
-            accounting: Some(&accounting),
-            ..Default::default()
-        },
-        &limited,
-    );
     job["request"]["clocks"] = json!({});
     write(&path, &job);
     let clocks_path = directory.path().join("clocks.json");

@@ -159,9 +159,6 @@ impl LimitOverrides {
                 Setting::ExportNodes => {
                     export.nodes = Some(*value);
                 }
-                Setting::ExportWorkUnits => {
-                    export.work_units = Some(*value);
-                }
                 _ => compile.push((*name, *value)),
             }
         }
@@ -490,7 +487,7 @@ mod tests {
     #[test]
     fn fsl_parser_refuses_unknown_malformed_and_duplicate_operands() {
         assert!(matches!(
-            LimitOverrides::parse(&["normalization.work_units=1".to_owned()]),
+            LimitOverrides::parse(&["model.declaration_records=1".to_owned()]),
             Err(UsageRefusal {
                 cause: UsageCause::UnknownSetting,
                 ..

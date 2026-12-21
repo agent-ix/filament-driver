@@ -600,7 +600,7 @@ fn counter_claim_occurrence(directory: &Path, claim: &str) -> String {
         &json!({"format": "native-compile/1", "request": {"models": counter_model(),
             "program": {"source": source("unit.fsl")},
             "handoff": {"directory": handoff, "package_name": "test:unit.fsl",
-                "native_join": {"work_units": 1_099_511_627_776_u64, "storage": 16_777_216_u64}}}}),
+                "native_join": {"storage": 16_777_216_u64}}}}),
     );
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
         &directory.join("compile.json"),

@@ -318,7 +318,7 @@ fn build() -> Vec<VerbEntry> {
                 bytes(DEPENDENT_BYTES),
                 OptionSpec::valued(
                     LIMIT,
-                    "name=value (JIT also accepts prepare.compile_work_units and prepare.code_bytes)",
+                    "name=value (JIT also accepts prepare.code_bytes)",
                     "name=value",
                 )
                 .repeated(),

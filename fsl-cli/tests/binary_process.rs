@@ -483,7 +483,7 @@ fn exit_codes_are_distinct_per_category() {
             "run",
             RUN_REQUEST,
             "--limit",
-            "accounting.work_units=0",
+            "s1.nodes=0",
             "--format",
             "json",
         ])
@@ -833,8 +833,6 @@ fn configured_process_normal_exit_shuts_down_active_session() {
         .args([
             "--provider-limit",
             "deadline_ms=4096",
-            "--limit",
-            "accounting.work_units=1000000",
             "--request-bytes",
             "1000000",
             "--dependent-bytes",
@@ -1182,20 +1180,20 @@ fn an_unknown_engine_is_a_refusal() {
     );
 }
 
-/// Trace: FR-003-AC-1, the exposed checking work bound reaches FSL unchanged.
+/// Trace: FR-003-AC-1, the exposed checking node bound reaches FSL unchanged.
 #[test]
-fn checking_work_limit_changes_the_call_outcome() {
+fn checking_node_limit_changes_the_call_outcome() {
     let exhausted = Command::new(FSL)
         .args([
             "run",
             RUN_REQUEST,
             "--limit",
-            "s3.work_units=0",
+            "s3.nodes=0",
             "--format",
             "json",
         ])
         .output()
-        .expect("run with exhausted work limit");
+        .expect("run with exhausted node limit");
     assert_eq!(
         exhausted.status.code(),
         Some(i32::from(Category::Incomplete.exit_code()))
@@ -1206,43 +1204,15 @@ fn checking_work_limit_changes_the_call_outcome() {
             "run",
             RUN_REQUEST,
             "--limit",
-            "s3.work_units=1000",
+            "s3.nodes=1000",
             "--format",
             "json",
         ])
         .output()
-        .expect("run with sufficient work limit");
+        .expect("run with sufficient node limit");
     assert_eq!(
         sufficient.status.code(),
         Some(i32::from(Category::Success.exit_code()))
-    );
-}
-
-/// Trace: FR-003-AC-9, FR-003-AC-10. FSL-named accounting reaches FSL's call.
-#[test]
-fn named_accounting_work_units_limit_reaches_fsl_call_accounting() {
-    let output = Command::new(FSL)
-        .args([
-            "run",
-            RUN_REQUEST,
-            "--limit",
-            "accounting.work_units=0",
-            "--format",
-            "json",
-        ])
-        .output()
-        .expect("run with a zero accounting budget");
-    assert_eq!(
-        output.status.code(),
-        Some(i32::from(Category::Incomplete.exit_code()))
-    );
-    let document: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("FSL writes an incomplete document");
-    assert_eq!(document["category"], "incomplete");
-    assert_eq!(document["result"]["kind"], "incomplete");
-    assert_eq!(
-        document["result"]["limit"]["setting"],
-        "accounting.work_units"
     );
 }
 
@@ -1281,8 +1251,8 @@ fn lifecycle_stage_limit_uses_incomplete_exit_code() {
 #[test]
 fn fsl_rejects_unknown_malformed_and_duplicate_limits_before_source_read() {
     for operand in [
-        "work_units=0", // A bare counter is not a setting (FSL FR-255 Behavior 8).
-        "normalization.work_units=1",
+        "nodes=0", // A bare cardinality is not a setting (FSL FR-255 Behavior 8).
+        "model.declaration_records=1",
         "s1.input_bytes=invalid",
         "s1.input_bytes=1", // duplicated below using the same option twice
     ] {
@@ -1300,7 +1270,7 @@ fn fsl_rejects_unknown_malformed_and_duplicate_limits_before_source_read() {
         assert!(output.stderr.is_empty(), "{operand}: {:?}", output.stderr);
         let stderr = String::from_utf8_lossy(&output.stdout);
         assert!(stderr.contains(operand), "{operand}: {stderr}");
-        if operand == "work_units=0" {
+        if operand == "nodes=0" {
             assert!(stderr.contains("names no setting"), "{stderr}");
         }
         assert!(
@@ -1352,14 +1322,14 @@ fn invalid_operand_precedes_recognized_but_unavailable_setting() {
             "--limit",
             "explore.states=2",
             "--limit",
-            "normalization.work_units=1",
+            "model.declaration_records=1",
         ])
         .output()
         .expect("run with an unknown operand and unavailable setting");
     assert_eq!(output.status.code(), Some(20));
     assert!(output.stderr.is_empty(), "{:?}", output.stderr);
     let stderr = String::from_utf8_lossy(&output.stdout);
-    assert!(stderr.contains("normalization.work_units"), "{stderr}");
+    assert!(stderr.contains("model.declaration_records"), "{stderr}");
     assert!(
         !stderr.contains("unavailable for the `run` operation"),
         "{stderr}"

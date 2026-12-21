@@ -1047,7 +1047,7 @@ fn prove_package_reads_the_compiled_handoff() {
             "handoff": {
                 "directory": "handoff",
                 "package_name": "prove-package",
-                "native_join": {"work_units": 1099511627776_u64, "storage": 16777216_u64}
+                "native_join": {"storage": 16777216_u64}
             }
         }
     });

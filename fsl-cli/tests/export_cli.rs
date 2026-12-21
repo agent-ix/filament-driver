@@ -413,7 +413,7 @@ fn export_selected_package_preserves_counter_semantics_and_writes_target() {
         "program": {"source": program_source},
         "output": {"package": "checked-package.json"},
         "handoff": {"directory": "handoff", "package_name": "counter-unit",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+            "native_join": {"storage": 1_u64 << 24}}}});
     std::fs::write(
         directory.path().join("compile.json"),
         compile_request.to_string(),

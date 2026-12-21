@@ -119,7 +119,7 @@ fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
             "export_evidence.max_output",
             "export_evidence.max_artifact",
             "s1.nodes",
-            "admission.work_units",
+            "admission.population_members",
             "observation.input_bytes",
             "monitor.max_window_values",
             "replay.input_bytes",
@@ -128,12 +128,12 @@ fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
         }
     }
     assert_eq!(super::run_setting_names(ExecutionEngine::Aot), interpreter,);
-    for setting in [Setting::PrepareCompileWorkUnits, Setting::PrepareCodeBytes] {
+    for setting in [Setting::PrepareCodeBytes] {
         assert!(!interpreter.contains(&setting.name()));
         assert!(jit.contains(&setting.name()));
     }
     assert!(interpreter.iter().all(|name| jit.contains(name)));
-    assert_eq!(jit.len(), interpreter.len() + 2);
+    assert_eq!(jit.len(), interpreter.len() + 1);
     for setting in fsl_command::command::accepted_settings(fsl_command::command::RunRoute::Call) {
         assert!(
             jit.contains(&setting.name()),
