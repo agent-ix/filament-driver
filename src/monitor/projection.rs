@@ -57,6 +57,5 @@ pub fn project_monitor_initializer(
     let projected = request
         .package
         .project_exact_type(target, identities, &mut native_budget)?;
-    budget.visit(projected.work())?;
     Ok(projected)
 }

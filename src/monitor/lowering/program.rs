@@ -231,10 +231,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let (parameters, body) = match pending.entry_body {
             Some(term) => self.entry_shape(pending.node, term)?,
             None => {
-                let read = self
-                    .package
-                    .source_callable(pending.node, self.budget.remaining())?;
-                self.budget.visit(read.work())?;
+                let search_bound = self.budget.remaining();
+                let read = self.package.source_callable(pending.node, search_bound)?;
                 let callable = read
                     .callable()
                     .ok_or_else(|| self.unsupported(pending.node))?;

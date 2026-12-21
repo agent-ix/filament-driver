@@ -80,8 +80,8 @@ fn assemble(
         let function = if let Some(existing) = existing {
             existing
         } else {
-            let read = package.source_callable(root, budget.remaining())?;
-            budget.visit(read.work())?;
+            let search_bound = budget.remaining();
+            let read = package.source_callable(root, search_bound)?;
             let Some(callable) = read.callable() else {
                 return Err(unsupported(package, root)?);
             };
@@ -150,7 +150,6 @@ fn scalar_type(
     budget.inspect(node)?;
     let mut native_budget = NativeJoinBudget::new(budget.remaining(), budget.remaining_storage());
     let projection = package.project_exact_type(node, identities, &mut native_budget)?;
-    budget.visit(projection.work())?;
     match projection.value_type() {
         ValueType::Integer => Ok(ValueType::Integer),
         ValueType::Boolean => Ok(ValueType::Boolean),
