@@ -141,7 +141,7 @@ pub(crate) fn execution_cancel(_settlement: &Cancel) -> Arc<Cancel> {
     Arc::new(Cancel::new())
 }
 
-/// The opt-in process fixture pauses at a meter charge in the long-running
+/// The opt-in process fixture pauses at a cancellation poll in the long-running
 /// call. The same source with a short call never reaches this threshold.
 #[cfg(all(feature = "tc018-test-adapter", debug_assertions))]
 fn observed_execution(settlement: Cancel, marker: std::ffi::OsString) -> Arc<Cancel> {

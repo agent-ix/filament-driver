@@ -119,7 +119,7 @@ pub fn admit_monitor_final_subject<'a>(
         return Err(mismatch(Field::ProducerSubject, request.clause));
     }
     // This owner lookup is linear and exposes no visit receipt. In particular,
-    // its len() counts clock rows and cannot meter declaration selection.
+    // its len() counts clock rows and cannot bound declaration selection.
     let declaration = emission
         .temporal_binding_rows()
         .declaration(subject.clause_node(), occurrence.ordinal)
