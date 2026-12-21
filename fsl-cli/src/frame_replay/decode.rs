@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixed native packet members. Corpus value/domain leaves remain FSL-owned.
 
-use filament_exact::{Cancel, Identifier, NodeKey, Origin, Role, ScalarLimits};
+use filament_exact::{Cancel, Identifier, NodeKey, Origin, Role, ValueLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_base::obligation_identity::{ModelIdentity, ObligationIdentity};
 use fsl_package_base::wire_id::WireGraph;
@@ -176,9 +176,9 @@ pub(crate) fn profiles(
 }
 
 #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
-pub(crate) fn scalars(value: &Value, pointer: &str) -> Result<ScalarLimits, IntakeError> {
+pub(crate) fn value_limits(value: &Value, pointer: &str) -> Result<ValueLimits, IntakeError> {
     let counter = |name| unsigned(member(value, name, pointer)?, &path(pointer, name));
-    Ok(ScalarLimits {
+    Ok(ValueLimits {
         integer_bits: counter("integer_bits")?,
         decimal_digits: counter("decimal_digits")?,
         scale_expansion: counter("scale_expansion")?,
@@ -187,9 +187,6 @@ pub(crate) fn scalars(value: &Value, pointer: &str) -> Result<ScalarLimits, Inta
         normalized_scalars: counter("normalized_scalars")?,
         unit_edges: counter("unit_edges")?,
         value_occurrences: counter("value_occurrences")?,
-        work_units: counter("work_units")?,
-        result_units: counter("result_units")?,
-        projection_bytes: counter("projection_bytes")?,
     })
 }
 
@@ -449,10 +446,10 @@ mod tests {
                 ("alpha", "filament.value.complete/v1")
             ]
         );
-        let limits = scalars(&packet["run_limits"], "/envelope/run_limits").unwrap();
+        let limits = value_limits(&packet["run_limits"], "/envelope/run_limits").unwrap();
         assert_eq!(
             limits,
-            ScalarLimits {
+            ValueLimits {
                 integer_bits: 0,
                 decimal_digits: 0,
                 scale_expansion: 0,
@@ -460,10 +457,7 @@ mod tests {
                 text_scalars: 0,
                 normalized_scalars: 0,
                 unit_edges: 0,
-                value_occurrences: 0,
-                work_units: 0,
-                result_units: 0,
-                projection_bytes: 0
+                value_occurrences: 0
             }
         );
         let payload = read
@@ -492,8 +486,8 @@ mod tests {
 
     #[test]
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
-    fn scalar_counter_lexemes_refuse_without_defaulting_and_keep_the_exact_path() {
-        let at = "/envelope/run_limits/work_units";
+    fn value_limit_lexemes_refuse_without_defaulting_and_keep_the_exact_path() {
+        let at = "/envelope/run_limits/value_occurrences";
         for value in [
             serde_json::json!("00"),
             serde_json::json!("+1"),

@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use filament_exact::{Cancel, CancelCause, NodeKey, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, NodeKey, ValueLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_package_base::wire_id::{WireGraph, WireGraphError, WireIdError};
@@ -406,11 +406,11 @@ impl Serialize for Occurrence<'_> {
     }
 }
 
-struct Scalars<'a>(&'a ScalarLimits);
-impl Serialize for Scalars<'_> {
+struct Limits<'a>(&'a ValueLimits);
+impl Serialize for Limits<'_> {
     #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut object = serializer.serialize_map(Some(11))?;
+        let mut object = serializer.serialize_map(Some(8))?;
         for (name, value) in [
             ("integer_bits", self.0.integer_bits),
             ("decimal_digits", self.0.decimal_digits),
@@ -420,9 +420,6 @@ impl Serialize for Scalars<'_> {
             ("normalized_scalars", self.0.normalized_scalars),
             ("unit_edges", self.0.unit_edges),
             ("value_occurrences", self.0.value_occurrences),
-            ("work_units", self.0.work_units),
-            ("result_units", self.0.result_units),
-            ("projection_bytes", self.0.projection_bytes),
         ] {
             object.serialize_entry(name, &Decimal(&value))?;
         }
@@ -580,7 +577,7 @@ impl Serialize for RequestView<'_> {
         )?;
         object.serialize_field("backend", &wire.backend)?;
         object.serialize_field("state_environment", wire.state_environment.entries())?;
-        object.serialize_field("accounting_limits", &Scalars(&wire.accounting_limits))?;
+        object.serialize_field("run_limits", &Limits(&wire.accounting_limits))?;
         object.serialize_field("stage_limits", &DecimalMap(&wire.stage_limits))?;
         object.serialize_field(
             "supplied_limits",
@@ -724,7 +721,7 @@ impl Serialize for PacketView<'_> {
         object.serialize_field("clause_node", &Node(clause, self.context))?;
         object.serialize_field("replay_target", &Target(&packet.replay_target))?;
         object.serialize_field("profile_selections", &Profiles(profiles))?;
-        object.serialize_field("run_limits", &Scalars(limits))?;
+        object.serialize_field("run_limits", &Limits(limits))?;
         object.serialize_field("declared_domains", &Domains(domains, self.context))?;
         object.serialize_field("backend", backend)?;
         object.serialize_field("trace_position", &Option::<()>::None)?;
