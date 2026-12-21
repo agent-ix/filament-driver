@@ -196,8 +196,7 @@ fn execute_using(
     let mut outcome = run(&request, request.object_environment);
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.call.accounting.work_units,
-            output_bytes: request.limits.package.output_bytes,
+            projected_nodes: request.limits.package.projected_nodes,
         },
     );
     let document = OutcomeDocument::from_run(&mut outcome, Some(&mut output_admission))
@@ -238,8 +237,8 @@ mod tests {
     use fsl_semantics_model::model::domain_package::DomainPackageRecord;
     use fsl_semantics_model::model::object_environment::ObjectEnvironment;
     use fsl_semantics_model::model::population::{
-        AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
-        PopulationMember, admit_binding,
+        BoundedAdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
+        PopulationMember, admit_binding_bounded,
     };
 
     use super::{ExecutionEngine, ExecutionFailure, ExecutionRequest, execute};
@@ -374,14 +373,32 @@ mod tests {
                 model_identity: view.model_selection().identity.clone(),
                 members,
             };
-            let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
-            let AdmissionOutcome::Admitted(binding) = admit_binding(
+            let bounds = filament_exact::Bounds::new(
+                filament_exact::ValueLimits {
+                    integer_bits: 4096,
+                    decimal_digits: 4096,
+                    scale_expansion: 4096,
+                    text_input_bytes: 1_048_576,
+                    text_scalars: 1_048_576,
+                    normalized_scalars: 1_048_576,
+                    unit_edges: 65_536,
+                    value_occurrences: 1_048_576,
+                },
+                Cancel::new(),
+            );
+            let storage = filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                16 * 1024 * 1024,
+            );
+            let BoundedAdmissionOutcome::Admitted(binding) = admit_binding_bounded(
                 view,
                 &document,
                 &population_key,
                 GeneralizationClosure::Closed,
                 Some(1),
-                &mut meter,
+                &PopulationAdmissionLimits::default(),
+                &bounds,
+                &storage,
             ) else {
                 panic!("the fixture population admits");
             };
@@ -508,8 +525,7 @@ mod tests {
     ) -> OutcomeDocument {
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request.call.accounting.work_units,
-                output_bytes: request.limits.package.output_bytes,
+                projected_nodes: request.limits.package.projected_nodes,
             },
         );
         OutcomeDocument::from_run(outcome, Some(&mut output_admission))
