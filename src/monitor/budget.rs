@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Operating accounting for borrowed identity and value inspections.
+//! Caller-count bound and retained-storage accounting for monitor preparation.
 
 use std::mem::size_of;
 
@@ -15,7 +15,7 @@ mod tests;
 pub(super) struct Budget<'a> {
     cancel: &'a Cancel,
     limits: MonitorPreparationLimits,
-    work: u64,
+    callers: u64,
     storage: u64,
 }
 
@@ -24,34 +24,34 @@ impl<'a> Budget<'a> {
         Self {
             cancel,
             limits,
-            work: 0,
+            callers: 0,
             storage: 0,
         }
     }
 
-    /// Resume the same total allowance after admission, without resetting its work prefix.
+    /// Resume the same total allowance after admission, without resetting its caller prefix.
     pub(super) fn resume(
         selection: &AdmittedMonitorSelection<'_>,
         cancel: &'a Cancel,
     ) -> Result<Self, MonitorPreparationError> {
         let mut budget = Self::new(selection.request().limits, cancel);
-        budget.charge(selection.work())?;
+        budget.visit(selection.callers())?;
         Ok(budget)
     }
 
-    pub(super) fn charge(&mut self, next: u64) -> Result<(), MonitorPreparationError> {
+    pub(super) fn visit(&mut self, next: u64) -> Result<(), MonitorPreparationError> {
         self.cancel.poll();
         if let Some(cause) = self.cancel.cause() {
             return Err(MonitorPreparationError::Cancelled(cause));
         }
-        if next > self.limits.work.saturating_sub(self.work) {
-            return Err(MonitorPreparationError::Work {
-                limit: self.limits.work,
-                consumed: self.work,
+        if next > self.limits.callers.saturating_sub(self.callers) {
+            return Err(MonitorPreparationError::CallerCount {
+                limit: self.limits.callers,
+                consumed: self.callers,
                 next,
             });
         }
-        self.work += next;
+        self.callers += next;
         Ok(())
     }
 
@@ -59,6 +59,7 @@ impl<'a> Budget<'a> {
         &mut self,
         value: &T,
     ) -> Result<(), MonitorPreparationError> {
+        self.visit(1)?;
         value.inspect_material(self)
     }
 
@@ -67,7 +68,7 @@ impl<'a> Budget<'a> {
         pending: &mut Vec<T>,
         node: T,
     ) -> Result<(), MonitorPreparationError> {
-        self.charge(1)?;
+        self.visit(1)?;
         if pending.len() == pending.capacity() {
             let before = pending.capacity();
             let slot = size_of::<T>();
@@ -96,15 +97,15 @@ impl<'a> Budget<'a> {
     }
 
     pub(super) fn remaining(&self) -> u64 {
-        self.limits.work - self.work
+        self.limits.callers - self.callers
     }
-    pub(super) fn work(&self) -> u64 {
-        self.work
+    pub(super) fn callers(&self) -> u64 {
+        self.callers
     }
 
     /// Reserve additional live allocation capacity before allocating.
     pub(super) fn reserve_storage(&mut self, bytes: usize) -> Result<(), MonitorPreparationError> {
-        self.charge(0)?;
+        self.visit(0)?;
         let next = u64::try_from(bytes).unwrap_or(u64::MAX);
         if next > self.remaining_storage() {
             return Err(MonitorPreparationError::Storage {

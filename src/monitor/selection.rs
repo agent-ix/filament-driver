@@ -23,7 +23,7 @@ use super::{
 pub struct AdmittedMonitorSelection<'a> {
     pub(super) request: &'a MonitorPreparationRequest<'a>,
     pub(super) plan: CheckedMonitorPlanRef<'a>,
-    pub(super) work: u64,
+    pub(super) callers: u64,
 }
 
 impl<'a> AdmittedMonitorSelection<'a> {
@@ -39,9 +39,9 @@ impl<'a> AdmittedMonitorSelection<'a> {
     pub fn plan(&self) -> CheckedMonitorPlanRef<'a> {
         self.plan
     }
-    /// Operating work admitted while matching the independent selection.
-    pub fn work(&self) -> u64 {
-        self.work
+    /// Caller-count bound consumed while matching the independent selection.
+    pub fn callers(&self) -> u64 {
+        self.callers
     }
 }
 
@@ -66,7 +66,7 @@ pub(super) fn bind<'a>(
     request: &'a MonitorPreparationRequest<'a>,
     budget: &mut Budget<'_>,
 ) -> Result<CheckedMonitorPlanRef<'a>, Error> {
-    budget.charge(1)?;
+    budget.visit(1)?;
     let root = request.selection.root;
     if !std::ptr::eq(request.selection.package, request.package) {
         return Err(mismatch(Field::Package, root));
@@ -181,7 +181,7 @@ fn check_target(
     if request.counter != plan.counter() {
         return Err(refuse(TargetPremise::Counter, None));
     }
-    budget.charge(1)?;
+    budget.visit(1)?;
     if request.counter_width_bits != plan.counter_width_bits() {
         return Err(refuse(TargetPremise::CounterWidth, None));
     }
@@ -190,7 +190,7 @@ fn check_target(
     if request.tick_unit != plan.tick_unit() {
         return Err(refuse(TargetPremise::TickUnit, None));
     }
-    budget.charge(1)?;
+    budget.visit(1)?;
     if request.max_reading_gap != plan.max_reading_gap() {
         return Err(refuse(TargetPremise::MaxReadingGap, None));
     }
@@ -205,7 +205,7 @@ fn check_target(
         return Err(refuse(TargetPremise::Uncertainty, None));
     }
     let mut buffers = plan.buffers();
-    budget.charge(1)?;
+    budget.visit(1)?;
     if buffers.len() != request.buffers.len() {
         return Err(mismatch(Field::BufferAssociation, plan.node_id()));
     }
@@ -289,7 +289,7 @@ pub(super) fn select_with_budget<'a>(
     Ok(AdmittedMonitorSelection {
         request,
         plan,
-        work: budget.work(),
+        callers: budget.callers(),
     })
 }
 
@@ -303,7 +303,7 @@ pub struct AdmittedMonitorClockSelection<'a> {
 }
 
 impl<'a> AdmittedMonitorClockSelection<'a> {
-    /// The verified selection, including cumulative clock admission work.
+    /// The verified selection, including its caller-count prefix.
     pub fn selection(&self) -> &AdmittedMonitorSelection<'a> {
         &self.selection
     }
@@ -351,7 +351,7 @@ fn clock_with_budget<'a>(
             break;
         }
     }
-    budget.charge(0)?;
+    budget.visit(0)?;
     let mut native_budget = NativeJoinBudget::new(budget.remaining(), budget.remaining_storage());
     let clock = plan
         .clock_for_claim(
@@ -363,9 +363,8 @@ fn clock_with_budget<'a>(
             &mut native_budget,
         )
         .map_err(|native| Error::ClockRead(Box::new(native)))?;
-    // Native failures carry their own consumed/attempted work unchanged. Only
-    // a success continues with the live cumulative driver ledger.
-    budget.charge(clock.work())?;
+    // Native visit counts continue with the live caller-count ledger.
+    budget.visit(clock.visits())?;
     if request.occurrence.node_id != *clock.clause() || !occurrence_found {
         return Err(mismatch(Field::Occurrence, plan.clause()));
     }
@@ -383,7 +382,7 @@ fn clock_with_budget<'a>(
         selection: AdmittedMonitorSelection {
             request,
             plan,
-            work: budget.work(),
+            callers: budget.callers(),
         },
         clock,
     })

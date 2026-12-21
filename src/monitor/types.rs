@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedRational, SelectedMonitorTypeClosure,
 };
+use filament_exact::Cancel;
 use filament_exact::{Integer, NodeKey, Rational, ValueType};
 use filament_semantic_value::{
     declaration::{
@@ -16,7 +17,6 @@ use filament_semantic_value::{
     quantity::UnitTable,
     unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
-use filament_exact::Cancel;
 
 use super::{
     closure::ClosureFacts, lowering::node_key, MonitorPreparationError as Error,
@@ -190,12 +190,9 @@ pub fn build_type_environment(
     let environment = TypeEnvironment::bounded_with_cancel(
         composites,
         [],
-        // The driver's work allowance bounds the environment's admission work;
-        // the ancestor-walk ceiling keeps the owner's default.
-        TypeEnvironmentLimits {
-            work_units: limits.work,
-            ..TypeEnvironmentLimits::default()
-        },
+        // Caller counts do not become environment work units. Its own named
+        // environment bound remains at the owner's default.
+        TypeEnvironmentLimits::default(),
         cancel,
     )
     .map_err(|failure| Error::TypeEnvironment(Box::new(failure)))?;

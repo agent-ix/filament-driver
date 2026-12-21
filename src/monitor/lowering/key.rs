@@ -31,7 +31,7 @@ pub(super) fn own_key(source: &CheckedNodeId, budget: &mut Budget<'_>) -> Result
         &mut frame_storage,
     )?;
     while let Some(frame) = frames.last_mut() {
-        budget.charge(1)?;
+        budget.visit(1)?;
         if let Some(segment) = frame.source.path.get(frame.next) {
             frame.next += 1;
             match segment {
@@ -73,7 +73,7 @@ pub(super) fn own_key(source: &CheckedNodeId, budget: &mut Budget<'_>) -> Result
                 });
             };
             let package = storage::text(&frame.source.package, budget)?;
-            budget.charge(8)?;
+            budget.visit(8)?;
             let key =
                 NodeKey::try_new_with(package, frame.path, frame.source.ordinal, &mut |bytes| {
                     budget.reserve_storage(bytes)
@@ -125,7 +125,7 @@ mod tests {
             };
             let mut budget = Budget::new(
                 MonitorPreparationLimits {
-                    work: u64::MAX,
+                    callers: u64::MAX,
                     storage: u64::MAX,
                 },
                 &cancel,

@@ -66,7 +66,7 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
         emission.evidence(),
         CheckedPackageReadLimits::bounded(),
         MonitorPreparationLimits {
-            work: 100_000,
+            callers: 100_000,
             storage: 1_000_000,
         },
     )

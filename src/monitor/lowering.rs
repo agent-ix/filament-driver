@@ -15,8 +15,8 @@ use filament_contract_model::{
     NativeJoinBudget, SelectedExactIdentities,
 };
 use filament_contract_runtime::monitor::{Expression, ExpressionId, Function, FunctionId};
-use filament_exact::ValueType;
 use filament_exact::Cancel;
+use filament_exact::ValueType;
 
 use super::{budget::Budget, MonitorPreparationError as Error, MonitorPreparationLimits};
 use crate::monitor_refusal::unsupported_at;
@@ -66,7 +66,7 @@ fn assemble(
     let mut selected: Vec<&CheckedNodeId> = Vec::new();
     let mut scratch = 0;
     let mut retained = 0;
-    budget.charge(0)?;
+    budget.visit(0)?;
     for root in roots {
         budget.inspect(root)?;
         let mut existing = None;
@@ -81,7 +81,7 @@ fn assemble(
             existing
         } else {
             let read = package.source_callable(root, budget.remaining())?;
-            budget.charge(read.work())?;
+            budget.visit(read.work())?;
             let Some(callable) = read.callable() else {
                 return Err(unsupported(package, root)?);
             };
@@ -137,7 +137,7 @@ fn assemble(
     }
     drop(selected);
     budget.release_storage(scratch)?;
-    budget.charge(0)?;
+    budget.visit(0)?;
     Ok((requested, functions, expressions))
 }
 
@@ -150,7 +150,7 @@ fn scalar_type(
     budget.inspect(node)?;
     let mut native_budget = NativeJoinBudget::new(budget.remaining(), budget.remaining_storage());
     let projection = package.project_exact_type(node, identities, &mut native_budget)?;
-    budget.charge(projection.work())?;
+    budget.visit(projection.work())?;
     match projection.value_type() {
         ValueType::Integer => Ok(ValueType::Integer),
         ValueType::Boolean => Ok(ValueType::Boolean),
@@ -230,7 +230,7 @@ fn lower_body(
         &mut scratch,
     )?;
     while let Some(visit) = pending.pop() {
-        budget.charge(1)?;
+        budget.visit(1)?;
         match visit {
             Visit::Enter(node) => {
                 if let Some(index) = find(&memo, node, budget)? {
@@ -304,7 +304,7 @@ fn lower_body(
                     }) => {
                         let record = operation.read().map_err(Error::OperationRead)?;
                         budget.inspect(record.identity)?;
-                        budget.charge(7)?;
+                        budget.visit(7)?;
                         if !operation::accepts_header(operator, record, arguments.len()) {
                             return Err(unsupported(package, node)?);
                         }
@@ -315,7 +315,7 @@ fn lower_body(
                         }
                         storage::push(&mut pending, Visit::Finish(index), budget, &mut scratch)?;
                         for argument in arguments.iter().rev() {
-                            budget.charge(1)?;
+                            budget.visit(1)?;
                             let CheckedTerm::Reference { target } = argument else {
                                 return Err(unsupported(package, node)?);
                             };
@@ -400,7 +400,7 @@ fn lower_body(
                 // Charge the actual retained metadata inspected by the closed
                 // mapper; nonplain payloads are not silently discarded.
                 budget.inspect(record.identity)?;
-                budget.charge(7)?;
+                budget.visit(7)?;
                 let operation = operation::map_application(
                     operator,
                     record,

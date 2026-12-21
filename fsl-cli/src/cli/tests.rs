@@ -84,7 +84,7 @@ fn cancellation_during_receive_preserves_the_original_monitor_prefix() {
             },
             RunLimits::default(),
             &CommandLimits::monitor(MonitorPreparationLimits {
-                work: u64::MAX,
+                callers: u64::MAX,
                 storage: 268_435_456,
             }),
             &cancel,
@@ -121,7 +121,6 @@ fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
             "s1.nodes",
             "admission.work_units",
             "observation.input_bytes",
-            "accounting.work_units",
             "monitor.max_window_values",
             "replay.input_bytes",
         ] {

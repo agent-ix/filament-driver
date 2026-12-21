@@ -15,9 +15,9 @@ use filament_contract_model::{
 use filament_contract_runtime::monitor::{
     Entries, Expression, ExpressionId, Function, FunctionId, LocalId, Operation,
 };
+use filament_exact::Cancel;
 use filament_exact::{Integer, MemberId, MemberOwner, ValueType};
 use filament_semantic_value::declaration::CheckedEquality;
-use filament_exact::Cancel;
 
 use super::{key, operation, Budget, Error, MonitorPreparationLimits};
 use crate::monitor::ClosureFacts;
@@ -186,7 +186,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
     }
 
     fn value_type(&mut self, node: &CheckedNodeId) -> Result<ValueType, Error> {
-        self.budget.charge(1)?;
+        self.budget.visit(1)?;
         self.closure
             .exact_types()
             .iter()
@@ -212,7 +212,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
     }
 
     fn callee(&mut self, node: &'a CheckedNodeId) -> Result<FunctionId, Error> {
-        self.budget.charge(1)?;
+        self.budget.visit(1)?;
         if let Some(index) = self.callees.iter().position(|known| *known == node) {
             return Ok(FunctionId(index));
         }
@@ -234,7 +234,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 let read = self
                     .package
                     .source_callable(pending.node, self.budget.remaining())?;
-                self.budget.charge(read.work())?;
+                self.budget.visit(read.work())?;
                 let callable = read
                     .callable()
                     .ok_or_else(|| self.unsupported(pending.node))?;
@@ -484,7 +484,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                     value_kind,
                     value,
                 } => {
-                    self.budget.charge(1)?;
+                    self.budget.visit(1)?;
                     let parent = self
                         .package
                         .structural_key(node)
@@ -557,7 +557,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         frame: &mut Frame<'a>,
         node: &'a CheckedNodeId,
     ) -> Result<ExpressionId, Error> {
-        self.budget.charge(1)?;
+        self.budget.visit(1)?;
         let structural = self
             .package
             .structural_key(node)
@@ -750,7 +750,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         result_type: &'a CheckedNodeId,
     ) -> Result<ExpressionId, Error> {
         let read = operation.read().map_err(Error::OperationRead)?;
-        self.budget.charge(7)?;
+        self.budget.visit(7)?;
         let value_type = self.value_type(result_type)?;
         let operator = match self.package.term(node) {
             Some(CheckedTerm::Application { operator, .. }) => operator,

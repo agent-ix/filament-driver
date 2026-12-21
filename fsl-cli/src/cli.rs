@@ -986,16 +986,16 @@ fn base_command_limits(verb: Verb) -> CommandLimits {
 
 /// The monitor plan preparation allowances `fsl monitor` starts from
 /// (FR-003-AC-13). FSL carries these bounds and the driver enforces them;
-/// the work bound keeps the preparation's existing, uncapped value until a
-/// caller sets `monitor.preparation_work_units`.
+/// caller-count bound keeps the preparation's published value until a
+/// caller sets `monitor.preparation_callers`.
 const MONITOR_PREPARATION_DEFAULTS: MonitorPreparationLimits = MonitorPreparationLimits {
-    work: u64::MAX,
+    callers: u64::MAX,
     storage: 268_435_456,
 };
 
 /// Apply each `--limit` setting to `base` through FSL's `CommandLimits::set`
 /// (FR-003-AC-12), refusing a recognized setting the operation does not
-/// expose before any work.
+/// expose before preparation begins.
 fn apply_command_limits(
     overrides: &LimitOverrides,
     mut base: CommandLimits,
@@ -2764,7 +2764,7 @@ mod outcome_tests {
     }
 
     /// FR-003-AC-13: with no override `fsl monitor` passes 268435456 bytes as
-    /// the storage allowance and the existing uncapped work allowance.
+    /// the storage and caller-count allowances.
     #[trace("TC-010", "FR-003-AC-13")]
     #[test]
     fn monitor_starts_at_the_published_preparation_defaults() {
@@ -2773,14 +2773,14 @@ mod outcome_tests {
         assert_eq!(
             limits.preparation(),
             MonitorPreparationLimits {
-                work: u64::MAX,
+                callers: u64::MAX,
                 storage: 268_435_456
             }
         );
     }
 
     /// FR-003-AC-12: each preparation operand changes only its own bound.
-    #[trace("TC-010", "FR-003-AC-12")]
+    #[trace("TC-010", "FR-003-AC-12", "monitor-caller-count")]
     #[test]
     fn each_preparation_operand_changes_only_its_bound() {
         let storage = apply_command_limits(
@@ -2791,19 +2791,19 @@ mod outcome_tests {
         assert_eq!(
             storage.preparation(),
             MonitorPreparationLimits {
-                work: u64::MAX,
+                callers: u64::MAX,
                 storage: 125_611_543
             }
         );
-        let work = apply_command_limits(
-            &parsed(&["monitor.preparation_work_units=9"]),
+        let callers = apply_command_limits(
+            &parsed(&["monitor.preparation_callers=9"]),
             base_command_limits(LimitVerb::Monitor),
         )
-        .expect("monitor exposes the work bound");
+        .expect("monitor exposes the caller-count bound");
         assert_eq!(
-            work.preparation(),
+            callers.preparation(),
             MonitorPreparationLimits {
-                work: 9,
+                callers: 9,
                 storage: 268_435_456
             }
         );
@@ -2811,14 +2811,14 @@ mod outcome_tests {
 
     /// FR-003-AC-12: a stage setting reaches the operation's own bound, and an
     /// operation never receives another operation's setting.
-    #[trace("TC-010", "FR-003-AC-12")]
+    #[trace("TC-010", "FR-003-AC-12", "bounded-execution-retired-accounting")]
     #[test]
-    fn a_setting_outside_the_operation_set_is_refused_without_work() {
+    fn a_setting_outside_the_operation_set_is_refused_before_preparation() {
         let analyze = apply_command_limits(
-            &parsed(&["replay.input_bytes=7", "accounting.work_units=3"]),
+            &parsed(&["replay.input_bytes=7"]),
             base_command_limits(LimitVerb::Analyze),
         )
-        .expect("analyze exposes the reader bound and every accounting counter");
+        .expect("analyze exposes the reader bound");
         assert_eq!(analyze.replay_input_bytes(), 7);
         let refusal = apply_command_limits(
             &parsed(&["monitor.preparation_storage=7"]),
@@ -2832,7 +2832,7 @@ mod outcome_tests {
             "{refusal}"
         );
         assert!(CommandLimits::replay().exposes(Setting::ReplayInputBytes));
-        assert!(!CommandLimits::analyze().exposes(Setting::MonitorPreparationWorkUnits));
+        assert!(!CommandLimits::analyze().exposes(Setting::MonitorPreparationCallers));
     }
 
     /// FR-022-AC-13: FSL's typed diagnostic prints one line with the fixed

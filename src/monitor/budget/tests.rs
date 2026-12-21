@@ -20,18 +20,15 @@ fn key() -> CheckedNodeId {
     }
 }
 
-/// Budget component: this borrowed-material inspection succeeds at its
-/// measured work total and refuses one below, retaining the first unpaid
-/// amount and earlier consumption. Full preparation, phase loci and storage
-/// accounting are outside this test; the criterion's D2 deferral remains.
+/// Material shape and text length do not change the caller-count bound.
 #[trace("FR-019-AC-2")]
 #[test]
-fn temporal_binding_declaring_source_is_charged_before_inspection_completes() {
+fn temporal_binding_inspection_counts_one_value_independent_of_its_shape() {
     use filament_contract_model::{CheckedSourceRef, ClockConfiguration, TemporalBinding};
 
     let cancel = Cancel::new();
     let limits = MonitorPreparationLimits {
-        work: u64::MAX,
+        callers: u64::MAX,
         storage: 1_000,
     };
     let mut binding = TemporalBinding {
@@ -52,36 +49,38 @@ fn temporal_binding_declaring_source_is_charged_before_inspection_completes() {
     });
     let mut present = Budget::new(limits, &cancel);
     present.inspect(&binding).unwrap();
-    assert_eq!(
-        present.work() - absent.work(),
-        20,
-        "source record, two strings and all 17 UTF-8 bytes"
-    );
-    let total = present.work();
+    assert_eq!(absent.callers(), 1);
+    assert_eq!(present.callers(), 1);
+    let total = present.callers();
     let mut exact = Budget::new(
         MonitorPreparationLimits {
-            work: total,
+            callers: total,
             ..limits
         },
         &cancel,
     );
     exact.inspect(&binding).unwrap();
-    assert_eq!(exact.work(), total);
+    assert_eq!(exact.callers(), total);
     assert_eq!(exact.storage(), 0);
     let mut short = Budget::new(
         MonitorPreparationLimits {
-            work: total - 1,
+            callers: total - 1,
             ..limits
         },
         &cancel,
     );
-    assert!(
-        matches!(short.inspect(&binding), Err(MonitorPreparationError::Work { consumed, next: 9, .. }) if consumed == total - 9)
-    );
+    assert!(matches!(
+        short.inspect(&binding),
+        Err(MonitorPreparationError::CallerCount {
+            consumed: 0,
+            next: 1,
+            ..
+        })
+    ));
     assert_eq!(
-        short.work(),
-        total - 9,
-        "earlier charges survive the denied identity bytes"
+        short.callers(),
+        0,
+        "denied caller input is not counted as inspected"
     );
     assert_eq!(short.storage(), 0);
 }
@@ -100,7 +99,7 @@ fn retained_arena_and_key_scratch_share_one_live_limit() {
     let slot = size_of::<&CheckedNodeId>();
     let mut budget = Budget::new(
         MonitorPreparationLimits {
-            work: u64::MAX,
+            callers: u64::MAX,
             storage: 64,
         },
         &cancel,
@@ -132,11 +131,11 @@ fn retained_arena_and_key_scratch_share_one_live_limit() {
 }
 
 #[test]
-fn key_work_failure_releases_scratch_and_preserves_retained_storage() {
+fn key_caller_count_failure_releases_scratch_and_preserves_retained_storage() {
     let cancel = Cancel::new();
     let mut budget = Budget::new(
         MonitorPreparationLimits {
-            work: 2,
+            callers: 2,
             storage: 64,
         },
         &cancel,
@@ -145,10 +144,10 @@ fn key_work_failure_releases_scratch_and_preserves_retained_storage() {
     let retained = budget.storage();
     assert!(matches!(
         budget.inspect(&key()),
-        Err(MonitorPreparationError::Work { consumed: 2, .. })
+        Err(MonitorPreparationError::CallerCount { consumed: 2, .. })
     ));
     assert_eq!(budget.storage(), retained);
-    assert_eq!(budget.work(), 2);
+    assert_eq!(budget.callers(), 2);
     assert_eq!(budget.remaining(), 0);
     let bytes = arena.capacity();
     drop(arena);
@@ -176,7 +175,7 @@ fn cancellation_during_key_walk_releases_scratch_with_original_cause() {
         holder.set(cancel.clone()).unwrap();
         let mut budget = Budget::new(
             MonitorPreparationLimits {
-                work: u64::MAX,
+                callers: u64::MAX,
                 storage: 64,
             },
             &cancel,
@@ -192,7 +191,7 @@ fn cancellation_during_key_walk_releases_scratch_with_original_cause() {
             },
             Err(MonitorPreparationError::Cancelled(CancelCause::Deadline))
         ));
-        assert_eq!(budget.work(), 1); // Root pushed, scratch allocated, then cancelled.
+        assert_eq!(budget.callers(), 1); // Root pushed, scratch allocated, then cancelled.
         assert_eq!(budget.storage(), retained);
         let bytes = arena.capacity();
         drop(arena);
@@ -206,7 +205,7 @@ fn denied_reservations_and_invalid_releases_preserve_live_counts() {
     let cancel = Cancel::new();
     let mut budget = Budget::new(
         MonitorPreparationLimits {
-            work: 10,
+            callers: 10,
             storage: 32,
         },
         &cancel,
@@ -258,38 +257,38 @@ fn native_key() -> filament_exact::NodeKey {
 
 #[ix_trace_rs::trace("FR-015-AC-15")]
 #[test]
-fn native_key_borrowed_material_charges_nested_utf8_and_releases_all_scratch() {
+fn native_key_inspection_counts_one_value_and_releases_all_scratch() {
     let key = native_key();
     let cancel = Cancel::new();
     let mut exact = Budget::new(
         MonitorPreparationLimits {
-            work: 39,
+            callers: 3,
             storage: 64,
         },
         &cancel,
     );
     exact.inspect(&key).unwrap();
-    assert_eq!(exact.work(), 39);
+    assert_eq!(exact.callers(), 3);
     assert_eq!(exact.storage(), 0);
     let mut one_under = Budget::new(
         MonitorPreparationLimits {
-            work: 38,
+            callers: 2,
             storage: 64,
         },
         &cancel,
     );
     assert!(matches!(
         one_under.inspect(&key),
-        Err(MonitorPreparationError::Work {
-            limit: 38,
-            consumed: 37,
-            next: 2,
+        Err(MonitorPreparationError::CallerCount {
+            limit: 2,
+            consumed: 2,
+            next: 1,
         })
     ));
     assert_eq!(one_under.storage(), 0);
     let mut denied = Budget::new(
         MonitorPreparationLimits {
-            work: 39,
+            callers: 39,
             storage: 0,
         },
         &cancel,
@@ -303,7 +302,7 @@ fn native_key_borrowed_material_charges_nested_utf8_and_releases_all_scratch() {
 
 #[ix_trace_rs::trace("FR-016-AC-10", "FR-016-AC-11")]
 #[test]
-fn current_owner_boundary_operand_inspection_keeps_numeric_charge_prefix() {
+fn current_owner_boundary_operands_count_as_one_caller_value() {
     let cancel = Cancel::new();
     let node = CheckedNodeId {
         package: "pkg".into(),
@@ -316,7 +315,7 @@ fn current_owner_boundary_operand_inspection_keeps_numeric_charge_prefix() {
         ordinal: 0,
     };
     let limits = MonitorPreparationLimits {
-        work: u64::MAX,
+        callers: u64::MAX,
         storage: u64::MAX,
     };
     let mut slot_budget = Budget::new(limits, &cancel);
@@ -327,17 +326,21 @@ fn current_owner_boundary_operand_inspection_keeps_numeric_charge_prefix() {
     index_budget
         .inspect(&index)
         .expect("inspect native document index");
-    assert_eq!(slot_budget.work(), index_budget.work());
+    assert_eq!(slot_budget.callers(), index_budget.callers());
     assert_eq!(slot_budget.storage(), 0);
     let mut limited = Budget::new(
         MonitorPreparationLimits {
-            work: slot_budget.work() - 1,
+            callers: slot_budget.callers() - 1,
             ..limits
         },
         &cancel,
     );
     assert!(matches!(
         limited.inspect(&node),
-        Err(MonitorPreparationError::Work { next: 8, .. })
+        Err(MonitorPreparationError::CallerCount {
+            limit: 1,
+            consumed: 1,
+            next: 1,
+        })
     ));
 }

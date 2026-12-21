@@ -27,11 +27,11 @@ impl<'a> MonitorSelection<'a> {
     }
 }
 
-/// Caller operating allowances, separate from the plan's semantic capacities.
+/// Caller-supplied count and storage bounds for monitor preparation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonitorPreparationLimits {
-    /// Cumulative inspected identity/value material and native projection work.
-    pub work: u64,
+    /// Maximum caller records, values and distinct identity nodes inspected.
+    pub callers: u64,
     /// Shared maximum live logical allocation capacity in bytes for scratch and
     /// retained preparation arenas. Released storage becomes available again;
     /// native projection scratch is not accounted by this driver ledger.
@@ -86,7 +86,7 @@ pub struct MonitorPreparationRequest<'a> {
     pub activation_capacity: &'a str,
     /// Existing original final-emission model and equality witness channels.
     pub witnesses: SelectedFactRows<'a>,
-    /// Explicit operating work/storage allowances.
+    /// Explicit caller-count and StorageBudget allowances.
     pub limits: MonitorPreparationLimits,
 }
 

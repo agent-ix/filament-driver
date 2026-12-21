@@ -116,8 +116,8 @@ impl AdmittedSourceRecords {
 
     /// Project an independently selected node using this owner's authentic rows.
     ///
-    /// `budget` is the caller's shared native work and storage allowance.
-    /// Native success charges and errors remain unchanged; it is not a
+    /// `budget` is the caller's shared visit and storage allowance.
+    /// Native success visit counts and errors remain unchanged; it is not a
     /// preparation-wide receipt.
     pub fn project(
         &self,
@@ -135,7 +135,7 @@ impl AdmittedSourceRecords {
 /// evidence; model-dependent callers extend it with original domain documents
 /// through the native insertion API. IR validates those inputs.
 ///
-/// IR owns reader limits. The explicit work and storage limits are charged by
+/// IR owns reader limits. The explicit caller-count and storage limits are charged by
 /// the native join; row materialization and producer acquisition are outside
 /// that allowance. This separate join budget does not establish cumulative
 /// preparation accounting or complete storage qualification.
@@ -184,7 +184,7 @@ pub fn admit_source_records(
                 })
                 .collect(),
         });
-    let mut budget = NativeJoinBudget::new(join_limits.work, join_limits.storage);
+    let mut budget = NativeJoinBudget::new(join_limits.callers, join_limits.storage);
     let identities = SelectedExactIdentities::empty()
         .with_source_record_rows(&package, rows, &mut budget)
         .map_err(SourceRecordAdmissionError::Join)?;

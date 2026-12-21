@@ -5,8 +5,8 @@ use filament_contract_model::{
     read_checked_package, CheckedNodeId, CheckedOccurrenceRole, CheckedPackageDispatchResult,
     CheckedPackageEvidence, CheckedPackageReadLimits,
 };
-use fsl_package_base::Emission;
 use filament_exact::Cancel;
+use fsl_package_base::Emission;
 use fsl_replay_engine::monitor_plan::MonitorSubject;
 
 use super::{
@@ -18,7 +18,7 @@ use super::{
 ///
 /// This establishes final occurrence selection, not complete plan identity,
 /// executable closure or a clock configuration. Native acquisition, equality
-/// and the owner's linear lookup are outside the driver work/storage ledger.
+/// and the owner's linear lookup are outside the driver caller/storage ledger.
 pub struct AdmittedMonitorFinalSubject<'a> {
     selection: AdmittedMonitorSelection<'a>,
     subject: &'a MonitorSubject,
@@ -27,7 +27,7 @@ pub struct AdmittedMonitorFinalSubject<'a> {
 }
 
 impl<'a> AdmittedMonitorFinalSubject<'a> {
-    /// Verified partial selection and its actual driver work prefix.
+    /// Verified partial selection and its actual driver caller-count prefix.
     pub fn selection(&self) -> &AdmittedMonitorSelection<'a> {
         &self.selection
     }
@@ -43,7 +43,7 @@ impl<'a> AdmittedMonitorFinalSubject<'a> {
     pub fn declaration(&self) -> &'a CheckedNodeId {
         self.declaration
     }
-    /// Continue native clock admission without resetting the driver work prefix.
+    /// Continue native clock admission without resetting the driver caller-count prefix.
     ///
     /// Current Timed emissions read their native model-time source.
     /// Mapping success never supplies or derives a clock configuration.
@@ -62,8 +62,8 @@ fn mismatch(field: Field, node: &CheckedNodeId) -> Error {
 /// Authenticate and bind an original subject to its exact final clause Claim.
 ///
 /// Native read limits govern synchronous acquisition; native full-package
-/// equality and linear declaration lookup have no driver work receipt. The
-/// driver polls cancellation around that acquisition and charges its own
+/// equality and linear declaration lookup have no driver visit receipt. The
+/// driver polls cancellation around that acquisition and accounts for its own
 /// identity/name inspections and partial selection to the original allowance.
 /// This entry accepts no source text, replacement plan or inferred ordinal.
 pub fn admit_monitor_final_subject<'a>(
@@ -75,7 +75,7 @@ pub fn admit_monitor_final_subject<'a>(
     cancel: &Cancel,
 ) -> Result<AdmittedMonitorFinalSubject<'a>, Error> {
     let mut budget = Budget::new(request.limits, cancel);
-    budget.charge(0)?;
+    budget.visit(0)?;
     let admitted = match read_checked_package(emission.package().bytes(), read_limits, evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
         CheckedPackageDispatchResult::Refused(native) => {
@@ -91,10 +91,10 @@ pub fn admit_monitor_final_subject<'a>(
             return Err(Error::EmissionIncomplete(Box::new(native)))
         }
     };
-    budget.charge(0)?;
+    budget.visit(0)?;
     let same_package = admitted.as_ref() == request.package;
     drop(admitted);
-    budget.charge(0)?;
+    budget.visit(0)?;
     if !same_package {
         return Err(mismatch(Field::EmissionPackage, request.clause));
     }
@@ -108,22 +108,23 @@ pub fn admit_monitor_final_subject<'a>(
     if subject.occurrence().node() != subject.clause_node() {
         return Err(mismatch(Field::ProducerSubject, request.clause));
     }
-    budget.charge(1)?; // native origin record
+    budget.visit(1)?; // native origin record
     budget.inspect(subject.occurrence().origin().role().as_str())?;
-    budget.charge(8)?; // native origin ordinal, before conversion
-    let Some(occurrence) = fsl_package_write::checked_occurrence(subject.occurrence().origin()) else {
+    budget.visit(8)?; // native origin ordinal, before conversion
+    let Some(occurrence) = fsl_package_write::checked_occurrence(subject.occurrence().origin())
+    else {
         return Err(mismatch(Field::ProducerSubject, request.clause));
     };
     if occurrence.role != CheckedOccurrenceRole::Claim {
         return Err(mismatch(Field::ProducerSubject, request.clause));
     }
-    // This owner lookup is linear and exposes no work receipt. In particular,
+    // This owner lookup is linear and exposes no visit receipt. In particular,
     // its len() counts clock rows and cannot meter declaration selection.
     let declaration = emission
         .temporal_binding_rows()
         .declaration(subject.clause_node(), occurrence.ordinal)
         .ok_or_else(|| Error::MissingFinalSubject(Box::new(subject.clone())))?;
-    budget.charge(0)?;
+    budget.visit(0)?;
     budget.inspect(declaration)?;
     budget.inspect(request.clause)?;
     if declaration != request.clause {
@@ -140,7 +141,7 @@ pub fn admit_monitor_final_subject<'a>(
     let mut matched_name = false;
     for name in request.package.temporal_clause_names().unwrap_or_default() {
         budget.inspect(&name.declaration)?;
-        budget.charge(8)?;
+        budget.visit(8)?;
         budget.inspect(name.name.as_ref())?;
         if name.declaration == *declaration && name.occurrence == occurrence.ordinal {
             if name.name.as_ref() != subject.clause_name() {

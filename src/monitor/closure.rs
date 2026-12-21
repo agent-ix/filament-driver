@@ -2,8 +2,8 @@
 //! Phases P1 and P3 to P6 of monitor preparation: admit the plan authority and
 //! read the selected type closure from one final emission.
 //!
-//! One fresh native join budget, sized from the caller's existing preparation
-//! limits, pays FSL authority admission, the FSL row adapters and IR's closure
+//! One fresh native join budget, sized from the caller-count limit and storage
+//! bound, pays FSL authority admission, the FSL row adapters and IR's closure
 //! read. Nothing here is an executable program.
 
 use filament_contract_model::{
@@ -12,13 +12,13 @@ use filament_contract_model::{
     SelectedMonitorTimeSource, SelectedMonitorTypeClosure, SelectedSourceCollectionRow,
     SelectedSourceRecordRow, SelectedSourceTupleRow, SelectedSourceUnionRow,
 };
+use filament_exact::Cancel;
 use filament_observation::authority::progress;
 use fsl_analyze::monitor_root::{
     AdmittedPlanAuthority, PlanAuthoritySelection, PlanAuthorityValidationCaps, PlanRoot,
 };
 use fsl_package_read::bare::ReadIdentityRows;
 use fsl_package_read::equality_file::ReadEqualityRows;
-use filament_exact::Cancel;
 use ix_trace_rs::implements;
 
 use super::{MonitorPreparationError as Error, MonitorPreparationLimits};
@@ -66,8 +66,7 @@ pub fn collect_monitor_closure_rows(
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
 ) -> Result<MonitorClosureRows, Error> {
-    let mut budget =
-        NativeJoinBudget::new(limits.work, limits.storage).with_read_storage_limit(limits.storage);
+    let mut budget = NativeJoinBudget::new(limits.callers, limits.storage);
     poll(cancel)?;
     let authority = plan_root
         .admit_authority(

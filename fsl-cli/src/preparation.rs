@@ -2,7 +2,7 @@
 //! The enforcement point for the caller's monitor plan preparation allowances
 //! (FR-003-AC-13, FR-003-AC-17).
 //!
-//! FSL carries `monitor.preparation_work_units` and `monitor.preparation_storage`
+//! FSL carries `monitor.preparation_callers` and `monitor.preparation_storage`
 //! in `CommandLimits` and enforces neither; the driver's own
 //! `filament_driver::monitor::prepare_monitor` does. This module converts the
 //! caller's bounds into that preparation's limits and a reached bound back into
@@ -15,7 +15,7 @@ use fsl_command::command::{CommandLimits, PreparationBound, PreparationRefusal};
 pub fn driver_limits(caller: &CommandLimits) -> DriverLimits {
     let bounds = caller.preparation();
     DriverLimits {
-        work: bounds.work,
+        callers: caller.preparation_callers(),
         storage: bounds.storage,
     }
 }
@@ -27,8 +27,8 @@ pub fn refusal(
     caller: &CommandLimits,
 ) -> Option<PreparationRefusal> {
     let (bound, consumed, next) = match error {
-        MonitorPreparationError::Work { consumed, next, .. } => {
-            (PreparationBound::Work, *consumed, *next)
+        MonitorPreparationError::CallerCount { consumed, next, .. } => {
+            (PreparationBound::Callers, *consumed, *next)
         }
         MonitorPreparationError::Storage { consumed, next, .. } => {
             (PreparationBound::Storage, *consumed, *next)
@@ -49,7 +49,7 @@ mod tests {
 
     fn caller(storage: u64) -> CommandLimits {
         CommandLimits::monitor(MonitorPreparationLimits {
-            work: u64::MAX,
+            callers: u64::MAX,
             storage,
         })
     }
@@ -59,13 +59,13 @@ mod tests {
     #[test]
     fn preparation_runs_under_the_callers_bounds() {
         let limits = driver_limits(&caller(268_435_456));
-        assert_eq!((limits.work, limits.storage), (u64::MAX, 268_435_456));
+        assert_eq!((limits.callers, limits.storage), (u64::MAX, 268_435_456));
         let mut raised = caller(1);
         raised
-            .set(SettingName::Stage(Setting::MonitorPreparationWorkUnits), 7)
-            .expect("monitor exposes the work bound");
+            .set(SettingName::Stage(Setting::MonitorPreparationCallers), 7)
+            .expect("monitor exposes its caller-count bound");
         let limits = driver_limits(&raised);
-        assert_eq!((limits.work, limits.storage), (7, 1));
+        assert_eq!((limits.callers, limits.storage), (7, 1));
     }
 
     /// FR-003-AC-17: a reached storage bound is FSL's typed refusal naming
@@ -91,19 +91,19 @@ mod tests {
         );
     }
 
-    /// FR-003-AC-12: the work bound is its own setting; other failures are no bound.
-    #[trace("TC-010", "FR-003-AC-12")]
+    /// Monitor preparation caller count is its own setting; other failures are no bound.
+    #[trace("TC-010", "FR-003-AC-12", "monitor-caller-count")]
     #[test]
-    fn work_is_its_own_setting_and_other_failures_are_no_bound() {
-        let work = MonitorPreparationError::Work {
+    fn caller_count_is_its_own_setting_and_other_failures_are_no_bound() {
+        let callers = MonitorPreparationError::CallerCount {
             limit: 9,
             consumed: 9,
             next: 1,
         };
-        let refused = refusal(&work, &caller(1)).expect("work is a bound");
+        let refused = refusal(&callers, &caller(1)).expect("caller count is a bound");
         assert_eq!(
             refused.exceeded().setting(),
-            Setting::MonitorPreparationWorkUnits
+            Setting::MonitorPreparationCallers
         );
         let cancelled = MonitorPreparationError::Cancelled(filament_exact::CancelCause::Requested);
         assert!(refusal(&cancelled, &caller(1)).is_none());

@@ -17,10 +17,10 @@ pub(super) fn push<T>(
     budget: &mut Budget<'_>,
     reservation: &mut usize,
 ) -> Result<(), Error> {
-    budget.charge(1)?;
+    budget.visit(1)?;
     if values.len() == values.capacity() {
         // Admit relocation before any allocation or storage-ledger change.
-        budget.charge(u64::try_from(values.len()).unwrap_or(u64::MAX))?;
+        budget.visit(u64::try_from(values.len()).unwrap_or(u64::MAX))?;
         let old = values.capacity();
         let additional = old.max(1);
         let bytes = additional
@@ -81,7 +81,7 @@ mod tests {
         let cancel = Cancel::new();
         let mut budget = Budget::new(
             MonitorPreparationLimits {
-                work: 1,
+                callers: 1,
                 storage: 4096,
             },
             &cancel,
@@ -91,7 +91,7 @@ mod tests {
 
         let result = push(&mut values, 99, &mut budget, &mut reservation);
         assert!(
-            matches!(result, Err(Error::Work { limit: 1, consumed: 1, next }) if next == u64::try_from(before.len()).unwrap())
+            matches!(result, Err(Error::CallerCount { limit: 1, consumed: 1, next }) if next == u64::try_from(before.len()).unwrap())
         );
         assert_eq!(values, before);
         assert_eq!(values.capacity(), capacity);
