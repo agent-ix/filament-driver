@@ -135,7 +135,7 @@ fn key_caller_count_failure_releases_scratch_and_preserves_retained_storage() {
     let cancel = Cancel::new();
     let mut budget = Budget::new(
         MonitorPreparationLimits {
-            callers: 2,
+        callers: 1,
             storage: 64,
         },
         &cancel,
@@ -144,10 +144,10 @@ fn key_caller_count_failure_releases_scratch_and_preserves_retained_storage() {
     let retained = budget.storage();
     assert!(matches!(
         budget.inspect(&key()),
-        Err(MonitorPreparationError::CallerCount { consumed: 2, .. })
+        Err(MonitorPreparationError::CallerCount { consumed: 1, .. })
     ));
     assert_eq!(budget.storage(), retained);
-    assert_eq!(budget.callers(), 2);
+    assert_eq!(budget.callers(), 1);
     assert_eq!(budget.remaining(), 0);
     let bytes = arena.capacity();
     drop(arena);
@@ -163,7 +163,7 @@ fn cancellation_during_key_walk_releases_scratch_with_original_cause() {
         let polls = Arc::new(AtomicUsize::new(0));
         let observer_polls = Arc::clone(&polls);
         let cancel = Cancel::observing(move || {
-            if observer_polls.fetch_add(1, Ordering::Relaxed) == 2 {
+            if observer_polls.fetch_add(1, Ordering::Relaxed) == 1 {
                 observer_holder
                     .upgrade()
                     .unwrap()
