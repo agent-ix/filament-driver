@@ -230,7 +230,7 @@ mod tests {
     use filament_exact::{Cancel, CancelCause};
     use fsl_replay_base::limits::spine_limits::SpineLimits;
     use fsl_replay_spine::spine::{
-        Call, CallArgument, CallOutcome, CallValue, DependencyInput, default_accounting,
+        Call, CallArgument, CallOutcome, CallValue, DependencyInput,
     };
     use fsl_replay_spine::spine::{CompileRefusal, RunRefusal};
     use fsl_semantics_model::model::dispatch::GeneralizationClosure;
@@ -247,6 +247,19 @@ mod tests {
         profile v = \"filament.value.complete/v1\";\n\
         function yes using v(): Boolean pure { true }\n";
 
+    fn value_limits() -> filament_exact::ValueLimits {
+        filament_exact::ValueLimits {
+            integer_bits: 4096,
+            decimal_digits: 4096,
+            scale_expansion: 4096,
+            text_input_bytes: 1_048_576,
+            text_scalars: 1_048_576,
+            normalized_scalars: 1_048_576,
+            unit_edges: 65_536,
+            value_occurrences: 1_048_576,
+        }
+    }
+
     fn request(engine: ExecutionEngine, limits: SpineLimits) -> ExecutionRequest<'static> {
         ExecutionRequest {
             source: SourceIdentity::new("filament-driver-test", "unit"),
@@ -262,7 +275,7 @@ mod tests {
                 wire_arguments: Vec::new(),
                 canonical_values: false,
                 snapshot: None,
-                accounting: default_accounting(10),
+                accounting: value_limits(),
                 supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
                 backend: Default::default(),
                 clocks: Default::default(),
@@ -485,7 +498,7 @@ mod tests {
                 wire_arguments: Vec::new(),
                 canonical_values: false,
                 snapshot: None,
-                accounting: default_accounting(10),
+                accounting: value_limits(),
                 supplied: Default::default(),
                 backend: Default::default(),
                 clocks: Default::default(),
