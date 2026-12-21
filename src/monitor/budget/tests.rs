@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Live storage accounting across retained allocations and key scratch.
+//! Live storage reservations across retained allocations and key scratch.
 
 use std::sync::{
     atomic::{AtomicUsize, Ordering},

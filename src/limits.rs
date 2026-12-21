@@ -167,7 +167,7 @@ impl LimitOverrides {
         Ok(())
     }
 
-    /// Apply settings to the actual stage, observation and accounting limits of a clause run.
+    /// Apply settings to the actual stage, observation and value limits of a clause run.
     pub fn apply_to_clause(&self, request: &mut ClauseRunRequest) -> Result<(), LimitError> {
         self.apply_parts(
             &mut request.limits,
@@ -181,7 +181,7 @@ impl LimitOverrides {
         &self,
         limits: &mut SpineLimits,
         mut observation: Option<&mut ObservationLimits>,
-        accounting: &mut filament_exact::ValueLimits,
+        value_limits: &mut filament_exact::ValueLimits,
         operation: &'static str,
     ) -> Result<(), LimitError> {
         let mut available: Vec<Setting> = limits
@@ -199,11 +199,11 @@ impl LimitOverrides {
         if let Some(observation) = observation.as_deref() {
             caller_limits.observation = *observation;
         }
-        let mut updated_accounting = *accounting;
+        let mut updated_value_limits = *value_limits;
         for (setting, value) in &self.0 {
             if is_value_setting(*setting) {
                 let Some(bound) =
-                    fsl_foundation::setting::value_limit_field(&mut updated_accounting, *setting)
+                    fsl_foundation::setting::value_limit_field(&mut updated_value_limits, *setting)
                 else {
                     return Err(LimitError::OperationUnavailable {
                         setting: *setting,
@@ -234,7 +234,7 @@ impl LimitOverrides {
         if let Some(observation) = observation.as_mut() {
             **observation = caller_limits.observation;
         }
-        *accounting = updated_accounting;
+        *value_limits = updated_value_limits;
         Ok(())
     }
 

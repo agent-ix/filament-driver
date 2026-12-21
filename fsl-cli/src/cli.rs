@@ -963,7 +963,7 @@ fn run_setting_names(engine: ExecutionEngine) -> Vec<&'static str> {
 
 /// The settings an `analyze`, `prove`, `monitor` or `replay` run takes from a caller:
 /// the stage settings FSL's `CommandLimits` exposes for the operation
-/// (FSL FR-255 "Lifecycle caller-limit coverage") and the accounting
+/// (FSL FR-255 "Lifecycle caller-limit coverage") and the value-limit
 /// settings every operation exposes.
 fn command_setting_names(base: &CommandLimits) -> Vec<&'static str> {
     let mut names = setting_names(base);
@@ -1053,18 +1053,18 @@ fn request_override_maps(
     overrides: &LimitOverrides,
 ) -> (BTreeMap<Setting, u64>, BTreeMap<AccountingSetting, u64>) {
     let mut limits = BTreeMap::new();
-    let mut accounting = BTreeMap::new();
+    let mut value_limits = BTreeMap::new();
     for (name, value) in overrides.values() {
         match name {
             SettingName::Stage(setting) => {
                 limits.insert(*setting, *value);
             }
             SettingName::Accounting(setting) => {
-                accounting.insert(*setting, *value);
+                value_limits.insert(*setting, *value);
             }
         }
     }
-    (limits, accounting)
+    (limits, value_limits)
 }
 
 impl RunOptions {

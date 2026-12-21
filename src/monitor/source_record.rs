@@ -138,7 +138,7 @@ impl AdmittedSourceRecords {
 /// IR owns reader limits. The explicit caller-count and storage limits are charged by
 /// the native join; row materialization and producer acquisition are outside
 /// that allowance. This separate join budget does not establish cumulative
-/// preparation accounting or complete storage qualification.
+/// cumulative preparation counts or complete storage qualification.
 /// No caller-created row or separately admitted package supplies authority.
 pub fn admit_source_records(
     emission: &Emission,

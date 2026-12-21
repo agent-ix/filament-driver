@@ -55,11 +55,11 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
     if options.providers.given() {
         return run_with_providers(options, config, clocks, &selected);
     }
-    let (request_limits, request_accounting) = request_override_maps(&options.limits);
+    let (request_limits, request_value_limits) = request_override_maps(&options.limits);
     let overrides = command::RequestOverrides {
         clocks: clocks.as_deref(),
         limits: (!request_limits.is_empty()).then_some(&request_limits),
-        accounting: (!request_accounting.is_empty()).then_some(&request_accounting),
+        accounting: (!request_value_limits.is_empty()).then_some(&request_value_limits),
         ..Default::default()
     };
     let negotiation = match filament_driver::AnalyzeNegotiation::fsl() {
@@ -1252,7 +1252,7 @@ fn run_with_providers(
     clocks: Option<Box<serde_json::value::RawValue>>,
     selected: &command::LinkedExecution,
 ) -> CommandResult {
-    let (request_limits, request_accounting) = request_override_maps(&options.limits);
+    let (request_limits, request_value_limits) = request_override_maps(&options.limits);
     let ran = with_started_providers(
         config,
         &options.providers,
@@ -1261,7 +1261,7 @@ fn run_with_providers(
             let overrides = command::RequestOverrides {
                 clocks: clocks.as_deref(),
                 limits: (!request_limits.is_empty()).then_some(&request_limits),
-                accounting: (!request_accounting.is_empty()).then_some(&request_accounting),
+                accounting: (!request_value_limits.is_empty()).then_some(&request_value_limits),
                 ..Default::default()
             };
             let mut request = command::RunRequest::new(&options.path, negotiation);

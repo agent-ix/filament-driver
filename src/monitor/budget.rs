@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Caller-count bound and retained-storage accounting for monitor preparation.
+//! Caller-count bound and retained-storage reservations for monitor preparation.
 
 use std::mem::size_of;
 

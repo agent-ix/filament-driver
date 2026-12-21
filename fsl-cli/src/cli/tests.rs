@@ -152,9 +152,9 @@ fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
             OsString::from(format!("{}=17", setting.name())),
         ])
         .expect("a run accepts an evidence setting");
-        let (limits, accounting) = super::request_override_maps(&options.limits);
+        let (limits, value_limits) = super::request_override_maps(&options.limits);
         assert_eq!(limits, std::collections::BTreeMap::from([(setting, 17)]));
-        assert!(accounting.is_empty());
+        assert!(value_limits.is_empty());
     }
 }
 

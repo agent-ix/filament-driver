@@ -230,7 +230,7 @@ impl FrameTransport<'_> {
         })
     }
 
-    /// Read R using its original owner and preserve its requested accounting.
+    /// Read R using its original owner and preserve its requested value limits.
     #[implements("FR-026-AC-5", "FR-026-AC-7", "FSpec-FR-336-AC-26")]
     pub(crate) fn request(
         &self,
