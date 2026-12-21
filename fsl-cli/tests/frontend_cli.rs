@@ -5178,12 +5178,12 @@ fn composition_text_preserves_derived_outcomes_trust_basis_and_extents_from_json
     let program = br#"language "ix:native" edition "1-draft";
 profile audit = "filament.model.complete/v1";
 import "driver/counter-invariants" as Invariants;
-import "driver/meter-invariants" as MeterInvariants;
+import "driver/auxiliary-invariants" as AuxiliaryInvariants;
 model M = "test/counter";
-model Meter = "driver/audit-meter";
+model Auxiliary = "driver/audit-auxiliary";
 compose CounterBoundaryAudit rule interface {
   component Proven from Invariants using M;
-  component Violated from MeterInvariants using Meter;
+  component Violated from AuxiliaryInvariants using Auxiliary;
   guarantee Proven::Bounded;
   guarantee Violated::BelowThree;
 }
@@ -5200,23 +5200,23 @@ compose CounterBoundaryAudit rule interface {
         .join("analyze-counter.fsl");
     // Instantiate the existing driver schema and initial data for a second
     // selected model. Both components keep the original clause predicates.
-    fn meter_identity(value: &mut serde_json::Value) {
+    fn auxiliary_identity(value: &mut serde_json::Value) {
         match value {
             serde_json::Value::String(text) => {
                 if text == "test/counter" {
-                    *text = "driver/audit-meter".to_owned();
+                    *text = "driver/audit-auxiliary".to_owned();
                 } else if let Some(suffix) = text.strip_prefix("ix://test/counter/") {
-                    *text = format!("ix://driver/audit-meter/{suffix}");
+                    *text = format!("ix://driver/audit-auxiliary/{suffix}");
                 }
             }
             serde_json::Value::Array(entries) => {
                 for entry in entries {
-                    meter_identity(entry);
+                    auxiliary_identity(entry);
                 }
             }
             serde_json::Value::Object(members) => {
                 for value in members.values_mut() {
-                    meter_identity(value);
+                    auxiliary_identity(value);
                 }
             }
             serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
@@ -5224,22 +5224,22 @@ compose CounterBoundaryAudit rule interface {
         }
     }
     let fixtures = source.parent().expect("driver fixture directory");
-    let mut meter_model: serde_json::Value = serde_json::from_slice(
+    let mut auxiliary_model: serde_json::Value = serde_json::from_slice(
         &std::fs::read(fixtures.join("analyze-counter.semantic-ir.json"))
             .expect("owned Counter schema"),
     )
     .expect("Counter model JSON");
-    meter_identity(&mut meter_model);
-    let model_path = request.directory.0.join("meter.semantic-ir.json");
-    std::fs::write(&model_path, meter_model.to_string()).expect("independent meter model");
+    auxiliary_identity(&mut auxiliary_model);
+    let model_path = request.directory.0.join("auxiliary.semantic-ir.json");
+    std::fs::write(&model_path, auxiliary_model.to_string()).expect("independent auxiliary model");
     let mut initial_world: serde_json::Value = serde_json::from_slice(
         &std::fs::read(fixtures.join("analyze-counter-start.json"))
             .expect("owned Counter initial data"),
     )
     .expect("Counter snapshot JSON");
-    let mut meter_start = initial_world.clone();
-    meter_identity(&mut meter_start);
-    meter_start["populations"][0]["objects"][0]["key"] = "meter".into();
+    let mut auxiliary_start = initial_world.clone();
+    auxiliary_identity(&mut auxiliary_start);
+    auxiliary_start["populations"][0]["objects"][0]["key"] = "auxiliary".into();
     // Every initialization document is a whole initial world. Supply both
     // real populations together, rather than two partial alternative worlds.
     initial_world["identity"] =
@@ -5248,9 +5248,9 @@ compose CounterBoundaryAudit rule interface {
         .as_array_mut()
         .expect("initial world populations")
         .extend(
-            meter_start["populations"]
+            auxiliary_start["populations"]
                 .as_array()
-                .expect("meter population and initial object")
+                .expect("auxiliary population and initial object")
                 .iter()
                 .cloned(),
         );
@@ -5262,29 +5262,29 @@ compose CounterBoundaryAudit rule interface {
     // map both populations present in the shared initialization world.
     let counter_library = counter_source.replace(
         "model M = \"test/counter\";",
-        "model M = \"test/counter\";\nmodel Meter = \"driver/audit-meter\";",
+        "model M = \"test/counter\";\nmodel Auxiliary = \"driver/audit-auxiliary\";",
     );
     let counter_library_path = request.directory.0.join("counter-invariants.fsl");
     std::fs::write(&counter_library_path, counter_library).expect("counter library model mappings");
-    let meter_source = counter_source
+    let auxiliary_source = counter_source
         .replace(
             "model M = \"test/counter\";",
-            "model Meter = \"driver/audit-meter\";\nmodel M = \"test/counter\";",
+            "model Auxiliary = \"driver/audit-auxiliary\";\nmodel M = \"test/counter\";",
         )
-        .replace("M::Counter", "Meter::Counter");
-    let library_path = request.directory.0.join("meter-invariants.fsl");
-    std::fs::write(&library_path, meter_source).expect("meter library model mappings");
+        .replace("M::Counter", "Auxiliary::Counter");
+    let library_path = request.directory.0.join("auxiliary-invariants.fsl");
+    std::fs::write(&library_path, auxiliary_source).expect("auxiliary library model mappings");
     let mut input: serde_json::Value =
         serde_json::from_slice(&std::fs::read(request.path()).expect("request")).expect("JSON");
     input["request"]["libraries"] = serde_json::json!([
         {"identity": "driver/counter-invariants", "source": {"file": counter_library_path,
             "authority": "driver", "identity": "counter-fixture", "document": "CounterInvariants", "formal_revision": 1}},
-        {"identity": "driver/meter-invariants", "source": {"file": library_path,
-            "authority": "driver", "identity": "meter-fixture", "document": "MeterInvariants", "formal_revision": 1}}
+        {"identity": "driver/auxiliary-invariants", "source": {"file": library_path,
+            "authority": "driver", "identity": "auxiliary-fixture", "document": "AuxiliaryInvariants", "formal_revision": 1}}
     ]);
     input["request"]["models"].as_array_mut().expect("model selections").push(
         serde_json::json!({"format": "semantic-ir/2.0.0", "source": {"file": model_path,
-            "authority": "driver", "identity": "meter-model", "document": "AuditMeter", "formal_revision": 1}}));
+            "authority": "driver", "identity": "auxiliary-model", "document": "AuditAuxiliary", "formal_revision": 1}}));
     input["request"]["documents"] = serde_json::json!([{"file": start_path}]);
     std::fs::write(request.path(), input.to_string()).expect("composition request");
     let (document, exit) = request.json();
@@ -5411,7 +5411,7 @@ compose CounterBoundaryAudit rule interface {
     assert_eq!(
         binding["object_type"]["original"],
         serde_json::json!({
-            "package": "driver/audit-meter", "node": "ix://driver/audit-meter/Counter"
+            "package": "driver/audit-auxiliary", "node": "ix://driver/audit-auxiliary/Counter"
         }),
         "{document}"
     );
@@ -5427,11 +5427,11 @@ compose CounterBoundaryAudit rule interface {
         .collect();
     // State-key bytes retain the internal identity; the witness wire uses hex.
     let mut state_binding = binding.clone();
-    state_binding["identity"] = serde_json::json!("meter");
+    state_binding["identity"] = serde_json::json!("auxiliary");
     let mut deciding = Vec::new();
     let mut peer = Vec::new();
     for state in &states {
-        let (value, reference) = counter_field(state, "driver/audit-meter", "meter");
+        let (value, reference) = counter_field(state, "driver/audit-auxiliary", "auxiliary");
         assert_eq!(
             reference, &state_binding,
             "the witness follows the actual clause binding"
@@ -5444,7 +5444,7 @@ compose CounterBoundaryAudit rule interface {
     assert_eq!(peer, ["0", "0", "0"], "{document}");
     let final_state = states.last().expect("a deciding final state");
     assert_eq!(
-        counter_field(final_state, "driver/audit-meter", "meter").0,
+        counter_field(final_state, "driver/audit-auxiliary", "auxiliary").0,
         &serde_json::json!({"type": "integer", "value": "3"}),
         "{document}"
     );

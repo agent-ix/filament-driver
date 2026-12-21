@@ -818,15 +818,7 @@ struct Supplied<'a>(&'a filament_semantic_value::supplied_stop::SuppliedLimits);
 impl Serialize for Supplied<'_> {
     #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut object = serializer.serialize_struct("SuppliedLimits", 3)?;
-        object.serialize_field(
-            "admission_work_units",
-            &Decimal(&self.0.admission_work_units()),
-        )?;
-        object.serialize_field(
-            "conversion_work_units",
-            &Decimal(&self.0.conversion_work_units()),
-        )?;
+        let mut object = serializer.serialize_struct("SuppliedLimits", 1)?;
         object.serialize_field(
             "numeric_magnitude_bits",
             &Decimal(&self.0.numeric_magnitude_bits()),
