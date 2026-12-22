@@ -197,13 +197,13 @@ fn execute_using(
     if request.engine != ExecutionEngine::Interpreter {
         return Err(ExecutionFailure::UnsupportedEngine(request.engine));
     }
-    let mut outcome = run(&request, request.object_environment);
     let bounds = filament_exact::Bounds::new(request.call.accounting, request.cancel.clone());
     let storage = filament_exact::StorageBudget::new(
         filament_exact::StorageClass::Workspace,
         request.call.storage.builder_bytes,
     );
     let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
+    let mut outcome = run(&request, request.object_environment);
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: request.limits.package.projected_nodes,
