@@ -569,6 +569,7 @@ pub fn drive(
     )?;
     let emitted = emitted_unit.package().clone();
     // E5: IR admits the emitted bytes.
+    let (bounds, storage) = input.limits.imports.execution_resources(&input.cancel);
     let checked = Arc::new(handoff(
         upstream,
         &models,
@@ -576,7 +577,8 @@ pub fn drive(
         &emitted_unit,
         input.limits.imports,
         input.limits.package.emit(),
-        &input.cancel,
+        &bounds,
+        &storage,
     )?);
     // E4's source provision is needed through E5 for diagnostics, then the
     // returned CheckedUnit remains the driver's bounded source owner.
@@ -680,6 +682,8 @@ pub fn drive(
         &items,
         &partition,
         &upstream.requirement_records(checked_unit.package()),
+        &bounds,
+        &storage,
     )?;
 
     // T-13 order: the `route` candidate step, then every registered
@@ -1405,8 +1409,10 @@ fn lower_driver_request(
     items: &[RequirementItem],
     partition: &ExportPartition,
     map: &RequirementMap,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<LoweredDriverRequest, DriverRefusal> {
-    lower_driver_request_with(checked, items, partition, || {
+    lower_driver_request_with(checked, items, partition, bounds, storage, || {
         project_requirements(checked, items, partition, map)
     })
 }
@@ -1421,6 +1427,8 @@ fn lower_driver_request_with(
     checked: &CheckedPackageV2,
     items: &[RequirementItem],
     partition: &ExportPartition,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     project: impl FnOnce() -> Result<RequirementProjection, DriverRefusal>,
 ) -> Result<LoweredDriverRequest, DriverRefusal> {
     // FR-001 first: every item's own application, occurrence and conversion
@@ -1481,7 +1489,14 @@ fn lower_driver_request_with(
             }
         }
     }
-    let lowered = checked.lower(&roots, &cg::routed_contract_lowering_profile());
+    let lowered = checked
+        .lower(
+            &roots,
+            &cg::routed_contract_lowering_profile(),
+            bounds,
+            storage,
+        )
+        .map_err(DriverRefusal::LoweringStopped)?;
     let Some(contract_package) = lowered.package.wire().cloned() else {
         if let Some(filament_contract_model::CompleteLoweringRecordV2::Failed {
             limit_kind,
@@ -1618,6 +1633,11 @@ mod lowering_order_tests {
     use std::cell::Cell;
     use std::num::NonZeroU64;
 
+    fn owners() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        let cancel = Cancel::new();
+        SpineLimits::default().imports.execution_resources(&cancel)
+    }
+
     fn driven_unit() -> Driven {
         let source = "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
@@ -1692,9 +1712,17 @@ mod lowering_order_tests {
             parts.occurrence.origin().clone(),
         );
         let bad = RequirementItem::from_parts(parts, item.candidates().clone());
-        let refusal = lower_driver_request_with(&driven.checked, &[bad], &partition, project)
-            .err()
-            .expect("the item's own node is unknown");
+        let (bounds, storage) = owners();
+        let refusal = lower_driver_request_with(
+            &driven.checked,
+            &[bad],
+            &partition,
+            &bounds,
+            &storage,
+            project,
+        )
+        .err()
+        .expect("the item's own node is unknown");
         assert!(
             matches!(
                 refusal,
@@ -1711,10 +1739,13 @@ mod lowering_order_tests {
             "the projection ran before the item check"
         );
 
+        let (bounds, storage) = owners();
         let refusal = lower_driver_request_with(
             &driven.checked,
             std::slice::from_ref(item),
             &partition,
+            &bounds,
+            &storage,
             project,
         )
         .err()

@@ -80,7 +80,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let (checked, requirement_map, package_projection, mut selected_items, mut selections) =
             match inputs {
                 GenerateAdmittedInputs::Source(source) => {
-                    let (checked, requirements) = self.prepare_source(source, cancel)?;
+                    let (checked, requirements) =
+                        self.prepare_source(source, cancel, &bounds, &storage)?;
                     (
                         checked,
                         Some(requirements),
@@ -143,21 +144,35 @@ impl GenerateExecutor for GenerateDriver<'_> {
             item_refusals: Vec::new(),
         };
         let lowered = if let Some(requirement_map) = requirement_map.as_ref() {
-            lower_driver_request(&checked, &packed_items, &partition, requirement_map)
+            lower_driver_request(
+                &checked,
+                &packed_items,
+                &partition,
+                requirement_map,
+                &bounds,
+                &storage,
+            )
         } else {
             let Some(package) = package_projection else {
                 return Err(internal_generate_settlement(
                     GenerateInvariant::CheckedPackageLostAdmittedInputs,
                 ));
             };
-            lower_driver_request_with(&checked, &packed_items, &partition, || {
-                project_package_requirements(
-                    &checked,
-                    &packed_items,
-                    &partition,
-                    &package.requirement_rows(),
-                )
-            })
+            lower_driver_request_with(
+                &checked,
+                &packed_items,
+                &partition,
+                &bounds,
+                &storage,
+                || {
+                    project_package_requirements(
+                        &checked,
+                        &packed_items,
+                        &partition,
+                        &package.requirement_rows(),
+                    )
+                },
+            )
         }
         .map_err(driver_refusal_settlement)?;
         let named_backends = request_indexes
@@ -811,6 +826,8 @@ impl GenerateDriver<'_> {
         &self,
         source: &mut GenerateSourceInputs,
         cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(Arc<CheckedPackageV2>, RequirementMap), GenerateSettlement> {
         let parsed = match source.take_parsed_program() {
             Some(Ok(parsed)) => parsed,
@@ -890,7 +907,8 @@ impl GenerateDriver<'_> {
             &emitted,
             source.spine_limits().imports,
             source.spine_limits().package.emit(),
-            cancel,
+            bounds,
+            storage,
         )
         .map_err(driver_refusal_settlement)?;
         let requirements = checked.package().checker_record().requirements().clone();
@@ -1364,9 +1382,22 @@ mod generation_error_tests {
             item_refusals: Vec::new(),
         };
         let requirements = driven.package().package().checker_record().requirements();
-        let lowered =
-            crate::drive::lower_driver_request(&checked, &items, &partition, requirements)
-                .expect("the driver's real FSL requirement lowers");
+        let (bounds, storage) = (
+            Bounds::new(
+                fsl_foundation::setting::default_value_limits(),
+                Cancel::new(),
+            ),
+            StorageBudget::new(StorageClass::Workspace, 1_000_000),
+        );
+        let lowered = crate::drive::lower_driver_request(
+            &checked,
+            &items,
+            &partition,
+            requirements,
+            &bounds,
+            &storage,
+        )
+        .expect("the driver's real FSL requirement lowers");
         let candidate = Candidate::new(BackendId::new("kani"));
         let domains = ["integer"];
         let descriptor = fsl_route::descriptor_from_manifest(

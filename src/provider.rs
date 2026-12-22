@@ -5,10 +5,10 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use filament_contract_codegen::{
-    execute_kani_obligation_decided, run_terminal_value, Candidate, DecidedRunRefusal,
-    KaniExecutableHarness, KaniExecutionEvidence, KaniExecutionRefusal, KaniExecutionRequest,
-    KaniInstallation, KindOutput, RoutedItemOutput, StaleNotTractable, TerminalPairError,
-    TractabilityLoadError, TractabilityTable, UnsupportedObligation,
+    Candidate, DecidedRunRefusal, KaniExecutableHarness, KaniExecutionEvidence,
+    KaniExecutionRefusal, KaniExecutionRequest, KaniInstallation, KindOutput, RoutedItemOutput,
+    StaleNotTractable, TerminalPairError, TractabilityLoadError, TractabilityTable,
+    UnsupportedObligation, execute_kani_obligation_decided, run_terminal_value,
 };
 use filament_exact::{Cancel, CancelCause};
 use fsl_command::outcome_format::outcome_document_bytes;
@@ -538,7 +538,7 @@ mod tests {
         KaniExecutableHarness, KaniFailureCause, KaniFailurePhase, KaniNoVerdictDiagnostics,
         KaniStreamExcerpt,
     };
-    use filament_exact::{Cancel, CancelCause};
+    use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass, ValueLimits};
     use filament_exact::{Integer, Rational};
     use fsl_foundation::BackendId;
     use fsl_foundation::SourceIdentity;
@@ -559,14 +559,14 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        execute_kani_obligation_decided, kani_execution_request, provider_failure,
         KaniExecutionLimits, KaniProvider, KaniProviderFailure, ProviderItemResult, ProviderLimits,
         ProviderManifest, ProviderOutcomeError, ProviderRequest, ProviderResults,
-        ProviderTerminalError,
+        ProviderTerminalError, execute_kani_obligation_decided, kani_execution_request,
+        provider_failure,
     };
     use crate::{CompileInput, GenerationInput, KaniInput};
-    use filament_contract_codegen::routed_contract_lowering_profile;
     use filament_contract_codegen::KaniInstallation;
+    use filament_contract_codegen::routed_contract_lowering_profile;
     use filament_contract_codegen::{
         AdmittedItemAccounting, KaniExecutionEvidence, KindOutput, ObligationDisposition,
         ObligationRecord, ObligationSubject, RoutedItemOutput,
@@ -615,10 +615,16 @@ mod tests {
                 .expect("checked expression node")
                 .node_id
                 .clone();
-            let lowered = checked.lower(
-                std::slice::from_ref(&node_id),
-                &routed_contract_lowering_profile(),
-            );
+            let bounds = Bounds::new(ValueLimits::default(), Cancel::new());
+            let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+            let lowered = checked
+                .lower(
+                    std::slice::from_ref(&node_id),
+                    &routed_contract_lowering_profile(),
+                    &bounds,
+                    &storage,
+                )
+                .expect("bounded provider fixture lowering completes");
             let package = lowered.package.wire().unwrap_or_else(|| {
                 panic!(
                     "native provider fixture lowering did not admit a contract package: {:?}",

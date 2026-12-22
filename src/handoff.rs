@@ -6,7 +6,7 @@
 use filament_contract_model::{
     CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
-use filament_exact::{Cancel, Stop};
+use filament_exact::{Bounds, Stop, StorageBudget};
 
 use fsl_replay_engine::spine::admission_evidence;
 use fsl_replay_spine::spine::{AdmittedModels, CheckedUnit, EmittedUnit};
@@ -21,17 +21,17 @@ pub(crate) fn handoff(
     emitted: &EmittedUnit,
     imports: fsl_package_base::V2ReadLimits,
     emit: fsl_package_base::EmitLimits,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<CheckedPackageV2, DriverRefusal> {
     let evidence = admission_evidence(models, checked, emitted, imports, emit)
         .map_err(DriverRefusal::FslAdmissionEvidence)?;
-    let (bounds, storage) = imports.execution_resources(cancel);
     let package = match upstream.read_package(
         emitted,
         CheckedPackageReadLimits::bounded(),
         &evidence,
-        &bounds,
-        &storage,
+        bounds,
+        storage,
     ) {
         CheckedPackageDispatchResult::AdmittedV2(package) => *package,
         CheckedPackageDispatchResult::Refused(refusal) => {
