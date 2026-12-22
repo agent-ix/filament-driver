@@ -19,10 +19,14 @@ use filament_contract_codegen::{
     FrameReplay, FrameReplayError, FrameReplayInputs, SelectedFrameTarget,
 };
 use filament_contract_model::{ContractSourceV1, TemporalBinding};
+use filament_exact::Stop;
 use fsl_foundation::SourceIdentity;
+use fsl_foundation::exec::{Exec, StorageOwner};
 use fsl_replay_base::outcome::call_site_refusal::CallSiteRefusal;
 use fsl_replay_base::shared_wire::request_clocks::RequestClocks;
-use fsl_replay_spine::spine::{DependencyInput, DependencyInputRefusal, SuppliedLibrary};
+use fsl_replay_spine::spine::{
+    call_site::CallSiteInputs, DependencyInput, DependencyInputRefusal, SuppliedLibrary,
+};
 
 use crate::{Driven, DriverFault, DriverRefusal};
 
@@ -35,6 +39,9 @@ pub enum FrameReplayFailure {
     /// FSL refused to parse the supplied domain-package documents before call-site selection.
     #[error("domain package intake refused: {0:?}")]
     ModelIntake(Box<fsl_semantics_model::model::normalize::ModelRefusal>),
+    /// The caller's bounds or storage stopped domain-package intake.
+    #[error("domain package intake stopped: {0:?}")]
+    ModelIntakeStopped(Stop),
     /// FSL refused call-site selection; the complete typed payload is unchanged.
     #[error(transparent)]
     CallSite(Box<CallSiteRefusal>),
@@ -88,8 +95,17 @@ impl Driven {
                 .packages
                 .iter()
                 .map(|document| document.bytes.as_slice()),
+            inputs.run.bounds.as_ref(),
+            inputs.run.storage.as_ref(),
         )
-        .map_err(|failure| FrameReplayFailure::ModelIntake(Box::new(failure)))?;
+        .map_err(frame_model_intake_failure)?;
+        let exec = Exec::route_root(
+            inputs.run.bounds.as_ref(),
+            StorageOwner::new(
+                inputs.run.storage.as_ref().clone(),
+                "storage.builder_bytes",
+            ),
+        );
         let located = call_site_context()
             .call_site::<fsl_package_write::UseEmissionBudget, _>(
                 SourceIdentity::new(&inputs.run.source.authority, &inputs.run.source.identity),
@@ -98,10 +114,13 @@ impl Driven {
                     &inputs.run.source.identity,
                     &inputs.run.source.bytes,
                 ),
-                &packages,
-                &dependencies,
-                &clocks,
+                CallSiteInputs {
+                    packages: &packages,
+                    dependencies: &dependencies,
+                    clocks: &clocks,
+                },
                 &inputs.operation,
+                &exec,
             )
             .map_err(FrameReplayFailure::CallSite)?;
         let mismatch = || {
@@ -138,6 +157,20 @@ impl Driven {
     }
 }
 
+#[implements("FR-009-AC-17")]
+fn frame_model_intake_failure(
+    failure: fsl_semantics_model::model::intake::ReadFailure,
+) -> FrameReplayFailure {
+    match failure {
+        fsl_semantics_model::model::intake::ReadFailure::Refused(failure) => {
+            FrameReplayFailure::ModelIntake(Box::new(failure))
+        }
+        fsl_semantics_model::model::intake::ReadFailure::Stopped(stop) => {
+            FrameReplayFailure::ModelIntakeStopped(stop)
+        }
+    }
+}
+
 /// Stable ownership classification for a frame preparation failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrameReplayFailureCode {
@@ -145,6 +178,8 @@ pub enum FrameReplayFailureCode {
     Dependencies,
     /// FSL domain-package intake refused.
     ModelIntake,
+    /// FSL domain-package intake reached a request bound.
+    ModelIntakeStopped,
     /// FSL operation selection refused.
     CallSite,
     /// The driver detected a broken retained association.
@@ -159,6 +194,7 @@ impl FrameReplayFailureCode {
         match self {
             Self::Dependencies => "frame_dependencies",
             Self::ModelIntake => "frame_model_intake",
+            Self::ModelIntakeStopped => "frame_model_intake_stopped",
             Self::CallSite => "frame_call_site",
             Self::RuntimeInvariant => "runtime_invariant",
             Self::Codegen => "frame_codegen",
@@ -170,6 +206,7 @@ impl FrameReplayFailureCode {
         &[
             Self::Dependencies,
             Self::ModelIntake,
+            Self::ModelIntakeStopped,
             Self::CallSite,
             Self::RuntimeInvariant,
             Self::Codegen,
@@ -191,6 +228,7 @@ impl FrameReplayFailure {
         match self {
             Self::Dependencies(_) => FrameReplayFailureCode::Dependencies,
             Self::ModelIntake(_) => FrameReplayFailureCode::ModelIntake,
+            Self::ModelIntakeStopped(_) => FrameReplayFailureCode::ModelIntakeStopped,
             Self::CallSite(_) => FrameReplayFailureCode::CallSite,
             Self::Driver(_) => FrameReplayFailureCode::RuntimeInvariant,
             Self::Codegen(_) => FrameReplayFailureCode::Codegen,
@@ -232,9 +270,22 @@ fn request_clocks(rows: Option<&[TemporalBinding]>) -> Result<RequestClocks, Fra
 #[cfg(test)]
 mod tests {
     use filament_contract_model::{CheckedNodeId, ClockConfiguration};
-    use filament_exact::{NodeKey, PathSegment};
+    use filament_exact::{CancelCause, NodeKey, PathSegment, Stop};
+    use ix_trace_rs::trace;
 
     use super::*;
+
+    #[test]
+    #[trace("FR-009-AC-17")]
+    fn frame_model_intake_stop_keeps_its_typed_cause() {
+        let stop = Stop::Cancelled {
+            cause: CancelCause::Requested,
+        };
+        let failure = frame_model_intake_failure(
+            fsl_semantics_model::model::intake::ReadFailure::Stopped(stop.clone()),
+        );
+        assert!(matches!(failure, FrameReplayFailure::ModelIntakeStopped(actual) if actual == stop));
+    }
 
     fn row(name: &str, unit: &str) -> TemporalBinding {
         let key = NodeKey::new(
