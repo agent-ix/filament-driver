@@ -267,7 +267,9 @@ fn request_clocks(rows: Option<&[TemporalBinding]>) -> Result<RequestClocks, Fra
 #[cfg(test)]
 mod tests {
     use filament_contract_model::{CheckedNodeId, ClockConfiguration};
-    use filament_exact::{CancelCause, NodeKey, PathSegment, Stop};
+    use filament_exact::{
+        Bounds, Cancel, CancelCause, NodeKey, PathSegment, Stop, StorageBudget, StorageClass,
+    };
     use ix_trace_rs::trace;
 
     use super::*;
@@ -287,14 +289,22 @@ mod tests {
     }
 
     fn row(name: &str, unit: &str) -> TemporalBinding {
-        let key = NodeKey::new(
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Workspace, 4096);
+        let key = NodeKey::construct(
             "pkg".to_owned(),
             vec![PathSegment::Text("claim".to_owned())],
             0,
+            &bounds,
+            &storage,
         )
         .expect("a fixture key is admissible");
         let declaration: CheckedNodeId = serde_json::from_value(
-            fsl_foundation::node_wire::node_key_to_json(&key).expect("the key encodes"),
+            fsl_foundation::node_wire::node_key_to_json(&key, &bounds, &storage)
+                .expect("the key encodes"),
         )
         .expect("a checked node identity");
         serde_json::from_value(serde_json::json!({

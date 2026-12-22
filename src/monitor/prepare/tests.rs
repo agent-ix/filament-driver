@@ -6,9 +6,7 @@ use std::rc::Rc;
 
 use filament_contract_model::CheckedPackageReadLimits;
 use filament_contract_runtime::monitor::StepBudget;
-use filament_exact::{
-    Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass, ValueLimits,
-};
+use filament_exact::{Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass, ValueLimits};
 use filament_observation::authority::{
     self, clock, progress, AuthoritySelection, Context, History, Limits, OpenClosed,
     SubjectSelection, TemporalBoundary,

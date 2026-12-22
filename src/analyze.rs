@@ -655,9 +655,19 @@ mod tests {
                     claim.kind = kind;
                     let outcome = registry.candidates(kind, claim.backend.as_ref());
                     let (disposition, _) = negotiation.negotiate(&claim, &outcome);
-                    let entry =
-                        cg::negotiate_item(negotiation.manifest(), &request_item(&claim, &outcome))
-                            .expect("no Kani form is read");
+                    let mut context = cg::kani::generate::context::GenerationContext::new(
+                        Bounds::new(
+                            fsl_foundation::setting::default_value_limits(),
+                            Cancel::new(),
+                        ),
+                        StorageBudget::new(StorageClass::Workspace, 4096),
+                    );
+                    let entry = cg::negotiate_item(
+                        &mut context,
+                        negotiation.manifest(),
+                        &request_item(&claim, &outcome),
+                    )
+                    .expect("no Kani form is read");
                     let expected: RouteDisposition = entry.into();
                     assert_eq!(disposition, expected, "{kind:?} {extent:?} {named:?}");
                 }

@@ -331,15 +331,23 @@ mod tests {
     }
 
     fn object_context_fixture() -> ObjectContextFixture {
-        let packages =
-            package_input([OBJECT_MODEL_DOCUMENT.as_bytes()]).expect("the fixture is a package");
+        let cancel = Cancel::new();
+        let bounds = filament_exact::Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace,
+            16 * 1024 * 1024,
+        );
+        let packages = package_input([OBJECT_MODEL_DOCUMENT.as_bytes()], &bounds, &storage)
+            .expect("the fixture is a package");
         let source = "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.model.complete/v1\";\n\
              model M = \"driver/ir608-model\";\n\
              function query_present using v(p: Population<M::Thing>[1], r: M::Thing): M::Thing pure { lookup<M::Thing>(p, r) absent refused }\n\
              function query_absent using v(p: Population<M::Thing>[1], r: M::Thing): M::Thing pure { lookup<M::Thing>(p, r) absent undefined }\n";
         let source_identity = SourceIdentity::new("filament-driver-test", "object-context");
-        let cancel = Cancel::new();
         let parsed = fsl_replay_spine::spine::parse(
             &fsl_replay_spine::spine::ParseRequest {
                 source: &source_identity,
@@ -355,7 +363,8 @@ mod tests {
             &parsed,
             &packages,
             SpineLimits::default().model,
-            &cancel,
+            &bounds,
+            &storage,
         )
         .expect("model-call package selects")
         .into_value();
@@ -366,7 +375,8 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 SpineLimits::default(),
-                &cancel,
+                &bounds,
+                &storage,
             ),
         )
         .expect("model-call source checks")
@@ -396,23 +406,6 @@ mod tests {
                 model_identity: view.model_selection().identity.clone(),
                 members,
             };
-            let bounds = filament_exact::Bounds::new(
-                filament_exact::ValueLimits {
-                    integer_bits: 4096,
-                    decimal_digits: 4096,
-                    scale_expansion: 4096,
-                    text_input_bytes: 1_048_576,
-                    text_scalars: 1_048_576,
-                    normalized_scalars: 1_048_576,
-                    unit_edges: 65_536,
-                    value_occurrences: 1_048_576,
-                },
-                Cancel::new(),
-            );
-            let storage = filament_exact::StorageBudget::new(
-                filament_exact::StorageClass::Builder,
-                16 * 1024 * 1024,
-            );
             let BoundedAdmissionOutcome::Admitted(binding) = admit_binding_bounded(
                 view,
                 &document,
@@ -422,7 +415,8 @@ mod tests {
                 &PopulationAdmissionLimits::default(),
                 &bounds,
                 &storage,
-            ) else {
+            )
+            .expect("bounded population admission does not stop") else {
                 panic!("the fixture population admits");
             };
             binding
@@ -434,18 +428,24 @@ mod tests {
         };
         let populated_binding = admit(vec![member]);
         let population = populated_binding.population_id();
-        let reference = filament_exact::ObjectReference::new(
+        let reference = filament_exact::ObjectReference::construct(
             view.object_universe_of(&type_key)
                 .expect("Thing has an object universe")
-                .identity()
+                .identity(&bounds, &storage)
                 .expect("the universe has an identity"),
             type_identity,
-            filament_exact::ObjectId::new("g1").expect("fixture object id is valid"),
-        );
+            filament_exact::ObjectId::construct("g1".to_owned(), &bounds, &storage)
+                .expect("fixture object id is valid"),
+            &bounds,
+            &storage,
+        )
+        .expect("the fixture reference is admitted");
         let world = ObjectClosure::new(
             checked.package().checked().scope().types(),
             [(reference.clone(), Vec::new())],
             &[],
+            &bounds,
+            &storage,
         )
         .expect("the fixture object world closes");
         let populated = ObjectEnvironment::new(world)
@@ -461,6 +461,8 @@ mod tests {
                 checked.package().checked().scope().types(),
                 [(reference.clone(), Vec::new())],
                 &[],
+                &bounds,
+                &storage,
             )
             .expect("the lookup object is admitted independently of the empty population"),
         )
@@ -509,6 +511,7 @@ mod tests {
                 canonical_values: false,
                 snapshot: None,
                 accounting: value_limits(),
+                storage: Default::default(),
                 supplied: Default::default(),
                 backend: Default::default(),
                 clocks: Default::default(),
