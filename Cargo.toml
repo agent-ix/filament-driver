@@ -65,6 +65,7 @@ fsl-package-base = { git = "https://github.com/agent-ix/filament-spec-language",
 fsl-package-read = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 fsl-package-write = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
+fsl-replay-certificate-check = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 fsl-replay-engine = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 fsl-replay-planner = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 fsl-replay-base = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
