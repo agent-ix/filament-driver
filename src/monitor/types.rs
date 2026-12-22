@@ -17,6 +17,7 @@ use filament_semantic_value::{
     quantity::UnitTable,
     unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode},
 };
+use ix_trace_rs::implements;
 
 use super::{
     budget::Budget, closure::ClosureFacts, MonitorPreparationError as Error,
@@ -38,10 +39,30 @@ fn unsupported_source_type(package: &CheckedPackageV2, node: &CheckedNodeId) -> 
     }
 }
 
+fn qualified_name(segments: &[Box<str>], budget: &mut Budget<'_>) -> Result<String, Error> {
+    let bytes = segments
+        .iter()
+        .fold(segments.len().saturating_sub(1), |bytes, segment| {
+            bytes.saturating_add(segment.len())
+        });
+    budget.reserve_storage(bytes)?;
+    Ok(segments.join("."))
+}
+
 fn source_record_fields(
     package: &CheckedPackageV2,
     record: &filament_contract_model::SelectedSourceRecordRow,
+    budget: &mut Budget<'_>,
 ) -> Result<Vec<FieldDeclaration>, Error> {
+    budget.reserve_capacity::<FieldDeclaration>(record.members.len())?;
+    budget.reserve_storage(
+        record
+            .members
+            .iter()
+            .fold(0usize, |bytes, member| {
+                bytes.saturating_add(member.admitted_name.len())
+            }),
+    )?;
     record
         .members
         .iter()
@@ -71,6 +92,7 @@ fn units(
     let declarations = closure.model_types();
     let mut dimensions = BTreeMap::new();
     for dimension in declarations.dimensions() {
+        budget.reserve_capacity::<(NodeKey, Integer)>(dimension.terms.len())?;
         let mut terms = Vec::with_capacity(dimension.terms.len());
         for term in &dimension.terms {
             let exponent = term
@@ -85,6 +107,7 @@ fn units(
         let key = super::lowering::key::own_key(&dimension.structural_node, budget)?;
         let node = DimensionNode::checked(terms, NominalDeclaration::default())
             .map_err(|cause| Error::UnitGraph(Box::new(format!("{cause:?}"))))?;
+        budget.reserve_storage(std::mem::size_of::<(NodeKey, DimensionNode)>() + 3 * std::mem::size_of::<usize>())?;
         dimensions.insert(key, node);
     }
     let mut nodes: BTreeMap<NodeKey, UnitNode> = BTreeMap::new();
@@ -122,6 +145,7 @@ fn units(
             NominalDeclaration::default(),
         )
         .map_err(|cause| Error::UnitGraph(Box::new(format!("{cause:?}"))))?;
+        budget.reserve_storage(std::mem::size_of::<(NodeKey, UnitNode)>() + 3 * std::mem::size_of::<usize>())?;
         nodes.insert(super::lowering::key::own_key(node, budget)?, unit);
     }
     let graph = UnitGraph::from_checked_nodes(&dimensions, &nodes)
@@ -142,21 +166,56 @@ pub fn build_type_environment(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<TypeEnvironment, Error> {
-    let mut budget = Budget::with_owners(limits, cancel, bounds.clone(), storage.clone());
-    let name = |segments: &[Box<str>]| segments.join(".");
-    let mut composites = Vec::new();
+    build_type_environment_with_lease_owner(
+        package,
+        closure,
+        facts,
+        limits,
+        cancel,
+        bounds,
+        storage,
+        super::budget::LeaseOwner::default(),
+    )
+}
+
+#[implements("FR-019-AC-2")]
+pub(super) fn build_type_environment_with_lease_owner(
+    package: &CheckedPackageV2,
+    closure: &SelectedMonitorTypeClosure<'_>,
+    facts: &ClosureFacts<'_>,
+    limits: MonitorPreparationLimits,
+    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+    lease_owner: super::budget::LeaseOwner,
+) -> Result<TypeEnvironment, Error> {
+    let mut budget = Budget::with_lease_owner(
+        limits,
+        cancel,
+        bounds.clone(),
+        storage.clone(),
+        lease_owner,
+    );
+    let composite_count = facts
+        .source_records
+        .len()
+        .saturating_add(facts.source_tuples.len())
+        .saturating_add(facts.source_unions.len());
+    budget.reserve_capacity::<CompositeDeclaration>(composite_count)?;
+    let mut composites = Vec::with_capacity(composite_count);
     for record in facts.source_records {
-        let fields = source_record_fields(package, record)?;
+        let fields = source_record_fields(package, record, &mut budget)?;
         composites.push(CompositeDeclaration::new(
             record.record_key.clone(),
-            name(&record.qualified_declaration),
+            qualified_name(&record.qualified_declaration, &mut budget)?,
             CompositeShape::Record(fields),
         ));
     }
     for tuple in facts.source_tuples {
+        budget.reserve_capacity::<ValueType>(tuple.positions.len())?;
         composites.push(CompositeDeclaration::new(
             tuple.type_handle.clone(),
-            name(&tuple.qualified_declaration),
+            qualified_name(&tuple.qualified_declaration, &mut budget)?,
             CompositeShape::Tuple(
                 tuple
                     .positions
@@ -178,6 +237,7 @@ pub fn build_type_environment(
         {
             return Err(unsupported_source_type(package, &union.structural_node));
         }
+        budget.reserve_capacity::<UnionMemberDeclaration>(union.members.len())?;
         let members = union
             .members
             .iter()
@@ -187,7 +247,7 @@ pub fn build_type_environment(
             .collect();
         composites.push(CompositeDeclaration::new(
             union.type_handle.clone(),
-            name(&union.qualified_declaration),
+            qualified_name(&union.qualified_declaration, &mut budget)?,
             CompositeShape::Union(members),
         ));
     }

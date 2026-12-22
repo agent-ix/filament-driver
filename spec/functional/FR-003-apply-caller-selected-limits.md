@@ -61,8 +61,8 @@ limit outcome and report no success.
 - When a resolved stage setting is exposed by those bounds, the driver SHALL
   apply it with FSL's `CallerLimits::set_bound`.
 - When `run --engine jit` selects a source function call, the driver SHALL
-  expose `prepare.compile_work_units` and `prepare.code_bytes`.
-  They apply to preparation on both the ordinary and provider paths,
+  expose the `prepare.code_bytes` size bound. It applies to preparation on
+  both the ordinary and provider paths,
   including calls with requirements. The interpreter and operations that
   do not consume preparation limits SHALL refuse those settings. FR-004-AC-12
   specifies the independent limits and their outcomes.
@@ -89,15 +89,10 @@ limit outcome and report no success.
   bound set SHALL be the operation-specific set in FSL FR-255's “Lifecycle
   caller-limit coverage”. The driver SHALL pass each accepted override to
   that matching FSL bound and SHALL refuse a recognized setting absent from
-  the operation's set before doing work. In particular, `monitor` SHALL
-  expose `monitor.preparation_work_units` and
-  `monitor.preparation_storage` for plan preparation; the latter configures
-  `MonitorPreparationLimits.storage`.
-- A caller MAY set `monitor.preparation_work_units` with
-  `--limit monitor.preparation_work_units=<n>`. This requirement assigns the
-  setting name to the preparation work bound but does not change the
-  operation's existing default. A reached work bound SHALL name
-  `monitor.preparation_work_units` in its refusal.
+  the operation's set before the operation starts. Monitor preparation uses
+  caller-selected value-size and search/cardinality bounds, with
+  `monitor.preparation_storage` as its separate storage allowance. It does
+  not charge work.
 - For real inputs, `fsl monitor` SHALL use a default read-storage allowance
   of 268435456 bytes (256 MiB) for `monitor.preparation_storage`. It provides
   approximately 2.14 times headroom over the measured tick-plan charge of
@@ -113,7 +108,7 @@ limit outcome and report no success.
   explicit value is the effective allowance. When this bound is reached, the
   refusal SHALL name `monitor.preparation_storage` and state that the caller
   can raise it with `--limit monitor.preparation_storage=<n>`. This storage
-  bound is separate from `monitor.preparation_work_units`.
+  bound is separate from value-size and search/cardinality bounds.
 - A reached limit SHALL retain FSL's typed cause, limit kind, configured
   value and field identity in the machine outcome.
 - A limit outcome SHALL retain FSL's incomplete category and use FSL's

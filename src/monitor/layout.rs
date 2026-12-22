@@ -6,6 +6,7 @@ use filament_contract_model::{CheckedNodeId, CheckedPackageV2, SelectedMonitorTy
 use filament_contract_runtime::monitor::{Buffer, Entries, Layout, TypeBinding};
 use filament_exact::{Bounds, Cancel, Integer, StorageBudget};
 use fsl_analyze::monitor_root::AdmittedPlanAuthority;
+use ix_trace_rs::implements;
 
 use super::{
     budget::Budget, lowering::key::own_key, types::rational, MonitorPreparationError as Error,
@@ -56,7 +57,40 @@ pub fn derive_layout(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Layout, Error> {
-    let mut budget = Budget::with_owners(limits, cancel, bounds.clone(), storage.clone());
+    derive_layout_with_lease_owner(
+        package,
+        authority,
+        closure,
+        entries,
+        expected_time_dimension,
+        limits,
+        cancel,
+        bounds,
+        storage,
+        super::budget::LeaseOwner::default(),
+    )
+}
+
+#[implements("FR-019-AC-2", "FR-019-AC-9")]
+pub(super) fn derive_layout_with_lease_owner(
+    package: &CheckedPackageV2,
+    authority: &AdmittedPlanAuthority,
+    closure: &SelectedMonitorTypeClosure<'_>,
+    entries: Entries,
+    expected_time_dimension: &CheckedNodeId,
+    limits: MonitorPreparationLimits,
+    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+    lease_owner: super::budget::LeaseOwner,
+) -> Result<Layout, Error> {
+    let mut budget = Budget::with_lease_owner(
+        limits,
+        cancel,
+        bounds.clone(),
+        storage.clone(),
+        lease_owner,
+    );
     let plan = closure.plan();
     let context = closure.layout_context();
     let dimension = closure.tick_unit_dimension();
@@ -81,6 +115,7 @@ pub fn derive_layout(
             node: Box::new(plan.init().node_id().clone()),
         });
     }
+    budget.reserve_capacity::<Buffer>(plan.buffers().len())?;
     let mut buffers = Vec::with_capacity(plan.buffers().len());
     for buffer in plan.buffers() {
         buffers.push(Buffer {
@@ -95,6 +130,8 @@ pub fn derive_layout(
             capacity: integer(buffer.capacity())?,
         });
     }
+    let retained_text = context.subject().len();
+    budget.reserve_storage(std::mem::size_of::<Layout>().saturating_add(retained_text))?;
     Ok(Layout {
         root: own_key(context.root_key(), &mut budget)?,
         clause: own_key(context.clause_key(), &mut budget)?,

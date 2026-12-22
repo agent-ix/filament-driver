@@ -910,7 +910,7 @@ fn unknown_replay_format_refuses_typed_before_any_provider_starts() {
             "{message}"
         );
         assert!(message.contains("`native-replay/1`"), "{message}");
-        assert!(message.contains("`native-frame-replay/2`"), "{message}");
+        assert!(message.contains("`native-frame-replay/1`"), "{message}");
         assert!(
             !started.exists(),
             "an unknown format must not start a provider"

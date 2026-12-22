@@ -67,12 +67,13 @@ logically separate inputs:
   from the same checked acquisition and corresponding to final emitted
   identities and occurrences. A caller-created identity row alone SHALL NOT
   establish producer authority.
-- One caller-owned finite `NativeJoinBudget` and caller cancellation under
+- One request-scoped `Bounds`, `StorageBudget` and `Cancel` under
   [FR-003](FR-003-apply-caller-selected-limits.md) and
-  [FR-011](FR-011-cancel-a-driver-library-operation.md). The budget's phases
-  and charges are fixed by
+  [FR-011](FR-011-cancel-a-driver-library-operation.md). The same owners flow
+  through every phase as fixed by
   [FR-019](FR-019-prepare-the-complete-monitor-program-under-one-budget.md).
-  Every allowance named in this requirement is that one budget.
+  Value-size, named search/cardinality, storage, deadline and cancellation
+  stops are distinct. Traversal work is not counted.
 
 A driver request may group borrows to these canonical values. It SHALL NOT
 introduce a copied plan representation, second expression/type vocabulary,
@@ -85,7 +86,7 @@ claims no already implemented handoff for one.
 
 `admit_monitor_clock_selection` SHALL call the selected IR plan's `clock_for_claim`
 with the independently supplied final clause and full `CheckedOccurrence`,
-under the remaining work allowance. Every successful clock selection SHALL retain
+under the request's named search bound. Every successful clock selection SHALL retain
 that native `CheckedMonitorClockRead` in a distinct `AdmittedMonitorClockSelection`
 and expose it as a borrow; missing clock
 association SHALL refuse, including when `clock_binding` is absent. The
@@ -95,12 +96,12 @@ SHALL match the native read. Its absence waives only that comparison and
 SHALL NOT waive native clock admission or choose an occurrence or clock name.
 
 The driver SHALL retain every native clock refusal payload unchanged,
-including code, `at`, occurrence, consumed work and attempted work. Native
-`WorkLimit` SHALL map to the outer stable `work` code; `WrongClause`,
-`WrongRole`, `UnknownOccurrence` and `MissingClock` SHALL map to `selection`.
-A successful native receipt SHALL be charged exactly once to the same
-cumulative preparation allowance. All existing package/root, subject,
-profile, target and witness boundaries remain required.
+including code, `at`, occurrence and the limit kind/value when bounded.
+Value-size, search, storage, deadline and cancellation stops retain their
+typed stop cause. `WrongClause`, `WrongRole`, `UnknownOccurrence` and
+`MissingClock` SHALL map to `selection`. The same request owners remain in
+force for subsequent projection. All existing package/root, subject, profile,
+target and witness boundaries remain required.
 
 The existing `admit_monitor_selection` remains an explicitly partial
 package/root/occurrence/target selection. Its `AdmittedMonitorSelection` does
@@ -111,10 +112,10 @@ Native `WrongClause`, `WrongRole`, `UnknownOccurrence` and `MissingClock`
 refusals SHALL retain their first causes. Before constructing a successful
 clock-admitted capability, the driver SHALL validate full source-map
 authenticity and any optional independent clock expectation. Source-map
-inspection may consume work before the native read; its equality check SHALL
-NOT replace the native semantic refusal. The exposed inner selection SHALL
-include the clock work prefix so subsequent projection cannot reset that
-allowance.
+inspection remains bounded by the request owners before the native read; its
+equality check SHALL NOT replace the native semantic refusal. The exposed inner
+selection SHALL retain the same owners so subsequent projection cannot reset a
+caller-selected bound.
 
 FSL's current Timed PlanRoot has a model-time binding and no temporal clock
 row. IR reads that admitted model-time source directly, including its exact
@@ -142,8 +143,10 @@ admitted plan authority rather than reading the emission itself:
 ```rust
 admit_monitor_final_subject<'a>(
     request: &MonitorPreparationRequest<'a>,
-    authority: &'a fsl_analyze::monitor_root::AdmittedPlanAuthority,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    subject: &'a fsl_replay_engine::monitor_plan::MonitorSubject,
+    emission: &'a fsl_package_base::Emission,
+    evidence: &filament_contract_model::CheckedPackageEvidence,
+    read_limits: filament_contract_model::CheckedPackageReadLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<AdmittedMonitorFinalSubject<'a>, MonitorPreparationError>
 ```
@@ -179,7 +182,7 @@ and no executable Program.
 
 The owner's linear declaration lookup has no bounded-read receipt:
 `TemporalBindingRows` `len()` counts clock rows, including zero for a mapped
-Timed subject, and SHALL NOT be used as a declaration-work count; that lookup
+Timed subject, and SHALL NOT be used as a value-size or search bound; that lookup
 is outside the budget. Cancellation SHALL be checked before the entry and
 before continuing after each synchronous native step. Native failure payloads
 SHALL return unchanged.
@@ -194,7 +197,7 @@ without owned path extraction, Serde or identity copies. Work SHALL charge
 each native key/container/tag, eight units per ordinal and each UTF-8 byte.
 Traversal scratch SHALL be charged as storage in IR FR-358 logical units
 before reservation and is never refunded. With a valid authority, zero
-available work SHALL refuse before comparing an edited producer identity.
+available bound SHALL refuse before comparing an edited producer identity.
 
 ### Executed narrow clock refusal evidence
 
@@ -202,7 +205,7 @@ The production filament-integration `monitor_preparation` controls exercise FR-0
 wrong clause, role and ordinal preserve the original native payload; the
 native `MissingClock` payload retains its outer `selection` classification;
 same-clause twin claims retain their exact requested occurrences; one-under
-native allowances preserve the original work refusal; and pre-cancelled
+native bounds preserve the original typed refusal; and pre-cancelled
 `Deadline` returns no clock capability and leaves the original inputs intact.
 The authentic Timed PlanRoot now admits a native model-time clock, including
 its exact claim name, clock name and unit; an extra independent configured row
@@ -218,10 +221,14 @@ The public entry's request/result shape SHALL be:
 
 ```rust
 prepare_monitor(
-    request: MonitorPreparationRequest<'_>,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    plan_root: fsl_analyze::monitor_root::PlanRoot,
+    selection: fsl_analyze::monitor_root::PlanAuthoritySelection<'_>,
+    progress: Option<filament_observation::authority::progress::View>,
+    caps: fsl_analyze::monitor_root::PlanAuthorityValidationCaps,
+    expected_time_dimension: &filament_contract_model::CheckedNodeId,
+    limits: MonitorPreparationLimits,
     cancel: &filament_exact::Cancel,
-) -> Result<Rc<filament_contract_runtime::monitor::Program>, MonitorPreparationError>
+) -> Result<PreparedMonitorProgram, MonitorPreparationError>
 ```
 
 `MonitorPreparationRequest` SHALL carry the plan root, the authority
@@ -241,10 +248,14 @@ proof that an order or progress association was independently admitted.
 
 ## Outputs
 
-On success, preparation SHALL return the runtime's retained `Rc<monitor::Program>`
-constructed through `Program::try_new` from consumed `ProgramParts`. The owner
-SHALL be usable in the existing RT `BuildPlan` with explicit `StepBudget`.
-Preparing the owner SHALL NOT call `monitor::build`.
+On success, preparation SHALL return `PreparedMonitorProgram`, which retains
+the runtime's `ValueArc<monitor::Program>` and the driver storage leases for
+the lowered type, body and layout values. Its `build` entry consumes the
+prepared owner, calls RT's `monitor::build` with the caller's `StepBudget`,
+and transfers those leases into `PreparedMonitor`, which retains them for the
+runtime monitor's lifetime. Construction uses `Program::try_new` with the
+same request `Bounds` and `StorageBudget`; preparation SHALL NOT call
+`monitor::build`.
 
 On failure, preparation SHALL return a typed error retaining the first failing
 selection or source locus and the relevant native cause. No partial program
@@ -255,11 +266,11 @@ SHALL escape. The error SHALL distinguish:
 - an admitted ordinary form or operation unsupported by RT's representation;
 - a missing, foreign, conflicting or otherwise refused upstream identity
   witness or admitted nominal/equality read;
-- an operating work/storage stop or cancellation; and
+- a value, search, storage, deadline or cancellation stop; and
 - the runtime's original `ProgramRefusal` during construction.
 
 `MonitorPreparationError` SHALL expose distinct typed categories for selection,
-unsupported operation, upstream projection, work, storage, cancellation and
+unsupported operation, upstream projection, bounded stop, storage, cancellation and
 runtime program construction. A broken lowering invariant SHALL retain the
 distinct driver internal-fault category. Native node/body-path or occurrence
 loci and upstream causes SHALL remain available without parsing human-readable
@@ -366,7 +377,8 @@ and executes entries; preparation SHALL NOT supply replacement tick updates
 or gap outcomes.
 
 Lowering SHALL visit relevant reachable nodes and edges with an iterative
-worklist and charge their identity/value material against the caller allowance.
+worklist and charge its identity/value material against the caller's named
+value-size and storage bounds.
 It SHALL NOT sort or repeatedly index the entire package before selecting the
 relevant closure. An operating stop or cancellation SHALL return no partial
 program and leave the admitted input and selection unchanged. Operating
@@ -405,10 +417,10 @@ projection/callable failure payloads.
 | FR-015-AC-8 | Planned until IR-721 lands. Work/storage exhaustion, cancellation, upstream nominal/equality refusal and RT ProgramRefusal preserve distinct typed causes/loci, return no partial program and leave every input unchanged except the caller budget, whose cumulative consumption retains every charge admitted before the stop. A broken lowering invariant is a driver fault rather than input refusal; expected operating failure is not a fault. No preparation failure becomes a temporal verdict, StepResourceStop or ExecutorInvariantFailure. | Test |
 | FR-015-AC-9 | Planned until IR-721 lands. After producer/reader preparation is dropped, two builds of one prepared owner have independent fresh state. Actual admitted entries execute with explicit StepBudget; baseline event, watermark, poll and gap controls preserve RT's event-position/baseline rules and exact outcomes. Preparation itself invokes no entry or build. | Test |
 | FR-015-AC-10 | Planned until IR-721 lands. Real producer/read/lower/RT execution is compared with FSL's independent tick reference for RT FR-276's boundary, uncertainty, buffer21/22, wrap/gap, changed identity/order, activation and typed-stop controls. FSpec vectors are read by reference. Construction diagnostics and a single pilot plan receive no complete FR-276 execution credit. | Test |
-| FR-015-AC-11 | Planned until IR-721 lands. A large selected closure amid an unrelated long graph visits only relevant reachable nodes/edges and identity/value material under the caller allowance, without a whole-package sort or repeated full indexing. Equal budgets give equal typed work stops without a semantic depth/size ceiling. | Test |
+| FR-015-AC-11 | Planned until IR-721 lands. A large selected closure amid an unrelated long graph visits only relevant reachable nodes/edges and identity/value material under the caller's named bounds, without a whole-package sort or repeated full indexing. A value-size or named search/cardinality bound stops at its documented boundary; no traversal counter or work limit controls termination. | Test |
 | FR-015-AC-12 | Planned until IR-721 lands. Public consumer/API and dependency controls establish one retained RT Program, no source input/callback, no driver seal/mint export or copied plan/expression/value family, and no IR/FSL/driver backedge from RT or RT edge from the cycle-free IR model. | Test |
-| FR-015-AC-13 | The separate clock-admission entry preserves native `WrongClause`, `WrongRole`, `UnknownOccurrence`, `MissingClock` and `WorkLimit` refusal payloads, including exact locus, occurrence, consumed work and attempted work. Semantic clock refusals map to outer `selection`; native work refusal maps to `work`. A missing clock returns no clock-admitted token even when the optional clock expectation is absent. Pre-cancellation returns the original cancellation cause, no clock-admitted token and unchanged inputs. Existing partial selection remains explicitly unclocked. | Test |
-| FR-015-AC-14 | A healthy clock-admission entry exposes the native `clock_for_claim` receipt for its independently selected final clause/Claim, charges successful receipt work exactly once to the remaining cumulative allowance, and compares every field of any optional independent clock row. A Timed model-subject receipt identifies the admitted timed-model root, model, source and exact unit with clock name `model-time` and no temporal clock row; an extra independent configured row refuses. The exposed inner selection retains that work prefix for later projection. Authentic Timed model-time receipt, extra-row refusal and cumulative work are exercised; configured-profile row comparison and complete criterion qualification remain Planned. This establishes no order/progress association or complete program. | Test |
+| FR-015-AC-13 | The separate clock-admission entry preserves native `WrongClause`, `WrongRole`, `UnknownOccurrence` and `MissingClock` payloads with exact locus and occurrence. Semantic clock refusals map to `selection`; value, search, storage and stop causes retain typed bound outcomes. A missing clock returns no clock-admitted token even when the optional clock expectation is absent. Pre-cancellation returns the original cancellation cause, no token and unchanged inputs. Existing partial selection remains explicitly unclocked. | Test |
+| FR-015-AC-14 | A healthy clock-admission entry exposes the native `clock_for_claim` receipt for its independently selected final clause/Claim and compares every field of any optional independent clock row. A Timed model-subject receipt identifies the admitted timed-model root, model, source and exact unit with clock name `model-time` and no temporal clock row; an extra independent configured row refuses. The exposed inner selection retains the request owners for later projection. Authentic Timed model-time receipt and extra-row refusal are exercised; configured-profile row comparison and complete criterion qualification remain Planned. This establishes no order/progress association or complete program. | Test |
 | FR-015-AC-15 | A genuine `AdmittedPlanAuthority` admits one final-subject token over its own `admitted_package()`, with no driver strict read, only after lock and root/entry key equality with the independent request, owner declaration lookup, exact root/clause/Claim, full source-map, native name and existing independent selection checks. Two-clause controls select their own final declarations; absent lookup, foreign subject/package, role/node/ordinal and independent request discrepancies give typed refusal. Cancellation returns the original cause and no token. Budget consumption is retained across the token's native model-time clock path, and the owner's linear lookup stays outside the budget. No complete preparation credit is claimed. | Test |
 
 ## Dependencies

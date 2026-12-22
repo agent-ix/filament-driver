@@ -16,7 +16,10 @@ struct Frame<'a> {
 /// Driver-owned scratch, text and path storage is charged before allocation.
 /// The native owner reports its own internal reservation requests through the
 /// canonical constructor hook; its policy refusal is returned unchanged.
-pub(super) fn own_key(source: &CheckedNodeId, budget: &mut Budget<'_>) -> Result<NodeKey, Error> {
+pub(in crate::monitor) fn own_key(
+    source: &CheckedNodeId,
+    budget: &mut Budget<'_>,
+) -> Result<NodeKey, Error> {
     let mut frames = Vec::new();
     let mut frame_storage = 0;
     storage::push(

@@ -743,7 +743,6 @@ pub fn drive(
             &models,
             &checked,
             &input.cancel,
-            &bounds,
             &storage,
             &items,
             scalar_input,
@@ -773,14 +772,14 @@ fn execute_scalar_items(
     models: &AdmittedModels,
     admitted: &CheckedPackageV2,
     cancel: &Cancel,
-    bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
     items: &[RequirementItem],
     scalar: ScalarExecutionInput<'_>,
 ) -> Result<Vec<ScalarExecution>, DriverRefusal> {
     let mut executions = Vec::new();
+    let scalar_bounds = filament_exact::Bounds::new(scalar.call.accounting, cancel.clone());
     let exec = fsl_foundation::exec::Exec::route_root(
-        bounds,
+        &scalar_bounds,
         fsl_foundation::exec::StorageOwner::new(storage.clone(), "storage.builder_bytes"),
     );
     for generated in &generation.items {
@@ -832,7 +831,7 @@ fn execute_scalar_items(
             })?;
             refuse_scalar_if_not_tractable(&cg::KaniExecutableHarness::Scalar(harness), &table)?;
             let receipt = cg::execute_kani_scalar_native(&KaniScalarNativeRequest {
-                bounds,
+                bounds: &scalar_bounds,
                 storage,
                 installation: native.installation,
                 harness,

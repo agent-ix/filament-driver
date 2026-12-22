@@ -311,7 +311,14 @@ impl Fixture {
                 },
                 function_observation: None,
                 dependencies: vec![],
-                accounting_limits: fsl_foundation::setting::default_value_limits(),
+                bounds: std::sync::Arc::new(filament_exact::Bounds::new(
+                    fsl_foundation::setting::default_value_limits(),
+                    filament_exact::Cancel::new(),
+                )),
+                storage: std::sync::Arc::new(filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Workspace,
+                    u64::MAX,
+                )),
                 stage_limits: BTreeMap::new(),
                 supplied_limits: None,
                 declared_domains: vec![],
@@ -385,7 +392,14 @@ impl Fixture {
                 },
                 function_observation: None,
                 dependencies: Vec::new(),
-                accounting_limits: fsl_foundation::setting::default_value_limits(),
+                bounds: std::sync::Arc::new(filament_exact::Bounds::new(
+                    fsl_foundation::setting::default_value_limits(),
+                    filament_exact::Cancel::new(),
+                )),
+                storage: std::sync::Arc::new(filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Workspace,
+                    u64::MAX,
+                )),
                 stage_limits: BTreeMap::new(),
                 supplied_limits: None,
                 declared_domains: Vec::new(),

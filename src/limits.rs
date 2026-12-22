@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(limits.checking, original_checking.with_nodes(7));
     }
 
-    /// Trace: FR-003-AC-9, FR-003-AC-10. Named value settings update only the call.
+    #[trace("FR-003-AC-9", "FR-003-AC-10")]
     #[test]
     fn each_named_value_setting_updates_only_call_limits() {
         let defaults = call().accounting;
@@ -568,6 +568,24 @@ mod tests {
             *fsl_foundation::setting::value_limit_field(&mut expected, setting)
                 .expect("named value setting has a field") = 7;
             assert_eq!(call.accounting, expected, "only {setting} should change");
+        }
+    }
+
+    #[trace("FR-003-AC-9")]
+    #[test]
+    fn retired_kernel_work_settings_remain_unknown() {
+        for setting in [
+            "accounting.work_units=1",
+            "accounting.result_units=1",
+            "accounting.projection_bytes=1",
+        ] {
+            assert!(matches!(
+                LimitOverrides::parse(&[setting.to_owned()]),
+                Err(UsageRefusal {
+                    cause: UsageCause::UnknownSetting,
+                    ..
+                })
+            ));
         }
     }
 

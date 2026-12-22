@@ -18,20 +18,55 @@
 //! unsandboxed permissions.
 
 use std::collections::BTreeMap;
+use std::sync::mpsc::{self, Sender};
+use std::thread::JoinHandle;
+use std::time::Duration;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use filament_exact::Cancel;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use filament_exact::CancelCause;
+use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::implements;
 
 /// Shared cancellation state used by the CLI operation and process adapter.
 #[derive(Clone, Default)]
 pub(crate) struct SignalContext {
     shared: Arc<Shared>,
+}
+
+/// Cancels one request when its route deadline expires. Dropping the guard
+/// wakes and joins the timer, so completed requests leave no sleeping worker.
+pub(crate) struct DeadlineGuard {
+    stop: Option<Sender<()>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl DeadlineGuard {
+    #[implements("FR-026-AC-2")]
+    pub(crate) fn new(cancel: Cancel, duration: Duration) -> Self {
+        let (stop, receiver) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            if receiver.recv_timeout(duration).is_err() {
+                cancel.cancel(CancelCause::Deadline);
+            }
+        });
+        Self {
+            stop: Some(stop),
+            worker: Some(worker),
+        }
+    }
+}
+
+impl Drop for DeadlineGuard {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 #[derive(Default)]

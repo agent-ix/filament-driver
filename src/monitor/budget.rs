@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Caller-count bound and retained-storage reservations for monitor preparation.
 
+use std::cell::RefCell;
 use std::mem::size_of;
+use std::rc::Rc;
 
 use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, StorageLease, ValueLimits};
 
 use super::{
     material::Material, AdmittedMonitorSelection, MonitorPreparationError, MonitorPreparationLimits,
 };
+
+pub(super) type LeaseOwner = Rc<RefCell<Vec<StorageLease>>>;
 
 #[cfg(test)]
 mod tests;
@@ -17,7 +21,7 @@ pub(super) struct Budget<'a> {
     limits: MonitorPreparationLimits,
     bounds: Bounds,
     native_storage: StorageBudget,
-    leases: Vec<StorageLease>,
+    leases: LeaseOwner,
 }
 
 impl<'a> Budget<'a> {
@@ -39,12 +43,28 @@ impl<'a> Budget<'a> {
         bounds: Bounds,
         native_storage: StorageBudget,
     ) -> Self {
+        Self::with_lease_owner(
+            limits,
+            cancel,
+            bounds,
+            native_storage,
+            Rc::new(RefCell::new(Vec::new())),
+        )
+    }
+
+    pub(super) fn with_lease_owner(
+        limits: MonitorPreparationLimits,
+        cancel: &'a Cancel,
+        bounds: Bounds,
+        native_storage: StorageBudget,
+        leases: LeaseOwner,
+    ) -> Self {
         Self {
             cancel,
             limits,
             bounds,
             native_storage,
-            leases: Vec::new(),
+            leases,
         }
     }
 
@@ -58,7 +78,7 @@ impl<'a> Budget<'a> {
             limits: selection.request().limits,
             bounds: selection.bounds.clone(),
             native_storage: selection.storage.clone(),
-            leases: Vec::new(),
+            leases: selection.lease_owner(),
         })
     }
 
@@ -136,8 +156,27 @@ impl<'a> Budget<'a> {
             .native_storage
             .reserve(next)
             .map_err(MonitorPreparationError::BoundedStop)?;
-        self.leases.push(lease);
+        self.leases.borrow_mut().push(lease);
         Ok(())
+    }
+
+    /// Charge an owned vector's requested capacity before its allocation.
+    ///
+    /// This is for one-shot retained vectors whose exact cardinality is known
+    /// from an already admitted row. Incremental vectors should use
+    /// `push_key`, which charges each growth before reserving it.
+    pub(super) fn reserve_capacity<T>(
+        &mut self,
+        capacity: usize,
+    ) -> Result<(), MonitorPreparationError> {
+        let bytes = capacity
+            .checked_mul(size_of::<T>())
+            .ok_or(MonitorPreparationError::Storage {
+                limit: self.limits.storage,
+                consumed: self.storage(),
+                next: u64::MAX,
+            })?;
+        self.reserve_storage(bytes)
     }
 
     /// Release actual freed capacity. Cleanup never polls cancellation.
@@ -149,7 +188,7 @@ impl<'a> Budget<'a> {
         }
         let mut remaining = released;
         while remaining > 0 {
-            let Some(mut lease) = self.leases.pop() else {
+            let Some(mut lease) = self.leases.borrow_mut().pop() else {
                 return Err(MonitorPreparationError::StorageAccounting { reserved, released });
             };
             let bytes = lease.bytes();
@@ -160,7 +199,7 @@ impl<'a> Budget<'a> {
                     .resize(bytes - remaining)
                     .map_err(MonitorPreparationError::BoundedStop)?;
                 remaining = 0;
-                self.leases.push(lease);
+                self.leases.borrow_mut().push(lease);
             }
         }
         Ok(())
@@ -173,6 +212,10 @@ impl<'a> Budget<'a> {
     /// Actual current live logical allocation reservations.
     pub(super) fn storage(&self) -> u64 {
         self.native_storage.live()
+    }
+
+    pub(super) fn lease_owner(&self) -> LeaseOwner {
+        Rc::clone(&self.leases)
     }
 
     /// Release this walk's scratch after its vector has actually been dropped.

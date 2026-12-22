@@ -82,6 +82,7 @@ fn retain_arena(budget: &mut Budget<'_>, bytes: usize) -> Vec<u8> {
 }
 
 #[test]
+#[trace("FR-019-AC-2")]
 fn retained_arena_and_key_scratch_share_one_live_limit() {
     let cancel = Cancel::new();
     let slot = size_of::<&CheckedNodeId>();
@@ -95,7 +96,7 @@ fn retained_arena_and_key_scratch_share_one_live_limit() {
     );
     let arena = retain_arena(&mut budget, 32);
     let retained = budget.storage();
-    // Leave precisely one worklist slot alongside the retained arena.
+    // Leave precisely one pointer-sized slot alongside the retained arena.
     let mut root = key();
     root.path = (0..3)
         .map(|_| CheckedNodePathSegment::Node(Arc::new(key())))
@@ -133,8 +134,17 @@ fn storage_from_an_earlier_phase_remains_charged_to_later_phase() {
     let mut admission = Budget::with_owners(limits, &cancel, bounds.clone(), storage.clone());
     let arena = retain_arena(&mut admission, 32);
     let retained = storage.live();
+    let leases = admission.lease_owner();
+    drop(admission);
+    assert_eq!(storage.live(), retained, "the output owner keeps phase leases");
 
-    let mut lowering = Budget::with_owners(limits, &cancel, bounds, storage.clone());
+    let mut lowering = Budget::with_lease_owner(
+        limits,
+        &cancel,
+        bounds,
+        storage.clone(),
+        leases.clone(),
+    );
     lowering
         .reserve_storage(64 - usize::try_from(retained).unwrap())
         .unwrap();
@@ -147,13 +157,35 @@ fn storage_from_an_earlier_phase_remains_charged_to_later_phase() {
     assert_eq!(storage.live(), 64);
 
     drop(lowering);
+    assert_eq!(storage.live(), 32, "later phase scratch is released");
     drop(arena);
-    admission.release_storage(32).unwrap();
+    drop(leases);
     assert_eq!(storage.live(), 0);
 }
 
 #[test]
-fn key_inspection_does_not_accumulate_work_and_preserves_storage() {
+#[trace("FR-019-AC-2")]
+fn retained_vector_capacity_is_refused_before_allocation() {
+    let cancel = Cancel::new();
+    let mut budget = Budget::new(
+        MonitorPreparationLimits {
+            value_occurrences: u64::MAX,
+            storage: (std::mem::size_of::<u64>() - 1) as u64,
+        },
+        &cancel,
+    );
+    assert!(matches!(
+        budget.reserve_capacity::<u64>(1),
+        Err(MonitorPreparationError::BoundedStop(
+            filament_exact::Stop::Physical(_)
+        ))
+    ));
+    assert_eq!(budget.storage(), 0);
+}
+
+#[test]
+#[trace("FR-019-AC-2")]
+fn key_inspection_keeps_only_live_storage_charged() {
     let cancel = Cancel::new();
     let mut budget = Budget::new(
         MonitorPreparationLimits {
@@ -173,7 +205,7 @@ fn key_inspection_does_not_accumulate_work_and_preserves_storage() {
     budget.release_storage(bytes).unwrap();
 }
 
-#[ix_trace_rs::trace("FR-015-AC-15")]
+#[ix_trace_rs::trace("FR-015-AC-15", "FR-019-AC-2")]
 #[test]
 fn cancellation_during_key_walk_releases_scratch_with_original_cause() {
     for native in [false, true] {
@@ -220,6 +252,7 @@ fn cancellation_during_key_walk_releases_scratch_with_original_cause() {
 }
 
 #[test]
+#[trace("FR-019-AC-2")]
 fn denied_reservations_and_invalid_releases_preserve_live_counts() {
     let cancel = Cancel::new();
     let mut budget = Budget::new(
@@ -272,7 +305,7 @@ fn native_key() -> filament_exact::NodeKey {
     .unwrap()
 }
 
-#[ix_trace_rs::trace("FR-015-AC-15")]
+#[ix_trace_rs::trace("FR-015-AC-15", "FR-019-AC-2")]
 #[test]
 fn native_key_inspection_checks_value_bound_and_releases_all_scratch() {
     let key = native_key();

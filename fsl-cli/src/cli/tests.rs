@@ -159,6 +159,43 @@ fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
 }
 
 #[test]
+#[trace("FR-003-AC-10")]
+fn plain_and_provider_runs_share_the_same_value_limit_owner_map() {
+    let limits = LimitOverrides::parse(&[
+        "s1.nodes=7".to_owned(),
+        "value.integer_bits=23".to_owned(),
+    ])
+    .expect("FSL parses stage and value settings");
+    let (stage, values) = super::request_override_maps(&limits);
+    let plain = super::commands::run_request_overrides(None, &stage, &values);
+    let provider = super::commands::run_request_overrides(None, &stage, &values);
+    assert_eq!(plain.limits, provider.limits);
+    assert_eq!(plain.accounting, provider.accounting);
+    assert_eq!(
+        plain
+            .accounting
+            .map(|limits| limits.get(&Setting::ValueIntegerBits)),
+        Some(Some(&23))
+    );
+}
+
+#[test]
+#[trace("FR-026-AC-6", "FR-026-AC-7")]
+fn bounded_frame_stop_keeps_fsl_replay_step_diagnostic() {
+    let refusal = super::commands::frame_intake_refusal(
+        crate::frame_replay::IntakeError::BoundedStop(filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Deadline,
+        }),
+        Path::new("request.json"),
+        OutputFormat::Json,
+    );
+    let document = refusal.document.expect("typed stop becomes FSL document");
+    assert_eq!(document.category(), super::Category::Incomplete);
+    assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S8));
+    assert_eq!(document.diagnostics()[0].cause(), Some("deadline"));
+}
+
+#[test]
 #[trace("FR-022-AC-14", "FR-022-AC-15", "FR-006-AC-19")]
 fn configured_unbounded_temporal_process_exit_reaches_the_qualification_host() {
     use fsl_qualification::qualify::NativeAnalysis;
@@ -962,25 +999,29 @@ fn every_route_registry_is_part_of_the_one_linked_set() {
 fn pre_cancelled_export_returns_cancelled_and_publishes_no_output() {
     use filament_exact::{Cancel, CancelCause};
     use fsl_command::command::{
-        ExportSelection, RequestOverrides, RunCause, RunLimits, RunRequest,
+        ExportSelection, RequestOverrides, RunCause, RunLimits,
     };
 
     let directory = tempfile::tempdir().unwrap();
     let request_path = directory.path().join("not-read.json");
     let output_path = directory.path().join("exported.rs");
     let negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
-    let mut request = RunRequest::new(&request_path, &negotiation);
-    request.limits = RunLimits::default();
-    request.overrides = RequestOverrides {
+    let overrides = RequestOverrides {
         output: Some(&output_path),
         ..RequestOverrides::default()
     };
-    request.export = Some(ExportSelection::Ordinary);
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let error = super::commands::run_export_request(&mut request, &cancel)
-        .expect_err("a pre-cancelled export stops before reading or publishing");
+    let error = super::commands::run_export_request(
+        &request_path,
+        &negotiation,
+        RunLimits::default(),
+        overrides,
+        ExportSelection::Ordinary,
+        &cancel,
+    )
+    .expect_err("a pre-cancelled export stops before reading or publishing");
     assert!(matches!(
         error.cause,
         RunCause::InputCancelled {

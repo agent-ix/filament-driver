@@ -26,6 +26,7 @@ pub struct AdmittedMonitorSelection<'a> {
     pub(super) value_occurrences: u64,
     pub(super) bounds: Bounds,
     pub(super) storage: StorageBudget,
+    pub(super) lease_owner: super::budget::LeaseOwner,
 }
 
 impl<'a> AdmittedMonitorSelection<'a> {
@@ -294,6 +295,7 @@ pub(super) fn select_with_budget<'a>(
         value_occurrences: budget.value_occurrences(),
         bounds: budget.bounds().clone(),
         storage: budget.native_storage().clone(),
+        lease_owner: budget.lease_owner(),
     })
 }
 
@@ -394,6 +396,7 @@ fn clock_with_budget<'a>(
             value_occurrences: budget.value_occurrences(),
             bounds: budget.bounds().clone(),
             storage: budget.native_storage().clone(),
+            lease_owner: budget.lease_owner(),
         },
         clock,
     })

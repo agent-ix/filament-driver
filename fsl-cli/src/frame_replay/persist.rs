@@ -38,6 +38,8 @@ pub(crate) enum PersistenceError {
     Cancelled(CancelCause),
     #[error("capture cancellation has no original cause")]
     CancellationCauseMissing,
+    #[error("capture package graph projection stopped: {0:?}")]
+    BoundedStop(Stop),
     #[error("capture provision repeats the label ({0}, {1})")]
     ProvisionLabel(String, String),
     #[error(transparent)]
@@ -50,6 +52,17 @@ pub(crate) enum PersistenceError {
     Io(#[from] io::Error),
     #[error(transparent)]
     Transport(#[from] super::IntakeError),
+}
+
+impl From<fsl_package_base::wire_id::BoundedWireGraphError> for PersistenceError {
+    fn from(error: fsl_package_base::wire_id::BoundedWireGraphError) -> Self {
+        match error {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                Self::BoundedStop(stop)
+            }
+            fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => Self::Graph(error),
+        }
+    }
 }
 
 /// A complete publication; paths are returned only after the directory commit.
@@ -126,7 +139,7 @@ pub(crate) fn persist_producer_pair(
         node_failure: RefCell::new(None),
     };
     let view = FrameTransport {
-        format: "native-frame-replay/2".into(),
+        format: "native-frame-replay/1".into(),
         request: RequestView {
             wire,
             rows: &rows,
@@ -558,7 +571,7 @@ impl Serialize for RequestView<'_> {
         )?;
         object.serialize_field("backend", &wire.backend)?;
         object.serialize_field("state_environment", wire.state_environment.entries())?;
-        object.serialize_field("run_limits", &Limits(&wire.value_limits))?;
+        object.serialize_field("value_limits", &Limits(&wire.value_limits))?;
         object.serialize_field("stage_limits", &DecimalMap(&wire.stage_limits))?;
         object.serialize_field(
             "supplied_limits",
@@ -680,7 +693,7 @@ impl Serialize for PacketView<'_> {
         let limits = packet
             .run_limits
             .as_ref()
-            .ok_or_else(|| missing("run_limits"))?;
+            .ok_or_else(|| missing("value_limits"))?;
         let domains = packet
             .declared_domains
             .as_deref()
@@ -702,7 +715,7 @@ impl Serialize for PacketView<'_> {
         object.serialize_field("clause_node", &Node(clause, self.context))?;
         object.serialize_field("replay_target", &Target(&packet.replay_target))?;
         object.serialize_field("profile_selections", &Profiles(profiles))?;
-        object.serialize_field("run_limits", &Limits(limits))?;
+        object.serialize_field("value_limits", &Limits(limits))?;
         object.serialize_field("declared_domains", &Domains(domains, self.context))?;
         object.serialize_field("backend", backend)?;
         object.serialize_field("trace_position", &Option::<()>::None)?;
@@ -921,6 +934,18 @@ mod tests {
     use super::*;
 
     #[test]
+    #[trace("FR-026-AC-8")]
+    fn bounded_wire_stop_remains_a_typed_capture_stop() {
+        let stop = Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        };
+        let error = PersistenceError::from(
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop.clone()),
+        );
+        assert!(matches!(error, PersistenceError::BoundedStop(actual) if actual == stop));
+    }
+
+    #[test]
     #[trace("FR-026-AC-5", "FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialized_witness_keeps_exact_text_at_the_original_envelope_bound() {
         use fsl_replay_base::witness::EnvelopeSource;
@@ -948,7 +973,7 @@ mod tests {
             (
                 "<<<assertion|h|plain check|x=1>>>",
                 "plain-backend",
-                "native-frame-replay/2",
+                "native-frame-replay/1",
             ),
             (
                 "<<<assertion|h|first line\nsecond \"quoted\" \\ line|x=1>>>",
@@ -962,16 +987,16 @@ mod tests {
             envelope["declared_domains"] = json!([]);
             assert!(schema.is_valid(&envelope), "{envelope}");
             let encoded = serde_json::to_string(&FrameTransport {
-                format: "native-frame-replay/2".into(),
+                format: "native-frame-replay/1".into(),
                 request: json!({}),
                 envelope,
             })
             .unwrap()
-            .replacen("native-frame-replay/2", wire_format, 1);
+            .replacen("native-frame-replay/1", wire_format, 1);
             let raw = super::super::read_from(encoded.as_bytes(), encoded.len(), &cancel).unwrap();
-            assert_eq!(raw.value()["format"], "native-frame-replay/2");
+            assert_eq!(raw.value()["format"], "native-frame-replay/1");
             let transport: FrameTransport<'_> = raw.decode().unwrap();
-            assert_eq!(transport.format, "native-frame-replay/2");
+            assert_eq!(transport.format, "native-frame-replay/1");
             let bound = u64::try_from(transport.envelope.get().len()).unwrap();
             let limits = fsl_replay::ReplayLimits::default();
             assert!(matches!(

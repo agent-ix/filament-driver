@@ -17,6 +17,7 @@ use filament_contract_runtime::monitor::{
 };
 use filament_exact::{Bounds, Cancel, Integer, MemberId, MemberOwner, StorageBudget, ValueType};
 use filament_semantic_value::declaration::CheckedEquality;
+use ix_trace_rs::implements;
 
 use super::{key, operation, Budget, Error, MonitorPreparationLimits};
 use crate::monitor::ClosureFacts;
@@ -104,12 +105,41 @@ pub fn lower_entries<'a>(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<LoweredBodies, Error> {
+    lower_entries_with_lease_owner(
+        package,
+        closure,
+        facts,
+        limits,
+        cancel,
+        bounds,
+        storage,
+        super::super::budget::LeaseOwner::default(),
+    )
+}
+
+#[implements("FR-019-AC-2", "FR-019-AC-10")]
+pub(super) fn lower_entries_with_lease_owner<'a>(
+    package: &'a CheckedPackageV2,
+    closure: &SelectedMonitorTypeClosure<'a>,
+    facts: &ClosureFacts<'_>,
+    limits: MonitorPreparationLimits,
+    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+    lease_owner: super::super::budget::LeaseOwner,
+) -> Result<LoweredBodies, Error> {
     let plan = closure.plan();
     let mut lowerer = Lowerer {
         package,
         closure,
         facts,
-        budget: Budget::with_owners(limits, cancel, bounds.clone(), storage.clone()),
+        budget: Budget::with_lease_owner(
+            limits,
+            cancel,
+            bounds.clone(),
+            storage.clone(),
+            lease_owner,
+        ),
         callees: Vec::new(),
         queue: Vec::new(),
         expressions: Vec::new(),
@@ -124,22 +154,25 @@ pub fn lower_entries<'a>(
         plan.on_gap(),
     ];
     for (index, entry) in entries.iter().enumerate() {
-        lowerer.callees.push(entry.node_id());
-        lowerer.queue.push(Pending {
+        lowerer.budget.push_key(&mut lowerer.callees, entry.node_id())?;
+        lowerer.budget.push_key(&mut lowerer.queue, Pending {
             id: FunctionId(index),
             node: entry.node_id(),
             entry_key: Some(entry.structural_key()),
             entry_body: Some(entry.body()),
-        });
+        })?;
     }
     let mut functions: Vec<Option<Function>> = Vec::new();
     while let Some(pending) = lowerer.queue.pop() {
         let function = lowerer.function(&pending)?;
         if functions.len() <= pending.id.0 {
-            functions.resize_with(pending.id.0 + 1, || None);
+            while functions.len() <= pending.id.0 {
+                lowerer.budget.push_key(&mut functions, None)?;
+            }
         }
         functions[pending.id.0] = Some(function);
     }
+    lowerer.budget.reserve_capacity::<Function>(functions.len())?;
     let functions = functions
         .into_iter()
         .map(|function| {
@@ -213,18 +246,17 @@ impl<'a, 'b> Lowerer<'a, 'b> {
     }
 
     fn callee(&mut self, node: &'a CheckedNodeId) -> Result<FunctionId, Error> {
-        self.budget.visit(1)?;
         if let Some(index) = self.callees.iter().position(|known| *known == node) {
             return Ok(FunctionId(index));
         }
         let id = FunctionId(self.callees.len());
-        self.callees.push(node);
-        self.queue.push(Pending {
+        self.budget.push_key(&mut self.callees, node)?;
+        self.budget.push_key(&mut self.queue, Pending {
             id,
             node,
             entry_key: None,
             entry_body: None,
-        });
+        })?;
         Ok(id)
     }
 
@@ -249,6 +281,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 (parameters, body)
             }
         };
+        self.budget.reserve_capacity::<ValueType>(parameters.len())?;
         let mut types = Vec::with_capacity(parameters.len());
         for parameter in &parameters {
             let semantic = self.semantic_type(parameter)?;
@@ -293,6 +326,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                     CheckedBindingNameKind::Parameters,
                     CheckedTerm::Aggregate { members, .. },
                 )) => {
+                    self.budget.reserve_capacity::<&CheckedNodeId>(members.len())?;
                     let mut list = Vec::with_capacity(members.len());
                     for member in members {
                         let CheckedTerm::Reference { target } = member else {
@@ -448,6 +482,12 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let key = key::own_key(original, &mut self.budget)?;
         let id = ExpressionId(self.expressions.len());
         let info = self.analyze(&operation);
+        let body_path_len = if body_path.is_empty() && !info.free.is_empty() {
+            info.free.len().saturating_add(1)
+        } else {
+            body_path.len()
+        };
+        self.budget.reserve_capacity::<usize>(body_path_len)?;
         let body_path = if body_path.is_empty() && !info.free.is_empty() {
             std::iter::once(BINDER_SCOPED)
                 .chain(info.free.iter().copied())
@@ -455,13 +495,13 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         } else {
             body_path
         };
-        self.info.push(info);
-        self.expressions.push(Expression {
+        self.budget.push_key(&mut self.info, info)?;
+        self.budget.push_key(&mut self.expressions, Expression {
             key,
             body_path,
             value_type,
             operation,
-        });
+        })?;
         Ok(id)
     }
 
@@ -474,6 +514,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         terms: &'a [CheckedTerm],
         first: usize,
     ) -> Result<Vec<ExpressionId>, Error> {
+        self.budget.reserve_capacity::<ExpressionId>(terms.len())?;
         let mut ids = Vec::with_capacity(terms.len());
         for (offset, term) in terms.iter().enumerate() {
             let id = match term {
@@ -494,11 +535,16 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                     }
                     let value_type = self.value_type(type_id)?;
                     let literal = self.literal(node, value_kind, value)?;
+                    self.budget.reserve_capacity::<usize>(1)?;
                     let id = self.push_at(
                         node,
                         vec![first + offset],
                         value_type,
                         Operation::Literal(literal),
+                    )?;
+                    self.budget.reserve_storage(
+                        std::mem::size_of::<((&CheckedNodeId, usize), ExpressionId)>()
+                            + 3 * std::mem::size_of::<usize>(),
                     )?;
                     self.shared_inline.insert((parent, first + offset), id);
                     id
@@ -594,8 +640,16 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             }
             _ => return Err(self.unsupported(node)),
         };
+        self.budget.reserve_storage(
+            std::mem::size_of::<(&CheckedNodeId, ExpressionId)>()
+                + 3 * std::mem::size_of::<usize>(),
+        )?;
         frame.memo.insert(structural, id);
         if self.info[id.0].closed {
+            self.budget.reserve_storage(
+                std::mem::size_of::<(&CheckedNodeId, ExpressionId)>()
+                    + 3 * std::mem::size_of::<usize>(),
+            )?;
             self.shared.insert(structural, id);
         }
         Ok(id)
@@ -676,6 +730,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             // every member (checked against the genuine plan in
             // `monitor_closure.rs`), so a missing binding is an invariant
             // fault, never an absent optional member.
+            self.budget
+                .reserve_capacity::<(MemberId, ExpressionId)>(row.members.len())?;
             let mut fields = Vec::with_capacity(row.members.len());
             for declared in &row.members {
                 let value = members

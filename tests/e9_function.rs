@@ -122,7 +122,14 @@ fn prepared_function() -> filament_contract_codegen::replay::e9::FunctionReplayR
         invocation,
         function_observation: Some(observation),
         dependencies: Vec::new(),
-        accounting_limits: limits,
+        bounds: std::sync::Arc::new(filament_exact::Bounds::new(
+            limits,
+            filament_exact::Cancel::new(),
+        )),
+        storage: std::sync::Arc::new(filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace,
+            u64::MAX,
+        )),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         declared_domains: Vec::new(),

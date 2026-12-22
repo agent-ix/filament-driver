@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause, Stop};
 use fsl_foundation::unique_json::{self, Deep, UniqueJsonError};
 use ix_trace_rs::implements;
 
@@ -50,8 +50,21 @@ pub(crate) enum IntakeError {
     Transcript(#[from] fsl_replay_base::witness::MalformedTranscript),
     #[error(transparent)]
     Graph(#[from] fsl_package_base::wire_id::WireGraphError),
+    #[error(transparent)]
+    BoundedStop(Stop),
     #[error("{0} at /envelope")]
     EnvelopeBound(fsl_replay::BoundExceeded),
+}
+
+impl From<fsl_package_base::wire_id::BoundedWireGraphError> for IntakeError {
+    fn from(error: fsl_package_base::wire_id::BoundedWireGraphError) -> Self {
+        match error {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                Self::BoundedStop(stop)
+            }
+            fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => Self::Graph(error),
+        }
+    }
 }
 
 /// One duplicate-admitted document and its original lexical bytes.
@@ -113,7 +126,7 @@ pub(crate) struct PacketFields<'a> {
     #[serde(borrow)]
     pub(crate) profile_selections: &'a serde_json::value::RawValue,
     #[serde(borrow)]
-    pub(crate) run_limits: &'a serde_json::value::RawValue,
+    pub(crate) value_limits: &'a serde_json::value::RawValue,
     #[serde(borrow)]
     pub(crate) declared_domains: &'a serde_json::value::RawValue,
     pub(crate) backend: String,
@@ -205,8 +218,8 @@ impl FrameTransport<'_> {
                 cancel,
             )?),
             run_limits: Some(decode::value_limits(
-                &value(fields.run_limits, "/envelope/run_limits")?,
-                "/envelope/run_limits",
+                &value(fields.value_limits, "/envelope/value_limits")?,
+                "/envelope/value_limits",
             )?),
             declared_domains: Some(declared_domains),
             backend: Some(fields.backend),
@@ -515,6 +528,18 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ix_trace_rs::trace("FR-026-AC-6")]
+    fn bounded_wire_stop_remains_a_typed_intake_stop() {
+        let stop = Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        };
+        let error = IntakeError::from(
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop.clone()),
+        );
+        assert!(matches!(error, IntakeError::BoundedStop(actual) if actual == stop));
+    }
+
+    #[test]
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
     fn repeated_format_is_refused_in_both_lexical_orders_before_classification() {
         for bytes in [
@@ -617,8 +642,8 @@ mod tests {
     #[trace("FR-026-AC-5", "FSpec-FR-336-AC-24")]
     fn admitted_transport_keeps_original_package_and_request_lexemes() {
         let bytes = br#"{
-          "format": "native-frame-replay/2",
-          "request": { "package" : { "node" : 123 }, "run_limits": {} },
+          "format": "native-frame-replay/1",
+          "request": { "package" : { "node" : 123 }, "value_limits": {} },
           "envelope": {}
         }"#;
         let admitted = read_from(Cursor::new(bytes), bytes.len(), &Cancel::new())
@@ -626,7 +651,7 @@ mod tests {
         let transport: FrameTransport<'_> = admitted.decode().expect("borrow original members");
         assert_eq!(
             transport.request.get(),
-            r#"{ "package" : { "node" : 123 }, "run_limits": {} }"#
+            r#"{ "package" : { "node" : 123 }, "value_limits": {} }"#
         );
         assert_eq!(transport.envelope.get(), "{}");
     }

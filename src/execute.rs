@@ -198,13 +198,22 @@ fn execute_using(
         return Err(ExecutionFailure::UnsupportedEngine(request.engine));
     }
     let mut outcome = run(&request, request.object_environment);
+    let bounds = filament_exact::Bounds::new(request.call.accounting, request.cancel.clone());
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Workspace,
+        request.call.storage.builder_bytes,
+    );
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: request.limits.package.projected_nodes,
         },
     );
-    let document = OutcomeDocument::from_run(&mut outcome, Some(&mut output_admission))
-        .map_err(ExecutionFailure::OutcomeProjection)?;
+    let document = OutcomeDocument::from_run(
+        &mut outcome,
+        Some((&mut output_admission, &wire_limits)),
+    )
+    .map_err(ExecutionFailure::OutcomeProjection)?;
     match outcome {
         Ok(outcome) => Ok(ExecutionResult { outcome, document }),
         Err(refusal) => Err(ExecutionFailure::Run {
@@ -543,7 +552,13 @@ mod tests {
                 projected_nodes: request.limits.package.projected_nodes,
             },
         );
-        OutcomeDocument::from_run(outcome, Some(&mut output_admission))
+        let bounds = filament_exact::Bounds::new(request.call.accounting, request.cancel.clone());
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace,
+            request.call.storage.builder_bytes,
+        );
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
+        OutcomeDocument::from_run(outcome, Some((&mut output_admission, &wire_limits)))
             .expect("FSL projects the direct test run within its caller-owned output budget")
     }
 

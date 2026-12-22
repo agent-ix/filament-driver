@@ -20,7 +20,7 @@ use fsl_package_read::bare::ReadIdentityRows;
 use fsl_package_read::equality_file::ReadEqualityRows;
 use ix_trace_rs::implements;
 
-use super::{MonitorPreparationError as Error, MonitorPreparationLimits};
+use super::{budget::LeaseOwner, MonitorPreparationError as Error, MonitorPreparationLimits};
 
 /// Owned results of the FSL phases (authority, identity rows, row adapters).
 ///
@@ -30,6 +30,8 @@ pub struct MonitorClosureRows {
     authority: AdmittedPlanAuthority,
     bounds: Bounds,
     storage: StorageBudget,
+    leases: LeaseOwner,
+    source_collection_leases: LeaseOwner,
     identities: ReadIdentityRows,
     equality: ReadEqualityRows,
     source_collections: Vec<SelectedSourceCollectionRow>,
@@ -84,6 +86,15 @@ pub fn collect_monitor_closure_rows(
     let equality =
         fsl_package_read::source_read::equality_witness(emission, package, &bounds, &storage)?;
     poll(cancel)?;
+    let leases = LeaseOwner::default();
+    let source_collection_leases = LeaseOwner::default();
+    let mut source_collection_budget = super::budget::Budget::with_lease_owner(
+        limits,
+        cancel,
+        bounds.clone(),
+        storage.clone(),
+        source_collection_leases.clone(),
+    );
     let mut source_collections = Vec::new();
     for (index, row) in emission
         .selected_source_collection_rows()
@@ -91,7 +102,7 @@ pub fn collect_monitor_closure_rows(
         .enumerate()
     {
         poll(cancel)?;
-        source_collections.push(fsl_package_base::selected_source_collection_row_to_ir(
+        let converted = fsl_package_base::selected_source_collection_row_to_ir(
             row,
             &bounds,
             &storage,
@@ -99,12 +110,15 @@ pub fn collect_monitor_closure_rows(
                 source: NativeJoinLocusSource::AdapterRow(index),
                 form: "monitor_source_collection_row",
             },
-        )?);
+        )?;
+        source_collection_budget.push_key(&mut source_collections, converted)?;
     }
     Ok(MonitorClosureRows {
         authority,
         bounds,
         storage,
+        leases,
+        source_collection_leases,
         identities,
         equality,
         source_collections,
@@ -125,6 +139,11 @@ impl MonitorClosureRows {
     /// The same caller-owned live storage owner used across every preparation phase.
     pub fn storage(&self) -> &StorageBudget {
         &self.storage
+    }
+
+    /// The request-wide ledger retaining driver-owned leases across phases.
+    pub(super) fn lease_owner(&self) -> LeaseOwner {
+        self.leases.clone()
     }
 
     /// Build the authority row (P5) and read the closure (P6), then hand the
@@ -207,6 +226,10 @@ impl MonitorClosureRows {
             source_tuples: emission.selected_source_tuple_rows(),
             source_unions: self.identities.source_unions(),
         };
-        Ok(consume(authority, &closure, &facts))
+        let result = consume(authority, &closure, &facts);
+        let source_collections = std::mem::take(&mut self.source_collections);
+        drop(source_collections);
+        self.source_collection_leases = LeaseOwner::default();
+        Ok(result)
     }
 }
