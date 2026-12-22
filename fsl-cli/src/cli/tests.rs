@@ -183,6 +183,41 @@ fn retained_replay_inherits_the_shorter_request_deadline() {
 }
 
 #[test]
+#[trace("FR-026-AC-7")]
+fn retained_replay_request_deadline_stops_before_publication() {
+    use filament_exact::{Cancel, CancelCause};
+
+    let cancel = Cancel::new();
+    let inherited =
+        crate::signals::DeadlineGuard::new(cancel.clone(), std::time::Duration::from_secs(5))
+            .unwrap();
+    let shorter = super::commands::shorter_replay_deadline(&inherited, 0, 5_000)
+        .expect("request deadline is representable");
+    assert_eq!(
+        super::commands::poll_replay_deadline(shorter.as_ref(), &inherited),
+        Some(CancelCause::Deadline),
+        "the final pre-publication poll observes the shorter request deadline"
+    );
+}
+
+#[test]
+#[trace("FR-026-AC-7")]
+fn retained_replay_final_poll_keeps_an_inherited_cancellation() {
+    use filament_exact::{Cancel, CancelCause};
+
+    let cancel = Cancel::new();
+    let inherited =
+        crate::signals::DeadlineGuard::new(cancel.clone(), std::time::Duration::from_secs(5))
+            .unwrap();
+    cancel.cancel(CancelCause::Requested);
+    assert_eq!(
+        super::commands::poll_replay_deadline(None, &inherited),
+        Some(CancelCause::Requested),
+        "the final pre-publication poll preserves the request cancellation"
+    );
+}
+
+#[test]
 #[trace("FR-026-AC-6", "FR-026-AC-7")]
 fn bounded_frame_stop_keeps_fsl_replay_step_diagnostic() {
     let refusal = super::commands::frame_intake_refusal(

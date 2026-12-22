@@ -1567,12 +1567,12 @@ fn replay_frame(
             .get(fsl_foundation::Setting::EvaluationDeadlineMs.name())
             .copied();
         let effective_deadline = replay_deadline_ms(command_limits.deadline_ms(), request_deadline);
-        let request_guard = (effective_deadline < command_limits.deadline_ms())
-            .then(|| {
-                inherited_deadline.shorter(std::time::Duration::from_millis(effective_deadline))
-            })
-            .transpose()
-            .map_err(|error| crate::frame_replay::IntakeError::Deadline(error.to_string()))?;
+        let request_guard = shorter_replay_deadline(
+            inherited_deadline,
+            effective_deadline,
+            command_limits.deadline_ms(),
+        )
+        .map_err(|error| crate::frame_replay::IntakeError::Deadline(error.to_string()))?;
         if request_guard
             .as_ref()
             .and_then(crate::signals::DeadlineGuard::poll)
@@ -1596,10 +1596,7 @@ fn replay_frame(
         Ok(pair) => pair,
         Err(error) => return frame_intake_refusal(error, &options.path, format),
     };
-    let deadline_cause = shorter_deadline
-        .as_ref()
-        .and_then(crate::signals::DeadlineGuard::poll)
-        .or_else(|| inherited_deadline.poll());
+    let deadline_cause = poll_replay_deadline(shorter_deadline.as_ref(), inherited_deadline);
     if let Some(cause) = deadline_cause {
         return frame_native_refusal(
             &fsl_replay::ReplayRefusal::Cancelled(cause),
@@ -1646,10 +1643,7 @@ fn replay_frame(
         }
     };
     let decoded = serde_json::from_str(&row);
-    let cause = shorter_deadline
-        .as_ref()
-        .and_then(crate::signals::DeadlineGuard::poll)
-        .or_else(|| inherited_deadline.poll());
+    let cause = poll_replay_deadline(shorter_deadline.as_ref(), inherited_deadline);
     if let Some(cause) = cause {
         return frame_native_refusal(
             &fsl_replay::ReplayRefusal::Cancelled(cause),
@@ -1672,6 +1666,27 @@ fn replay_frame(
 #[implements("FR-026-AC-2")]
 fn replay_deadline_ms(caller_ms: u64, request_ms: Option<u64>) -> u64 {
     request_ms.map_or(caller_ms, |request_ms| caller_ms.min(request_ms))
+}
+
+#[implements("FR-026-AC-2", "FR-026-AC-7")]
+fn shorter_replay_deadline(
+    inherited: &crate::signals::DeadlineGuard,
+    effective_ms: u64,
+    caller_ms: u64,
+) -> std::io::Result<Option<crate::signals::DeadlineGuard>> {
+    (effective_ms < caller_ms)
+        .then(|| inherited.shorter(std::time::Duration::from_millis(effective_ms)))
+        .transpose()
+}
+
+#[implements("FR-026-AC-7")]
+fn poll_replay_deadline(
+    shorter: Option<&crate::signals::DeadlineGuard>,
+    inherited: &crate::signals::DeadlineGuard,
+) -> Option<filament_exact::CancelCause> {
+    shorter
+        .and_then(crate::signals::DeadlineGuard::poll)
+        .or_else(|| inherited.poll())
 }
 
 #[implements("FR-026-AC-6", "FR-026-AC-7")]

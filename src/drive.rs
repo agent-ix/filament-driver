@@ -1013,7 +1013,15 @@ fn native_limits_match(
     retained_storage_bytes: u64,
 ) -> bool {
     native_limit_fields_match!(receipt.bounds_observation().limits(), retained)
-        && receipt.bounds_observation().storage_bytes() == retained_storage_bytes
+        && native_storage_matches(
+            receipt.bounds_observation().storage_bytes(),
+            retained_storage_bytes,
+        )
+}
+
+#[implements("FR-009-AC-26")]
+fn native_storage_matches(receipt_storage_bytes: u64, request_storage_bytes: u64) -> bool {
+    receipt_storage_bytes == request_storage_bytes
 }
 
 #[implements("FR-009-AC-26")]
@@ -1652,8 +1660,9 @@ fn contract_occurrence(
 
 #[cfg(test)]
 mod scalar_receipt_tests {
-    use super::{driver_entries_match, fsl_limit_fields_match};
+    use super::{driver_entries_match, fsl_limit_fields_match, native_storage_matches};
     use filament_contract_codegen::Artifact;
+    use ix_trace_rs::trace;
 
     #[test]
     fn every_value_limit_is_checked_against_the_retained_fsl_value() {
@@ -1682,6 +1691,20 @@ mod scalar_receipt_tests {
             }
             assert!(!fsl_limit_fields_match(&changed, &retained));
         }
+    }
+
+    #[test]
+    #[trace("FR-009-AC-26")]
+    fn native_receipt_storage_uses_the_effective_request_ceiling() {
+        assert!(native_storage_matches(64, 64));
+        assert!(
+            !native_storage_matches(64, 32),
+            "a receipt measured against the scalar ceiling must be refused when import is stricter"
+        );
+        assert!(
+            !native_storage_matches(32, 64),
+            "the receipt must retain the actual shared request ceiling"
+        );
     }
 
     #[test]
@@ -2094,6 +2117,7 @@ mod native_receipt_integration_tests {
     /// a distinct retained context.
     /// Trace: FR-009-AC-12, TC-016.
     #[test]
+    #[trace("FR-009-AC-26")]
     #[ignore = "kani lane: paired proof/native execution uses the installed Kani backend"]
     fn successful_native_receipt_is_authenticated_against_retained_limits() {
         let source = format!(
@@ -2162,7 +2186,12 @@ mod native_receipt_integration_tests {
                 path: "native-receipt.native",
                 bytes: source.as_bytes(),
                 packages: &packages,
-                limits: SpineLimits::default(),
+                limits: {
+                    let mut limits = SpineLimits::default();
+                    limits.imports.storage = 1 << 20;
+                    limits.imports.read_storage_bytes = 1;
+                    limits
+                },
                 cancel: cancel.clone(),
             },
             &registry,
@@ -2177,6 +2206,10 @@ mod native_receipt_integration_tests {
             .expect("the routed scalar was executed");
         let receipt = execution.receipt().expect("the native receipt is retained");
         assert_eq!(receipt.operands(), [4, 1]);
+        assert!(
+            execution.storage_bytes() < call.storage.builder_bytes,
+            "the request owner uses the stricter import storage ceiling"
+        );
         assert!(native_limits_match(
             receipt,
             &call.accounting,
