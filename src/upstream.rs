@@ -242,10 +242,8 @@ impl Upstream for FslCg {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>> {
-        let mut context = filament_contract_codegen::GenerationContext::new(
-            bounds.clone(),
-            storage.clone(),
-        );
+        let mut context =
+            filament_contract_codegen::GenerationContext::new(bounds.clone(), storage.clone());
         negotiate_contract_package(source, package, positions, &mut context, envelope)
             .map_err(Box::new)
     }

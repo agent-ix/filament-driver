@@ -511,7 +511,8 @@ impl Upstream for Recorder {
                 refusal.clone(),
             )));
         }
-        let mut settlements = FslCg.negotiate(source, package, positions, envelope, bounds, storage)?;
+        let mut settlements =
+            FslCg.negotiate(source, package, positions, envelope, bounds, storage)?;
         if let Some(index) = self.unsupported_at {
             if let Some(settlement) = settlements.get_mut(index) {
                 let backend = settlement.backend.as_mut().expect("a lowered item settles");
@@ -2194,10 +2195,8 @@ fn foreign_admitted_source_is_refused_by_negotiation_and_generation() {
             &generation_storage,
         )
         .expect_err("a foreign source must not negotiate the original lowering");
-    let mut generation_context = filament_contract_codegen::GenerationContext::new(
-        generation_bounds,
-        generation_storage,
-    );
+    let mut generation_context =
+        filament_contract_codegen::GenerationContext::new(generation_bounds, generation_storage);
     let generation = FslCg
         .generate(
             &mut generation_context,
