@@ -132,6 +132,8 @@ pub trait Upstream {
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
         envelope: &BackendProviderEnvelope,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>>;
 
     /// The compiled package's requirement records (`SourceCheckedGraph::requirements()`),
@@ -237,8 +239,15 @@ impl Upstream for FslCg {
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
         envelope: &BackendProviderEnvelope,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>> {
-        negotiate_contract_package(source, package, positions, envelope).map_err(Box::new)
+        let mut context = filament_contract_codegen::GenerationContext::new(
+            bounds.clone(),
+            storage.clone(),
+        );
+        negotiate_contract_package(source, package, positions, &mut context, envelope)
+            .map_err(Box::new)
     }
 
     fn route<'d>(&self, dispositions: &'d [RouteDisposition]) -> Vec<Option<&'d Candidate>> {
@@ -321,8 +330,10 @@ impl Upstream for NativeRouteFslCg {
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
         envelope: &BackendProviderEnvelope,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>> {
-        FslCg.negotiate(source, package, positions, envelope)
+        FslCg.negotiate(source, package, positions, envelope, bounds, storage)
     }
     fn route<'d>(&self, dispositions: &'d [RouteDisposition]) -> Vec<Option<&'d Candidate>> {
         FslCg.route(dispositions)

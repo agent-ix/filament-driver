@@ -213,6 +213,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 &lowered.contract_package,
                 &lowered.positions,
                 &prepared_envelope.envelope,
+                &bounds,
+                &storage,
             )
             .map_err(|error| driver_refusal_settlement(DriverRefusal::from(*error)))?;
         if settlements.len() != partition.bound_indices.len() {

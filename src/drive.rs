@@ -807,6 +807,8 @@ pub fn drive<'a>(
             &lowered.contract_package,
             &lowered.positions,
             &prepared.envelope,
+            bounds,
+            storage,
         )
         .map_err(|error| DriverRefusal::from(*error))?;
     let in_order = settlements.len() == partition.bound_indices.len()

@@ -489,6 +489,8 @@ impl Upstream for Recorder {
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
         envelope: &BackendProviderEnvelope,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>> {
         self.calls.borrow_mut().push(Call::Negotiate {
             items: envelope.items.len(),
@@ -509,7 +511,7 @@ impl Upstream for Recorder {
                 refusal.clone(),
             )));
         }
-        let mut settlements = FslCg.negotiate(source, package, positions, envelope)?;
+        let mut settlements = FslCg.negotiate(source, package, positions, envelope, bounds, storage)?;
         if let Some(index) = self.unsupported_at {
             if let Some(settlement) = settlements.get_mut(index) {
                 let backend = settlement.backend.as_mut().expect("a lowered item settles");
@@ -2177,20 +2179,24 @@ fn foreign_admitted_source_is_refused_by_negotiation_and_generation() {
     .expect("a separate named source admits");
     let (contract, positions) = recorder.generation_input();
     let expected = contract.wire().package.source.clone();
+    let generation_cancel = Cancel::new();
+    let mut generation_limits = ValueLimits::default();
+    generation_limits.value_occurrences = 16_000_000;
+    let generation_bounds = Bounds::new(generation_limits, generation_cancel.clone());
+    let generation_storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
     let negotiation = FslCg
         .negotiate(
             foreign.checked(),
             &contract,
             &positions,
             &recorder.envelope(),
+            &generation_bounds,
+            &generation_storage,
         )
         .expect_err("a foreign source must not negotiate the original lowering");
-    let generation_cancel = Cancel::new();
-    let mut generation_limits = ValueLimits::default();
-    generation_limits.value_occurrences = 16_000_000;
     let mut generation_context = filament_contract_codegen::GenerationContext::new(
-        Bounds::new(generation_limits, generation_cancel.clone()),
-        StorageBudget::new(StorageClass::Workspace, 1_000_000),
+        generation_bounds,
+        generation_storage,
     );
     let generation = FslCg
         .generate(
