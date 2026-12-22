@@ -1124,9 +1124,7 @@ fn oracle_code(error: &OracleGenerationError) -> Code {
             filament_semantic_value::declaration::EnvironmentFailure::Refused(_) => {
                 Code::InvalidPackage
             }
-            filament_semantic_value::declaration::EnvironmentFailure::Limit(_)
-            | filament_semantic_value::declaration::EnvironmentFailure::Allocation(_)
-            | filament_semantic_value::declaration::EnvironmentFailure::Capacity(_) => {
+            filament_semantic_value::declaration::EnvironmentFailure::Limit(_) => {
                 Code::ResourceExhausted
             }
         },

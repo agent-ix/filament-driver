@@ -66,8 +66,11 @@ fn source_record_fields(
         .map(|member| {
             let value_type = member
                 .value_type
-                .clone()
+                .as_deref()
                 .ok_or_else(|| unsupported_source_type(package, &record.structural_node))?;
+            let value_type = value_type
+                .checked_copy(budget.bounds(), budget.native_storage())
+                .map_err(Error::BoundedStop)?;
             Ok(FieldDeclaration::new(
                 member.admitted_name.as_ref(),
                 value_type,
@@ -82,13 +85,14 @@ pub(super) fn rational(
     value: &CheckedRational,
     budget: &mut Budget<'_>,
 ) -> Result<Rational, Error> {
-    budget.reserve_storage(
-        value
-            .numerator
-            .len()
-            .saturating_add(value.denominator.len()),
-    )?;
-    let part = |text: &str| text.parse::<Integer>().map_err(|_| Error::Rational);
+    let part = |text: &str| {
+        Integer::parse_canonical(text, budget.bounds(), budget.native_storage()).map_err(|stop| {
+            match stop {
+                filament_exact::Stop::Semantic(_) => Error::Rational,
+                stop => Error::BoundedStop(stop),
+            }
+        })
+    };
     Rational::new(part(&value.numerator)?, part(&value.denominator)?).map_err(|_| Error::Rational)
 }
 
@@ -103,10 +107,15 @@ fn units(
         budget.reserve_capacity::<(NodeKey, Integer)>(dimension.terms.len())?;
         let mut terms = Vec::with_capacity(dimension.terms.len());
         for term in &dimension.terms {
-            let exponent = term
-                .exponent
-                .parse::<Integer>()
-                .map_err(|_| Error::Rational)?;
+            let exponent = Integer::parse_canonical(
+                &term.exponent,
+                budget.bounds(),
+                budget.native_storage(),
+            )
+            .map_err(|stop| match stop {
+                filament_exact::Stop::Semantic(_) => Error::Rational,
+                stop => Error::BoundedStop(stop),
+            })?;
             terms.push((
                 super::lowering::key::own_key(&term.dimension_node_id, budget)?,
                 exponent,
@@ -162,7 +171,8 @@ fn units(
     }
     let graph = UnitGraph::from_checked_nodes(&dimensions, &nodes)
         .map_err(|cause| Error::UnitGraph(Box::new(format!("{cause:?}"))))?;
-    Ok(UnitTable::declared(&graph))
+    UnitTable::declared(&graph, budget.bounds(), budget.native_storage())
+        .map_err(Error::BoundedStop)
 }
 
 #[implements("FR-019-AC-2")]
@@ -204,8 +214,13 @@ pub(super) fn build_type_environment_with_lease_owner(
                     .iter()
                     .map(|p| {
                         p.value_type
-                            .clone()
+                            .as_deref()
                             .ok_or_else(|| unsupported_source_type(package, &tuple.structural_node))
+                            .and_then(|value_type| {
+                                value_type
+                                    .checked_copy(budget.bounds(), budget.native_storage())
+                                    .map_err(Error::BoundedStop)
+                            })
                     })
                     .collect::<Result<Vec<ValueType>, Error>>()?,
             ),
@@ -227,13 +242,21 @@ pub(super) fn build_type_environment_with_lease_owner(
                 .map(|member| member.member.identifier().len())
                 .fold(0usize, usize::saturating_add),
         )?;
-        let members = union
-            .members
-            .iter()
-            .map(|member| {
-                UnionMemberDeclaration::from_verified(member.member.clone(), member.payload.clone())
-            })
-            .collect();
+        let mut members = Vec::with_capacity(union.members.len());
+        for member in &union.members {
+            let mut payload = Vec::with_capacity(member.payload.len());
+            for value_type in member.payload.iter() {
+                payload.push(
+                    value_type
+                        .checked_copy(budget.bounds(), budget.native_storage())
+                        .map_err(Error::BoundedStop)?,
+                );
+            }
+            members.push(UnionMemberDeclaration::from_verified(
+                member.member.clone(),
+                payload,
+            ));
+        }
         composites.push(CompositeDeclaration::new(
             union.type_handle.clone(),
             qualified_name(&union.qualified_declaration, &mut budget)?,
@@ -241,14 +264,22 @@ pub(super) fn build_type_environment_with_lease_owner(
         ));
     }
     let table = units(closure, &mut budget)?;
-    let environment = TypeEnvironment::bounded_with_cancel(
+    let environment = TypeEnvironment::bounded(
         composites,
         [],
         // The environment keeps its own value limits; monitor preparation's
         // shared bounds are applied to its native reads and retained storage.
         TypeEnvironmentLimits::default(),
-        cancel,
+        bounds,
+        storage,
     )
-    .map_err(|failure| Error::TypeEnvironment(Box::new(failure)))?;
+    .map_err(|failure| match failure {
+        filament_semantic_value::declaration::EnvironmentError::Failure(failure) => {
+            Error::TypeEnvironment(Box::new(failure))
+        }
+        filament_semantic_value::declaration::EnvironmentError::Stopped(stop) => {
+            Error::BoundedStop(stop)
+        }
+    })?;
     Ok(environment.with_units(table))
 }

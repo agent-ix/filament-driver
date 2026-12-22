@@ -215,12 +215,16 @@ impl<'a, 'b> Lowerer<'a, 'b> {
 
     fn value_type(&mut self, node: &CheckedNodeId) -> Result<ValueType, Error> {
         self.budget.visit(1)?;
-        self.closure
+        let projection = self
+            .closure
             .exact_types()
             .iter()
             .find(|projection| projection.node() == node)
-            .map(|projection| projection.value_type().clone())
-            .ok_or_else(|| self.invalid(node))
+            .ok_or_else(|| self.invalid(node))?;
+        projection
+            .value_type()
+            .checked_copy(self.budget.bounds(), self.budget.native_storage())
+            .map_err(Error::BoundedStop)
     }
 
     fn semantic_type(&self, node: &CheckedNodeId) -> Result<&'a CheckedNodeId, Error> {
@@ -322,7 +326,10 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let function = Function {
             key,
             parameters: types,
-            result: self.expressions[body.0].value_type.clone(),
+            result: self.expressions[body.0]
+                .value_type
+                .checked_copy(self.budget.bounds(), self.budget.native_storage())
+                .map_err(Error::BoundedStop)?,
             body,
         };
         drop(frame);
@@ -667,9 +674,16 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                     .as_str()
                     .or_else(|| value.number_text())
                     .ok_or_else(|| self.invalid(node))?;
-                self.budget.reserve_storage(text.len())?;
                 filament_exact::Value::Integer(
-                    text.parse::<Integer>().map_err(|_| self.invalid(node))?,
+                    Integer::parse_canonical(
+                        text,
+                        self.budget.bounds(),
+                        self.budget.native_storage(),
+                    )
+                    .map_err(|stop| match stop {
+                        filament_exact::Stop::Semantic(_) => self.invalid(node),
+                        stop => Error::BoundedStop(stop),
+                    })?,
                 )
             }
             LiteralKind::Boolean => {
@@ -677,8 +691,12 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             }
             LiteralKind::String => {
                 let text = value.as_str().ok_or_else(|| self.invalid(node))?;
-                self.budget.reserve_storage(text.len())?;
-                filament_exact::Value::String(text.to_owned())
+                filament_exact::Value::string(
+                    text,
+                    self.budget.bounds(),
+                    self.budget.native_storage(),
+                )
+                .map_err(Error::BoundedStop)?
             }
             _ => return Err(self.unsupported(node)),
         })
@@ -853,12 +871,16 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                         _ => None,
                     })
                     .ok_or_else(|| self.invalid(node))?;
-                self.budget.reserve_storage(declared.admitted_name.len())?;
-                let member = MemberId::new(
+                let member = MemberId::construct(
                     MemberOwner::Node(row.record_key.clone()),
-                    declared.admitted_name.as_ref(),
+                    declared.admitted_name.to_string(),
+                    self.budget.bounds(),
+                    self.budget.native_storage(),
                 )
-                .map_err(|_| self.invalid(node))?;
+                .map_err(|stop| match stop {
+                    filament_exact::Stop::Semantic(_) => self.invalid(node),
+                    stop => Error::BoundedStop(stop),
+                })?;
                 fields.push((member, self.lower(frame, value)?));
             }
             return self.push(node, value_type, Operation::Record { fields });
@@ -1103,16 +1125,28 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 Operation::Equality {
                     left,
                     right,
-                    checked: Box::new(CheckedEquality::from_admitted_decision(&decision.decision)),
+                    checked: Box::new(
+                        CheckedEquality::from_admitted_decision(&decision.decision)
+                            .checked_copy(
+                                self.budget.bounds(),
+                                self.budget.native_storage(),
+                            )
+                            .map_err(Error::BoundedStop)?,
+                    ),
                 }
             }
             _ => {
                 let ids = self.operands(frame, node, arguments, 0)?;
                 self.budget.reserve_capacity::<ValueType>(ids.len())?;
-                let types: Vec<_> = ids
-                    .iter()
-                    .map(|id| self.expressions[id.0].value_type.clone())
-                    .collect();
+                let mut types = Vec::with_capacity(ids.len());
+                for id in &ids {
+                    types.push(
+                        self.expressions[id.0]
+                            .value_type
+                            .checked_copy(self.budget.bounds(), self.budget.native_storage())
+                            .map_err(Error::BoundedStop)?,
+                    );
+                }
                 operation::map_application(operator, read, &ids, &types, &value_type)
                     .ok_or_else(|| self.unsupported(node))?
             }

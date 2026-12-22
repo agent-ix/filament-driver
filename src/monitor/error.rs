@@ -349,9 +349,6 @@ impl MonitorPreparationError {
             Self::TypeEnvironment(native) => match native.as_ref() {
                 EnvironmentFailure::Refused(_) => MonitorPreparationErrorCode::Projection,
                 EnvironmentFailure::Limit(_) => MonitorPreparationErrorCode::SizeLimit,
-                EnvironmentFailure::Allocation(_) | EnvironmentFailure::Capacity(_) => {
-                    MonitorPreparationErrorCode::Storage
-                }
             },
             Self::AuthorityRow(_) | Self::MonitorRootCount(_) => {
                 MonitorPreparationErrorCode::Selection

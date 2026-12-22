@@ -197,9 +197,6 @@ impl<'a> Budget<'a> {
         Ok(())
     }
 
-    pub(super) fn remaining(&self) -> u64 {
-        self.limits.value_occurrences
-    }
     pub(super) fn value_occurrences(&self) -> u64 {
         self.limits.value_occurrences
     }

@@ -232,7 +232,6 @@ fn key_inspection_keeps_only_live_storage_charged() {
     budget.inspect(&key()).unwrap();
     assert_eq!(budget.storage(), retained);
     assert_eq!(budget.value_occurrences(), 1);
-    assert_eq!(budget.remaining(), 1);
     let bytes = arena.capacity();
     drop(arena);
     budget.release_storage(bytes).unwrap();

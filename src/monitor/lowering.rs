@@ -405,7 +405,10 @@ fn lower_body(
                         return Err(unsupported(package, node)?);
                     };
                     ids[position] = resolved(&memo, target, budget)?;
-                    types[position] = expressions[ids[position].0].value_type.clone();
+                    types[position] = expressions[ids[position].0]
+                        .value_type
+                        .checked_copy(budget.bounds(), budget.native_storage())
+                        .map_err(Error::BoundedStop)?;
                 }
                 let value_type = scalar_type(package, node, identities, budget)?;
                 let record = operation.read().map_err(Error::OperationRead)?;

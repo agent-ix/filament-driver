@@ -34,14 +34,21 @@ fn binding(
         })?;
     Ok(TypeBinding {
         key: own_key(original, budget)?,
-        value_type: projection.value_type().clone(),
+        value_type: projection
+            .value_type()
+            .checked_copy(budget.bounds(), budget.native_storage())
+            .map_err(Error::BoundedStop)?,
     })
 }
 
 #[implements("FR-019-AC-2")]
 fn integer(text: &str, budget: &mut Budget<'_>) -> Result<Integer, Error> {
-    budget.reserve_storage(text.len())?;
-    text.parse::<Integer>().map_err(|_| Error::Rational)
+    Integer::parse_canonical(text, budget.bounds(), budget.native_storage()).map_err(|stop| {
+        match stop {
+            filament_exact::Stop::Semantic(_) => Error::Rational,
+            stop => Error::BoundedStop(stop),
+        }
+    })
 }
 
 #[implements("FR-019-AC-2", "FR-019-AC-9")]

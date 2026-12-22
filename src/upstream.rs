@@ -136,7 +136,7 @@ pub trait Upstream {
     /// `filament_contract_codegen::generate_routed`, borrowing that same original source.
     fn generate(
         &self,
-        generation: &mut filament_contract_codegen::GenerationContext<'_>,
+        generation: &mut filament_contract_codegen::GenerationContext,
         source: &CheckedPackageV2,
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
@@ -230,7 +230,7 @@ impl Upstream for FslCg {
 
     fn generate(
         &self,
-        generation: &mut filament_contract_codegen::GenerationContext<'_>,
+        generation: &mut filament_contract_codegen::GenerationContext,
         source: &CheckedPackageV2,
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
@@ -298,7 +298,7 @@ impl Upstream for NativeRouteFslCg {
     }
     fn generate(
         &self,
-        generation: &mut filament_contract_codegen::GenerationContext<'_>,
+        generation: &mut filament_contract_codegen::GenerationContext,
         source: &CheckedPackageV2,
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],

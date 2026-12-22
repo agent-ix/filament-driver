@@ -97,9 +97,10 @@ fn loci(path: Option<&str>) -> Vec<CheckedPackageRefusalLocation> {
 #[test]
 fn new_oracle_failures_preserve_code_kind_stage_and_exact_payload() {
     use filament_semantic_value::declaration::{
-        DeclarationCause, EnvironmentFailure, InvalidDeclaration, StorageRequest, StorageUnit,
+        DeclarationCause, EnvironmentFailure, InvalidDeclaration,
     };
     use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
+    use filament_exact::{Needed, PhysicalStop, Stop};
 
     let cases = [
         (
@@ -128,16 +129,16 @@ fn new_oracle_failures_preserve_code_kind_stage_and_exact_payload() {
             OutcomeKind::Refused,
         ),
         (
-            OracleGenerationError::EnvironmentAdmission(EnvironmentFailure::Allocation(
-                StorageRequest::new(23, StorageUnit::Bytes),
-            )),
+            OracleGenerationError::Stopped(Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: 23,
+            })),
             "resource_exhausted",
             OutcomeKind::Limit,
         ),
         (
-            OracleGenerationError::EnvironmentAdmission(EnvironmentFailure::Capacity(
-                StorageRequest::new(31, StorageUnit::AdditionalElements),
-            )),
+            OracleGenerationError::Stopped(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::AtLeast(31),
+            })),
             "resource_exhausted",
             OutcomeKind::Limit,
         ),
@@ -156,9 +157,9 @@ fn new_oracle_failures_preserve_code_kind_stage_and_exact_payload() {
         );
         if matches!(
             &error,
-            OracleGenerationError::EnvironmentAdmission(
-                EnvironmentFailure::Allocation(_) | EnvironmentFailure::Capacity(_)
-            )
+            OracleGenerationError::Stopped(Stop::Physical(
+                PhysicalStop::Allocation { .. } | PhysicalStop::Capacity { .. }
+            ))
         ) {
             assert!(!refusal.to_string().contains("configured_bound"));
         }
