@@ -31,10 +31,13 @@ pub fn prepare_monitor(
 ) -> Result<Rc<Program>, Error> {
     let mut rows =
         collect_monitor_closure_rows(plan_root, selection, progress, caps, limits, cancel)?;
+    let bounds = rows.bounds().clone();
+    let storage = rows.storage().clone();
     rows.read_closure(cancel, |authority, closure, facts| {
         let package = authority.admitted_package();
-        let types = build_type_environment(package, closure, facts, limits, cancel)?;
-        let bodies = lower_entries(package, closure, facts, limits, cancel)?;
+        let types =
+            build_type_environment(package, closure, facts, limits, cancel, &bounds, &storage)?;
+        let bodies = lower_entries(package, closure, facts, limits, cancel, &bounds, &storage)?;
         let layout = derive_layout(
             package,
             authority,
@@ -43,6 +46,8 @@ pub fn prepare_monitor(
             expected_time_dimension,
             limits,
             cancel,
+            &bounds,
+            &storage,
         )?;
         Program::try_new(ProgramParts {
             layout,

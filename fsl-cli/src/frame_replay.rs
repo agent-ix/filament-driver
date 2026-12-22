@@ -518,9 +518,9 @@ mod tests {
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
     fn repeated_format_is_refused_in_both_lexical_orders_before_classification() {
         for bytes in [
-            br#"{"format":"native-frame-replay/1","format":"native-replay/1"}"#.as_slice(),
-            br#"{"format":"native-replay/1","format":"native-frame-replay/1"}"#.as_slice(),
-            br#"{"format":"native-frame-replay/1","request":{"x":{"a":1,"a":2}}}"#.as_slice(),
+            br#"{"format":"native-frame-replay/2","format":"native-replay/1"}"#.as_slice(),
+            br#"{"format":"native-replay/1","format":"native-frame-replay/2"}"#.as_slice(),
+            br#"{"format":"native-frame-replay/2","request":{"x":{"a":1,"a":2}}}"#.as_slice(),
         ] {
             let result = read_from(Cursor::new(bytes), bytes.len(), &Cancel::new());
             assert!(matches!(
@@ -533,10 +533,10 @@ mod tests {
     #[test]
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-27")]
     fn raw_bytes_accept_exact_ceiling_and_refuse_one_short_before_json() {
-        let bytes = br#"{"format":"native-frame-replay/1"}"#;
+        let bytes = br#"{"format":"native-frame-replay/2"}"#;
         let admitted = read_from(Cursor::new(bytes), bytes.len(), &Cancel::new())
             .expect("exactly admitted JSON");
-        assert_eq!(admitted.value()["format"], "native-frame-replay/1");
+        assert_eq!(admitted.value()["format"], "native-frame-replay/2");
         assert!(matches!(
             read_from(Cursor::new(bytes), bytes.len() - 1, &Cancel::new()),
             Err(IntakeError::Bytes { limit }) if limit == bytes.len() - 1
@@ -584,7 +584,7 @@ mod tests {
     #[trace("FR-026-AC-6", "FR-026-AC-7", "FSpec-FR-336-AC-27")]
     fn packet_original_byte_bound_and_cancel_precede_structural_decoding() {
         let admitted = read_from(
-            Cursor::new(br#"{"format":"native-frame-replay/1","request":{},"envelope":{}}"#),
+            Cursor::new(br#"{"format":"native-frame-replay/2","request":{},"envelope":{}}"#),
             256,
             &Cancel::new(),
         )
@@ -617,7 +617,7 @@ mod tests {
     #[trace("FR-026-AC-5", "FSpec-FR-336-AC-24")]
     fn admitted_transport_keeps_original_package_and_request_lexemes() {
         let bytes = br#"{
-          "format": "native-frame-replay/1",
+          "format": "native-frame-replay/2",
           "request": { "package" : { "node" : 123 }, "run_limits": {} },
           "envelope": {}
         }"#;

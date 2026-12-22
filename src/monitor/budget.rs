@@ -24,11 +24,26 @@ impl<'a> Budget<'a> {
     pub(super) fn new(limits: MonitorPreparationLimits, cancel: &'a Cancel) -> Self {
         let mut value_limits = ValueLimits::default();
         value_limits.value_occurrences = limits.value_occurrences;
+        Self::with_owners(
+            limits,
+            cancel,
+            Bounds::new(value_limits, cancel.clone()),
+            StorageBudget::new(StorageClass::Workspace, limits.storage),
+        )
+    }
+
+    /// Resume one phase with the request's original shared owners.
+    pub(super) fn with_owners(
+        limits: MonitorPreparationLimits,
+        cancel: &'a Cancel,
+        bounds: Bounds,
+        native_storage: StorageBudget,
+    ) -> Self {
         Self {
             cancel,
             limits,
-            bounds: Bounds::new(value_limits, cancel.clone()),
-            native_storage: StorageBudget::new(StorageClass::Workspace, limits.storage),
+            bounds,
+            native_storage,
             leases: Vec::new(),
         }
     }

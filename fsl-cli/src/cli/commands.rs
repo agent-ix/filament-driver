@@ -1350,7 +1350,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
             .value()
             .get("format")
             .and_then(serde_json::Value::as_str);
-        if selected == Some("native-frame-replay/1") {
+        if selected == Some("native-frame-replay/2") {
             return Some(replay_frame(options, &caller, &raw, &cancel, format));
         }
         if let Some(other) =
@@ -1360,7 +1360,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
                 CommandResult::unknown_format_refusal(
                     Operation::Replay,
                     format!(
-                        "`replay` reads a `{}` or `native-frame-replay/1` request; `{}` has format `{other}`",
+                        "`replay` reads a `{}` or `native-frame-replay/2` request; `{}` has format `{other}`",
                         WireFormat::ReplayRequest.as_str(),
                         options.path.display()
                     ),
@@ -1390,9 +1390,9 @@ fn replay_generic(
     let ran = with_started_providers(
         config,
         &options.providers,
-        false,
-        move |_negotiation, _engines, _provider_options, _cancel, _signals| {
-            command::replay_with_limits(&path, RunLimits::default(), &caller)
+        true,
+        move |_negotiation, _engines, _provider_options, cancel, _signals| {
+            command::replay_with_limits_and_cancel(&path, RunLimits::default(), &caller, cancel)
         },
     );
     let written = match ran {
@@ -1483,6 +1483,11 @@ fn replay_frame(
     let intake = || {
         let transport = raw.frame(cancel)?;
         let limits = RunLimits::default();
+        let bounds = filament_exact::Bounds::new(caller.value, cancel.clone());
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Retained,
+            command_limits.emit_output_bytes(),
+        );
         let directory = options
             .path
             .parent()
@@ -1494,17 +1499,15 @@ fn replay_frame(
             limits.dependent_bytes,
             cancel,
         )?;
-        let mut budget = caller.spine.imports.native_join_budget();
-        let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_accounted(
+        let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
             wire.package.bytes(),
-            &mut budget,
-            caller.engines.model_check.identity,
-            cancel,
+            &bounds,
+            &storage,
         )?;
         let packet = transport.packet(&graph, caller.replay, cancel)?;
-        Ok::<_, crate::frame_replay::IntakeError>((wire, packet))
+        Ok::<_, crate::frame_replay::IntakeError>((wire, packet, bounds, storage))
     };
-    let (wire, packet) = match intake() {
+    let (wire, packet, bounds, storage) = match intake() {
         Ok(pair) => pair,
         Err(error) => return frame_intake_refusal(error, &options.path, format),
     };
@@ -1526,11 +1529,6 @@ fn replay_frame(
         fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
-    );
-    let bounds = filament_exact::Bounds::new(caller.value, cancel.clone());
-    let storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Retained,
-        command_limits.emit_output_bytes(),
     );
     let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
     let row = match fsl_replay::settle::replay_result_function_json(

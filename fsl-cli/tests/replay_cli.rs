@@ -910,7 +910,7 @@ fn unknown_replay_format_refuses_typed_before_any_provider_starts() {
             "{message}"
         );
         assert!(message.contains("`native-replay/1`"), "{message}");
-        assert!(message.contains("`native-frame-replay/1`"), "{message}");
+        assert!(message.contains("`native-frame-replay/2`"), "{message}");
         assert!(
             !started.exists(),
             "an unknown format must not start a provider"
@@ -937,7 +937,7 @@ fn retained_frame_validates_configuration_without_starting_a_provider_session() 
         directory.path(),
         "frame.json",
         &json!({
-            "format": "native-frame-replay/1", "request": {}, "envelope": {}
+            "format": "native-frame-replay/2", "request": {}, "envelope": {}
         }),
     );
     let output = replay_configured(&request, &config);
@@ -1299,8 +1299,8 @@ fn duplicate_retained_formats_refuse_before_configured_provider_start() {
     let config = starting_provider_config(directory.path(), &started);
     let request = directory.path().join("ambiguous.json");
     for bytes in [
-        br#"{"format":"native-frame-replay/1","format":"native-replay/1"}"#.as_slice(),
-        br#"{"format":"native-replay/1","format":"native-frame-replay/1"}"#.as_slice(),
+        br#"{"format":"native-frame-replay/2","format":"native-replay/1"}"#.as_slice(),
+        br#"{"format":"native-replay/1","format":"native-frame-replay/2"}"#.as_slice(),
     ] {
         std::fs::write(&request, bytes).unwrap();
         let output = replay_configured(&request, &config);

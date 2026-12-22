@@ -15,7 +15,7 @@ use filament_contract_codegen::{
 };
 use filament_contract_model::{ClauseId, ClauseRef, RequirementRef, SourceSpan};
 use filament_driver::{replay_function_e9, ReplayE9Result};
-use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay_base::bounds::ReplayLimits;
@@ -98,7 +98,7 @@ fn prepared_function() -> filament_contract_codegen::replay::e9::FunctionReplayR
         .to_string()
         .into_bytes(),
     };
-    let limits = ScalarLimits {
+    let limits = ValueLimits {
         integer_bits: u64::MAX,
         decimal_digits: u64::MAX,
         scale_expansion: u64::MAX,
@@ -107,9 +107,6 @@ fn prepared_function() -> filament_contract_codegen::replay::e9::FunctionReplayR
         normalized_scalars: u64::MAX,
         unit_edges: u64::MAX,
         value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
     };
     let inputs = ReplayInputs {
         decode_limits: WitnessDecodeLimits {
@@ -166,8 +163,7 @@ fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     });
     let result = replay_function_e9(request, &mut output, &cancel);
     assert!(matches!(
@@ -177,8 +173,7 @@ fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
     assert!(!matches!(&result, Ok(ReplayE9Result::Function(_))));
 
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     });
     let result = replay_function_e9(prepared_function(), &mut output, &Cancel::new());
     assert!(

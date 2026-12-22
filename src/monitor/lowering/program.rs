@@ -15,8 +15,7 @@ use filament_contract_model::{
 use filament_contract_runtime::monitor::{
     Entries, Expression, ExpressionId, Function, FunctionId, LocalId, Operation,
 };
-use filament_exact::Cancel;
-use filament_exact::{Integer, MemberId, MemberOwner, ValueType};
+use filament_exact::{Bounds, Cancel, Integer, MemberId, MemberOwner, StorageBudget, ValueType};
 use filament_semantic_value::declaration::CheckedEquality;
 
 use super::{key, operation, Budget, Error, MonitorPreparationLimits};
@@ -102,13 +101,15 @@ pub fn lower_entries<'a>(
     facts: &ClosureFacts<'_>,
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<LoweredBodies, Error> {
     let plan = closure.plan();
     let mut lowerer = Lowerer {
         package,
         closure,
         facts,
-        budget: Budget::new(limits, cancel),
+        budget: Budget::with_owners(limits, cancel, bounds.clone(), storage.clone()),
         callees: Vec::new(),
         queue: Vec::new(),
         expressions: Vec::new(),
@@ -748,7 +749,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         result_type: &'a CheckedNodeId,
     ) -> Result<ExpressionId, Error> {
         let read = operation.read().map_err(Error::OperationRead)?;
-        self.budget.visit(7)?;
+        self.budget
+            .visit(u64::try_from(arguments.len()).unwrap_or(u64::MAX))?;
         let value_type = self.value_type(result_type)?;
         let operator = match self.package.term(node) {
             Some(CheckedTerm::Application { operator, .. }) => operator,

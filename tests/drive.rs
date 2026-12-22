@@ -46,8 +46,8 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::spine_stage::SpineStage;
 use fsl_replay_spine::spine::{
-    check, default_accounting, package, parse, select, Call as FslCall, CallArgument, CheckedUnit,
-    CompileRefusal, DependencyInput, EmittedUnit, PackageEmissionLimits, ParseRequest,
+    check, package, parse, select, Call as FslCall, CallArgument, CheckedUnit, CompileRefusal,
+    DependencyInput, EmittedUnit, PackageEmissionLimits, ParseRequest,
 };
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{
@@ -2401,7 +2401,7 @@ fn tc_006_rr16_binds_each_exact_occurrence_to_its_generated_item() {
         wire_arguments: Vec::new(),
         canonical_values: false,
         snapshot: None,
-        accounting: default_accounting(1_000_000),
+        accounting: fsl_foundation::setting::default_value_limits(),
         supplied: Default::default(),
         backend: Default::default(),
         clocks: Default::default(),
@@ -2537,7 +2537,7 @@ fn tc_006_no_selected_scalar_item_skips_binding_and_native_execution() {
         wire_arguments: Vec::new(),
         canonical_values: false,
         snapshot: None,
-        accounting: default_accounting(1_000_000),
+        accounting: fsl_foundation::setting::default_value_limits(),
         supplied: Default::default(),
         backend: Default::default(),
         clocks: Default::default(),

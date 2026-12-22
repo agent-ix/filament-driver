@@ -73,7 +73,6 @@ pub(super) fn own_key(source: &CheckedNodeId, budget: &mut Budget<'_>) -> Result
                 });
             };
             let package = storage::text(&frame.source.package, budget)?;
-            budget.visit(8)?;
             let key =
                 NodeKey::try_new_with(package, frame.path, frame.source.ordinal, &mut |bytes| {
                     budget.reserve_storage(bytes)

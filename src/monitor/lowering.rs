@@ -3,7 +3,7 @@
 //!
 //! This component constructs native arenas, not a monitor Program or Layout.
 
-mod key;
+pub(super) mod key;
 mod operation;
 mod program;
 mod storage;
@@ -307,7 +307,7 @@ fn lower_body(
                     }) => {
                         let record = operation.read().map_err(Error::OperationRead)?;
                         budget.inspect(record.identity)?;
-                        budget.visit(7)?;
+                        budget.visit(u64::try_from(arguments.len()).unwrap_or(u64::MAX))?;
                         if !operation::accepts_header(operator, record, arguments.len()) {
                             return Err(unsupported(package, node)?);
                         }
@@ -403,7 +403,7 @@ fn lower_body(
                 // Charge the actual retained metadata inspected by the closed
                 // mapper; nonplain payloads are not silently discarded.
                 budget.inspect(record.identity)?;
-                budget.visit(7)?;
+                budget.visit(u64::try_from(arguments.len()).unwrap_or(u64::MAX))?;
                 let operation = operation::map_application(
                     operator,
                     record,

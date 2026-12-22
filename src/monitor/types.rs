@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedRational, SelectedMonitorTypeClosure,
 };
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget};
 use filament_exact::{Integer, NodeKey, Rational, ValueType};
 use filament_semantic_value::{
     declaration::{
@@ -19,7 +19,7 @@ use filament_semantic_value::{
 };
 
 use super::{
-    closure::ClosureFacts, lowering::node_key, MonitorPreparationError as Error,
+    budget::Budget, closure::ClosureFacts, MonitorPreparationError as Error,
     MonitorPreparationLimits,
 };
 
@@ -66,8 +66,7 @@ pub(super) fn rational(value: &CheckedRational) -> Result<Rational, Error> {
 
 fn units(
     closure: &SelectedMonitorTypeClosure<'_>,
-    limits: MonitorPreparationLimits,
-    cancel: &Cancel,
+    budget: &mut Budget<'_>,
 ) -> Result<UnitTable, Error> {
     let declarations = closure.model_types();
     let mut dimensions = BTreeMap::new();
@@ -78,9 +77,12 @@ fn units(
                 .exponent
                 .parse::<Integer>()
                 .map_err(|_| Error::Rational)?;
-            terms.push((node_key(&term.dimension_node_id, limits, cancel)?, exponent));
+            terms.push((
+                super::lowering::key::own_key(&term.dimension_node_id, budget)?,
+                exponent,
+            ));
         }
-        let key = node_key(&dimension.structural_node, limits, cancel)?;
+        let key = super::lowering::key::own_key(&dimension.structural_node, budget)?;
         let node = DimensionNode::checked(terms, NominalDeclaration::default())
             .map_err(|cause| Error::UnitGraph(Box::new(format!("{cause:?}"))))?;
         dimensions.insert(key, node);
@@ -109,18 +111,18 @@ fn units(
         }));
     for (node, dimension, target, scale, offset) in all {
         let target = match target {
-            Some(target) => Some(node_key(target, limits, cancel)?),
+            Some(target) => Some(super::lowering::key::own_key(target, budget)?),
             None => None,
         };
         let unit = UnitNode::checked(
-            node_key(dimension, limits, cancel)?,
+            super::lowering::key::own_key(dimension, budget)?,
             target,
             rational(scale)?,
             rational(offset)?,
             NominalDeclaration::default(),
         )
         .map_err(|cause| Error::UnitGraph(Box::new(format!("{cause:?}"))))?;
-        nodes.insert(node_key(node, limits, cancel)?, unit);
+        nodes.insert(super::lowering::key::own_key(node, budget)?, unit);
     }
     let graph = UnitGraph::from_checked_nodes(&dimensions, &nodes)
         .map_err(|cause| Error::UnitGraph(Box::new(format!("{cause:?}"))))?;
@@ -137,7 +139,10 @@ pub fn build_type_environment(
     facts: &ClosureFacts<'_>,
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<TypeEnvironment, Error> {
+    let mut budget = Budget::with_owners(limits, cancel, bounds.clone(), storage.clone());
     let name = |segments: &[Box<str>]| segments.join(".");
     let mut composites = Vec::new();
     for record in facts.source_records {
@@ -186,7 +191,7 @@ pub fn build_type_environment(
             CompositeShape::Union(members),
         ));
     }
-    let table = units(closure, limits, cancel)?;
+    let table = units(closure, &mut budget)?;
     let environment = TypeEnvironment::bounded_with_cancel(
         composites,
         [],

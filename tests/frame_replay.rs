@@ -14,7 +14,7 @@ use filament_driver::{
     GenerationInput, KaniInput, ProviderManifest,
 };
 use filament_exact::Identifier;
-use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass, ValueLimits};
 use filament_exact::{Origin, Role};
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
@@ -22,8 +22,8 @@ use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::call_site_refusal::ClauseName;
 use fsl_replay_base::shared_wire::request_clocks::RequestClocks;
 use fsl_replay_base::witness::ClaimedChange;
+use fsl_replay_spine::spine::DependencyInput;
 use fsl_replay_spine::spine::{call_site::CallSiteContext, OperationName};
-use fsl_replay_spine::spine::{default_accounting, DependencyInput};
 use fsl_semantics_model::model::observation::{DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -311,7 +311,7 @@ impl Fixture {
                 },
                 function_observation: None,
                 dependencies: vec![],
-                accounting_limits: default_accounting(1_000_000),
+                accounting_limits: fsl_foundation::setting::default_value_limits(),
                 stage_limits: BTreeMap::new(),
                 supplied_limits: None,
                 declared_domains: vec![],
@@ -385,7 +385,7 @@ impl Fixture {
                 },
                 function_observation: None,
                 dependencies: Vec::new(),
-                accounting_limits: default_accounting(1_000_000),
+                accounting_limits: fsl_foundation::setting::default_value_limits(),
                 stage_limits: BTreeMap::new(),
                 supplied_limits: None,
                 declared_domains: Vec::new(),
@@ -470,10 +470,41 @@ fn driver_frame_dispatch_calls_fsl_and_returns_the_frame_result_family() {
         .driven
         .prepare_frame_replay(fixture.inputs())
         .unwrap();
-    let result = replay_frame_e9(prepared);
+    let result = replay_frame_e9(prepared, &Cancel::new());
     assert!(matches!(
         result,
         Err(fsl_replay::ReplayRefusal::Admission(_))
+    ));
+}
+
+#[trace("FR-009-AC-31", "FR-009-AC-32", "TC-016")]
+#[test]
+fn frame_and_state_clause_dispatch_forward_the_original_cancel_owner() {
+    let fixture = Fixture::new(false);
+    let mut cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let frame = fixture
+        .driven
+        .prepare_frame_replay(fixture.inputs())
+        .unwrap();
+    assert!(matches!(
+        replay_frame_e9(frame, &cancel),
+        Err(fsl_replay::ReplayRefusal::Cancelled(CancelCause::Requested))
+    ));
+
+    let preparation =
+        cg::replay::state_clause::StateClauseReplay::new(fixture.state_clause_inputs())
+            .expect("Codegen prepares the state-clause source context")
+            .prepare_e9()
+            .expect("Codegen validates the state-clause preparation");
+    let derived = filament_driver::derive_state_clause_e9_request(preparation, &cancel);
+    assert!(matches!(
+        derived,
+        Err(cg::replay::state_clause::StateClauseReplayError::Refused(refusal))
+            if matches!(
+                *refusal,
+                fsl_replay::ReplayRefusal::Cancelled(CancelCause::Requested)
+            )
     ));
 }
 
@@ -486,7 +517,7 @@ fn driver_state_clause_derivation_preserves_fsl_refusal() {
             .expect("Codegen prepares the state-clause source context")
             .prepare_e9()
             .expect("Codegen validates the state-clause preparation");
-    let derived = filament_driver::derive_state_clause_e9_request(preparation);
+    let derived = filament_driver::derive_state_clause_e9_request(preparation, &Cancel::new());
     let Err(cg::replay::state_clause::StateClauseReplayError::Refused(refusal)) = derived else {
         panic!("FSL derivation refusal must remain typed through Driver");
     };
@@ -504,7 +535,7 @@ fn driver_state_clause_dispatch_calls_fsl_and_preserves_typed_refusal() {
         .with_derived_witness(Ok(None))
         .expect("Codegen finalizes the request with no separating witness");
 
-    let result = filament_driver::replay_state_clause_e9(request);
+    let result = filament_driver::replay_state_clause_e9(request, &Cancel::new());
     assert!(matches!(
         result,
         Err(fsl_replay::ReplayRefusal::Admission(_))

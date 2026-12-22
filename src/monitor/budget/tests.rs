@@ -20,15 +20,15 @@ fn key() -> CheckedNodeId {
     }
 }
 
-/// Inspection does not accumulate traversal work across values.
+/// Value occurrences are a per-value size bound, not a traversal work meter.
 #[trace("FR-019-AC-2")]
 #[test]
-fn temporal_binding_inspection_counts_one_value_independent_of_its_shape() {
+fn temporal_binding_inspection_uses_the_configured_value_size_bound() {
     use filament_contract_model::{CheckedSourceRef, ClockConfiguration, TemporalBinding};
 
     let cancel = Cancel::new();
     let limits = MonitorPreparationLimits {
-        value_occurrences: u64::MAX,
+        value_occurrences: 1,
         storage: 1_000,
     };
     let mut binding = TemporalBinding {
@@ -49,19 +49,9 @@ fn temporal_binding_inspection_counts_one_value_independent_of_its_shape() {
     });
     let mut present = Budget::new(limits, &cancel);
     present.inspect(&binding).unwrap();
-    assert_eq!(absent.value_occurrences(), limits.value_occurrences);
-    assert_eq!(present.value_occurrences(), limits.value_occurrences);
-    let total = present.value_occurrences();
-    let mut exact = Budget::new(
-        MonitorPreparationLimits {
-            value_occurrences: total,
-            ..limits
-        },
-        &cancel,
-    );
-    exact.inspect(&binding).unwrap();
-    assert_eq!(exact.value_occurrences(), total);
-    assert_eq!(exact.storage(), 0);
+    assert_eq!(absent.value_occurrences(), 1);
+    assert_eq!(present.value_occurrences(), 1);
+    assert_eq!(present.storage(), 0);
     let mut short = Budget::new(
         MonitorPreparationLimits {
             value_occurrences: 0,
@@ -126,6 +116,40 @@ fn retained_arena_and_key_scratch_share_one_live_limit() {
     drop(arena);
     budget.release_storage(bytes).unwrap();
     assert_eq!(budget.storage(), 0);
+}
+
+#[trace("FR-019-AC-2")]
+#[test]
+fn storage_from_an_earlier_phase_remains_charged_to_later_phase() {
+    let cancel = Cancel::new();
+    let limits = MonitorPreparationLimits {
+        value_occurrences: 1,
+        storage: 64,
+    };
+    let mut values = ValueLimits::default();
+    values.value_occurrences = 1;
+    let bounds = Bounds::new(values, cancel.clone());
+    let storage = StorageBudget::new(StorageClass::Workspace, limits.storage);
+    let mut admission = Budget::with_owners(limits, &cancel, bounds.clone(), storage.clone());
+    let arena = retain_arena(&mut admission, 32);
+    let retained = storage.live();
+
+    let mut lowering = Budget::with_owners(limits, &cancel, bounds, storage.clone());
+    lowering
+        .reserve_storage(64 - usize::try_from(retained).unwrap())
+        .unwrap();
+    assert!(matches!(
+        lowering.reserve_storage(1),
+        Err(MonitorPreparationError::BoundedStop(
+            filament_exact::Stop::Physical(_)
+        ))
+    ));
+    assert_eq!(storage.live(), 64);
+
+    drop(lowering);
+    drop(arena);
+    admission.release_storage(32).unwrap();
+    assert_eq!(storage.live(), 0);
 }
 
 #[test]

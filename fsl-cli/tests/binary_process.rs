@@ -29,7 +29,7 @@ use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_replay_base::outcome::label::Operation;
 #[cfg(all(unix, feature = "tc018-test-adapter"))]
 use fsl_replay_spine::spine::{check, parse, select, ParseRequest};
-use fsl_replay_spine::spine::{default_accounting, Call, DependencyInput, DEFAULT_WORK_UNITS};
+use fsl_replay_spine::spine::{Call, DependencyInput};
 use ix_trace_rs::trace;
 
 #[path = "common/test_provider_path.rs"]
@@ -531,7 +531,7 @@ fn machine_run_writes_the_canonical_fsl_outcome() {
         call: Call {
             function: "yes".to_owned(),
             arguments: Vec::new(),
-            accounting: default_accounting(DEFAULT_WORK_UNITS),
+            accounting: fsl_foundation::setting::default_value_limits(),
             supplied: SuppliedLimits::default(),
             backend: Default::default(),
             clocks: Default::default(),

@@ -177,6 +177,25 @@ pub(crate) fn profiles(
 
 #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
 pub(crate) fn value_limits(value: &Value, pointer: &str) -> Result<ValueLimits, IntakeError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| invalid(pointer, "expected an object"))?;
+    const MEMBERS: [&str; 8] = [
+        "integer_bits",
+        "decimal_digits",
+        "scale_expansion",
+        "text_input_bytes",
+        "text_scalars",
+        "normalized_scalars",
+        "unit_edges",
+        "value_occurrences",
+    ];
+    if let Some(unknown) = object.keys().find(|name| !MEMBERS.contains(&name.as_str())) {
+        return Err(invalid(
+            &path(pointer, unknown),
+            "unknown value-limit member",
+        ));
+    }
     let counter = |name| unsigned(member(value, name, pointer)?, &path(pointer, name));
     Ok(ValueLimits {
         integer_bits: counter("integer_bits")?,
@@ -503,6 +522,37 @@ mod tests {
             unsigned(&serde_json::json!("18446744073709551615"), at).unwrap(),
             u64::MAX
         );
+    }
+
+    #[test]
+    #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
+    fn value_limits_reject_retired_and_unknown_members_before_dispatch() {
+        let zero = || {
+            serde_json::json!({
+                "integer_bits": "0",
+                "decimal_digits": "0",
+                "scale_expansion": "0",
+                "text_input_bytes": "0",
+                "text_scalars": "0",
+                "normalized_scalars": "0",
+                "unit_edges": "0",
+                "value_occurrences": "0"
+            })
+        };
+        for member in [
+            "work_units",
+            "result_units",
+            "projection_bytes",
+            "unexpected",
+        ] {
+            let mut limits = zero();
+            limits[member] = serde_json::json!("0");
+            let expected = format!("/envelope/run_limits/{member}");
+            assert!(matches!(
+                value_limits(&limits, "/envelope/run_limits"),
+                Err(IntakeError::Shape { pointer, .. }) if pointer == expected
+            ));
+        }
     }
 
     #[test]

@@ -66,21 +66,18 @@ limit outcome and report no success.
   including calls with requirements. The interpreter and operations that
   do not consume preparation limits SHALL refuse those settings. FR-004-AC-12
   specifies the independent limits and their outcomes.
-- When FSL resolves an accounting setting, the driver SHALL apply it with
-  FSL's `AccountingLimits::set_bound` to the selected `Call.accounting` without
-  checking stage bounds, except on a `fsl run` whose call carries
-  `requirements`, which refuses accounting settings (FR-002-AC-27).
+- FSL-resolved value settings SHALL update only their matching field in the
+  request's `ValueLimits` owner. They do not charge work, count operations or
+  create a compatibility alias. A value setting unavailable on a route SHALL
+  be refused before the route starts.
 - The driver SHALL NOT reimplement FSL's setting-name grammar, duplicate
   detection, value parsing or overflow handling, or add aliases.
-- The driver SHALL use FSL FR-255's accounting setting names
-  `accounting.<counter>` (for example, `accounting.work_units`) through
-  FSL's `parse_operands` name resolution. A bare counter such as
-  `work_units` SHALL retain FSL's unknown-setting refusal.
-- When FSL resolves an accounting setting, the driver SHALL apply it with
-  `AccountingLimits::set_bound` to `Call.accounting` without checking stage
-  bounds or adding a driver-defined namespace or aliases, except on a
-  `fsl run` whose call carries `requirements`, which refuses accounting
-  settings (FR-002-AC-27).
+- Kernel value bounds use FSL's canonical `value.*` settings, including
+  `value.integer_bits`, `value.decimal_digits`, `value.scale_expansion`,
+  `value.text_input_bytes`, `value.text_scalars`,
+  `value.normalized_scalars`, `value.unit_edges`, and
+  `value.value_occurrences`. Retired kernel accounting settings remain
+  unknown settings.
 - If a resolved stage setting is absent from the selected operation's bounds,
   then the CLI SHALL refuse it before any stage with code `invalid-request`
   and a diagnostic that distinguishes an operation-unavailable setting from
@@ -129,13 +126,13 @@ limit outcome and report no success.
 | FR-003-AC-1 | Setting one FSL-resolved `--limit` operand overrides only its exposed bound; omitted settings retain their published defaults, and effective limits passed to the operation equal those values. | Test (TC-010) |
 | FR-003-AC-2 | A setting name not resolved by FSL's operand parser is refused before any stage with code `invalid-request` and names the offending operand. | Test (TC-010) |
 | FR-003-AC-3 | An input that reaches a caller-lowered bound returns typed `LimitExceeded` with the configured value and field name and FSL's incomplete category; the process status equals FSL's category exit function. Raising the same bound to fit the input allows the operation to complete. | Test (TC-010) |
-| FR-003-AC-4 | The driver uses FSL `parse_operands`, checks each resolved stage setting against the selected operation's `SettingLimits::bounds()`, and applies an exposed stage setting with `CallerLimits::set_bound`; accounting settings bypass stage bounds and use `AccountingLimits::set_bound` on `Call.accounting`, and the driver maintains no duplicate grammar, alias table, or name-to-field mapping. | Inspection (TC-010) |
+| FR-003-AC-4 | The driver uses FSL `parse_operands`, checks each resolved stage setting against the selected operation's `SettingLimits::bounds()`, applies exposed stage settings with `CallerLimits::set_bound`, and applies supported `value.*` settings to the matching request `ValueLimits` owner; it maintains no duplicate grammar, alias table, or name-to-field mapping. | Inspection (TC-010) |
 | FR-003-AC-5 | A stage setting parsed by FSL but absent from the selected operation's `SettingLimits::bounds()` is refused before any stage with code `invalid-request` and a distinct diagnostic naming the setting as unavailable for that operation. | Test (TC-010) |
 | FR-003-AC-6 | Applying an accepted setting through FSL `CallerLimits::set_bound` changes only the matching bound; every other operation limit retains its prior value. | Test and Inspection (TC-010) |
 | FR-003-AC-7 | A malformed `--limit` operand is refused before any stage with code `invalid-request` and identifies that operand. | Test (TC-010) |
 | FR-003-AC-8 | A duplicate `--limit` setting is refused before any stage with code `invalid-request` and identifies the duplicate setting. | Test (TC-010) |
-| FR-003-AC-9 | The driver accepts FSL FR-255's `accounting.<counter>` setting names through FSL's operand APIs and retains FSL's unknown-setting refusal for a bare counter such as `work_units`, without adding a driver-defined namespace or aliases. | Test (TC-010) |
-| FR-003-AC-10 | When FSL resolves an `accounting.<counter>` setting name, the driver applies its value through FSL `AccountingLimits::set_bound` to `Call.accounting`; the stage `SpineLimits` remain unchanged and the accounting value reaches `spine::run`, except on a `fsl run` whose call carries `requirements`, which refuses accounting settings (FR-002-AC-27). | Test (TC-010) |
+| FR-003-AC-9 | FSL's operand parser resolves canonical `value.*` settings and preserves its unknown-setting refusal for retired kernel accounting names; no alias or work-count setting is accepted. | Test (TC-010) |
+| FR-003-AC-10 | An accepted `value.*` setting changes only its matching `ValueLimits` field and reaches the request's one bounded owner; the other value limits, stage bounds, and omitted defaults are unchanged. | Test (TC-010) |
 | FR-003-AC-11 | The `run`, `check`, `analyze`, `monitor` and `replay` option-table entries accept repeatable `--limit name=value`; each operation receives accepted overrides to its exposed limits, retains request-supplied bounds and defaults for omitted settings, and refuses an operation-unavailable setting before work begins. | Test |
 | FR-003-AC-12 | `analyze`, `monitor` and `replay` expose the exact caller-limit sets assigned by FSL FR-255's “Lifecycle caller-limit coverage”; each accepted CLI operand reaches only its matching bound, and each recognized but operation-unavailable setting is refused before work. | Test (TC-010) |
 | FR-003-AC-13 | With no caller override, `fsl monitor` passes 268435456 bytes as `MonitorPreparationLimits.storage` for `monitor.preparation_storage`. | Test (TC-010) |

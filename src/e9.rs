@@ -43,9 +43,12 @@ pub fn replay_function_e9(
 /// # Errors
 /// Returns FSL's typed replay refusal unchanged.
 #[implements("FR-009-AC-31")]
-pub fn replay_frame_e9(request: FrameReplayRequest) -> Result<ReplayE9Result, ReplayRefusal> {
+pub fn replay_frame_e9(
+    request: FrameReplayRequest,
+    cancel: &Cancel,
+) -> Result<ReplayE9Result, ReplayRefusal> {
     let (wire, model_packages, envelope, replay_limits, _unranged) = request.into_parts();
-    fsl_replay::replay_frame(wire, &model_packages, &envelope, replay_limits)
+    fsl_replay::replay_frame(wire, &model_packages, &envelope, replay_limits, cancel)
         .map(|result| ReplayE9Result::Frame(Box::new(result)))
 }
 
@@ -71,7 +74,7 @@ pub fn replay_retained_frame_e9(
     if let Some(cause) = cancel.cause() {
         return Err(ReplayRefusal::Cancelled(cause));
     }
-    fsl_replay::replay_frame(wire, &model_packages, &envelope, replay_limits)
+    fsl_replay::replay_frame(wire, &model_packages, &envelope, replay_limits, cancel)
         .map(|result: FrameReplayResult| ReplayE9Result::Frame(Box::new(result)))
 }
 
@@ -86,6 +89,7 @@ pub fn replay_retained_frame_e9(
 #[implements("FR-009-AC-31")]
 pub fn derive_state_clause_e9_request(
     preparation: StateClauseReplayPreparation,
+    cancel: &Cancel,
 ) -> Result<StateClauseReplayRequest, StateClauseReplayError> {
     let (wire, model_packages, envelope, replay_limits) = preparation.derivation_parts();
     let derived = fsl_replay::derive_state_clause_witness(
@@ -93,6 +97,7 @@ pub fn derive_state_clause_e9_request(
         model_packages,
         envelope,
         replay_limits,
+        cancel,
     );
     preparation.with_derived_witness(derived)
 }
@@ -104,9 +109,10 @@ pub fn derive_state_clause_e9_request(
 #[implements("FR-009-AC-31")]
 pub fn replay_state_clause_e9(
     request: StateClauseReplayRequest,
+    cancel: &Cancel,
 ) -> Result<ReplayE9Result, ReplayRefusal> {
     let (wire, model_packages, envelope, replay_limits) = request.into_parts();
-    fsl_replay::replay_state_clause(wire, &model_packages, &envelope, replay_limits)
+    fsl_replay::replay_state_clause(wire, &model_packages, &envelope, replay_limits, cancel)
         .map(|result| ReplayE9Result::StateClause(Box::new(result)))
 }
 
@@ -117,6 +123,7 @@ pub fn replay_state_clause_e9(
 #[implements("FR-009-AC-31")]
 pub fn replay_invariant_e9(
     request: StateClauseReplayRequest,
+    cancel: &Cancel,
 ) -> Result<ReplayE9Result, ReplayRefusal> {
-    replay_state_clause_e9(request)
+    replay_state_clause_e9(request, cancel)
 }

@@ -17,7 +17,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_spine::spine::call_site::{CallSiteContext, CallSiteUnit};
-use fsl_replay_spine::spine::{default_accounting, DependencyInput};
+use fsl_replay_spine::spine::DependencyInput;
 use fsl_semantics_model::model::observation::{AnchorKind, SelectedAnchor};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -126,7 +126,7 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
             },
             function_observation: None,
             dependencies: Vec::new(),
-            accounting_limits: default_accounting(1_000_000),
+            accounting_limits: fsl_foundation::setting::default_value_limits(),
             stage_limits: BTreeMap::new(),
             supplied_limits: None,
             declared_domains: Vec::new(),
@@ -168,6 +168,7 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
 #[test]
 fn driver_invariant_dispatch_calls_fsl_and_returns_the_clause_result_family() {
     let request = invariant_fixture();
-    let result = replay_invariant_e9(request).expect("FSL receives the invariant request");
+    let result =
+        replay_invariant_e9(request, &Cancel::new()).expect("FSL receives the invariant request");
     assert!(matches!(result, ReplayE9Result::StateClause(_)));
 }

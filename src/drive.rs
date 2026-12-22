@@ -557,6 +557,7 @@ pub fn drive(
     named: Option<&BackendId>,
     generation_input: GenerationInput<'_>,
 ) -> Result<Driven, DriverRefusal> {
+    let (bounds, storage) = input.limits.imports.execution_resources(&input.cancel);
     // Steps 1 and 2: S1 to S4, then the E4 emitter.
     let (checked_unit, models, emitted_unit) = upstream.compile(
         input.source.clone(),
@@ -569,7 +570,6 @@ pub fn drive(
     )?;
     let emitted = emitted_unit.package().clone();
     // E5: IR admits the emitted bytes.
-    let (bounds, storage) = input.limits.imports.execution_resources(&input.cancel);
     let checked = Arc::new(handoff(
         upstream,
         &models,
@@ -732,8 +732,8 @@ pub fn drive(
         &routed,
         generation_input,
         &lowered,
-        input.limits.imports.storage,
-        &input.cancel,
+        &bounds,
+        &storage,
     )?;
 
     let scalar_executions = if let Some(scalar_input) = generation_input.scalar_execution {
@@ -743,6 +743,8 @@ pub fn drive(
             &models,
             &checked,
             &input.cancel,
+            &bounds,
+            &storage,
             &items,
             scalar_input,
         )?
@@ -771,14 +773,15 @@ fn execute_scalar_items(
     models: &AdmittedModels,
     admitted: &CheckedPackageV2,
     cancel: &Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     items: &[RequirementItem],
     scalar: ScalarExecutionInput<'_>,
 ) -> Result<Vec<ScalarExecution>, DriverRefusal> {
     let mut executions = Vec::new();
-    let bounds = filament_exact::Bounds::new(scalar.call.accounting, cancel.clone());
-    let storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        scalar.call.storage.builder_bytes,
+    let exec = fsl_foundation::exec::Exec::route_root(
+        bounds,
+        fsl_foundation::exec::StorageOwner::new(storage.clone(), "storage.builder_bytes"),
     );
     for generated in &generation.items {
         let cg::KindOutput::Kani {
@@ -804,7 +807,7 @@ fn execute_scalar_items(
             scalar.call,
             &occurrence,
             scalar.environment,
-            cancel,
+            &exec,
         )
         .map_err(DriverRefusal::ScalarCall)?
         {
@@ -829,8 +832,8 @@ fn execute_scalar_items(
             })?;
             refuse_scalar_if_not_tractable(&cg::KaniExecutableHarness::Scalar(harness), &table)?;
             let receipt = cg::execute_kani_scalar_native(&KaniScalarNativeRequest {
-                bounds: &bounds,
-                storage: &storage,
+                bounds,
+                storage,
                 installation: native.installation,
                 harness,
                 oracle_artifacts: artifacts,
@@ -1000,8 +1003,8 @@ fn generate(
     routed: &[Routed],
     generation: GenerationInput<'_>,
     lowered: &LoweredDriverRequest,
-    storage_limit: u64,
-    cancel: &Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<RoutedGeneration, DriverRefusal> {
     if routed.is_empty() {
         return Ok(RoutedGeneration::default());
@@ -1058,18 +1061,7 @@ fn generate(
             requirement_records: &lowered.records,
         }),
     };
-    let value_limits = generation
-        .scalar_execution
-        .map(|scalar| scalar.call.accounting)
-        .unwrap_or_else(fsl_foundation::setting::default_value_limits);
-    let storage_bytes = generation
-        .scalar_execution
-        .map(|scalar| scalar.call.storage.builder_bytes)
-        .unwrap_or(storage_limit);
-    let bounds = filament_exact::Bounds::new(value_limits, cancel.clone());
-    let storage =
-        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, storage_bytes);
-    let mut context = cg::GenerationContext::new(bounds, storage);
+    let mut context = cg::GenerationContext::new(bounds.clone(), storage.clone());
     upstream
         .generate(
             &mut context,
@@ -1562,7 +1554,7 @@ mod scalar_receipt_tests {
             }
         }
 
-        let retained = fsl_replay_spine::spine::default_accounting(1_000_000);
+        let retained = fsl_foundation::setting::default_value_limits();
         assert!(fsl_limit_fields_match(&retained, &retained));
         for field in 0..8 {
             let mut changed = retained;
@@ -1768,7 +1760,7 @@ mod scalar_native_tractability_tests {
     use super::*;
     use filament_contract_codegen::ProofCeilings;
     use filament_exact::{Integer, Value};
-    use fsl_replay_spine::spine::{default_accounting, CallArgument};
+    use fsl_replay_spine::spine::CallArgument;
     use ix_trace_rs::trace;
     use std::num::NonZeroU64;
 
@@ -1791,7 +1783,7 @@ mod scalar_native_tractability_tests {
             wire_arguments: Vec::new(),
             canonical_values: false,
             snapshot: None,
-            accounting: default_accounting(1_000_000),
+            accounting: fsl_foundation::setting::default_value_limits(),
             supplied: Default::default(),
             backend: Default::default(),
             clocks: Default::default(),
@@ -1943,7 +1935,7 @@ mod native_receipt_integration_tests {
     use super::*;
     use filament_contract_codegen::{KaniInstallation, ProofCeilings};
     use filament_exact::{Integer, Value};
-    use fsl_replay_spine::spine::{default_accounting, CallArgument};
+    use fsl_replay_spine::spine::CallArgument;
     use std::io::Write as _;
     use std::num::NonZeroU64;
     use std::path::PathBuf;
@@ -2009,7 +2001,7 @@ mod native_receipt_integration_tests {
             wire_arguments: Vec::new(),
             canonical_values: false,
             snapshot: None,
-            accounting: default_accounting(1_000_000),
+            accounting: fsl_foundation::setting::default_value_limits(),
             supplied: Default::default(),
             backend: Default::default(),
             clocks: Default::default(),

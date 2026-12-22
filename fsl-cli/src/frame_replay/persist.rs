@@ -119,19 +119,14 @@ pub(crate) fn persist_producer_pair(
             actual: u128::from(provision_bytes),
         });
     }
-    let mut native = caller.spine.imports.native_join_budget();
-    let graph = WireGraph::read_package_bytes_accounted(
-        wire.package.bytes(),
-        &mut native,
-        caller.engines.model_check.identity,
-        cancel,
-    )?;
+    let bounds = filament_exact::Bounds::new(caller.value, cancel.clone());
+    let graph = WireGraph::read_package_bytes_bounded(wire.package.bytes(), &bounds, storage)?;
     let context = Context {
         graph: &graph,
         node_failure: RefCell::new(None),
     };
     let view = FrameTransport {
-        format: "native-frame-replay/1".into(),
+        format: "native-frame-replay/2".into(),
         request: RequestView {
             wire,
             rows: &rows,
@@ -563,7 +558,7 @@ impl Serialize for RequestView<'_> {
         )?;
         object.serialize_field("backend", &wire.backend)?;
         object.serialize_field("state_environment", wire.state_environment.entries())?;
-        object.serialize_field("run_limits", &Limits(&wire.accounting_limits))?;
+        object.serialize_field("run_limits", &Limits(&wire.value_limits))?;
         object.serialize_field("stage_limits", &DecimalMap(&wire.stage_limits))?;
         object.serialize_field(
             "supplied_limits",
@@ -953,7 +948,7 @@ mod tests {
             (
                 "<<<assertion|h|plain check|x=1>>>",
                 "plain-backend",
-                "native-frame-replay/1",
+                "native-frame-replay/2",
             ),
             (
                 "<<<assertion|h|first line\nsecond \"quoted\" \\ line|x=1>>>",
@@ -967,16 +962,16 @@ mod tests {
             envelope["declared_domains"] = json!([]);
             assert!(schema.is_valid(&envelope), "{envelope}");
             let encoded = serde_json::to_string(&FrameTransport {
-                format: "native-frame-replay/1".into(),
+                format: "native-frame-replay/2".into(),
                 request: json!({}),
                 envelope,
             })
             .unwrap()
-            .replacen("native-frame-replay/1", wire_format, 1);
+            .replacen("native-frame-replay/2", wire_format, 1);
             let raw = super::super::read_from(encoded.as_bytes(), encoded.len(), &cancel).unwrap();
-            assert_eq!(raw.value()["format"], "native-frame-replay/1");
+            assert_eq!(raw.value()["format"], "native-frame-replay/2");
             let transport: FrameTransport<'_> = raw.decode().unwrap();
-            assert_eq!(transport.format, "native-frame-replay/1");
+            assert_eq!(transport.format, "native-frame-replay/2");
             let bound = u64::try_from(transport.envelope.get().len()).unwrap();
             let limits = fsl_replay::ReplayLimits::default();
             assert!(matches!(

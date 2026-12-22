@@ -4,12 +4,12 @@
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, SelectedMonitorTypeClosure};
 use filament_contract_runtime::monitor::{Buffer, Entries, Layout, TypeBinding};
-use filament_exact::Cancel;
-use filament_exact::Integer;
+use filament_exact::{Bounds, Cancel, Integer, StorageBudget};
 use fsl_analyze::monitor_root::AdmittedPlanAuthority;
 
 use super::{
-    lowering::node_key, types::rational, MonitorPreparationError as Error, MonitorPreparationLimits,
+    budget::Budget, lowering::key::own_key, types::rational, MonitorPreparationError as Error,
+    MonitorPreparationLimits,
 };
 use crate::monitor_refusal::{target_mismatch_at, TargetPremise};
 
@@ -17,8 +17,7 @@ fn binding(
     package: &CheckedPackageV2,
     closure: &SelectedMonitorTypeClosure<'_>,
     node: &CheckedNodeId,
-    limits: MonitorPreparationLimits,
-    cancel: &Cancel,
+    budget: &mut Budget<'_>,
 ) -> Result<TypeBinding, Error> {
     let projection = closure
         .exact_types()
@@ -33,7 +32,7 @@ fn binding(
             node: Box::new(node.clone()),
         })?;
     Ok(TypeBinding {
-        key: node_key(original, limits, cancel)?,
+        key: own_key(original, budget)?,
         value_type: projection.value_type().clone(),
     })
 }
@@ -54,7 +53,10 @@ pub fn derive_layout(
     expected_time_dimension: &CheckedNodeId,
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Layout, Error> {
+    let mut budget = Budget::with_owners(limits, cancel, bounds.clone(), storage.clone());
     let plan = closure.plan();
     let context = closure.layout_context();
     let dimension = closure.tick_unit_dimension();
@@ -64,15 +66,9 @@ pub fn derive_layout(
                 .map_err(Error::Internal)?;
         return Err(Error::TargetMismatch(Box::new(mismatch)));
     }
-    let state = binding(package, closure, plan.state(), limits, cancel)?;
-    let results = binding(package, closure, plan.results(), limits, cancel)?;
-    let step_result = binding(
-        package,
-        closure,
-        plan.on_event().result_type(),
-        limits,
-        cancel,
-    )?;
+    let state = binding(package, closure, plan.state(), &mut budget)?;
+    let results = binding(package, closure, plan.results(), &mut budget)?;
+    let step_result = binding(package, closure, plan.on_event().result_type(), &mut budget)?;
     for entry in [plan.on_watermark(), plan.on_gap()] {
         if entry.result_type() != plan.on_event().result_type() {
             return Err(Error::InvalidAdmittedEntry {
@@ -88,21 +84,20 @@ pub fn derive_layout(
     let mut buffers = Vec::with_capacity(plan.buffers().len());
     for buffer in plan.buffers() {
         buffers.push(Buffer {
-            owner: node_key(
+            owner: own_key(
                 package.structural_key(buffer.subformula()).ok_or_else(|| {
                     Error::InvalidAdmittedEntry {
                         node: Box::new(buffer.subformula().clone()),
                     }
                 })?,
-                limits,
-                cancel,
+                &mut budget,
             )?,
             capacity: integer(buffer.capacity())?,
         });
     }
     Ok(Layout {
-        root: node_key(context.root_key(), limits, cancel)?,
-        clause: node_key(context.clause_key(), limits, cancel)?,
+        root: own_key(context.root_key(), &mut budget)?,
+        clause: own_key(context.clause_key(), &mut budget)?,
         package_lock: context.package_lock().into(),
         subject: context.subject().to_owned(),
         occurrence: context.occurrence().into(),
@@ -111,14 +106,14 @@ pub fn derive_layout(
         admitted_order: authority.admitted_order().into(),
         progress_context: authority.progress_context().into(),
         state,
-        inputs: binding(package, closure, plan.inputs(), limits, cancel)?,
-        scope: binding(package, closure, plan.scope(), limits, cancel)?,
+        inputs: binding(package, closure, plan.inputs(), &mut budget)?,
+        scope: binding(package, closure, plan.scope(), &mut budget)?,
         results,
         step_result,
         entries,
         counter: plan.counter().to_owned(),
-        tick_unit: node_key(plan.tick_unit(), limits, cancel)?,
-        time_dimension: node_key(dimension, limits, cancel)?,
+        tick_unit: own_key(plan.tick_unit(), &mut budget)?,
+        time_dimension: own_key(dimension, &mut budget)?,
         counter_width_bits: plan.counter_width_bits(),
         max_reading_gap: plan.max_reading_gap(),
         max_event_rate: rational(plan.max_event_rate())?,

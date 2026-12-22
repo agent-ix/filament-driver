@@ -116,7 +116,7 @@ pub fn admit_monitor_final_subject<'a>(
     }
     budget.visit(1)?; // native origin record
     budget.inspect(subject.occurrence().origin().role().as_str())?;
-    budget.visit(8)?; // native origin ordinal, before conversion
+    budget.visit(1)?; // one native origin ordinal, before conversion
     let Some(occurrence) = fsl_package_write::checked_occurrence(subject.occurrence().origin())
     else {
         return Err(mismatch(Field::ProducerSubject, request.clause));
@@ -147,7 +147,7 @@ pub fn admit_monitor_final_subject<'a>(
     let mut matched_name = false;
     for name in request.package.temporal_clause_names().unwrap_or_default() {
         budget.inspect(&name.declaration)?;
-        budget.visit(8)?;
+        budget.visit(1)?;
         budget.inspect(name.name.as_ref())?;
         if name.declaration == *declaration && name.occurrence == occurrence.ordinal {
             if name.name.as_ref() != subject.clause_name() {

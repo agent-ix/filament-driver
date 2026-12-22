@@ -15,8 +15,8 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay::OutcomeDocument;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_spine::spine::{
-    check, default_accounting, package, parse, select, Call, CallArgument, DependencyInput,
-    PackageEmissionLimits, ParseRequest, DEFAULT_WORK_UNITS,
+    check, package, parse, select, Call, CallArgument, DependencyInput, PackageEmissionLimits,
+    ParseRequest,
 };
 use ix_trace_rs::trace;
 
@@ -179,7 +179,7 @@ fn library_execute_with_law(
         call: Call {
             function: function.to_owned(),
             arguments,
-            accounting: default_accounting(DEFAULT_WORK_UNITS),
+            accounting: fsl_foundation::setting::default_value_limits(),
             supplied: SuppliedLimits::default(),
             backend: Default::default(),
             clocks: Default::default(),
