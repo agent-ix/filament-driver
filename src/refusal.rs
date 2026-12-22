@@ -602,7 +602,8 @@ impl DriverRefusal {
                 EnvelopeRefusal::ContractPackageCatalogUnavailable { .. } => {
                     Some(Category::InternalFailure)
                 }
-                EnvelopeRefusal::ContractPackageReadRefused { .. } => Some(Category::Refusal),
+                EnvelopeRefusal::ScalarGraphRefused
+                | EnvelopeRefusal::ContractPackageReadRefused { .. } => Some(Category::Refusal),
                 EnvelopeRefusal::ContractPackageReadIncomplete { incomplete } => Some(
                     if incomplete.limit_kind == CheckedPackageLimit::Diagnostics {
                         Category::InternalFailure
@@ -613,6 +614,15 @@ impl DriverRefusal {
                 _ => None,
             },
             Self::Generation(error) => match error {
+                RoutedGenerationError::Stopped(stop)
+                | RoutedGenerationError::Package(PackageRequestError::Stopped(stop)) => match stop {
+                    Stop::Cancelled { cause } => {
+                        let failure: StageFailure<fsl_foundation::diagnostic::LimitExceeded> =
+                            StageFailure::Cancelled(*cause);
+                        Some(failure.category())
+                    }
+                    _ => Some(Category::Incomplete),
+                },
                 RoutedGenerationError::Kani(KaniObligationError::Stopped(stop)) => match stop {
                     Stop::Cancelled { cause } => {
                         let failure: StageFailure<fsl_foundation::diagnostic::LimitExceeded> =
@@ -624,6 +634,9 @@ impl DriverRefusal {
                 RoutedGenerationError::Kani(KaniObligationError::CheckedSelectionAllocation {
                     ..
                 }) => Some(Category::Incomplete),
+                RoutedGenerationError::Kani(KaniObligationError::CheckedGraphRefused) => {
+                    Some(Category::Refusal)
+                }
                 RoutedGenerationError::ContractScalar(inner) => match inner.as_ref() {
                     ContractScalarError::Oracle(
                         OracleGenerationError::Stopped(stop)
@@ -719,6 +732,7 @@ impl DriverRefusal {
                 EnvelopeRefusal::ContractPackageReadRefused { refusal } => {
                     package_read_refusal_code(refusal.code).to_owned()
                 }
+                EnvelopeRefusal::ScalarGraphRefused => Code::InvalidPackage.as_str().to_owned(),
                 EnvelopeRefusal::ContractPackageReadIncomplete { incomplete }
                     if incomplete.limit_kind == CheckedPackageLimit::Diagnostics =>
                 {
@@ -782,6 +796,7 @@ impl DriverRefusal {
                 | EnvelopeRefusal::ManifestRepeatsBackendIdentity { .. } => {
                     DriverStage::Negotiation
                 }
+                EnvelopeRefusal::ScalarGraphRefused => DriverStage::PackageRead,
                 EnvelopeRefusal::ContractPackageCatalogUnavailable { .. }
                 | EnvelopeRefusal::ContractPackageReadRefused { .. }
                 | EnvelopeRefusal::ContractPackageReadStopped { .. }
@@ -863,6 +878,7 @@ impl DriverRefusal {
                 EnvelopeRefusal::ContractPackageReadIncomplete { .. } => OutcomeKind::Limit,
                 EnvelopeRefusal::ManifestRepeatsBackendIdentity { .. } => OutcomeKind::Fault,
                 EnvelopeRefusal::InvalidCapability { .. } => OutcomeKind::Refused,
+                EnvelopeRefusal::ScalarGraphRefused => OutcomeKind::Refused,
             },
             Self::Fault(DriverFault::PackageReadDiagnostics(_)) | Self::PackageNegotiation(_) => {
                 OutcomeKind::Fault
@@ -1083,6 +1099,7 @@ fn manifest_encoding_exhausted(error: &filament_canonical::Error) -> bool {
 /// join; the other package-request errors retain CG's request classification.
 fn package_request_code(error: &PackageRequestError) -> Code {
     match error {
+        PackageRequestError::Stopped(stop) => bounded_stop_code(stop),
         PackageRequestError::ExcludedDriverIndex { .. } => Code::RuntimeInvariant,
         PackageRequestError::SourceMismatch { .. }
         | PackageRequestError::ItemPositions { .. }
@@ -1116,6 +1133,10 @@ fn bounded_stop_code(stop: &Stop) -> Code {
 /// them).
 fn generation_code(error: &RoutedGenerationError) -> Code {
     match error {
+        RoutedGenerationError::Stopped(stop)
+        | RoutedGenerationError::Package(PackageRequestError::Stopped(stop)) => {
+            bounded_stop_code(stop)
+        }
         RoutedGenerationError::ScalarSelectionMismatch { .. } => Code::InvalidRequest,
         RoutedGenerationError::Package(error) => package_request_code(error),
         RoutedGenerationError::BackendKindDisagrees { .. }
@@ -1134,6 +1155,7 @@ fn generation_code(error: &RoutedGenerationError) -> Code {
         RoutedGenerationError::Kani(KaniObligationError::CheckedSelectionAllocation { .. }) => {
             Code::ResourceExhausted
         }
+        RoutedGenerationError::Kani(KaniObligationError::CheckedGraphRefused) => Code::InvalidPackage,
         RoutedGenerationError::ContractScalar(inner) => match inner.as_ref() {
             ContractScalarError::Request(error) => package_request_code(error),
             ContractScalarError::Oracle(oracle) => oracle_code(oracle),
@@ -1226,6 +1248,7 @@ fn owner_path_code(code: CheckedFunctionErrorCode) -> Code {
         | CheckedFunctionErrorCode::ModelIntake
         | CheckedFunctionErrorCode::NestedCallSiteRefused
         | CheckedFunctionErrorCode::RegistrationNotAccepted => Code::InvalidRequest,
+        CheckedFunctionErrorCode::Stopped => Code::ResourceExhausted,
     }
 }
 
@@ -1287,6 +1310,10 @@ fn join(backends: &[BackendId]) -> String {
 
 fn generation_message(error: &RoutedGenerationError) -> String {
     match error {
+        RoutedGenerationError::Stopped(stop)
+        | RoutedGenerationError::Package(PackageRequestError::Stopped(stop)) => {
+            format!("Codegen generation stopped at a caller bound or cancellation: {stop:?}")
+        }
         RoutedGenerationError::ExcludedDriverIndex {
             request_index,
             node_id,
@@ -1474,6 +1501,9 @@ fn kani_message(error: &KaniObligationError) -> String {
         KaniObligationError::CheckedSelectionAllocation { requested } => {
             format!("Kani checked-rule selection could not allocate {requested} bytes")
         }
+        KaniObligationError::CheckedGraphRefused => {
+            "Kani could not read the admitted checked scalar graph".to_owned()
+        }
         KaniObligationError::EmptyRequest => "the request names no items".to_owned(),
         KaniObligationError::TooManyItems { count } => format!("{count} items exceed the ceiling"),
         KaniObligationError::InvalidUnwind { unwind } => {
@@ -1488,6 +1518,9 @@ fn kani_message(error: &KaniObligationError) -> String {
 #[implements("FR-001-AC-22")]
 fn envelope_message(refusal: &EnvelopeRefusal) -> String {
     match refusal {
+        EnvelopeRefusal::ScalarGraphRefused => {
+            "CG could not read the admitted scalar graph".to_owned()
+        }
         EnvelopeRefusal::ScalarPreflightStopped { stop } => {
             format!("CG scalar preflight stopped: {stop:?}")
         }

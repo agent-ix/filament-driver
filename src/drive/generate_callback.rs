@@ -298,15 +298,26 @@ impl GenerateExecutor for GenerateDriver<'_> {
                         .get(packed_index)
                         .map(RequirementItem::occurrence)
                 });
-            let diagnostic = diagnostic.map(|diagnostic| {
-                GenerateDispositionDiagnostic::new(outcome_diagnostic(
+            let diagnostic = match diagnostic {
+                Some(diagnostic) => match outcome_diagnostic(
                     diagnostic,
                     locus,
                     &item.claim,
                     item.target.as_str(),
                     selected_backend,
-                ))
-            });
+                    &bounds,
+                    &storage,
+                ) {
+                    Ok(diagnostic) => Some(GenerateDispositionDiagnostic::new(diagnostic)),
+                    Err(stop) => {
+                        selections[index] = GenerateSelection::Settled(driver_refusal_settlement(
+                            DriverRefusal::LoweringStopped(stop),
+                        ));
+                        continue;
+                    }
+                },
+                None => None,
+            };
             selections[index] = GenerateSelection::from_disposition(disposition, diagnostic)
                 .map_err(|_| {
                     internal_generate_settlement(
@@ -579,6 +590,12 @@ fn generation_error_execution(
     error: cg::RoutedGenerationError,
 ) -> GenerateExecution {
     match &error {
+        cg::RoutedGenerationError::Stopped(stop) => caller_generation_refusal(
+            request_index,
+            item,
+            occurrence,
+            DriverRefusal::LoweringStopped(stop.clone()),
+        ),
         cg::RoutedGenerationError::BackendKindDisagrees { .. }
         | cg::RoutedGenerationError::ExcludedDriverIndex { .. }
         | cg::RoutedGenerationError::DuplicateRequestIndex { .. }
@@ -611,6 +628,7 @@ fn generation_error_execution(
         | cg::RoutedGenerationError::Kani(
             cg::KaniObligationError::Stopped(_)
             | cg::KaniObligationError::CheckedSelectionAllocation { .. }
+            | cg::KaniObligationError::CheckedGraphRefused
             | cg::KaniObligationError::TooManyItems { .. }
             | cg::KaniObligationError::InvalidUnwind { .. },
         ) => caller_generation_refusal(
@@ -952,7 +970,8 @@ impl GenerateDriver<'_> {
             &models,
             source.dependency_input(),
             *source.spine_limits(),
-            cancel,
+            bounds,
+            storage,
         );
         check_options.refinement_internals = source.refinement_internals();
         check_options.temporal_selections = &temporal_selections;

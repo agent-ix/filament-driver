@@ -53,7 +53,7 @@ pub enum FrameReplayFailure {
     Codegen(FrameReplayError),
 }
 
-impl Driven {
+impl Driven<'_> {
     /// Prepares one operation-frame E-9 request using FSL's exact declaring-owner target.
     ///
     /// `inputs.selected_target` must be `None`: the driver supplies that value from

@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use filament_driver::{build_linked_providers, build_registry, GenerateDriver, ProviderManifest};
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, NodeKey, StorageBudget, StorageClass};
 use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -355,7 +355,7 @@ fn a_boolean_function_claim_settles_unsupported_with_an_empty_output_directory()
         other => panic!("the Small clause resolves as a clause: {other:?}"),
     };
     let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
-    assert_eq!(occurrence["node"], expected.node().to_string(), "{item}");
+    assert_eq!(occurrence["node"], bounded_node_text(expected.node()), "{item}");
     assert_eq!(
         occurrence["role"],
         expected.origin().role().as_str(),
@@ -518,7 +518,7 @@ fn a_temporal_clause_under_the_scalar_claim_form_settles_unsupported_without_art
     let claim = command::GeneratePackageRequirementRows::new(admitted.admitted())
         .claim_context("Unused")
         .expect("the requested claim resolves in the selected package");
-    let expected_node = claim.occurrence().node().to_string();
+    let expected_node = bounded_node_text(claim.occurrence().node());
 
     let path = request_path(
         directory.path(),
@@ -608,11 +608,29 @@ fn empty_candidate_settlement_retains_the_authenticated_claim_occurrence() {
 fn unused_claim_locus(directory: &std::path::Path) -> String {
     let admitted = fsl_command::checked_handoff::compile(&directory.join("handoff"))
         .expect("the emitted handoff strictly reads back");
-    command::GeneratePackageRequirementRows::new(admitted.admitted())
+    let occurrence = command::GeneratePackageRequirementRows::new(admitted.admitted())
         .claim_context("Unused")
         .expect("the requested claim resolves in the selected package")
-        .occurrence()
+        .occurrence();
+    bounded_occurrence_text(occurrence)
+}
+
+fn bounded_node_text(node: &NodeKey) -> String {
+    let cancel = Cancel::new();
+    let bounds = Bounds::new(fsl_foundation::setting::default_value_limits(), cancel);
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+    fsl_foundation::node_wire::node_key_to_json(node, &bounds, &storage)
+        .expect("the fixture node fits its owner")
         .to_string()
+}
+
+fn bounded_occurrence_text(occurrence: &fsl_replay::OccurrenceKey) -> String {
+    json!({
+        "node": bounded_node_text(occurrence.node()),
+        "role": occurrence.origin().role().as_str(),
+        "ordinal": occurrence.origin().ordinal(),
+    })
+    .to_string()
 }
 
 /// FR-834-AC-6 for target `runtime-monitor`: the item settles unsupported,

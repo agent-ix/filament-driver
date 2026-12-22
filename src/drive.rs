@@ -163,40 +163,57 @@ fn outcome_diagnostic(
     claim_name: &str,
     target: &str,
     backend: Option<String>,
-) -> OutcomeDiagnostic {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<OutcomeDiagnostic, filament_exact::Stop> {
     let mut detail = diagnostic.payload.detail();
     detail.insert("target".to_owned(), serde_json::json!(target));
     detail.insert(
         "backend".to_owned(),
         backend.map_or(Value::Null, Value::String),
     );
-    if let Some(occurrence) = claim {
-        detail.insert("claim_occurrence".to_owned(), occurrence_detail(occurrence));
+    let (locus, occurrence) = claim
+        .map(|occurrence| {
+            let detail = occurrence_detail(occurrence, bounds, storage)?;
+            let locus = claim_locus(detail.to_string());
+            Ok::<_, filament_exact::Stop>((Some(locus), Some(detail)))
+        })
+        .transpose()?
+        .unwrap_or((None, None));
+    if let Some(occurrence) = occurrence {
+        detail.insert("claim_occurrence".to_owned(), occurrence);
     }
     let cause = diagnostic.code.cause();
-    OutcomeDiagnostic::new(
+    Ok(OutcomeDiagnostic::new(
         Some(cause),
         diagnostic.code.code(),
-        claim.map(claim_locus),
+        locus,
         format!("the code generator settled claim `{claim_name}` for target `{target}` as {cause}"),
     )
-    .with_details(Some(detail))
+    .with_details(Some(detail)))
 }
 
 /// The outcome locus of a generate item's claim: its checked-node occurrence,
 /// spelled as the item's source map names it.
-fn claim_locus(occurrence: &OccurrenceKey) -> OutcomeLocus {
+#[implements("FSpec-FR-834-AC-6")]
+fn claim_locus(occurrence: String) -> OutcomeLocus {
     OutcomeLocus::Occurrence {
-        occurrence: occurrence.to_string(),
+        occurrence,
     }
 }
 
-fn occurrence_detail(occurrence: &OccurrenceKey) -> Value {
-    serde_json::json!({
-        "node": occurrence.node().to_string(),
+#[implements("FSpec-FR-834-AC-6")]
+fn occurrence_detail(
+    occurrence: &OccurrenceKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Value, filament_exact::Stop> {
+    let node = fsl_foundation::node_wire::node_key_to_json(occurrence.node(), bounds, storage)?;
+    Ok(serde_json::json!({
+        "node": node.to_string(),
         "role": occurrence.origin().role().as_str(),
         "ordinal": occurrence.origin().ordinal(),
-    })
+    }))
 }
 
 fn incomplete_settlement(cause: filament_exact::CancelCause) -> GenerateSettlement {
@@ -428,7 +445,7 @@ pub struct KaniInput<'a> {
 
 /// A completed run.
 #[derive(Debug)]
-pub struct Driven {
+pub struct Driven<'a> {
     /// Only FSL export-refused items, keyed by their original driver index.
     pub item_refusals: Vec<ItemRefusal>,
     /// The S4 in-process package.
@@ -442,8 +459,6 @@ pub struct Driven {
     /// All FSL-produced request items, including export-refused items. Only
     /// bound entries construct the CG envelope or FR-331 process request.
     pub request_items: Vec<RequirementItem>,
-    /// Immutable original request inventory for replay association.
-    replay_items: Vec<RequirementItem>,
     /// Every item settled `supported`, with its routed backend, in request
     /// order.
     pub routed: Vec<Routed>,
@@ -453,12 +468,12 @@ pub struct Driven {
     /// ran; a caller writes it as `claim-map.json`.
     generation: RoutedGeneration,
     /// Each native scalar execution, keyed to the exact routed request item.
-    scalar_executions: Vec<ScalarExecution>,
+    scalar_executions: Vec<ScalarExecution<'a>>,
 }
 
-impl Driven {
+impl Driven<'_> {
     pub(crate) fn replay_item(&self, index: usize) -> Option<&RequirementItem> {
-        self.replay_items.get(index)
+        self.request_items.get(index)
     }
 
     /// The compiled in-process FSL package.
@@ -485,7 +500,7 @@ impl Driven {
     ///
     /// The collection is read-only so callers cannot detach or replace a
     /// verified execution context after the driver has authenticated it.
-    pub fn scalar_executions(&self) -> &[ScalarExecution] {
+    pub fn scalar_executions(&self) -> &[ScalarExecution<'_>] {
         &self.scalar_executions
     }
 }
@@ -493,11 +508,11 @@ impl Driven {
 /// The call, occurrence binding, and CG's same-artifact native receipt for a
 /// routed scalar item. This is retained for a later replay consumer; it does
 /// not settle or replay the outcome.
-pub struct ScalarExecution {
+pub struct ScalarExecution<'a> {
     /// The driver's original request index.
     request_index: usize,
-    /// The exact FSL call cloned from the caller's input.
-    call: Call,
+    /// The caller-owned FSL call retained for later replay composition.
+    call: &'a Call,
     /// The object environment used by the same FSL binding call.
     environment: ObjectEnvironment,
     /// The caller's original cancellation handle, shared with FSL and CG.
@@ -514,7 +529,7 @@ pub struct ScalarExecution {
     receipt: Option<cg::KaniScalarNativeReceipt>,
 }
 
-impl ScalarExecution {
+impl ScalarExecution<'_> {
     /// Original request index associated with this execution.
     pub fn request_index(&self) -> usize {
         self.request_index
@@ -561,7 +576,7 @@ impl ScalarExecution {
     }
 }
 
-impl std::fmt::Debug for ScalarExecution {
+impl std::fmt::Debug for ScalarExecution<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ScalarExecution")
@@ -610,13 +625,13 @@ impl ExportPartition {
 /// request names one; `generation` holds the context of each CG backend
 /// kind an item may be routed to.
 #[implements("FR-020-AC-2")]
-pub fn drive(
+pub fn drive<'a>(
     upstream: &impl Upstream,
     input: CompileInput<'_>,
     registry: &AdmittedRegistry,
     named: Option<&BackendId>,
-    generation_input: GenerationInput<'_>,
-) -> Result<Driven, DriverRefusal> {
+    generation_input: GenerationInput<'a>,
+) -> Result<Driven<'a>, DriverRefusal> {
     let owners = RequestOwner::new(&input, generation_input.scalar_execution);
     let bounds = &owners.bounds;
     let storage = &owners.storage;
@@ -812,7 +827,6 @@ pub fn drive(
         checked,
         item_refusals: partition.item_refusals,
         settlements,
-        replay_items: items.clone(),
         request_items: items,
         routed,
         generation,
@@ -821,7 +835,7 @@ pub fn drive(
 }
 
 #[implements("FR-009-AC-26")]
-fn execute_scalar_items(
+fn execute_scalar_items<'a>(
     generation: &RoutedGeneration,
     checked_unit: &CheckedUnit,
     models: &AdmittedModels,
@@ -830,8 +844,8 @@ fn execute_scalar_items(
     storage: &filament_exact::StorageBudget,
     bounds: Option<&filament_exact::Bounds>,
     items: &[RequirementItem],
-    scalar: ScalarExecutionInput<'_>,
-) -> Result<Vec<ScalarExecution>, DriverRefusal> {
+    scalar: ScalarExecutionInput<'a>,
+) -> Result<Vec<ScalarExecution<'a>>, DriverRefusal> {
     let mut executions = Vec::new();
     let scalar_bounds = bounds.expect("a scalar execution has request-owned scalar bounds");
     let exec = fsl_foundation::exec::Exec::route_root(
@@ -910,7 +924,7 @@ fn execute_scalar_items(
         };
         executions.push(ScalarExecution {
             request_index: generated.request_index,
-            call: scalar.call.clone(),
+            call: scalar.call,
             environment: scalar.environment.clone(),
             cancel: cancel.clone(),
             replay_limits: scalar.replay_limits,
@@ -1397,7 +1411,10 @@ fn project_package_requirements(
 
     let mut records = BTreeMap::new();
     for row in rows.value_validity_records() {
-        let Some(key) = row.record_occurrence() else {
+        let Some(key) = row
+            .record_occurrence()
+            .map_err(DriverRefusal::LoweringStopped)?
+        else {
             return Err(DriverRefusal::Fault(
                 DriverFault::ContractLoweringIncomplete,
             ));
@@ -2604,7 +2621,7 @@ fn route_supported(
     let mut indexes = Vec::new();
     let mut dispositions = Vec::new();
     for settlement in settlements {
-        let Some(cg::ItemSettlement { disposition, .. }) = settlement.backend else {
+        let Some(cg::ItemSettlement { disposition, .. }) = settlement.backend.as_ref() else {
             continue;
         };
         let cg::SettlementDisposition::Supported { backend } = &disposition else {
@@ -2623,8 +2640,9 @@ fn route_supported(
             ));
         }
         indexes.push(index);
-        let disposition: RouteDisposition = disposition.into();
-        dispositions.push(disposition);
+        dispositions.push(RouteDisposition::Supported(Candidate::new(BackendId::new(
+            backend.clone(),
+        ))));
     }
     if dispositions.is_empty() {
         return Ok(Vec::new());

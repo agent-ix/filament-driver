@@ -248,7 +248,7 @@ pub enum MonitorPreparationError {
     },
 }
 
-fn row_code(native: NativeRowError) -> MonitorPreparationErrorCode {
+fn row_code(native: &NativeRowError) -> MonitorPreparationErrorCode {
     match native.code() {
         NativeRowErrorCode::Stopped => native
             .stop()
@@ -341,10 +341,10 @@ impl MonitorPreparationError {
                 _ => MonitorPreparationErrorCode::Selection,
             },
             Self::IdentityRows(native) => match native.as_ref() {
-                IdentityFileRefusal::Rows(rows) => row_code(*rows),
+                IdentityFileRefusal::Rows(rows) => row_code(rows),
                 _ => MonitorPreparationErrorCode::Projection,
             },
-            Self::Rows(native) => row_code(*native),
+            Self::Rows(native) => row_code(native),
             Self::Rational | Self::UnitGraph(_) => MonitorPreparationErrorCode::Projection,
             Self::TypeEnvironment(native) => match native.as_ref() {
                 EnvironmentFailure::Refused(_) => MonitorPreparationErrorCode::Projection,

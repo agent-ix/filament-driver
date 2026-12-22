@@ -64,6 +64,25 @@ fn cg_reader_stop_retains_the_owner_stop_record() {
 
 #[trace("FR-001-AC-22", "FR-009-AC-26")]
 #[test]
+fn codegen_graph_refusal_and_generation_stop_keep_explicit_boundary_mappings() {
+    let graph = DriverRefusal::from(EnvelopeRefusal::ScalarGraphRefused);
+    assert_eq!(graph.code(), "invalid_package");
+    assert_eq!(graph.stage(), DriverStage::PackageRead);
+    assert_eq!(graph.kind(), OutcomeKind::Refused);
+    assert_eq!(graph.fsl_category(), Some(Category::Refusal));
+
+    let stopped = DriverRefusal::Generation(RoutedGenerationError::Stopped(Stop::Cancelled {
+        cause: CancelCause::Requested,
+    }));
+    assert_eq!(stopped.code(), "cancelled");
+    assert_eq!(stopped.stage(), DriverStage::Generation);
+    assert_eq!(stopped.kind(), OutcomeKind::Cancelled);
+    assert_eq!(stopped.fsl_category(), Some(Category::Incomplete));
+    assert!(stopped.to_string().contains("Stopped"));
+}
+
+#[trace("FR-001-AC-22", "FR-009-AC-26")]
+#[test]
 fn fsl_lifecycle_and_binding_stops_keep_their_stage_and_native_cause() {
     let compile = DriverRefusal::CompileStopped {
         stage: fsl_replay_spine::spine::SpineStage::Check,
