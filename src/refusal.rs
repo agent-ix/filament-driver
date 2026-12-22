@@ -1398,7 +1398,7 @@ fn oracle_message(error: &OracleGenerationError) -> String {
 fn kani_message(error: &KaniObligationError) -> String {
     match error {
         KaniObligationError::Stopped(stop) => {
-            format!("Kani generation stopped at its caller budget or cancellation: {stop:?}")
+            format!("Kani generation stopped at a caller bound or cancellation: {stop:?}")
         }
         KaniObligationError::CheckedSelectionAllocation { requested } => {
             format!("Kani checked-rule selection could not allocate {requested} bytes")

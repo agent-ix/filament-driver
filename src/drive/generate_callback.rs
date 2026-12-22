@@ -890,6 +890,7 @@ impl GenerateDriver<'_> {
             &emitted,
             source.spine_limits().imports,
             source.spine_limits().package.emit(),
+            cancel,
         )
         .map_err(driver_refusal_settlement)?;
         let requirements = checked.package().checker_record().requirements().clone();
