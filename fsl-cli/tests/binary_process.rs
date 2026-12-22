@@ -603,10 +603,10 @@ fn missing_source_emits_fsl_io_error_document_and_diagnostic() {
             .starts_with("cannot access missing-request.json:"),
         "{written}"
     );
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
     let request = fsl_command::command::RunRequest::new(
         std::path::Path::new("missing-request.json"),
-        &negotiation,
+        &mut negotiation,
     );
     let error = fsl_command::command::prepare_run(&request)
         .err()

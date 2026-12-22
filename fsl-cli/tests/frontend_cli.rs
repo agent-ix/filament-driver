@@ -511,9 +511,9 @@ predicate Square using v(x: Integer): Boolean { x * x >= 0 }
         }
     });
     std::fs::write(&path, request.to_string()).expect("model-based request");
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("owner negotiation");
-    let request = fsl_command::command::RunRequest::new(&path, &negotiation);
-    let library = fsl_command::command::run(&request).expect("owner model-based run");
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("owner negotiation");
+    let mut request = fsl_command::command::RunRequest::new(&path, &mut negotiation);
+    let library = fsl_command::command::run(&mut request).expect("owner model-based run");
     let expected: serde_json::Value =
         serde_json::from_str(&library.value.to_string()).expect("owner result document");
     let output = Command::new(FSL)
@@ -568,8 +568,8 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
     std::fs::write(&path, request.to_string()).expect("transfer request");
     let limits = RunLimits::default();
     let overrides = RequestOverrides::default();
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("engine negotiation");
-    let mut request = command::RunRequest::new(&path, &negotiation);
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("engine negotiation");
+    let mut request = command::RunRequest::new(&path, &mut negotiation);
     request.limits = limits;
     request.overrides = overrides;
     assert!(matches!(
@@ -582,7 +582,7 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
     let cancel = filament_exact::Cancel::new();
     request.cancel = Some(&cancel);
     let error =
-        command::run(&request).expect_err("the checked source declares no selected abstract model");
+        command::run(&mut request).expect_err("the checked source declares no selected abstract model");
     match &error.cause {
         RunCause::TransferSelection {
             stage,
@@ -645,9 +645,9 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                 }
             }
         } else {
-            let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+            let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
             let prepared_request =
-                fsl_command::command::RunRequest::new(std::path::Path::new(request), &negotiation);
+                fsl_command::command::RunRequest::new(std::path::Path::new(request), &mut negotiation);
             let PreparedRun::Function(prepared) =
                 prepare_run(&prepared_request).expect("prepare request")
             else {
@@ -777,8 +777,8 @@ fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_pro
             "observations":{"current":"current.json"}}}});
     let request_path = directory.0.join("request.json");
     std::fs::write(&request_path, request.to_string()).expect("clause request");
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
-    let run_request = fsl_command::command::RunRequest::new(&request_path, &negotiation);
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+    let run_request = fsl_command::command::RunRequest::new(&request_path, &mut negotiation);
     let PreparedRun::Clause(request) = prepare_run(&run_request).expect("prepare actual clause")
     else {
         panic!("clause request must not become a function call");
@@ -3179,8 +3179,8 @@ fn run_refuses_a_bare_integer_argument_with_the_owner_refusal() {
         .to_string(),
     )
     .expect("the untagged request");
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
-    let request = fsl_command::command::RunRequest::new(&path, &negotiation);
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+    let request = fsl_command::command::RunRequest::new(&path, &mut negotiation);
     let error = fsl_command::command::prepare_run(&request)
         .err()
         .expect("the owner refuses a bare argument before preparing a call");
@@ -3458,8 +3458,8 @@ fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
     use fsl_command::command::{prepare_run, PreparedRun};
     use fsl_replay::{OutcomeDocument, OutcomeStage};
     use fsl_replay_spine::spine::ClauseRunSelection;
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
-    let run_request = fsl_command::command::RunRequest::new(request_path, &negotiation);
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+    let run_request = fsl_command::command::RunRequest::new(request_path, &mut negotiation);
     let PreparedRun::Clause(request) =
         prepare_run(&run_request).expect("prepare the clause request")
     else {

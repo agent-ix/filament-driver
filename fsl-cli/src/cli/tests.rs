@@ -71,14 +71,14 @@ fn cancellation_during_receive_preserves_the_original_monitor_prefix() {
                     .expect("one result arrives after cancellation"))
             })
         });
-        let negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
+        let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
         let mut events = Vec::new();
         let summary = command::monitor(
             &path,
             input,
             &mut |event| events.push(event.as_value().clone()),
             command::MonitorProviders {
-                negotiate: &negotiation,
+                negotiate: &mut negotiation,
                 providers: filament_driver::run_engines(Vec::new()).unwrap(),
                 options: &fsl_analyze::provider::ProviderOptions::default(),
             },
@@ -313,6 +313,27 @@ fn bounded_frame_stop_keeps_fsl_replay_step_diagnostic() {
     assert_eq!(document.category(), super::Category::Incomplete);
     assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S8));
     assert_eq!(document.diagnostics()[0].cause(), Some("deadline"));
+}
+
+#[test]
+#[trace("FR-026-AC-6", "FR-026-AC-7")]
+fn bounded_frame_leaf_stop_keeps_typed_fsl_replay_diagnostic() {
+    let error = crate::frame_replay::IntakeError::Leaf(
+        fsl_command::replay_request::ReplayLeafReadError::Stopped {
+            pointer: "/request/value".to_owned(),
+            stop: filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested,
+            },
+        },
+    );
+    let refusal =
+        super::commands::frame_intake_refusal(error, Path::new("request.json"), OutputFormat::Json);
+    let document = refusal
+        .document
+        .expect("typed leaf stop becomes FSL document");
+    assert_eq!(document.category(), super::Category::Incomplete);
+    assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S8));
+    assert_eq!(document.diagnostics()[0].cause(), Some("requested"));
 }
 
 #[test]

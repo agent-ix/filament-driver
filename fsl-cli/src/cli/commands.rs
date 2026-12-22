@@ -96,10 +96,10 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
 
 /// Run with the one caller-owned cancellation handle from intake onward.
 #[implements("FR-004-AC-11", "FR-004-AC-13")]
-fn run_selected(
-    mut request: command::RunRequest<'_>,
+fn run_selected<'a>(
+    mut request: command::RunRequest<'a>,
     selected: &command::LinkedExecution,
-    cancel: &Cancel,
+    cancel: &'a Cancel,
 ) -> Result<command::RunResult, Box<command::RunError>> {
     request.execution = Some(selected.execution());
     request.cancel = Some(cancel);
@@ -1523,11 +1523,13 @@ pub(super) fn frame_intake_refusal(
     use fsl_command::replay_request::ReplayLeafReadError;
 
     let native = match error {
-        IntakeError::Cancelled(cause)
-        | IntakeError::Leaf(ReplayLeafReadError::Cancelled { cause, .. }) => {
+        IntakeError::Cancelled(cause) => {
             fsl_replay::ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled {
                 cause,
             })
+        }
+        IntakeError::Leaf(ReplayLeafReadError::Stopped { stop, .. }) => {
+            fsl_replay::ReplayRefusal::ValueMaterialization(stop)
         }
         IntakeError::BoundedStop(stop) => fsl_replay::ReplayRefusal::ValueMaterialization(stop),
         IntakeError::Leaf(ReplayLeafReadError::Bound { bound, .. })

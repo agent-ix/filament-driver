@@ -257,7 +257,7 @@ impl FrameTransport<'_> {
         poll(cancel)?;
         let root = directory.canonicalize()?;
         let mut remaining = dependent_bytes;
-        let mut wire = fsl_command::replay_request::read(
+        let read = fsl_command::replay_request::read(
             self.request.get().as_bytes(),
             package_bytes,
             bounds,
@@ -271,7 +271,16 @@ impl FrameTransport<'_> {
                 Ok::<_, IntakeError>(bytes)
             },
             Vec::new(),
-        )?;
+        );
+        let mut wire = read.map_err(|error| match error {
+            fsl_command::replay_request::ReplayRequestReadError::Request(defect) => {
+                IntakeError::Request(defect)
+            }
+            fsl_command::replay_request::ReplayRequestReadError::Stopped(stop) => {
+                IntakeError::BoundedStop(stop)
+            }
+            fsl_command::replay_request::ReplayRequestReadError::Provider(error) => error,
+        })?;
         // Frame sources and observation documents have different native channels.
         // Keep original bytes in both channels where the wire carrier requires
         // it; the FSL preparation owner admits identities and selected models.

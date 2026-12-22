@@ -3371,9 +3371,9 @@ fn run_routes_requirement_items_with_caller_spine_limits() {
 }
 
 fn assert_requirement_reference_oracle(path: &Path, actual: &std::process::Output) {
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("default negotiation");
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("default negotiation");
     let limits = std::collections::BTreeMap::new();
-    let mut request = command::RunRequest::new(path, &negotiation);
+    let mut request = command::RunRequest::new(path, &mut negotiation);
     request.overrides = command::RequestOverrides {
         limits: Some(&limits),
         ..Default::default()
@@ -3383,7 +3383,7 @@ fn assert_requirement_reference_oracle(path: &Path, actual: &std::process::Outpu
     request.options = fsl_analyze::provider::ProviderOptions::default();
     let cancel = Cancel::new();
     request.cancel = Some(&cancel);
-    let result = command::run(&request).expect("FSL requirement oracle");
+    let result = command::run(&mut request).expect("FSL requirement oracle");
     assert_eq!(result.exit_code, 0);
     let requirements = result.requirements.as_ref().expect("settled requirements");
     assert_eq!(requirements.records.len(), 3);
