@@ -581,8 +581,8 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
     request.options = fsl_analyze::provider::ProviderOptions::default();
     let cancel = filament_exact::Cancel::new();
     request.cancel = Some(&cancel);
-    let error =
-        command::run(&mut request).expect_err("the checked source declares no selected abstract model");
+    let error = command::run(&mut request)
+        .expect_err("the checked source declares no selected abstract model");
     match &error.cause {
         RunCause::TransferSelection {
             stage,
@@ -646,8 +646,10 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
             }
         } else {
             let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
-            let prepared_request =
-                fsl_command::command::RunRequest::new(std::path::Path::new(request), &mut negotiation);
+            let prepared_request = fsl_command::command::RunRequest::new(
+                std::path::Path::new(request),
+                &mut negotiation,
+            );
             let PreparedRun::Function(prepared) =
                 prepare_run(&prepared_request).expect("prepare request")
             else {

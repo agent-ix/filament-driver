@@ -74,16 +74,16 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
             );
         }
     };
-    let request = plain_run_request(
-        &options,
-        &mut negotiation,
-        clocks.as_deref(),
-        &request_limits,
-        engines,
-    );
     match crate::signals::run_local(|signals| {
         let cancel = crate::signals::execution_cancel(&signals);
         let _session = signals.activate_reporting(cancel.as_ref().clone());
+        let request = plain_run_request(
+            &options,
+            &mut negotiation,
+            clocks.as_deref(),
+            &request_limits,
+            engines,
+        );
         run_selected(request, &selected, cancel.as_ref())
     }) {
         Ok(result) => run_result(result),
@@ -98,7 +98,7 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
 #[implements("FR-004-AC-11", "FR-004-AC-13")]
 fn run_selected<'a>(
     mut request: command::RunRequest<'a>,
-    selected: &command::LinkedExecution,
+    selected: &'a command::LinkedExecution<'_>,
     cancel: &'a Cancel,
 ) -> Result<command::RunResult, Box<command::RunError>> {
     request.execution = Some(selected.execution());

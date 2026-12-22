@@ -272,15 +272,7 @@ impl FrameTransport<'_> {
             },
             Vec::new(),
         );
-        let mut wire = read.map_err(|error| match error {
-            fsl_command::replay_request::ReplayRequestReadError::Request(defect) => {
-                IntakeError::Request(defect)
-            }
-            fsl_command::replay_request::ReplayRequestReadError::Stopped(stop) => {
-                IntakeError::BoundedStop(stop)
-            }
-            fsl_command::replay_request::ReplayRequestReadError::Provider(error) => error,
-        })?;
+        let mut wire = read.map_err(read_error_into_intake)?;
         // Frame sources and observation documents have different native channels.
         // Keep original bytes in both channels where the wire carrier requires
         // it; the FSL preparation owner admits identities and selected models.
@@ -292,6 +284,20 @@ impl FrameTransport<'_> {
         }
         poll(cancel)?;
         Ok(wire)
+    }
+}
+
+fn read_error_into_intake(
+    error: fsl_command::replay_request::ReplayRequestReadError<IntakeError>,
+) -> IntakeError {
+    match error {
+        fsl_command::replay_request::ReplayRequestReadError::Request(defect) => {
+            IntakeError::Request(defect)
+        }
+        fsl_command::replay_request::ReplayRequestReadError::Stopped(stop) => {
+            IntakeError::BoundedStop(stop)
+        }
+        fsl_command::replay_request::ReplayRequestReadError::Provider(error) => error,
     }
 }
 
@@ -549,6 +555,18 @@ mod tests {
         let error = IntakeError::from(fsl_package_base::wire_id::BoundedWireGraphError::Stop(
             stop.clone(),
         ));
+        assert!(matches!(error, IntakeError::BoundedStop(actual) if actual == stop));
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("FR-026-AC-6", "FR-026-AC-7")]
+    fn replay_request_read_stop_remains_a_typed_intake_stop() {
+        let stop = Stop::Cancelled {
+            cause: CancelCause::Requested,
+        };
+        let error = read_error_into_intake(
+            fsl_command::replay_request::ReplayRequestReadError::Stopped(stop.clone()),
+        );
         assert!(matches!(error, IntakeError::BoundedStop(actual) if actual == stop));
     }
 

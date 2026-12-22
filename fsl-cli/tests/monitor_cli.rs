@@ -343,8 +343,8 @@ fn run_monitor_request_error_before_a_batch_document_keeps_the_outcome() {
     let request = folder.request("missing-records.json", &["Reaches"]);
     let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
     let mut run = fsl_command::command::RunRequest::new(&request, &mut negotiation);
-    let error = fsl_command::command::run(&mut run)
-        .expect_err("the batch records member is required");
+    let error =
+        fsl_command::command::run(&mut run).expect_err("the batch records member is required");
     let outcome = error.outcome_document();
     let mut expected = fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap();
     expected.push(b'\n');
