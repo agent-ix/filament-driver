@@ -30,12 +30,7 @@ pub fn replay_function_e9(
     cancel: &Cancel,
 ) -> Result<ReplayE9Result, ReplayRefusal> {
     let (wire, model_packages, bounds, storage, replay_limits, _envelope) = request.into_parts();
-    let decoded = fsl_replay_certificate_check::request::decoder::decode_with_owner(
-        wire,
-        replay_limits,
-        &bounds,
-        &storage,
-    );
+    let decoded = fsl_replay::decode_replay_request(wire, replay_limits);
     let mut context =
         fsl_replay_spine::route::route_ctx_with_owner(&bounds, (*storage).clone(), cancel);
     cancel.poll();
