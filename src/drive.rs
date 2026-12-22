@@ -308,6 +308,59 @@ pub struct CompileInput<'a> {
     pub cancel: Cancel,
 }
 
+/// Owners retained by one driver request. Import and scalar calls may have
+/// distinct value dimensions, while both phases share one cancellation handle
+/// and one live storage ledger.
+struct RequestOwner {
+    cancel: Cancel,
+    bounds: filament_exact::Bounds,
+    scalar_bounds: Option<filament_exact::Bounds>,
+    storage: filament_exact::StorageBudget,
+}
+
+fn request_storage_bound(import: u64, scalar: Option<u64>) -> u64 {
+    scalar.map_or(import, |scalar| import.min(scalar))
+}
+
+#[cfg(test)]
+mod request_owner_tests {
+    use super::request_storage_bound;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-020-AC-2")]
+    fn scalar_and_import_storage_limits_share_the_stricter_request_ceiling() {
+        assert_eq!(request_storage_bound(100, Some(80)), 80);
+        assert_eq!(request_storage_bound(80, Some(100)), 80);
+        assert_eq!(request_storage_bound(100, None), 100);
+    }
+}
+
+impl RequestOwner {
+    #[implements("FR-020-AC-2")]
+    fn new(input: &CompileInput<'_>, scalar: Option<ScalarExecutionInput<'_>>) -> Self {
+        let (bounds, import_storage) = input.limits.imports.execution_resources(&input.cancel);
+        let scalar_bounds = scalar.map(|scalar| {
+            filament_exact::Bounds::new(scalar.call.accounting, input.cancel.clone())
+        });
+        let storage = scalar.map_or(import_storage.clone(), |scalar| {
+            filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Workspace,
+                request_storage_bound(
+                    import_storage.bound(),
+                    Some(scalar.call.storage.builder_bytes),
+                ),
+            )
+        });
+        Self {
+            cancel: input.cancel.clone(),
+            bounds,
+            scalar_bounds,
+            storage,
+        }
+    }
+}
+
 /// One item settled `supported` and routed: the input CG generation takes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Routed {
@@ -557,7 +610,9 @@ pub fn drive(
     named: Option<&BackendId>,
     generation_input: GenerationInput<'_>,
 ) -> Result<Driven, DriverRefusal> {
-    let (bounds, storage) = input.limits.imports.execution_resources(&input.cancel);
+    let owners = RequestOwner::new(&input, generation_input.scalar_execution);
+    let bounds = &owners.bounds;
+    let storage = &owners.storage;
     // Steps 1 and 2: S1 to S4, then the E4 emitter.
     let (checked_unit, models, emitted_unit) = upstream.compile(
         input.source.clone(),
@@ -566,7 +621,7 @@ pub fn drive(
         input.package_name,
         input.packages,
         input.limits,
-        &input.cancel,
+        &owners.cancel,
     )?;
     let emitted = emitted_unit.package().clone();
     // E5: IR admits the emitted bytes.
@@ -577,8 +632,8 @@ pub fn drive(
         &emitted_unit,
         input.limits.imports,
         input.limits.package.emit(),
-        &bounds,
-        &storage,
+        bounds,
+        storage,
     )?);
     // E4's source provision is needed through E5 for diagnostics, then the
     // returned CheckedUnit remains the driver's bounded source owner.
@@ -682,8 +737,8 @@ pub fn drive(
         &items,
         &partition,
         &upstream.requirement_records(checked_unit.package()),
-        &bounds,
-        &storage,
+        bounds,
+        storage,
     )?;
 
     // T-13 order: the `route` candidate step, then every registered
@@ -742,8 +797,9 @@ pub fn drive(
             &checked_unit,
             &models,
             &checked,
-            &input.cancel,
-            &storage,
+            &owners.cancel,
+            storage,
+            owners.scalar_bounds.as_ref(),
             &items,
             scalar_input,
         )?
@@ -773,13 +829,14 @@ fn execute_scalar_items(
     admitted: &CheckedPackageV2,
     cancel: &Cancel,
     storage: &filament_exact::StorageBudget,
+    bounds: Option<&filament_exact::Bounds>,
     items: &[RequirementItem],
     scalar: ScalarExecutionInput<'_>,
 ) -> Result<Vec<ScalarExecution>, DriverRefusal> {
     let mut executions = Vec::new();
-    let scalar_bounds = filament_exact::Bounds::new(scalar.call.accounting, cancel.clone());
+    let scalar_bounds = bounds.expect("a scalar execution has request-owned scalar bounds");
     let exec = fsl_foundation::exec::Exec::route_root(
-        &scalar_bounds,
+        scalar_bounds,
         fsl_foundation::exec::StorageOwner::new(storage.clone(), "storage.builder_bytes"),
     );
     for generated in &generation.items {
@@ -831,7 +888,7 @@ fn execute_scalar_items(
             })?;
             refuse_scalar_if_not_tractable(&cg::KaniExecutableHarness::Scalar(harness), &table)?;
             let receipt = cg::execute_kani_scalar_native(&KaniScalarNativeRequest {
-                bounds: &scalar_bounds,
+                bounds: scalar_bounds,
                 storage,
                 installation: native.installation,
                 harness,
