@@ -150,7 +150,7 @@ fn run_result(result: Result<command::RunResult, Box<command::RunError>>) -> Com
 
 /// Run FSL's checked-package exporter, emit its outcome, and write target
 /// text only after the request assembled successfully.
-#[implements("FR-002-AC-3", "FR-027-AC-1")]
+#[implements("FR-002-AC-3", "FR-027-AC-1", "FR-004-AC-13")]
 pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandResult {
     let mut limits = SpineLimits::default();
     if let Err(error) = apply_export_limits(&options.limits, &mut limits) {
@@ -175,9 +175,15 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
     request.limits = RunLimits::default();
     request.overrides = overrides;
     request.export = Some(options.selection);
-    let runner = match command::run(&request) {
-        Ok(result) => result,
-        Err(error) => {
+    let ran = crate::signals::run_local(|signals| {
+        let cancel = Cancel::new();
+        let _session = signals.activate_reporting(cancel.clone());
+        request.cancel = Some(&cancel);
+        command::run(&request)
+    });
+    let runner = match ran {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) => {
             let hint = export_example_hint(&error.cause);
             let sources = fsl_command::render_sources(error.sources());
             let refusal = CommandResult::document(error.outcome_document()).with_sources(sources);
@@ -186,6 +192,12 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
                 Some(hint) if format == OutputFormat::Text => with_hint_line(refusal, hint),
                 _ => refusal,
             };
+        }
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize process signal handling: {error}"),
+            );
         }
     };
     let Some(document) = runner.outcome else {
