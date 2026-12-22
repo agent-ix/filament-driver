@@ -285,8 +285,6 @@ macro_rules! native_limit_fields_match {
             && left.normalized_scalars == right.normalized_scalars
             && left.unit_edges == right.unit_edges
             && left.value_occurrences == right.value_occurrences
-            && left.work_units == right.work_units
-            && left.result_units == right.result_units
     }};
 }
 
@@ -773,6 +771,11 @@ fn execute_scalar_items(
     scalar: ScalarExecutionInput<'_>,
 ) -> Result<Vec<ScalarExecution>, DriverRefusal> {
     let mut executions = Vec::new();
+    let bounds = filament_exact::Bounds::new(scalar.call.accounting, cancel.clone());
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        scalar.call.storage.builder_bytes,
+    );
     for generated in &generation.items {
         let cg::KindOutput::Kani {
             harness: Some(harness),
@@ -822,12 +825,12 @@ fn execute_scalar_items(
             })?;
             refuse_scalar_if_not_tractable(&cg::KaniExecutableHarness::Scalar(harness), &table)?;
             let receipt = cg::execute_kani_scalar_native(&KaniScalarNativeRequest {
-                cancel,
+                bounds: &bounds,
+                storage: &storage,
                 installation: native.installation,
                 harness,
                 oracle_artifacts: artifacts,
                 operands: &operand_values,
-                scalar_limits: native_scalar_limits(scalar.call.accounting),
                 target_directory: native.target_directory,
             })
             .map_err(DriverRefusal::ScalarNative)?;
@@ -837,6 +840,7 @@ fn execute_scalar_items(
                 harness,
                 &operand_values,
                 scalar.call.accounting,
+                scalar.call.storage.builder_bytes,
             )?;
             Some(receipt)
         } else {
@@ -875,9 +879,10 @@ fn verify_native_receipt(
     artifacts: &[cg::Artifact],
     harness: &cg::KaniScalarObligationHarness,
     operands: &[i64],
-    retained_limits: filament_exact::ScalarLimits,
+    retained_limits: filament_exact::ValueLimits,
+    retained_storage_bytes: u64,
 ) -> Result<(), DriverRefusal> {
-    if !native_limits_match(receipt, &retained_limits) {
+    if !native_limits_match(receipt, &retained_limits, retained_storage_bytes) {
         return Err(DriverRefusal::Fault(
             DriverFault::NativeExecutionLimitsMismatch,
         ));
@@ -893,31 +898,11 @@ fn verify_native_receipt(
 
 fn native_limits_match(
     receipt: &cg::KaniScalarNativeReceipt,
-    retained: &filament_exact::ScalarLimits,
+    retained: &filament_exact::ValueLimits,
+    retained_storage_bytes: u64,
 ) -> bool {
-    let returned = receipt.scalar_limits();
-    let meter = receipt.meter_observation().limits();
-    native_limit_fields_match!(returned, retained) && native_limit_fields_match!(meter, retained)
-}
-
-/// Project the caller's FSL limits into CG's public request type while retaining
-/// every named counter. CG is adding this type's root re-export on main.
-fn native_scalar_limits(
-    limits: filament_exact::ScalarLimits,
-) -> filament_contract_codegen::ScalarLimits {
-    filament_contract_codegen::ScalarLimits {
-        integer_bits: limits.integer_bits,
-        decimal_digits: limits.decimal_digits,
-        scale_expansion: limits.scale_expansion,
-        text_input_bytes: limits.text_input_bytes,
-        text_scalars: limits.text_scalars,
-        normalized_scalars: limits.normalized_scalars,
-        unit_edges: limits.unit_edges,
-        value_occurrences: limits.value_occurrences,
-        work_units: limits.work_units,
-        result_units: limits.result_units,
-        projection_bytes: limits.projection_bytes,
-    }
+    native_limit_fields_match!(receipt.bounds_observation().limits(), retained)
+        && receipt.bounds_observation().storage_bytes() == retained_storage_bytes
 }
 
 #[implements("FR-009-AC-26")]
@@ -952,8 +937,8 @@ fn refuse_scalar_if_not_tractable(
 
 #[cfg(test)]
 fn fsl_limit_fields_match(
-    left: &filament_exact::ScalarLimits,
-    right: &filament_exact::ScalarLimits,
+    left: &filament_exact::ValueLimits,
+    right: &filament_exact::ValueLimits,
 ) -> bool {
     native_limit_fields_match!(left, right)
 }
@@ -1544,7 +1529,7 @@ mod scalar_receipt_tests {
     use filament_contract_codegen::Artifact;
 
     #[test]
-    fn every_named_limit_is_checked_against_the_retained_fsl_value() {
+    fn every_value_limit_is_checked_against_the_retained_fsl_value() {
         fn different_in_range(value: u64) -> u64 {
             if value == u64::MAX {
                 value - 1
@@ -1555,7 +1540,7 @@ mod scalar_receipt_tests {
 
         let retained = fsl_replay_spine::spine::default_accounting(1_000_000);
         assert!(fsl_limit_fields_match(&retained, &retained));
-        for field in 0..10 {
+        for field in 0..8 {
             let mut changed = retained;
             match field {
                 0 => changed.integer_bits = different_in_range(changed.integer_bits),
@@ -1566,9 +1551,7 @@ mod scalar_receipt_tests {
                 5 => changed.normalized_scalars = different_in_range(changed.normalized_scalars),
                 6 => changed.unit_edges = different_in_range(changed.unit_edges),
                 7 => changed.value_occurrences = different_in_range(changed.value_occurrences),
-                8 => changed.work_units = different_in_range(changed.work_units),
-                9 => changed.result_units = different_in_range(changed.result_units),
-                _ => unreachable!("loop ranges over the ten named limits"),
+                _ => unreachable!("loop ranges over the eight value limits"),
             }
             assert!(!fsl_limit_fields_match(&changed, &retained));
         }
@@ -2051,7 +2034,11 @@ mod native_receipt_integration_tests {
             .expect("the routed scalar was executed");
         let receipt = execution.receipt().expect("the native receipt is retained");
         assert_eq!(receipt.operands(), [4, 1]);
-        assert!(native_limits_match(receipt, &call.accounting));
+        assert!(native_limits_match(
+            receipt,
+            &call.accounting,
+            call.storage.builder_bytes,
+        ));
         let native_value = receipt
             .native_outcome()
             .clone()
@@ -2081,7 +2068,7 @@ mod native_receipt_integration_tests {
         ));
 
         let mut different_original_limits = call.accounting;
-        different_original_limits.result_units -= 1;
+        different_original_limits.integer_bits -= 1;
         let harness = match &driven.generation().items[0].output {
             cg::KindOutput::Kani {
                 harness: Some(harness),
@@ -2100,6 +2087,7 @@ mod native_receipt_integration_tests {
             harness,
             execution.operands().values().as_slice(),
             different_original_limits,
+            call.storage.builder_bytes,
         )
         .expect_err("a successful L1 receipt cannot be accepted against retained L0");
         assert_eq!(refusal.stage(), crate::DriverStage::Replay);
