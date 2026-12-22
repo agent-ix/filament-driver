@@ -1405,6 +1405,7 @@ fn project_package_requirements(
         let occurrence = record_occurrence(checked, &key, &key)?;
         let conversion = row
             .conversion_occurrence()
+            .map_err(DriverRefusal::LoweringStopped)?
             .flatten()
             .map(|conversion| record_occurrence(checked, &key, &conversion))
             .transpose()?;
@@ -1425,7 +1426,10 @@ fn project_package_requirements(
                 })
             })
             .collect::<Result<Vec<_>, DriverRefusal>>()?;
-        let Some(result_bound) = row.result_bound_key() else {
+        let Some(result_bound) = row
+            .result_bound_key()
+            .map_err(DriverRefusal::LoweringStopped)?
+        else {
             return Err(DriverRefusal::Fault(
                 DriverFault::RequirementRecordUnresolved {
                     occurrence: key.clone(),
@@ -2600,11 +2604,11 @@ fn route_supported(
     let mut indexes = Vec::new();
     let mut dispositions = Vec::new();
     for settlement in settlements {
-        let Some(cg::ItemSettlement {
-            disposition: cg_disposition @ cg::SettlementDisposition::Supported { backend },
-            ..
-        }) = &settlement.backend
+        let Some(cg::ItemSettlement { disposition, .. }) = settlement.backend
         else {
+            continue;
+        };
+        let cg::SettlementDisposition::Supported { backend } = &disposition else {
             continue;
         };
         let index = settlement.request_index;
@@ -2620,7 +2624,7 @@ fn route_supported(
             ));
         }
         indexes.push(index);
-        let disposition: RouteDisposition = cg_disposition.clone().into();
+        let disposition: RouteDisposition = disposition.into();
         dispositions.push(disposition);
     }
     if dispositions.is_empty() {
