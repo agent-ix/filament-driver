@@ -21,6 +21,12 @@ fn git_source(commit: &str) -> String {
     format!("git+https://github.com/agent-ix/filament-spec-language?rev={SHA}#{commit}")
 }
 
+fn bounded_exec_source(commit: &str) -> String {
+    format!(
+        "git+https://github.com/agent-ix/filament-spec-language?branch=track%2Fbounded-exec#{commit}"
+    )
+}
+
 /// Trace: FR-002-AC-11, a git-pinned lock entry yields the full commit.
 #[trace("FR-002-AC-11")]
 #[test]
@@ -34,6 +40,8 @@ fn a_git_source_lock_entry_yields_the_pinned_commit() {
     };
     assert_eq!(pinned_commit(&source).as_deref(), Ok(SHA));
     assert!(pinned_commit(&git_source(OTHER)).is_err());
+    assert_eq!(pinned_commit(&bounded_exec_source(SHA)).as_deref(), Ok(SHA));
+    assert!(pinned_commit(&bounded_exec_source("not-a-commit")).is_err());
     assert!(pinned_commit("registry+https://example.test").is_err());
 }
 
