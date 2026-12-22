@@ -13,9 +13,9 @@ use filament_contract_codegen::{
 };
 use filament_contract_model::{
     CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedPackageV2, ContractPackageV1, read_checked_package,
+    CheckedPackageV2, ContractPackageV1, read_checked_package_bounded,
 };
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::SourceIdentity;
 use fsl_foundation::diagnostic::StageFailure;
@@ -104,6 +104,8 @@ pub trait Upstream {
         emitted: &EmittedUnit,
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> CheckedPackageDispatchResult;
 
     /// CG's origin-aware conversion of the exact projected descriptor to its
@@ -202,8 +204,10 @@ impl Upstream for FslCg {
         emitted: &EmittedUnit,
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> CheckedPackageDispatchResult {
-        read_checked_package(emitted.package().bytes(), limits, evidence)
+        read_checked_package_bounded(emitted.package().bytes(), limits, evidence, bounds, storage)
     }
 
     fn backend_kind(&self, descriptor: &NegotiationDescriptor) -> Option<BackendKind> {
@@ -272,8 +276,10 @@ impl Upstream for NativeRouteFslCg {
         emitted: &EmittedUnit,
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> CheckedPackageDispatchResult {
-        FslCg.read_package(emitted, limits, evidence)
+        FslCg.read_package(emitted, limits, evidence, bounds, storage)
     }
     fn backend_kind(&self, descriptor: &NegotiationDescriptor) -> Option<BackendKind> {
         FslCg.backend_kind(descriptor)

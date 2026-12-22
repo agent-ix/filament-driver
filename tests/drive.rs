@@ -38,7 +38,7 @@ use filament_driver::{
     ProviderLimits, ProviderManifest, ProviderRequest, RequirementRecordUnresolvedCause,
     ScalarExecutionInput, Upstream, build_registry, drive,
 };
-use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass, ValueLimits};
+use filament_exact::{Bounds, Cancel, CancelCause, Stop, StorageBudget, StorageClass, ValueLimits};
 use filament_exact::{Integer, Value};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::BackendId;
@@ -446,6 +446,8 @@ impl Upstream for Recorder {
         emitted: &EmittedUnit,
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> CheckedPackageDispatchResult {
         self.calls.borrow_mut().push(Call::ReadPackage);
         *self.read_evidence.borrow_mut() = Some(evidence.clone());
@@ -458,7 +460,7 @@ impl Upstream for Recorder {
         );
         match &self.read_answer {
             Some(answer) => answer.clone(),
-            None => FslCg.read_package(emitted, limits, evidence),
+            None => FslCg.read_package(emitted, limits, evidence, bounds, storage),
         }
     }
 
@@ -3088,15 +3090,15 @@ fn tc_004_repeated_manifest_identity_from_negotiation_is_an_internal_fault() {
 
 #[trace("TC-004", "FR-001-AC-22")]
 #[test]
-fn cg_host_allocation_failure_stops_after_negotiation_and_retains_its_owner() {
+fn cg_bounded_stop_stops_after_negotiation_and_retains_its_owner() {
     let registry = build_registry(&[]).expect("an empty registry builds");
     let packages = fsl_model_intake::ModelPackageInput::new();
-    let original = EnvelopeRefusal::ContractPackageHostAllocationFailed {
-        stage: "graph",
-        locus: "graph_node:11".to_owned(),
-        form: "operand_rows".to_owned(),
-        requested: 256,
-        consumed: 4096,
+    let original = EnvelopeRefusal::ValueClausePreflightStopped {
+        stop: Stop::ValueLimit {
+            limit: filament_exact::LimitKind::ValueOccurrences,
+            bound: 0,
+            needed: filament_exact::Needed::Exact(1),
+        },
     };
     let recorder = Recorder {
         negotiate_answer: Some(original.clone()),
@@ -3111,9 +3113,9 @@ fn cg_host_allocation_failure_stops_after_negotiation_and_retains_its_owner() {
     )
     .expect_err("CG's original host allocation failure stops the driver");
     assert_eq!(refusal.stage(), DriverStage::PackageRead);
-    assert_eq!(refusal.code(), "runtime_invariant");
-    assert_eq!(refusal.kind(), OutcomeKind::Fault);
-    assert_eq!(refusal.fsl_category(), Some(Category::InternalFailure));
+    assert_eq!(refusal.code(), "stage_limit_exceeded");
+    assert_eq!(refusal.kind(), OutcomeKind::Limit);
+    assert_eq!(refusal.fsl_category(), Some(Category::Incomplete));
     assert!(refusal.package_read_diagnostic().is_none());
     assert!(refusal.package_read_limit().is_none());
     let DriverRefusal::Envelope(retained) = refusal else {
@@ -3366,24 +3368,15 @@ fn tc_004_e5_refusal_is_a_fault() {
 /// internal driver fault, with the read stage and requested size.
 #[trace("FSpec-FR-330-AC-17")]
 #[test]
-fn e5_host_allocation_failure_is_not_a_package_record() {
+fn e5_reader_stop_preserves_its_owner_record() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
     let packages = fsl_model_intake::ModelPackageInput::new();
-    let failure = filament_contract_model::CheckedPackageHostAllocationFailed {
-        stage: filament_contract_model::PackageReadStage::Envelope,
-        locus: filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::PackageRead(
-                filament_contract_model::PackageReadStage::Envelope,
-                0,
-            ),
-            form: "package_bytes",
-        },
-        requested: 32,
-        consumed: 64,
+    let stop = Stop::Cancelled {
+        cause: CancelCause::Requested,
     };
     let recorder = Recorder {
-        read_answer: Some(CheckedPackageDispatchResult::HostAllocationFailed(failure)),
+        read_answer: Some(CheckedPackageDispatchResult::Stopped(stop.clone())),
         ..Recorder::default()
     };
 
@@ -3395,17 +3388,10 @@ fn e5_host_allocation_failure_is_not_a_package_record() {
         GenerationInput::default(),
     )
     .expect_err("injected host allocation failure stops E5 handoff");
-    match &driven {
-        DriverRefusal::Fault(DriverFault::HostAllocationFailed(actual)) => {
-            assert_eq!(*actual, failure);
-        }
-        other => panic!("unexpected driver outcome {other:?}"),
-    }
+    assert!(matches!(driven, DriverRefusal::HandoffStopped(actual) if actual == stop));
     assert_eq!(driven.stage(), DriverStage::Handoff);
-    assert_eq!(driven.kind(), OutcomeKind::Fault);
-    assert_eq!(driven.code(), "runtime_invariant");
-    assert!(driven.to_string().contains("Envelope"));
-    assert!(driven.to_string().contains("32 bytes"));
+    assert_eq!(driven.kind(), OutcomeKind::Cancelled);
+    assert_eq!(driven.code(), "cancelled");
     assert_eq!(recorder.calls(), [Call::Compile, Call::ReadPackage]);
 }
 

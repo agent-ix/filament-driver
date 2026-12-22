@@ -2,10 +2,10 @@
 //! Authentic FSL source-record witnesses joined to their own strict IR admission.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageHostAllocationFailed, CheckedPackageIncomplete, CheckedPackageReadLimits,
-    CheckedPackageRefusal, CheckedPackageV2, ExactTypeProjection, ExactTypeProjectionBoundedError,
-    SelectedExactIdentities, SelectedSourceRecordMemberRow, SelectedSourceRecordRow,
+    CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageIncomplete,
+    CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2, ExactTypeProjection,
+    ExactTypeProjectionBoundedError, SelectedExactIdentities, SelectedSourceRecordMemberRow,
+    SelectedSourceRecordRow,
 };
 use fsl_package_base::Emission;
 
@@ -20,8 +20,6 @@ pub enum SourceRecordAdmissionErrorCode {
     ReadIncomplete,
     /// The owner operation catalog could not be acquired.
     CatalogUnavailable,
-    /// Host allocation failed during strict package reading.
-    Internal,
     /// Native source-record joining failed or exhausted its allowance.
     Join,
     /// Caller cancellation or storage stopped the bounded operation.
@@ -37,7 +35,6 @@ impl SourceRecordAdmissionErrorCode {
             Self::Join => "join",
             Self::Stopped => "stopped",
             Self::CatalogUnavailable => "catalog_unavailable",
-            Self::Internal => "internal",
         }
     }
 
@@ -47,7 +44,6 @@ impl SourceRecordAdmissionErrorCode {
             Self::ReadRefused,
             Self::ReadIncomplete,
             Self::CatalogUnavailable,
-            Self::Internal,
             Self::Join,
             Self::Stopped,
         ]
@@ -74,9 +70,6 @@ pub enum SourceRecordAdmissionError {
     /// The original operational catalog failure.
     #[error(transparent)]
     CatalogUnavailable(filament_contract_model::CatalogReadError),
-    /// Host allocation failed during strict package reading.
-    #[error("source-record package host allocation failed: {0:?}")]
-    HostAllocationFailed(CheckedPackageHostAllocationFailed),
     /// The native join's original error, including resource cause and source locus.
     #[error("source-record witness join failed: {0}")]
     Join(#[source] ExactTypeProjectionBoundedError),
@@ -94,7 +87,6 @@ impl SourceRecordAdmissionError {
             Self::Join(_) => SourceRecordAdmissionErrorCode::Join,
             Self::Stopped(_) => SourceRecordAdmissionErrorCode::Stopped,
             Self::CatalogUnavailable(_) => SourceRecordAdmissionErrorCode::CatalogUnavailable,
-            Self::HostAllocationFailed(_) => SourceRecordAdmissionErrorCode::Internal,
         }
     }
 }
@@ -165,9 +157,6 @@ pub fn admit_source_records(
         }
         CheckedPackageDispatchResult::CatalogUnavailable(error) => {
             return Err(SourceRecordAdmissionError::CatalogUnavailable(error));
-        }
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
-            return Err(SourceRecordAdmissionError::HostAllocationFailed(failure));
         }
         CheckedPackageDispatchResult::Incomplete(error) => {
             return Err(SourceRecordAdmissionError::ReadIncomplete(error));

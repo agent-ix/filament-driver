@@ -3,7 +3,7 @@
 
 use filament_contract_model::{
     CheckedNodeId, CheckedOccurrenceRole, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, read_checked_package,
+    CheckedPackageReadLimits, read_checked_package_bounded,
 };
 use filament_exact::Cancel;
 use fsl_package_base::Emission;
@@ -76,7 +76,13 @@ pub fn admit_monitor_final_subject<'a>(
 ) -> Result<AdmittedMonitorFinalSubject<'a>, Error> {
     let mut budget = Budget::new(request.limits, cancel);
     budget.visit(0)?;
-    let admitted = match read_checked_package(emission.package().bytes(), read_limits, evidence) {
+    let admitted = match read_checked_package_bounded(
+        emission.package().bytes(),
+        read_limits,
+        evidence,
+        budget.bounds(),
+        budget.native_storage(),
+    ) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
         CheckedPackageDispatchResult::Refused(native) => {
             return Err(Error::EmissionRefused(Box::new(native)));
@@ -84,11 +90,11 @@ pub fn admit_monitor_final_subject<'a>(
         CheckedPackageDispatchResult::CatalogUnavailable(native) => {
             return Err(Error::CatalogUnavailable(native));
         }
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
-            return Err(Error::HostAllocationFailed(failure));
-        }
         CheckedPackageDispatchResult::Incomplete(native) => {
             return Err(Error::EmissionIncomplete(Box::new(native)));
+        }
+        CheckedPackageDispatchResult::Stopped(stop) => {
+            return Err(Error::BoundedStop(stop));
         }
     };
     budget.visit(0)?;

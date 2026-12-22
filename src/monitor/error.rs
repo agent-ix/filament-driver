@@ -4,8 +4,8 @@
 use filament_contract_model::{
     CheckedCallableReadError, CheckedCallableReadErrorCode, CheckedMonitorClockReadError,
     CheckedMonitorClockReadErrorCode, CheckedNodeId, CheckedOperationViewError,
-    CheckedPackageHostAllocationFailed, CheckedPackageIncomplete, CheckedPackageRefusal,
-    ExactTypeProjectionError, ExactTypeProjectionErrorCode, SelectedMonitorTypeClosureErrorCode,
+    CheckedPackageIncomplete, CheckedPackageRefusal, ExactTypeProjectionError,
+    ExactTypeProjectionErrorCode, SelectedMonitorTypeClosureErrorCode,
 };
 use filament_contract_runtime::monitor::ProgramRefusal;
 use filament_exact::InvalidNodeKey;
@@ -160,9 +160,6 @@ pub enum MonitorPreparationError {
     /// The native catalog acquisition failure, separate from malformed input.
     #[error(transparent)]
     CatalogUnavailable(filament_contract_model::CatalogReadError),
-    /// Host allocation failure during strict package acquisition.
-    #[error("monitor emission host allocation failed: {0:?}")]
-    HostAllocationFailed(CheckedPackageHostAllocationFailed),
     /// Original strict native acquisition limit, outside the driver ledger.
     #[error("monitor emission acquisition incomplete: {0:?}")]
     EmissionIncomplete(Box<CheckedPackageIncomplete>),
@@ -322,9 +319,7 @@ impl MonitorPreparationError {
             Self::MissingFinalSubject(_) | Self::EmissionRefused(_) => {
                 MonitorPreparationErrorCode::Selection
             }
-            Self::CatalogUnavailable(_) | Self::HostAllocationFailed(_) => {
-                MonitorPreparationErrorCode::Internal
-            }
+            Self::CatalogUnavailable(_) => MonitorPreparationErrorCode::Internal,
             Self::EmissionIncomplete(_) => MonitorPreparationErrorCode::SizeLimit,
             Self::Program(_) => MonitorPreparationErrorCode::Program,
             Self::OperationRead(_) => MonitorPreparationErrorCode::Internal,

@@ -576,6 +576,7 @@ pub fn drive(
         &emitted_unit,
         input.limits.imports,
         input.limits.package.emit(),
+        &input.cancel,
     )?);
     // E4's source provision is needed through E5 for diagnostics, then the
     // returned CheckedUnit remains the driver's bounded source owner.

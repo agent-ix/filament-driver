@@ -12,7 +12,7 @@ use filament_contract_model::{
     CheckedNodeId, CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageRefusalCause,
     CheckedPackageRefusalCode, CheckedPackageRefusalLocation, JsonPointer,
 };
-use filament_exact::NodeKey;
+use filament_exact::{CancelCause, NodeKey, Stop};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::EmptyBackendIdentity;
 use ix_trace_rs::trace;
@@ -39,13 +39,11 @@ fn current_owner_boundary_catalog_failure_retains_operational_payload() {
 
 #[trace("TC-004", "FR-001-AC-22")]
 #[test]
-fn cg_host_allocation_failure_retains_the_complete_operational_payload() {
-    let original = EnvelopeRefusal::ContractPackageHostAllocationFailed {
-        stage: "checked_term_data",
-        locus: "package_read:checked_term_data:7".to_owned(),
-        form: "tuple_row".to_owned(),
-        requested: 192,
-        consumed: 8192,
+fn cg_reader_stop_retains_the_owner_stop_record() {
+    let original = EnvelopeRefusal::ContractPackageReadStopped {
+        stop: Stop::Cancelled {
+            cause: CancelCause::Requested,
+        },
     };
     let refusal = DriverRefusal::from(original.clone());
     assert_eq!(refusal.envelope_refusal(), Some(&original));
@@ -53,25 +51,15 @@ fn cg_host_allocation_failure_retains_the_complete_operational_payload() {
         panic!("the CG outcome must remain its original typed envelope");
     };
     assert_eq!(retained.as_ref(), &original);
-    assert_eq!(refusal.code(), "runtime_invariant");
+    assert_eq!(refusal.code(), "cancelled");
     assert_eq!(refusal.stage(), DriverStage::PackageRead);
-    assert_eq!(refusal.kind(), OutcomeKind::Fault);
-    assert_eq!(refusal.fsl_category(), Some(Category::InternalFailure));
-    assert_eq!(
-        refusal
-            .fsl_category()
-            .expect("the category is retained")
-            .exit_code(),
-        30
-    );
+    assert_eq!(refusal.kind(), OutcomeKind::Cancelled);
+    assert_eq!(refusal.fsl_category(), Some(Category::Incomplete));
     assert!(refusal.package_read_diagnostic().is_none());
     assert!(refusal.package_read_cause().is_none());
     assert!(refusal.package_read_refusal_projection().is_none());
     assert!(refusal.package_read_limit().is_none());
-    assert_eq!(
-        refusal.to_string(),
-        "CG ContractPackage reader host allocation failed during checked_term_data at `package_read:checked_term_data:7` (tuple_row): requested 192 bytes after 8192 bytes were admitted"
-    );
+    assert!(refusal.to_string().contains("stopped"));
 }
 
 #[trace("FR-001-AC-5")]

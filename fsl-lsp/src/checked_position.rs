@@ -3,15 +3,16 @@
 
 use std::sync::Arc;
 
+use filament_exact::Stop;
 use filament_spec_language::complete::{
-    complete_document, navigate_document, AuthoringDocument, CheckedSourceSpan, CompleteParser,
-    DocumentFailure, NavigationAnswer, PositionProfile, PositionResult,
+    AuthoringDocument, CheckedSourceSpan, CompleteParser, DocumentFailure, NavigationAnswer,
+    PositionProfile, PositionResult, complete_document, navigate_document,
 };
 use fsl_command::command::prepare_check_position;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_replay::spine::{CompileRefusal, FrontEndFailure};
 use fsl_replay::OutcomeDiagnostic;
+use fsl_replay::spine::{CompileRefusal, FrontEndFailure};
 use ix_trace_rs::implements;
 use lsp_types::{CompletionItem, CompletionTextEdit, Location, Position, TextEdit};
 
@@ -200,6 +201,7 @@ fn position_failure(failure: DocumentFailure) -> RpcError {
             ErrorCode::RequestFailed,
             format!("FSL position answer exceeded its limit ({cause:?})"),
         ),
+        DocumentFailure::AuthoringStopped { stop, .. } => bounded_stop_failure(*stop),
         DocumentFailure::NoCheckedView { diagnostics } => {
             let message = diagnostics
                 .into_iter()
@@ -248,9 +250,20 @@ fn stage_failure(failure: &FrontEndFailure) -> RpcError {
         StageFailure::Cancelled(_) => {
             RpcError::new(ErrorCode::RequestCancelled, "Request cancelled")
         }
+        StageFailure::Stopped(stop) => bounded_stop_failure(stop),
         StageFailure::Fault(fault) => RpcError::new(
             ErrorCode::RequestFailed,
             format!("FSL {} ({})", fault.catalog_code(), fault.invariant()),
+        ),
+    }
+}
+
+fn bounded_stop_failure(stop: Stop) -> RpcError {
+    match stop {
+        Stop::Cancelled { .. } => RpcError::new(ErrorCode::RequestCancelled, "Request cancelled"),
+        stop => RpcError::new(
+            ErrorCode::RequestFailed,
+            format!("FSL authoring stopped before producing a complete answer: {stop:?}"),
         ),
     }
 }
