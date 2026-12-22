@@ -238,9 +238,12 @@ fn retained_replay_final_poll_keeps_an_inherited_cancellation() {
 
 #[test]
 #[trace("FR-026-AC-7")]
-fn retained_replay_deadline_is_checked_after_result_serialization() {
-    let guard = crate::signals::DeadlineGuard::new(super::Cancel::new(), std::time::Duration::ZERO)
-        .unwrap();
+fn retained_replay_cancellation_is_checked_after_result_serialization() {
+    let cancel = super::Cancel::new();
+    let signals = crate::signals::SignalContext::default();
+    let session = signals.activate_reporting(cancel.clone());
+    let guard =
+        crate::signals::DeadlineGuard::new(cancel, std::time::Duration::from_secs(5)).unwrap();
     let mut result = super::CommandResult::document(super::OutcomeDocument::new(
         super::Operation::Replay,
         None,
@@ -249,6 +252,40 @@ fn retained_replay_deadline_is_checked_after_result_serialization() {
     result.publication_deadline = Some(super::PublicationDeadline {
         guard,
         path: PathBuf::from("request.json"),
+        _session: session,
+    });
+    let mut published = Vec::new();
+    let category = super::emit_result_with_hook(
+        &result,
+        OutputFormat::Json,
+        |bytes| {
+            published.extend_from_slice(bytes);
+            Ok(())
+        },
+        || signals.request_active_for_test(),
+    );
+    assert_eq!(category, super::Category::Incomplete);
+    let document: serde_json::Value =
+        serde_json::from_slice(&published).expect("typed refusal is published as JSON");
+    assert_eq!(document["category"], "incomplete");
+    assert_eq!(document["diagnostics"][0]["cause"], "requested");
+}
+
+#[test]
+#[trace("FR-026-AC-7")]
+fn retained_replay_deadline_is_checked_after_result_serialization() {
+    let cancel = super::Cancel::new();
+    let guard =
+        crate::signals::DeadlineGuard::new(cancel.clone(), std::time::Duration::ZERO).unwrap();
+    let mut result = super::CommandResult::document(super::OutcomeDocument::new(
+        super::Operation::Replay,
+        None,
+        super::Category::Success,
+    ));
+    result.publication_deadline = Some(super::PublicationDeadline {
+        guard,
+        path: PathBuf::from("request.json"),
+        _session: crate::signals::SignalContext::default().activate_reporting(cancel),
     });
     let mut published = Vec::new();
     let category = super::emit_result_with(&result, OutputFormat::Json, |bytes| {

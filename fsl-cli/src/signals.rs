@@ -159,6 +159,13 @@ impl SignalContext {
         self.register(cancel, true)
     }
 
+    #[cfg(test)]
+    pub(crate) fn request_active_for_test(&self) {
+        for cancel in lock_active(&self.shared).values() {
+            cancel.cancel(CancelCause::Requested);
+        }
+    }
+
     /// An earlier signal may already have stopped provider startup or
     /// negotiation. Catch it here without copying an item-only cancellation.
     #[implements("FR-004-AC-13")]

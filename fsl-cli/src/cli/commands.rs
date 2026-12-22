@@ -1386,7 +1386,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
     };
     match crate::signals::run_local(move |signals| {
         let cancel = Cancel::new();
-        let _session = signals.activate_reporting(cancel.clone());
+        let session = signals.activate_reporting(cancel.clone());
         let _deadline = match crate::signals::DeadlineGuard::new(
             cancel.clone(),
             std::time::Duration::from_millis(caller.deadline_ms()),
@@ -1426,7 +1426,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
             .get("format")
             .and_then(serde_json::Value::as_str);
         if selected == Some("native-frame-replay/1") {
-            return replay_frame(options, &caller, &raw, &cancel, _deadline, format);
+            return replay_frame(options, &caller, &raw, &cancel, _deadline, session, format);
         }
         if let Some(other) =
             selected.filter(|selected| *selected != WireFormat::ReplayRequest.as_str())
@@ -1564,6 +1564,7 @@ fn replay_frame(
     raw: &crate::frame_replay::RawDocument,
     cancel: &Cancel,
     inherited_deadline: crate::signals::DeadlineGuard,
+    reporting_session: crate::signals::ActiveSession,
     format: OutputFormat,
 ) -> CommandResult {
     let mut caller = fsl_replay::CallerLimits::default();
@@ -1694,12 +1695,13 @@ fn replay_frame(
     command_result.publication_deadline = Some(crate::cli::PublicationDeadline {
         guard: shorter_deadline.unwrap_or(inherited_deadline),
         path: options.path.clone(),
+        _session: reporting_session,
     });
     command_result
 }
 
 #[implements("FR-026-AC-2")]
-fn replay_deadline_ms(caller_ms: u64, request_ms: Option<u64>) -> u64 {
+pub(super) fn replay_deadline_ms(caller_ms: u64, request_ms: Option<u64>) -> u64 {
     request_ms.map_or(caller_ms, |request_ms| caller_ms.min(request_ms))
 }
 

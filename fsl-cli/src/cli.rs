@@ -1134,6 +1134,9 @@ struct CommandResult {
 struct PublicationDeadline {
     guard: crate::signals::DeadlineGuard,
     path: PathBuf,
+    // Keep the reporting registration active until the result is serialized
+    // and its last pre-publication cancellation poll has completed.
+    _session: crate::signals::ActiveSession,
 }
 
 impl CommandResult {
@@ -2462,7 +2465,16 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
 fn emit_result_with(
     result: &CommandResult,
     format: OutputFormat,
+    write_primary: impl FnMut(&[u8]) -> io::Result<()>,
+) -> Category {
+    emit_result_with_hook(result, format, write_primary, || {})
+}
+
+fn emit_result_with_hook(
+    result: &CommandResult,
+    format: OutputFormat,
     mut write_primary: impl FnMut(&[u8]) -> io::Result<()>,
+    mut before_publication_poll: impl FnMut(),
 ) -> Category {
     if result.output == CommandOutput::ConfigurationPreflight {
         let mut stderr = io::stderr().lock();
@@ -2514,6 +2526,7 @@ fn emit_result_with(
             .map(|text| text.as_bytes().to_vec())
     };
     let mut category = result.category;
+    before_publication_poll();
     if let Some(expired) = publication_expiration(result, format) {
         return emit_result_with(&expired, format, write_primary);
     }
