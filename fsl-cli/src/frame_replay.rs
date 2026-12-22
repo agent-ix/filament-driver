@@ -28,6 +28,8 @@ pub(crate) enum IntakeError {
     Cancelled(CancelCause),
     #[error("the replay cancellation handle reported no cancellation cause")]
     CancellationCauseMissing,
+    #[error("could not initialize replay request deadline: {0}")]
+    Deadline(String),
     #[error("invalid replay request JSON: {0}")]
     Json(#[from] UniqueJsonError),
     #[error("invalid retained frame replay at {pointer}: {message}")]
@@ -50,7 +52,7 @@ pub(crate) enum IntakeError {
     Transcript(#[from] fsl_replay_base::witness::MalformedTranscript),
     #[error(transparent)]
     Graph(#[from] fsl_package_base::wire_id::WireGraphError),
-    #[error(transparent)]
+    #[error("bounded frame graph projection stopped: {0:?}")]
     BoundedStop(Stop),
     #[error("{0} at /envelope")]
     EnvelopeBound(fsl_replay::BoundExceeded),

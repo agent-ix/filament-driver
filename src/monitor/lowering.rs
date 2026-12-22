@@ -8,7 +8,8 @@ mod operation;
 mod program;
 mod storage;
 
-pub use program::{lower_entries, LoweredBodies, LOWER_FRAME_BYTES};
+pub(in crate::monitor) use program::lower_entries_with_lease_owner;
+pub use program::{LoweredBodies, LOWER_FRAME_BYTES};
 
 use filament_contract_model::{
     CheckedCallable, CheckedCallableIdentity, CheckedNodeId, CheckedPackageV2, CheckedTerm,

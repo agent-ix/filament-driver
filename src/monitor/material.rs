@@ -37,9 +37,9 @@ impl<T: Material + ?Sized> Material for Box<T> {
 impl Material for CheckedNodeId {
     fn inspect_material(&self, budget: &mut Budget<'_>) -> ReadResult {
         let mut pending = Vec::new();
-        let storage_before = budget.storage();
+        let storage_before = budget.scratch_storage();
         let inspected = (|| {
-            budget.push_key(&mut pending, self)?;
+            budget.push_scratch_key(&mut pending, self)?;
             while let Some(node) = pending.pop() {
                 node.package.inspect_material(budget)?;
                 for segment in &node.path {
@@ -50,7 +50,7 @@ impl Material for CheckedNodeId {
                             package.inspect_material(budget)?;
                         }
                         CheckedNodePathSegment::Node(child) => {
-                            budget.push_key(&mut pending, child)?;
+                            budget.push_scratch_key(&mut pending, child)?;
                         }
                     }
                 }
@@ -66,15 +66,15 @@ impl Material for CheckedNodeId {
 impl Material for NodeKey {
     fn inspect_material(&self, budget: &mut Budget<'_>) -> ReadResult {
         let mut pending = Vec::new();
-        let storage_before = budget.storage();
+        let storage_before = budget.scratch_storage();
         let inspected = (|| {
-            budget.push_key(&mut pending, self.view())?;
+            budget.push_scratch_key(&mut pending, self.view())?;
             while let Some(node) = pending.pop() {
                 node.package().inspect_material(budget)?;
                 for segment in node.path() {
                     match segment {
                         PathSegmentView::Text(text) => text.inspect_material(budget)?,
-                        PathSegmentView::Node(child) => budget.push_key(&mut pending, child)?,
+                        PathSegmentView::Node(child) => budget.push_scratch_key(&mut pending, child)?,
                     }
                 }
             }

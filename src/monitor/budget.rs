@@ -23,6 +23,7 @@ pub(super) struct Budget<'a> {
     bounds: Bounds,
     native_storage: StorageBudget,
     leases: LeaseOwner,
+    scratch_leases: LeaseOwner,
 }
 
 impl<'a> Budget<'a> {
@@ -69,6 +70,7 @@ impl<'a> Budget<'a> {
             bounds,
             native_storage,
             leases,
+            scratch_leases: Rc::new(RefCell::new(Vec::new())),
         }
     }
 
@@ -84,6 +86,7 @@ impl<'a> Budget<'a> {
             bounds: selection.bounds.clone(),
             native_storage: selection.storage.clone(),
             leases: selection.lease_owner(),
+            scratch_leases: Rc::new(RefCell::new(Vec::new())),
         })
     }
 
@@ -147,6 +150,52 @@ impl<'a> Budget<'a> {
         Ok(())
     }
 
+    /// Grow a temporary traversal vector whose capacity is released with its
+    /// walk, without attaching its lease to retained request outputs.
+    #[implements("FR-019-AC-2")]
+    pub(super) fn push_scratch_key<T>(
+        &mut self,
+        pending: &mut Vec<T>,
+        node: T,
+    ) -> Result<(), MonitorPreparationError> {
+        let owner = Rc::clone(&self.scratch_leases);
+        self.push_scratch_key_for(&owner, pending, node)
+    }
+
+    pub(super) fn scratch_owner(&self) -> LeaseOwner {
+        Rc::new(RefCell::new(Vec::new()))
+    }
+
+    pub(super) fn push_scratch_key_for<T>(
+        &mut self,
+        owner: &LeaseOwner,
+        pending: &mut Vec<T>,
+        node: T,
+    ) -> Result<(), MonitorPreparationError> {
+        self.visit(1)?;
+        if pending.len() == pending.capacity() {
+            let before = pending.capacity();
+            let slot = size_of::<T>();
+            self.reserve_to_owner(slot, owner)?;
+            if let Err(cause) = pending.try_reserve_exact(1) {
+                return Err(MonitorPreparationError::Allocation(cause));
+            }
+            let extra_slots = pending.capacity() - before - 1;
+            if extra_slots != 0 {
+                let extra = extra_slots.checked_mul(slot).ok_or(
+                    MonitorPreparationError::Storage {
+                        limit: self.limits.storage,
+                        consumed: self.storage(),
+                        next: u64::MAX,
+                    },
+                )?;
+                self.reserve_to_owner(extra, owner)?;
+            }
+        }
+        pending.push(node);
+        Ok(())
+    }
+
     pub(super) fn remaining(&self) -> u64 {
         self.limits.value_occurrences
     }
@@ -157,13 +206,54 @@ impl<'a> Budget<'a> {
     /// Reserve additional live allocation capacity before allocating.
     #[implements("FR-019-AC-2")]
     pub(super) fn reserve_storage(&mut self, bytes: usize) -> Result<(), MonitorPreparationError> {
+        self.reserve_in(bytes, false)
+    }
+
+    #[implements("FR-019-AC-2")]
+    pub(super) fn reserve_scratch_storage(&mut self, bytes: usize) -> Result<(), MonitorPreparationError> {
+        let owner = Rc::clone(&self.scratch_leases);
+        self.reserve_to_owner(bytes, &owner)
+    }
+
+    pub(super) fn reserve_scratch_storage_for(&mut self, bytes: usize, owner: &LeaseOwner) -> Result<(), MonitorPreparationError> {
+        self.reserve_to_owner(bytes, owner)
+    }
+
+    pub(super) fn reserve_scratch_capacity_for<T>(
+        &mut self,
+        capacity: usize,
+        owner: &LeaseOwner,
+    ) -> Result<(), MonitorPreparationError> {
+        let bytes = capacity.checked_mul(size_of::<T>()).ok_or(
+            MonitorPreparationError::Storage {
+                limit: self.limits.storage,
+                consumed: self.storage(),
+                next: u64::MAX,
+            },
+        )?;
+        self.reserve_to_owner(bytes, owner)
+    }
+
+    fn reserve_to_owner(&mut self, bytes: usize, owner: &LeaseOwner) -> Result<(), MonitorPreparationError> {
+        self.visit(0)?;
+        let next = u64::try_from(bytes).unwrap_or(u64::MAX);
+        let lease = self.native_storage.reserve(next).map_err(MonitorPreparationError::BoundedStop)?;
+        owner.borrow_mut().push(lease);
+        Ok(())
+    }
+
+    fn reserve_in(&mut self, bytes: usize, scratch: bool) -> Result<(), MonitorPreparationError> {
         self.visit(0)?;
         let next = u64::try_from(bytes).unwrap_or(u64::MAX);
         let lease = self
             .native_storage
             .reserve(next)
             .map_err(MonitorPreparationError::BoundedStop)?;
-        self.leases.borrow_mut().push(lease);
+        if scratch {
+            self.scratch_leases.borrow_mut().push(lease);
+        } else {
+            self.leases.borrow_mut().push(lease);
+        }
         Ok(())
     }
 
@@ -185,6 +275,21 @@ impl<'a> Budget<'a> {
                 next: u64::MAX,
             })?;
         self.reserve_storage(bytes)
+    }
+
+    #[implements("FR-019-AC-2")]
+    pub(super) fn reserve_scratch_capacity<T>(
+        &mut self,
+        capacity: usize,
+    ) -> Result<(), MonitorPreparationError> {
+        let bytes = capacity
+            .checked_mul(size_of::<T>())
+            .ok_or(MonitorPreparationError::Storage {
+                limit: self.limits.storage,
+                consumed: self.storage(),
+                next: u64::MAX,
+            })?;
+        self.reserve_scratch_storage(bytes)
     }
 
     /// Release actual freed capacity. Cleanup never polls cancellation.
@@ -228,17 +333,72 @@ impl<'a> Budget<'a> {
         Rc::clone(&self.leases)
     }
 
+    /// Give one nested conversion a private scratch lifetime while sharing
+    /// this request's retained output owner, Bounds and StorageBudget.
+    pub(super) fn scratch_scope(&self) -> Self {
+        Self {
+            cancel: self.cancel,
+            limits: self.limits,
+            bounds: self.bounds.clone(),
+            native_storage: self.native_storage.clone(),
+            leases: Rc::clone(&self.leases),
+            scratch_leases: Rc::new(RefCell::new(Vec::new())),
+        }
+    }
+
     /// Release this walk's scratch after its vector has actually been dropped.
+    #[implements("FR-019-AC-2")]
+    pub(super) fn scratch_storage(&self) -> u64 {
+        self.scratch_leases
+            .borrow()
+            .iter()
+            .map(StorageLease::bytes)
+            .sum()
+    }
+
     pub(super) fn release_scratch(&mut self, before: u64) -> Result<(), MonitorPreparationError> {
-        let reserved = self.storage();
-        let Some(released) = reserved.checked_sub(before) else {
+        let current = self.scratch_storage();
+        let Some(released) = current.checked_sub(before) else {
             return Err(MonitorPreparationError::StorageAccounting {
-                reserved,
+                reserved: current,
                 released: before,
             });
         };
         let bytes = usize::try_from(released)
-            .map_err(|_| MonitorPreparationError::StorageAccounting { reserved, released })?;
-        self.release_storage(bytes)
+            .map_err(|_| MonitorPreparationError::StorageAccounting { reserved: current, released })?;
+        let owner = Rc::clone(&self.scratch_leases);
+        self.release_from(&owner, bytes)
+    }
+
+    pub(super) fn release_scratch_storage(&mut self, bytes: usize) -> Result<(), MonitorPreparationError> {
+        let owner = Rc::clone(&self.scratch_leases);
+        self.release_from(&owner, bytes)
+    }
+
+    fn release_from(
+        &mut self,
+        owner: &LeaseOwner,
+        bytes: usize,
+    ) -> Result<(), MonitorPreparationError> {
+        let released = u64::try_from(bytes).unwrap_or(u64::MAX);
+        let reserved = self.storage();
+        if released > reserved {
+            return Err(MonitorPreparationError::StorageAccounting { reserved, released });
+        }
+        let mut remaining = released;
+        while remaining > 0 {
+            let Some(mut lease) = owner.borrow_mut().pop() else {
+                return Err(MonitorPreparationError::StorageAccounting { reserved, released });
+            };
+            let bytes = lease.bytes();
+            if bytes <= remaining {
+                remaining -= bytes;
+            } else {
+                lease.resize(bytes - remaining).map_err(MonitorPreparationError::BoundedStop)?;
+                owner.borrow_mut().push(lease);
+                remaining = 0;
+            }
+        }
+        Ok(())
     }
 }

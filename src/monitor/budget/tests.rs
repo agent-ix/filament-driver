@@ -146,10 +146,10 @@ fn storage_from_an_earlier_phase_remains_charged_to_later_phase() {
         leases.clone(),
     );
     lowering
-        .reserve_storage(64 - usize::try_from(retained).unwrap())
+        .reserve_scratch_storage(64 - usize::try_from(retained).unwrap())
         .unwrap();
     assert!(matches!(
-        lowering.reserve_storage(1),
+        lowering.reserve_scratch_storage(1),
         Err(MonitorPreparationError::BoundedStop(
             filament_exact::Stop::Physical(_)
         ))
@@ -157,10 +157,37 @@ fn storage_from_an_earlier_phase_remains_charged_to_later_phase() {
     assert_eq!(storage.live(), 64);
 
     drop(lowering);
-    assert_eq!(storage.live(), 32, "later phase scratch is released");
+    assert_eq!(storage.live(), retained, "later phase scratch is released");
     drop(arena);
     drop(leases);
     assert_eq!(storage.live(), 0);
+}
+
+#[test]
+#[trace("FR-019-AC-2")]
+fn scratch_release_does_not_release_retained_output_leases() {
+    let cancel = Cancel::new();
+    let slot = size_of::<CheckedNodeId>() as u64;
+    let limits = MonitorPreparationLimits {
+        value_occurrences: 8,
+        storage: 32 + slot,
+    };
+    let storage = StorageBudget::new(StorageClass::Workspace, limits.storage);
+    let mut budget = Budget::with_owners(
+        limits,
+        &cancel,
+        Bounds::new(ValueLimits::default(), cancel.clone()),
+        storage.clone(),
+    );
+    budget.reserve_storage(32).unwrap();
+    let before = budget.scratch_storage();
+    let mut pending = Vec::new();
+    budget.push_scratch_key(&mut pending, key()).unwrap();
+    drop(pending);
+    let retained = budget.lease_owner();
+    budget.release_scratch(before).unwrap();
+    assert_eq!(storage.live(), 32);
+    assert_eq!(retained.borrow().iter().map(StorageLease::bytes).sum::<u64>(), 32);
 }
 
 #[test]

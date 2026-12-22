@@ -5,7 +5,7 @@ use super::{
     ExportOptions, Invocation, LimitOverrides, OptionRefusal, OutputFormat, RunOptions, Scan,
     SpineLimits, Verb,
 };
-use fsl_foundation::{Setting, SettingName};
+use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -152,9 +152,8 @@ fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
             OsString::from(format!("{}=17", setting.name())),
         ])
         .expect("a run accepts an evidence setting");
-        let (limits, value_limits) = super::request_override_maps(&options.limits);
+        let limits = super::request_override_maps(&options.limits);
         assert_eq!(limits, std::collections::BTreeMap::from([(setting, 17)]));
-        assert!(value_limits.is_empty());
     }
 }
 
@@ -166,17 +165,23 @@ fn plain_and_provider_runs_share_the_same_value_limit_owner_map() {
         "value.integer_bits=23".to_owned(),
     ])
     .expect("FSL parses stage and value settings");
-    let (stage, values) = super::request_override_maps(&limits);
-    let plain = super::commands::run_request_overrides(None, &stage, &values);
-    let provider = super::commands::run_request_overrides(None, &stage, &values);
-    assert_eq!(plain.limits, provider.limits);
-    assert_eq!(plain.accounting, provider.accounting);
+    let settings = super::request_override_maps(&limits);
+    let request = super::commands::run_request_overrides(None, &settings);
     assert_eq!(
-        plain
-            .accounting
-            .map(|limits| limits.get(&Setting::ValueIntegerBits)),
-        Some(Some(&23))
+        request.limits,
+        Some(&std::collections::BTreeMap::from([
+            (Setting::S1Nodes, 7),
+            (Setting::ValueIntegerBits, 23),
+        ]))
     );
+}
+
+#[test]
+#[trace("FR-026-AC-2")]
+fn retained_replay_inherits_the_shorter_request_deadline() {
+    assert_eq!(super::commands::replay_deadline_ms(5_000, Some(800)), 800);
+    assert_eq!(super::commands::replay_deadline_ms(800, Some(5_000)), 800);
+    assert_eq!(super::commands::replay_deadline_ms(800, None), 800);
 }
 
 #[test]
@@ -392,7 +397,7 @@ fn relabel_header_replaces_only_the_operation_header() {
 #[test]
 fn unavailable_limit_error_is_generic_and_cli_message_names_operation() {
     let error = filament_driver::LimitError::OperationUnavailable {
-        setting: SettingName::Stage(Setting::ExploreStates),
+        setting: Setting::ExploreStates,
         operation: "run",
     };
     assert_eq!(
@@ -740,7 +745,7 @@ fn run_options_keep_the_requested_engine_and_limits() {
     assert_eq!(
         options.limits.values(),
         &[(
-            fsl_foundation::SettingName::Stage(fsl_foundation::Setting::S1InputBytes),
+            fsl_foundation::Setting::S1InputBytes,
             1024,
         )]
     );

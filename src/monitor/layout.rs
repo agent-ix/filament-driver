@@ -44,35 +44,6 @@ fn integer(text: &str, budget: &mut Budget<'_>) -> Result<Integer, Error> {
     text.parse::<Integer>().map_err(|_| Error::Rational)
 }
 
-/// Derive the `Layout` for the closure's plan.
-///
-/// `expected_time_dimension` is the independently resolved base Time
-/// dimension; a tick unit of any other dimension is a target mismatch.
-pub fn derive_layout(
-    package: &CheckedPackageV2,
-    authority: &AdmittedPlanAuthority,
-    closure: &SelectedMonitorTypeClosure<'_>,
-    entries: Entries,
-    expected_time_dimension: &CheckedNodeId,
-    limits: MonitorPreparationLimits,
-    cancel: &Cancel,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Layout, Error> {
-    derive_layout_with_lease_owner(
-        package,
-        authority,
-        closure,
-        entries,
-        expected_time_dimension,
-        limits,
-        cancel,
-        bounds,
-        storage,
-        super::budget::LeaseOwner::default(),
-    )
-}
-
 #[implements("FR-019-AC-2", "FR-019-AC-9")]
 pub(super) fn derive_layout_with_lease_owner(
     package: &CheckedPackageV2,

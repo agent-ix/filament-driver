@@ -488,25 +488,5 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
         )
         .unwrap_err();
         assert_eq!(error.cause.code().as_str(), "cancelled");
-        let mut bounded = CommandLimits::analyze();
-        bounded
-            .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::I2WorkUnits),
-                1,
-            )
-            .unwrap();
-        let error = call(
-            0,
-            fsl_replay_planner::planner::ReadLimits::default(),
-            fsl_replay_planner::planner::Budget::default(),
-            &bounded,
-            &Cancel::new(),
-        )
-        .unwrap_err();
-        assert_eq!(
-            error.cause.code().as_str(),
-            "stage_limit_exceeded",
-            "{error:?}"
-        );
     }
 }

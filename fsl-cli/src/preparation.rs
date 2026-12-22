@@ -64,7 +64,7 @@ mod tests {
     use super::{driver_limits, refusal};
     use filament_driver::monitor::MonitorPreparationError;
     use fsl_command::command::{CommandLimits, MonitorPreparationLimits};
-    use fsl_foundation::{Setting, SettingName};
+    use fsl_foundation::Setting;
     use ix_trace_rs::trace;
 
     fn caller(storage: u64) -> CommandLimits {
@@ -85,7 +85,7 @@ mod tests {
         );
         let mut raised = caller(1);
         raised
-            .set(SettingName::Stage(Setting::MonitorPreparationCallers), 7)
+            .set(Setting::MonitorPreparationCallers, 7)
             .expect("monitor exposes its caller-count bound");
         let limits = driver_limits(&raised);
         assert_eq!((limits.value_occurrences, limits.storage), (7, 1));

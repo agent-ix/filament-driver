@@ -7,6 +7,7 @@
 //! callback. An operation outside the closed set is a located `Unsupported`.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedNodeId, CheckedOperationMember, CheckedPackageV2, CheckedTerm,
@@ -76,6 +77,7 @@ struct Scope<'a> {
 
 struct Frame<'a> {
     id: FunctionId,
+    leases: super::super::budget::LeaseOwner,
     parameters: Vec<&'a CheckedNodeId>,
     locals: usize,
     scope: Vec<Scope<'a>>,
@@ -95,30 +97,8 @@ struct Lowerer<'a, 'b> {
     shared_inline: BTreeMap<(&'a CheckedNodeId, usize), ExpressionId>,
 }
 
-/// Lower the four monitor entries and every helper function they reach.
-pub fn lower_entries<'a>(
-    package: &'a CheckedPackageV2,
-    closure: &SelectedMonitorTypeClosure<'a>,
-    facts: &ClosureFacts<'_>,
-    limits: MonitorPreparationLimits,
-    cancel: &Cancel,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<LoweredBodies, Error> {
-    lower_entries_with_lease_owner(
-        package,
-        closure,
-        facts,
-        limits,
-        cancel,
-        bounds,
-        storage,
-        super::super::budget::LeaseOwner::default(),
-    )
-}
-
 #[implements("FR-019-AC-2", "FR-019-AC-10")]
-pub(super) fn lower_entries_with_lease_owner<'a>(
+pub(in crate::monitor) fn lower_entries_with_lease_owner<'a>(
     package: &'a CheckedPackageV2,
     closure: &SelectedMonitorTypeClosure<'a>,
     facts: &ClosureFacts<'_>,
@@ -154,8 +134,8 @@ pub(super) fn lower_entries_with_lease_owner<'a>(
         plan.on_gap(),
     ];
     for (index, entry) in entries.iter().enumerate() {
-        lowerer.budget.push_key(&mut lowerer.callees, entry.node_id())?;
-        lowerer.budget.push_key(&mut lowerer.queue, Pending {
+        lowerer.budget.push_scratch_key(&mut lowerer.callees, entry.node_id())?;
+        lowerer.budget.push_scratch_key(&mut lowerer.queue, Pending {
             id: FunctionId(index),
             node: entry.node_id(),
             entry_key: Some(entry.structural_key()),
@@ -167,7 +147,7 @@ pub(super) fn lower_entries_with_lease_owner<'a>(
         let function = lowerer.function(&pending)?;
         if functions.len() <= pending.id.0 {
             while functions.len() <= pending.id.0 {
-                lowerer.budget.push_key(&mut functions, None)?;
+                lowerer.budget.push_scratch_key(&mut functions, None)?;
             }
         }
         functions[pending.id.0] = Some(function);
@@ -181,6 +161,13 @@ pub(super) fn lower_entries_with_lease_owner<'a>(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let expressions = std::mem::take(&mut lowerer.expressions);
+    lowerer.callees = Vec::new();
+    lowerer.queue = Vec::new();
+    lowerer.info = Vec::new();
+    lowerer.shared = BTreeMap::new();
+    lowerer.shared_inline = BTreeMap::new();
+    lowerer.budget.release_scratch(0)?;
     Ok(LoweredBodies {
         entries: Entries {
             init: FunctionId(0),
@@ -189,7 +176,7 @@ pub(super) fn lower_entries_with_lease_owner<'a>(
             on_gap: FunctionId(3),
         },
         functions,
-        expressions: lowerer.expressions,
+        expressions,
     })
 }
 
@@ -251,8 +238,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             return Ok(FunctionId(index));
         }
         let id = FunctionId(self.callees.len());
-        self.budget.push_key(&mut self.callees, node)?;
-        self.budget.push_key(&mut self.queue, Pending {
+        self.budget.push_scratch_key(&mut self.callees, node)?;
+        self.budget.push_scratch_key(&mut self.queue, Pending {
             id,
             node,
             entry_key: None,
@@ -263,8 +250,9 @@ impl<'a, 'b> Lowerer<'a, 'b> {
 
     #[implements("FR-019-AC-2")]
     fn function(&mut self, pending: &Pending<'a>) -> Result<Function, Error> {
+        let frame_leases = self.budget.scratch_owner();
         let (parameters, body) = match pending.entry_body {
-            Some(term) => self.entry_shape(pending.node, term)?,
+            Some(term) => self.entry_shape(pending.node, term, &frame_leases)?,
             None => {
                 let search_bound = self.budget.remaining();
                 let read = self.package.source_callable(pending.node, search_bound)?;
@@ -275,7 +263,10 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                     return Err(self.unsupported(pending.node));
                 }
                 self.budget
-                    .reserve_capacity::<&CheckedNodeId>(callable.parameters.len())?;
+                    .reserve_scratch_capacity_for::<&CheckedNodeId>(
+                        callable.parameters.len(),
+                        &frame_leases,
+                    )?;
                 let parameters: Vec<&'a CheckedNodeId> = callable
                     .parameters
                     .iter()
@@ -293,6 +284,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         }
         let mut frame = Frame {
             id: pending.id,
+            leases: Rc::clone(&frame_leases),
             parameters,
             locals: 0,
             scope: Vec::new(),
@@ -304,19 +296,22 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             .or_else(|| self.package.structural_key(pending.node))
             .ok_or_else(|| self.invalid(pending.node))?;
         let key = key::own_key(original, &mut self.budget)?;
-        Ok(Function {
+        let function = Function {
             key,
             parameters: types,
             result: self.expressions[body.0].value_type.clone(),
             body,
-        })
+        };
+        drop(frame);
+        Ok(function)
     }
 
     #[allow(clippy::type_complexity)]
     fn entry_shape(
-        &self,
+        &mut self,
         node: &'a CheckedNodeId,
         term: &'a CheckedTerm,
+        frame_leases: &super::super::budget::LeaseOwner,
     ) -> Result<(Vec<&'a CheckedNodeId>, &'a CheckedNodeId), Error> {
         let CheckedTerm::Aggregate { members, .. } = term else {
             return Err(Error::InvalidAdmittedEntry {
@@ -330,7 +325,10 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                     CheckedBindingNameKind::Parameters,
                     CheckedTerm::Aggregate { members, .. },
                 )) => {
-                    self.budget.reserve_capacity::<&CheckedNodeId>(members.len())?;
+                    self.budget.reserve_scratch_capacity_for::<&CheckedNodeId>(
+                        members.len(),
+                        frame_leases,
+                    )?;
                     let mut list = Vec::with_capacity(members.len());
                     for member in members {
                         let CheckedTerm::Reference { target } = member else {
@@ -545,7 +543,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let key = key::own_key(original, &mut self.budget)?;
         let id = ExpressionId(self.expressions.len());
         let free_capacity = self.analysis_capacity(&operation);
-        self.budget.reserve_capacity::<usize>(free_capacity)?;
+        self.budget.reserve_scratch_capacity::<usize>(free_capacity)?;
         let info = self.analyze(&operation, free_capacity);
         let body_path_len = match body_path_index {
             Some(_) => 1,
@@ -562,7 +560,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         } else {
             Vec::new()
         };
-        self.budget.push_key(&mut self.info, info)?;
+        self.budget.push_scratch_key(&mut self.info, info)?;
         self.budget.push_key(&mut self.expressions, Expression {
             key,
             body_path,
@@ -610,7 +608,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                         value_type,
                         Operation::Literal(literal),
                     )?;
-                    self.budget.reserve_storage(
+                    self.budget.reserve_scratch_storage(
                         std::mem::size_of::<((&CheckedNodeId, usize), ExpressionId)>()
                             + 3 * std::mem::size_of::<usize>(),
                     )?;
@@ -664,9 +662,10 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         frame: &mut Frame<'a>,
         node: &'a CheckedNodeId,
     ) -> Result<ExpressionId, Error> {
-        self.budget.reserve_storage(LOWER_FRAME_BYTES)?;
+        let mut frame_budget = self.budget.scratch_scope();
+        frame_budget.reserve_scratch_storage(LOWER_FRAME_BYTES)?;
         let lowered = self.lower_node(frame, node);
-        self.budget.release_storage(LOWER_FRAME_BYTES)?;
+        frame_budget.release_scratch_storage(LOWER_FRAME_BYTES)?;
         lowered
     }
 
@@ -714,13 +713,14 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             }
             _ => return Err(self.unsupported(node)),
         };
-        self.budget.reserve_storage(
+        self.budget.reserve_scratch_storage_for(
             std::mem::size_of::<(&CheckedNodeId, ExpressionId)>()
                 + 3 * std::mem::size_of::<usize>(),
+            &frame.leases,
         )?;
         frame.memo.insert(structural, id);
         if self.info[id.0].closed {
-            self.budget.reserve_storage(
+            self.budget.reserve_scratch_storage(
                 std::mem::size_of::<(&CheckedNodeId, ExpressionId)>()
                     + 3 * std::mem::size_of::<usize>(),
             )?;
@@ -780,7 +780,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         };
         frame.locals += 1;
         let level = (frame.parameters.len() + frame.scope.len()) as u64;
-        self.budget.push_key(&mut frame.scope, Scope {
+        self.budget.push_scratch_key_for(&frame.leases, &mut frame.scope, Scope {
             name,
             level,
             local,

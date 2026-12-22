@@ -55,12 +55,8 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
     if options.providers.given() {
         return run_with_providers(options, config, clocks, &selected);
     }
-    let (request_limits, request_value_limits) = request_override_maps(&options.limits);
-    let overrides = run_request_overrides(
-        clocks.as_deref(),
-        &request_limits,
-        &request_value_limits,
-    );
+    let request_limits = request_override_maps(&options.limits);
+    let overrides = run_request_overrides(clocks.as_deref(), &request_limits);
     let negotiation = match filament_driver::AnalyzeNegotiation::fsl() {
         Ok(negotiation) => negotiation,
         Err(error) => {
@@ -155,7 +151,7 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
     if let Err(error) = apply_export_limits(&options.limits, &mut limits) {
         return CommandResult::input_refusal(Operation::Export, error);
     }
-    let (request_limits, _) = request_override_maps(&options.limits);
+    let request_limits = request_override_maps(&options.limits);
     let overrides = command::RequestOverrides {
         output: options.output.as_deref(),
         limits: (!request_limits.is_empty()).then_some(&request_limits),
@@ -273,7 +269,7 @@ pub(super) fn compile(options: CompileOptions, format: OutputFormat) -> CommandR
     if let Err(error) = apply_frontend_limits(&options.limits, &mut limits, "compile") {
         return CommandResult::input_refusal(Operation::Package, error);
     }
-    let (request_limits, _) = request_override_maps(&options.limits);
+    let request_limits = request_override_maps(&options.limits);
     let overrides = command::RequestOverrides {
         clocks: clocks.as_deref(),
         output: options.output.as_deref(),
@@ -1278,17 +1274,13 @@ fn run_with_providers(
     clocks: Option<Box<serde_json::value::RawValue>>,
     selected: &command::LinkedExecution,
 ) -> CommandResult {
-    let (request_limits, request_value_limits) = request_override_maps(&options.limits);
+    let request_limits = request_override_maps(&options.limits);
     let ran = with_started_providers(
         config,
         &options.providers,
         true,
         move |negotiation, engines, provider_options, cancel, signals| {
-            let overrides = run_request_overrides(
-                clocks.as_deref(),
-                &request_limits,
-                &request_value_limits,
-            );
+            let overrides = run_request_overrides(clocks.as_deref(), &request_limits);
             let mut request = command::RunRequest::new(&options.path, negotiation);
             request.limits = options.intake_limits;
             request.overrides = overrides;
@@ -1311,12 +1303,10 @@ fn run_with_providers(
 pub(super) fn run_request_overrides<'a>(
     clocks: Option<&'a serde_json::value::RawValue>,
     limits: &'a BTreeMap<fsl_foundation::Setting, u64>,
-    value_limits: &'a BTreeMap<AccountingSetting, u64>,
 ) -> command::RequestOverrides<'a> {
     command::RequestOverrides {
         clocks,
         limits: (!limits.is_empty()).then_some(limits),
-        accounting: (!value_limits.is_empty()).then_some(value_limits),
         ..Default::default()
     }
 }
@@ -1361,10 +1351,18 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
     match crate::signals::run_local(move |signals| {
         let cancel = Cancel::new();
         let _session = signals.activate_reporting(cancel.clone());
-        let _deadline = crate::signals::DeadlineGuard::new(
+        let _deadline = match crate::signals::DeadlineGuard::new(
             cancel.clone(),
             std::time::Duration::from_millis(caller.deadline_ms()),
-        );
+        ) {
+            Ok(deadline) => deadline,
+            Err(error) => {
+                return CommandResult::failure(
+                    Category::InternalFailure,
+                    format!("could not initialize replay deadline: {error}"),
+                );
+            }
+        };
         let raw = match crate::frame_replay::read(
             &options.path,
             RunLimits::default().request_bytes,
@@ -1374,30 +1372,37 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
             // Reading and syntax failures cannot identify a retained frame.
             // A duplicate is rejected here because it can change selection.
             Err(IntakeError::Read(_) | IntakeError::Bytes { .. }) => {
-                return Some(replay_generic_in_session(
+                return replay_generic_in_session(
                     options, caller, config, format, &cancel, &signals,
-                ));
+                );
             }
             Err(IntakeError::Json(error))
                 if !matches!(error, UniqueJsonError::Duplicate { .. }) =>
             {
-                return Some(replay_generic_in_session(
+                return replay_generic_in_session(
                     options, caller, config, format, &cancel, &signals,
-                ));
+                );
             }
-            Err(error) => return Some(frame_intake_refusal(error, &options.path, format)),
+            Err(error) => return frame_intake_refusal(error, &options.path, format),
         };
         let selected = raw
             .value()
             .get("format")
             .and_then(serde_json::Value::as_str);
         if selected == Some("native-frame-replay/1") {
-            return Some(replay_frame(options, &caller, &raw, &cancel, format));
+            return replay_frame(
+                options,
+                &caller,
+                &raw,
+                &cancel,
+                &_deadline,
+                format,
+            );
         }
         if let Some(other) =
             selected.filter(|selected| *selected != WireFormat::ReplayRequest.as_str())
         {
-            return Some(with_format(
+            return with_format(
                 CommandResult::unknown_format_refusal(
                     Operation::Replay,
                     format!(
@@ -1407,18 +1412,18 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
                     ),
                 ),
                 format,
-            ));
+            );
         }
-        Some(replay_generic_in_session(
+        replay_generic_in_session(
             options,
             caller,
             config,
             format,
             &cancel,
             &signals,
-        ))
+        )
     }) {
-        Ok(Some(result)) => result,
+        Ok(result) => result,
         Err(error) => CommandResult::failure(
             Category::InternalFailure,
             format!("could not initialize process signal handling: {error}"),
@@ -1473,13 +1478,14 @@ fn replay_generic_in_session(
         ..fsl_analyze::provider::ProviderOptions::default()
     };
     let _ = (negotiation, engines, provider_options);
-    let ran = command::replay_with_limits_and_cancel(&path, RunLimits::default(), &caller, cancel);
+    let replayed = command::replay_with_limits_and_cancel(
+        &path,
+        RunLimits::default(),
+        &caller,
+        cancel,
+    );
     providers.close();
-    let written = match ran {
-        Ok(written) => written,
-        Err(error) => return error.into_result(Operation::Replay),
-    };
-    match written {
+    match replayed {
         Ok(result) => match result.outcome {
             Some(document) => with_format(CommandResult::document(document), format),
             None => native_result(result.value.as_value().clone(), result.exit_code),
@@ -1507,6 +1513,9 @@ pub(super) fn frame_intake_refusal(
         | IntakeError::EnvelopeBound(bound) => fsl_replay::ReplayRefusal::Request(
             fsl_replay_base::request::ReplayRequestRefusal::BoundExceeded(bound),
         ),
+        IntakeError::Deadline(error) => {
+            return CommandResult::failure(Category::InternalFailure, error);
+        }
         other => {
             return with_format(
                 CommandResult::input_refusal(Operation::Replay, other.to_string()),
@@ -1538,6 +1547,7 @@ fn replay_frame(
     command_limits: &CommandLimits,
     raw: &crate::frame_replay::RawDocument,
     cancel: &Cancel,
+    inherited_deadline: &crate::signals::DeadlineGuard,
     format: OutputFormat,
 ) -> CommandResult {
     let mut caller = fsl_replay::CallerLimits::default();
@@ -1574,18 +1584,47 @@ fn replay_frame(
             limits.dependent_bytes,
             cancel,
         )?;
+        let request_deadline = wire
+            .stage_limits
+            .get(fsl_foundation::Setting::EvaluationDeadlineMs.name())
+            .copied();
+        let effective_deadline = replay_deadline_ms(command_limits.deadline_ms(), request_deadline);
+        let request_guard = (effective_deadline < command_limits.deadline_ms())
+            .then(|| inherited_deadline.shorter(std::time::Duration::from_millis(effective_deadline)))
+            .transpose()
+            .map_err(|error| crate::frame_replay::IntakeError::Deadline(error.to_string()))?;
+        if request_guard
+            .as_ref()
+            .and_then(crate::signals::DeadlineGuard::poll)
+            .is_some()
+        {
+            return Err(crate::frame_replay::IntakeError::Cancelled(
+                cancel.cause().unwrap_or(filament_exact::CancelCause::Deadline),
+            ));
+        }
         let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
             wire.package.bytes(),
             &bounds,
             &storage,
         )?;
         let packet = transport.packet(&graph, caller.replay, cancel)?;
-        Ok::<_, crate::frame_replay::IntakeError>((wire, packet, bounds, storage))
+        Ok::<_, crate::frame_replay::IntakeError>((wire, packet, bounds, storage, request_guard))
     };
-    let (wire, packet, bounds, storage) = match intake() {
+    let (wire, packet, bounds, storage, shorter_deadline) = match intake() {
         Ok(pair) => pair,
         Err(error) => return frame_intake_refusal(error, &options.path, format),
     };
+    let deadline_cause = shorter_deadline
+        .as_ref()
+        .and_then(crate::signals::DeadlineGuard::poll)
+        .or_else(|| inherited_deadline.poll());
+    if let Some(cause) = deadline_cause {
+        return frame_native_refusal(
+            &fsl_replay::ReplayRefusal::Cancelled(cause),
+            &options.path,
+            format,
+        );
+    }
     let prepared = match filament_driver::prepare_retained_frame_e9(wire, packet, &caller, cancel) {
         Ok(result) => result,
         Err(error) => return frame_codegen_refusal(error, &options.path, format),
@@ -1624,7 +1663,19 @@ fn replay_frame(
             return with_format(CommandResult::document(error.outcome_document()), format);
         }
     };
-    match serde_json::from_str(&row) {
+    let decoded = serde_json::from_str(&row);
+    let cause = shorter_deadline
+        .as_ref()
+        .and_then(crate::signals::DeadlineGuard::poll)
+        .or_else(|| inherited_deadline.poll());
+    if let Some(cause) = cause {
+        return frame_native_refusal(
+            &fsl_replay::ReplayRefusal::Cancelled(cause),
+            &options.path,
+            format,
+        );
+    }
+    match decoded {
         Ok(row) => with_format(
             CommandResult::document(OutcomeDocument::from_replay_with_row(result.result(), row)),
             format,
@@ -1634,6 +1685,11 @@ fn replay_frame(
             format!("native replay row is invalid JSON: {error}"),
         ),
     }
+}
+
+#[implements("FR-026-AC-2")]
+fn replay_deadline_ms(caller_ms: u64, request_ms: Option<u64>) -> u64 {
+    request_ms.map_or(caller_ms, |request_ms| caller_ms.min(request_ms))
 }
 
 #[implements("FR-026-AC-6", "FR-026-AC-7")]

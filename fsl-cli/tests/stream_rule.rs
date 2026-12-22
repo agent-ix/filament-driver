@@ -251,7 +251,7 @@ fn replay_input_bytes_is_accepted_by_analyze_and_replay_not_monitor() {
 #[trace("TC-010", "FR-003-AC-12")]
 fn each_operation_accepts_its_exact_command_limit_set() {
     use fsl_command::command::{CommandLimits, MonitorPreparationLimits};
-    use fsl_foundation::{AccountingSetting, Setting, SettingName};
+    use fsl_foundation::Setting;
 
     let directory = empty_directory();
     let monitor = CommandLimits::monitor(MonitorPreparationLimits {
@@ -264,15 +264,7 @@ fn each_operation_accepts_its_exact_command_limit_set() {
         ("replay", CommandLimits::replay()),
     ];
     for (verb, limits) in &operations {
-        let names = Setting::ALL
-            .iter()
-            .map(|setting| SettingName::Stage(*setting))
-            .chain(
-                AccountingSetting::ALL
-                    .iter()
-                    .map(|setting| SettingName::Accounting(*setting)),
-            );
-        for name in names {
+        for name in Setting::ALL {
             let operand = format!("{}=7", name.name());
             let output = fsl_in(
                 directory.path(),
@@ -286,10 +278,7 @@ fn each_operation_accepts_its_exact_command_limit_set() {
                 ],
             );
             let shown = message(&document(&output));
-            let accepted = match name {
-                SettingName::Stage(setting) => limits.exposes(setting),
-                SettingName::Accounting(_) => true,
-            };
+            let accepted = limits.exposes(*name) || name.name().starts_with("value.");
             assert_eq!(output.status.code(), Some(20), "{verb} {operand}: {shown}");
             if accepted {
                 assert!(

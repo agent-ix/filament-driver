@@ -166,31 +166,6 @@ fn units(
     Ok(UnitTable::declared(&graph))
 }
 
-/// Build the retained type environment: source records, tuples and unions from
-/// the admitted producer rows, and the closure's unit table.
-/// `package` is the closure's original admitted owner, used for typed source
-/// diagnostics when a clock-bearing declaration has no runtime value form.
-pub fn build_type_environment(
-    package: &CheckedPackageV2,
-    closure: &SelectedMonitorTypeClosure<'_>,
-    facts: &ClosureFacts<'_>,
-    limits: MonitorPreparationLimits,
-    cancel: &Cancel,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<TypeEnvironment, Error> {
-    build_type_environment_with_lease_owner(
-        package,
-        closure,
-        facts,
-        limits,
-        cancel,
-        bounds,
-        storage,
-        super::budget::LeaseOwner::default(),
-    )
-}
-
 #[implements("FR-019-AC-2")]
 pub(super) fn build_type_environment_with_lease_owner(
     package: &CheckedPackageV2,

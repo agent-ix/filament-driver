@@ -504,6 +504,8 @@ pub struct ScalarExecution {
     cancel: Cancel,
     /// Exact FSL replay limits retained alongside the native observation.
     replay_limits: fsl_replay_base::bounds::ReplayLimits,
+    /// Effective shared request storage ceiling used by the receipt.
+    storage_bytes: u64,
     /// The FSL requirement occurrence selected for this routed item.
     occurrence: ScalarOccurrence,
     /// Concrete FSL-bound operands in the generated harness argument order.
@@ -536,6 +538,11 @@ impl ScalarExecution {
     /// Caller replay limits retained with this execution.
     pub fn replay_limits(&self) -> fsl_replay_base::bounds::ReplayLimits {
         self.replay_limits
+    }
+
+    /// Effective storage ceiling shared by import and scalar phases.
+    pub fn storage_bytes(&self) -> u64 {
+        self.storage_bytes
     }
 
     /// Exact occurrence selected for this request item.
@@ -903,7 +910,7 @@ fn execute_scalar_items(
                 harness,
                 &operand_values,
                 scalar.call.accounting,
-                scalar.call.storage.builder_bytes,
+                storage.bound(),
             )?;
             Some(receipt)
         } else {
@@ -915,6 +922,7 @@ fn execute_scalar_items(
             environment: scalar.environment.clone(),
             cancel: cancel.clone(),
             replay_limits: scalar.replay_limits,
+            storage_bytes: storage.bound(),
             occurrence,
             operands: bound.clone(),
             receipt,
@@ -2125,7 +2133,7 @@ mod native_receipt_integration_tests {
         assert!(native_limits_match(
             receipt,
             &call.accounting,
-            call.storage.builder_bytes,
+            execution.storage_bytes(),
         ));
         let native_value = receipt
             .native_outcome()
@@ -2175,7 +2183,7 @@ mod native_receipt_integration_tests {
             harness,
             execution.operands().values().as_slice(),
             different_original_limits,
-            call.storage.builder_bytes,
+            execution.storage_bytes(),
         )
         .expect_err("a successful L1 receipt cannot be accepted against retained L0");
         assert_eq!(refusal.stage(), crate::DriverStage::Replay);

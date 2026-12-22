@@ -2,6 +2,7 @@
 //! Fallible, charged driver-owned vector and text storage.
 
 use super::{Budget, Error};
+use ix_trace_rs::implements;
 
 fn overflow(budget: &Budget<'_>) -> Error {
     Error::Storage {
@@ -11,11 +12,32 @@ fn overflow(budget: &Budget<'_>) -> Error {
     }
 }
 
+#[implements("FR-019-AC-2")]
 pub(super) fn push<T>(
     values: &mut Vec<T>,
     value: T,
     budget: &mut Budget<'_>,
     reservation: &mut usize,
+) -> Result<(), Error> {
+    push_charged(values, value, budget, reservation, false)
+}
+
+#[implements("FR-019-AC-2")]
+pub(super) fn push_scratch<T>(
+    values: &mut Vec<T>,
+    value: T,
+    budget: &mut Budget<'_>,
+    reservation: &mut usize,
+) -> Result<(), Error> {
+    push_charged(values, value, budget, reservation, true)
+}
+
+fn push_charged<T>(
+    values: &mut Vec<T>,
+    value: T,
+    budget: &mut Budget<'_>,
+    reservation: &mut usize,
+    scratch: bool,
 ) -> Result<(), Error> {
     budget.visit(1)?;
     if values.len() == values.capacity() {
@@ -26,16 +48,18 @@ pub(super) fn push<T>(
         let bytes = additional
             .checked_mul(size_of::<T>())
             .ok_or_else(|| overflow(budget))?;
-        budget.reserve_storage(bytes)?;
+        if scratch { budget.reserve_scratch_storage(bytes)?; } else { budget.reserve_storage(bytes)?; }
         if let Err(error) = values.try_reserve_exact(additional) {
-            budget.release_storage(bytes)?;
+            if !scratch {
+                budget.release_storage(bytes)?;
+            }
             return Err(Error::Allocation(error));
         }
         let actual = (values.capacity() - old)
             .checked_mul(size_of::<T>())
             .ok_or_else(|| overflow(budget))?;
         if actual > bytes {
-            budget.reserve_storage(actual - bytes)?;
+            if scratch { budget.reserve_scratch_storage(actual - bytes)?; } else { budget.reserve_storage(actual - bytes)?; }
         }
         *reservation = reservation
             .checked_add(actual)

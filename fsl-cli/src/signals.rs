@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,23 +38,68 @@ pub(crate) struct SignalContext {
 /// Cancels one request when its route deadline expires. Dropping the guard
 /// wakes and joins the timer, so completed requests leave no sleeping worker.
 pub(crate) struct DeadlineGuard {
+    cancel: Cancel,
+    started: Instant,
+    deadline: Instant,
     stop: Option<Sender<()>>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl DeadlineGuard {
     #[implements("FR-026-AC-2")]
-    pub(crate) fn new(cancel: Cancel, duration: Duration) -> Self {
+    pub(crate) fn new(cancel: Cancel, duration: Duration) -> std::io::Result<Self> {
+        let started = Instant::now();
+        let deadline = started.checked_add(duration).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "request deadline cannot be represented by the host clock",
+            )
+        })?;
+        Self::until(cancel, started, deadline)
+    }
+
+    #[implements("FR-026-AC-2")]
+    pub(crate) fn shorter(&self, duration: Duration) -> std::io::Result<Self> {
+        let deadline = self
+            .started
+            .checked_add(duration)
+            .unwrap_or(self.deadline)
+            .min(self.deadline);
+        Self::until(self.cancel.clone(), self.started, deadline)
+    }
+
+    #[implements("FR-026-AC-2")]
+    fn until(cancel: Cancel, started: Instant, deadline: Instant) -> std::io::Result<Self> {
+        let duration = deadline.saturating_duration_since(Instant::now());
         let (stop, receiver) = mpsc::channel();
-        let worker = std::thread::spawn(move || {
+        let worker_cancel = cancel.clone();
+        let worker = std::thread::Builder::new()
+            .name("fsl-request-deadline".to_owned())
+            .spawn(move || {
             if receiver.recv_timeout(duration).is_err() {
-                cancel.cancel(CancelCause::Deadline);
+                worker_cancel.cancel(CancelCause::Deadline);
             }
-        });
-        Self {
+        })?;
+        Ok(Self {
+            cancel,
+            started,
+            deadline,
             stop: Some(stop),
             worker: Some(worker),
+        })
+    }
+
+    #[implements("FR-026-AC-2")]
+    pub(crate) fn poll(&self) -> Option<CancelCause> {
+        self.poll_at(Instant::now())
+    }
+
+    fn poll_at(&self, now: Instant) -> Option<CancelCause> {
+        if now >= self.deadline {
+            self.cancel.cancel(CancelCause::Deadline);
         }
+        self.cancel.poll();
+        self.cancel.cause()
     }
 }
 
@@ -339,6 +384,19 @@ mod tests {
 
     use super::{lock_active, SignalContext};
     use filament_exact::Cancel;
+    use ix_trace_rs::trace;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    #[trace("FR-026-AC-2")]
+    fn deadline_guard_poll_stops_at_the_deadline_even_before_timer_wakes() {
+        let cancel = Cancel::new();
+        let guard = super::DeadlineGuard::new(cancel.clone(), Duration::from_secs(60))
+            .expect("the test can start the short-lived deadline worker");
+        let future = Instant::now() + Duration::from_secs(61);
+        assert_eq!(guard.poll_at(future), Some(filament_exact::CancelCause::Deadline));
+        assert_eq!(cancel.cause(), Some(filament_exact::CancelCause::Deadline));
+    }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn read_child_output(child: &mut std::process::Child) -> (Vec<u8>, Vec<u8>) {

@@ -25,7 +25,7 @@ use fsl_foundation::diagnostic::Staged;
 use fsl_foundation::source::{SourceReadCause, SourceReadError, SourceReadRefusal};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{
-    AccountingSetting, Setting, SettingLimits, SettingName, Source, SourceIdentity, UsageCause,
+    Setting, SettingLimits, Source, SourceIdentity, UsageCause,
     UsageRefusal,
 };
 use fsl_replay::OutcomeDocument;
@@ -960,7 +960,7 @@ fn run_setting_names(engine: ExecutionEngine) -> Vec<&'static str> {
     if engine == ExecutionEngine::Jit {
         names.extend(command::accepted_settings(RunRoute::Call));
     }
-    names.into_iter().map(SettingName::name).collect()
+    names.into_iter().map(Setting::name).collect()
 }
 
 /// The settings an `analyze`, `prove`, `monitor` or `replay` run takes from a caller:
@@ -969,7 +969,12 @@ fn run_setting_names(engine: ExecutionEngine) -> Vec<&'static str> {
 /// settings every operation exposes.
 fn command_setting_names(base: &CommandLimits) -> Vec<&'static str> {
     let mut names = setting_names(base);
-    names.extend(AccountingSetting::ALL.iter().map(|setting| setting.name()));
+    names.extend(
+        Setting::ALL
+            .iter()
+            .map(|setting| setting.name())
+            .filter(|name| name.starts_with("value.")),
+    );
     names
 }
 
@@ -1053,20 +1058,8 @@ fn apply_export_limits(
 #[implements("FR-003-AC-12")]
 fn request_override_maps(
     overrides: &LimitOverrides,
-) -> (BTreeMap<Setting, u64>, BTreeMap<AccountingSetting, u64>) {
-    let mut limits = BTreeMap::new();
-    let mut value_limits = BTreeMap::new();
-    for (name, value) in overrides.values() {
-        match name {
-            SettingName::Stage(setting) => {
-                limits.insert(*setting, *value);
-            }
-            SettingName::Accounting(setting) => {
-                value_limits.insert(*setting, *value);
-            }
-        }
-    }
-    (limits, value_limits)
+) -> BTreeMap<Setting, u64> {
+    overrides.values().iter().copied().collect()
 }
 
 impl RunOptions {
