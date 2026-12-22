@@ -574,11 +574,11 @@ fn replay_transport(directory: &Path, package: &Value, wire: &ReplayRequestWire)
         .collect::<serde_json::Map<_, _>>()
         .into();
     let limits = wire.value_limits;
-    request["value_limits"] = json!({
-        "integer_bits":limits.integer_bits.to_string(), "decimal_digits":limits.decimal_digits.to_string(),
-        "scale_expansion":limits.scale_expansion.to_string(), "text_input_bytes":limits.text_input_bytes.to_string(),
-        "text_scalars":limits.text_scalars.to_string(), "normalized_scalars":limits.normalized_scalars.to_string(),
-        "unit_edges":limits.unit_edges.to_string(), "value_occurrences":limits.value_occurrences.to_string(),
+    request["evaluation_bounds"] = json!({
+        "value.integer_bits":limits.integer_bits.to_string(), "value.decimal_digits":limits.decimal_digits.to_string(),
+        "value.scale_expansion":limits.scale_expansion.to_string(), "value.text_input_bytes":limits.text_input_bytes.to_string(),
+        "value.text_scalars":limits.text_scalars.to_string(), "value.normalized_scalars":limits.normalized_scalars.to_string(),
+        "value.unit_edges":limits.unit_edges.to_string(), "value.value_occurrences":limits.value_occurrences.to_string(),
     });
     assert!(wire.declared_domains.is_empty() && wire.profile_selections.is_empty());
     assert!(
@@ -731,6 +731,48 @@ fn a_replay_request_over_a_compiled_package_replays() {
         &replay(&write(directory.path(), "clocks.json", &request), "json"),
         "clocks",
     );
+}
+
+/// A valid generic request follows the `Ok` arm of the shared replay `Result`
+/// after configured provider startup and emits the reader's typed outcome.
+#[trace("FR-026-AC-1", "FR-006-AC-34")]
+#[test]
+fn generic_replay_projects_the_successful_reader_result_after_provider_start() {
+    use fsl_command::command::{replay_with_limits, CommandLimits, RunLimits};
+    use fsl_command::outcome_format::outcome_document_bytes;
+
+    let directory = tempfile::tempdir().expect("a test folder");
+    let started = directory.path().join("provider-started");
+    let config = starting_provider_config(directory.path(), &started);
+    let package = compile_package(directory.path());
+    let request = write(
+        directory.path(),
+        "generic-valid.json",
+        &replay_request(directory.path(), &package),
+    );
+
+    let native = replay_with_limits(
+        &request,
+        RunLimits::default(),
+        &CommandLimits::replay(),
+    )
+    .expect("a valid generic replay returns the successful reader result");
+    let native_document = native
+        .outcome
+        .as_ref()
+        .expect("a replay result carries its typed outcome document");
+    assert_eq!(native_document.category(), Category::Success);
+    let mut expected = outcome_document_bytes(native_document).expect("encode native outcome");
+    expected.push(b'\n');
+
+    let output = replay_configured(&request, &config);
+    assert_eq!(output.stdout, expected, "{:?}", document(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(i32::from(native_document.category().exit_code())),
+        "{output:?}"
+    );
+    assert_eq!(std::fs::read(&started).unwrap(), b"started");
 }
 
 /// FR-026-AC-1: machine mode writes the replay outcome document, carrying the
