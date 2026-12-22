@@ -71,12 +71,16 @@ fn generic_unsupported_diagnostic(
     item: &GenerateRequestItem,
     claim: Option<&GenerateClaimContext>,
     message: &str,
-) -> OutcomeDiagnostic {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<OutcomeDiagnostic, filament_exact::Stop> {
     unsupported_diagnostic_at(
         index,
         item,
         claim.map(GenerateClaimContext::occurrence),
         message,
+        bounds,
+        storage,
     )
 }
 
@@ -90,13 +94,17 @@ fn selected_unsupported_diagnostic(
     claim: &GenerateClaimContext,
     backend: &str,
     message: &str,
-) -> OutcomeDiagnostic {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<OutcomeDiagnostic, filament_exact::Stop> {
     unsupported_diagnostic_naming(
         index,
         item,
         Some(claim.occurrence()),
         Some(backend),
         message,
+        bounds,
+        storage,
     )
 }
 
@@ -109,8 +117,18 @@ fn unsupported_diagnostic_at(
     item: &GenerateRequestItem,
     occurrence: Option<&OccurrenceKey>,
     message: &str,
-) -> OutcomeDiagnostic {
-    unsupported_diagnostic_naming(index, item, occurrence, item.backend.as_deref(), message)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<OutcomeDiagnostic, filament_exact::Stop> {
+    unsupported_diagnostic_naming(
+        index,
+        item,
+        occurrence,
+        item.backend.as_deref(),
+        message,
+        bounds,
+        storage,
+    )
 }
 
 /// The located `unsupported-requested-capability` diagnostic naming `backend`.
@@ -120,16 +138,25 @@ fn unsupported_diagnostic_naming(
     occurrence: Option<&OccurrenceKey>,
     backend: Option<&str>,
     message: &str,
-) -> OutcomeDiagnostic {
-    let mut detail = item_detail(index, item, occurrence);
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<OutcomeDiagnostic, filament_exact::Stop> {
+    let mut detail = item_detail(index, item, occurrence, bounds, storage)?;
     detail.insert("backend".to_owned(), serde_json::json!(backend));
-    OutcomeDiagnostic::new(
+    let (locus, occurrence_value) = detail
+        .remove("claim_occurrence")
+        .map(|value| (claim_locus(value.to_string()), value))
+        .map_or((None, None), |(locus, value)| (Some(locus), Some(value)));
+    if let Some(occurrence_value) = occurrence_value {
+        detail.insert("claim_occurrence".to_owned(), occurrence_value);
+    }
+    Ok(OutcomeDiagnostic::new(
         Some("unsupported-requested-capability"),
         "unsupported_projection",
-        occurrence.map(claim_locus),
+        locus,
         message,
     )
-    .with_details(Some(detail))
+    .with_details(Some(detail)))
 }
 
 /// The request index, claim, kind, target, requested backend and claim
@@ -138,7 +165,9 @@ fn item_detail(
     index: usize,
     item: &GenerateRequestItem,
     occurrence: Option<&OccurrenceKey>,
-) -> serde_json::Map<String, Value> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Map<String, Value>, filament_exact::Stop> {
     let mut detail = serde_json::Map::from_iter([
         ("request_index".to_owned(), serde_json::json!(index)),
         ("claim".to_owned(), serde_json::json!(item.claim)),
@@ -150,9 +179,12 @@ fn item_detail(
         ),
     ]);
     if let Some(occurrence) = occurrence {
-        detail.insert("claim_occurrence".to_owned(), occurrence_detail(occurrence));
+        detail.insert(
+            "claim_occurrence".to_owned(),
+            occurrence_detail(occurrence, bounds, storage)?,
+        );
     }
-    detail
+    Ok(detail)
 }
 
 #[implements("FR-002-AC-37")]
@@ -197,9 +229,7 @@ fn outcome_diagnostic(
 /// spelled as the item's source map names it.
 #[implements("FSpec-FR-834-AC-6")]
 fn claim_locus(occurrence: String) -> OutcomeLocus {
-    OutcomeLocus::Occurrence {
-        occurrence,
-    }
+    OutcomeLocus::Occurrence { occurrence }
 }
 
 #[implements("FSpec-FR-834-AC-6")]
@@ -644,6 +674,8 @@ pub fn drive<'a>(
         input.packages,
         input.limits,
         &owners.cancel,
+        bounds,
+        storage,
     )?;
     let emitted = emitted_unit.package().clone();
     // E5: IR admits the emitted bytes.

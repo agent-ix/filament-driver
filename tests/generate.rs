@@ -355,7 +355,11 @@ fn a_boolean_function_claim_settles_unsupported_with_an_empty_output_directory()
         other => panic!("the Small clause resolves as a clause: {other:?}"),
     };
     let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
-    assert_eq!(occurrence["node"], bounded_node_text(expected.node()), "{item}");
+    assert_eq!(
+        occurrence["node"],
+        bounded_node_text(expected.node()),
+        "{item}"
+    );
     assert_eq!(
         occurrence["role"],
         expected.origin().role().as_str(),

@@ -104,6 +104,8 @@ pub trait Upstream {
         packages: &ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal>;
 
     /// E5: IR's checked-package reader,
@@ -181,6 +183,8 @@ impl Upstream for FslCg {
         packages: &ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
         let request = ParseRequest {
             source: &source,
@@ -190,7 +194,7 @@ impl Upstream for FslCg {
         let parsed = parse(&request, limits.source, cancel)
             .map_err(|failure| driver_refusal(failure, LifecycleOperation::Parse))?
             .into_value();
-        let models = select(&parsed, packages, limits.model, cancel)
+        let models = select(&parsed, packages, limits.model, bounds, storage)
             .map_err(|failure| driver_refusal(failure, LifecycleOperation::Select))?
             .into_value();
         let checked = check(
@@ -200,7 +204,8 @@ impl Upstream for FslCg {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                cancel,
+                bounds,
+                storage,
             ),
         )
         .map_err(|failure| driver_refusal(failure, LifecycleOperation::Check))?
@@ -282,8 +287,12 @@ impl Upstream for NativeRouteFslCg {
         packages: &ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
-        FslCg.compile(source, path, bytes, package_name, packages, limits, cancel)
+        FslCg.compile(
+            source, path, bytes, package_name, packages, limits, cancel, bounds, storage,
+        )
     }
     fn read_package(
         &self,

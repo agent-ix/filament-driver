@@ -271,6 +271,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                         item,
                         locus,
                         &settlement.admitted.record,
+                        &bounds,
+                        &storage,
                     )
                     .map_err(internal_generate_settlement)?,
                 );
@@ -360,13 +362,19 @@ impl GenerateExecutor for GenerateDriver<'_> {
     ) -> GenerateExecution {
         if item.target != GenerateTarget::ProofHarness {
             return GenerateExecution {
-                settlement: GenerateSettlement::unsupported(selected_unsupported_diagnostic(
+                settlement: selected_unsupported_diagnostic(
                     request_index,
                     item,
                     claim,
                     backend,
                     "the selected backend has no generator arm for this target",
-                )),
+                    &prepared.bounds,
+                    &prepared.storage,
+                )
+                .map(GenerateSettlement::unsupported)
+                .unwrap_or_else(|stop| {
+                    driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+                }),
                 artifacts: Vec::new(),
             };
         }
@@ -556,24 +564,36 @@ impl GenerateExecutor for GenerateDriver<'_> {
             } => {
                 let _ = record;
                 GenerateExecution {
-                    settlement: GenerateSettlement::unsupported(selected_unsupported_diagnostic(
+                    settlement: selected_unsupported_diagnostic(
                         request_index,
                         item,
                         claim,
                         backend,
                         "CG did not emit a harness for the selected item",
-                    )),
+                        &prepared.bounds,
+                        &prepared.storage,
+                    )
+                    .map(GenerateSettlement::unsupported)
+                    .unwrap_or_else(|stop| {
+                        driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+                    }),
                     artifacts: Vec::new(),
                 }
             }
             cg::KindOutput::Process => GenerateExecution {
-                settlement: GenerateSettlement::unsupported(selected_unsupported_diagnostic(
+                settlement: selected_unsupported_diagnostic(
                     request_index,
                     item,
                     claim,
                     backend,
                     "the selected backend has no generator arm for this target",
-                )),
+                    &prepared.bounds,
+                    &prepared.storage,
+                )
+                .map(GenerateSettlement::unsupported)
+                .unwrap_or_else(|stop| {
+                    driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+                }),
                 artifacts: Vec::new(),
             },
             cg::KindOutput::PackageRefused => {
@@ -596,6 +616,14 @@ fn generation_error_execution(
             occurrence,
             DriverRefusal::LoweringStopped(stop.clone()),
         ),
+        cg::RoutedGenerationError::Package(cg::PackageRequestError::Stopped(stop)) => {
+            caller_generation_refusal(
+                request_index,
+                item,
+                occurrence,
+                DriverRefusal::LoweringStopped(stop.clone()),
+            )
+        }
         cg::RoutedGenerationError::BackendKindDisagrees { .. }
         | cg::RoutedGenerationError::ExcludedDriverIndex { .. }
         | cg::RoutedGenerationError::DuplicateRequestIndex { .. }
@@ -778,7 +806,13 @@ fn select_source_generate_items(
                 item,
                 Some(&claim),
                 "selected backend generation adapter is not available for this target",
-            ),
+                bounds,
+                storage,
+            )
+            .map(GenerateSettlement::unsupported)
+            .unwrap_or_else(|stop| {
+                driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+            }),
         )));
     }
     Ok(())
@@ -918,7 +952,13 @@ impl GenerateDriver<'_> {
                     item,
                     claim.as_ref(),
                     "selected backend generation adapter is not available for this target",
-                ),
+                    bounds,
+                    storage,
+                )
+                .map(GenerateSettlement::unsupported)
+                .unwrap_or_else(|stop| {
+                    driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+                }),
             )));
         }
         Ok(PreparedPackageItems {
@@ -1058,6 +1098,8 @@ fn contract_model_refusal_settlement(
     item: &GenerateRequestItem,
     occurrence: Option<&OccurrenceKey>,
     record: &filament_contract_model::ContractFeatureRecordV1,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<GenerateSettlement, GenerateInvariant> {
     use filament_contract_model::ContractFeatureRecordV1 as Record;
     let (name, target) = (&item.claim, item.target.as_str());
@@ -1078,7 +1120,14 @@ fn contract_model_refusal_settlement(
                 .ok()
                 .and_then(|value| value.as_str().map(str::to_owned))
                 .unwrap_or_default();
-            let mut detail = item_detail(index, item, occurrence);
+            let mut detail = match item_detail(index, item, occurrence, bounds, storage) {
+                Ok(detail) => detail,
+                Err(stop) => {
+                    return Ok(driver_refusal_settlement(DriverRefusal::LoweringStopped(
+                        stop,
+                    )))
+                }
+            };
             detail.insert("limit_kind".to_owned(), serde_json::json!(limit_kind));
             detail.insert("limit".to_owned(), serde_json::json!(limit));
             detail.insert("consumed".to_owned(), serde_json::json!(consumed));
@@ -1105,9 +1154,10 @@ fn contract_model_refusal_settlement(
             });
         }
     };
-    Ok(GenerateSettlement::unsupported(unsupported_diagnostic_at(
-        index, item, occurrence, &message,
-    )))
+    match unsupported_diagnostic_at(index, item, occurrence, &message, bounds, storage) {
+        Ok(diagnostic) => Ok(GenerateSettlement::unsupported(diagnostic)),
+        Err(stop) => Ok(driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))),
+    }
 }
 
 fn route_candidates(
@@ -1279,7 +1329,7 @@ mod contract_model_refusal_tests {
     use filament_contract_model::{
         CheckedNodeId, CheckedNodePathSegment, CheckedPackageLimit, ContractFeatureRecordV1,
     };
-    use filament_exact::{NodeKey, Origin, PathSegment, Role};
+    use filament_exact::{Bounds, Cancel, NodeKey, Origin, PathSegment, Role, StorageBudget, StorageClass};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_command::command::{
         GenerateItemResult, GenerateRequestItem, GenerateSettlement, GenerateTarget,
@@ -1337,7 +1387,24 @@ mod contract_model_refusal_tests {
     }
 
     fn occurrence_json() -> serde_json::Value {
-        json!({"node": occurrence().node().to_string(), "role": "declaration", "ordinal": 0})
+        let (bounds, storage) = owners();
+        let node = fsl_foundation::node_wire::node_key_to_json(
+            occurrence().node(),
+            &bounds,
+            &storage,
+        )
+        .expect("fixture node fits the request owner");
+        json!({"node": node.to_string(), "role": "declaration", "ordinal": 0})
+    }
+
+    fn occurrence_text() -> String {
+        occurrence_json().to_string()
+    }
+
+    fn owners() -> (Bounds, StorageBudget) {
+        let bounds = Bounds::new(fsl_foundation::setting::default_value_limits(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+        (bounds, storage)
     }
 
     /// An item the contract model cannot represent settles `unsupported`,
@@ -1351,15 +1418,22 @@ mod contract_model_refusal_tests {
             unsupported_node_id: node(),
             node_tag: "hybrid".into(),
         };
-        let settlement =
-            contract_model_refusal_settlement(3, &item(), Some(&occurrence()), &record)
-                .unwrap_or_else(|_| panic!("an unsupported record settles"));
+        let (bounds, storage) = owners();
+        let settlement = contract_model_refusal_settlement(
+            3,
+            &item(),
+            Some(&occurrence()),
+            &record,
+            &bounds,
+            &storage,
+        )
+        .unwrap_or_else(|_| panic!("an unsupported record settles"));
         let expected = GenerateSettlement::unsupported(
             OutcomeDiagnostic::new(
                 Some("unsupported-requested-capability"),
                 "unsupported_projection",
                 Some(OutcomeLocus::Occurrence {
-                    occurrence: occurrence().to_string(),
+                    occurrence: occurrence_text(),
                 }),
                 "the code generator could not lower claim `Small` for target `aot-crate` \
                  into its contract model, so no backend was chosen",
@@ -1380,9 +1454,16 @@ mod contract_model_refusal_tests {
             limit: "65536".into(),
             consumed: "65537".into(),
         };
-        let settlement =
-            contract_model_refusal_settlement(3, &item(), Some(&occurrence()), &record)
-                .unwrap_or_else(|_| panic!("a failed record settles"));
+        let (bounds, storage) = owners();
+        let settlement = contract_model_refusal_settlement(
+            3,
+            &item(),
+            Some(&occurrence()),
+            &record,
+            &bounds,
+            &storage,
+        )
+        .unwrap_or_else(|_| panic!("a failed record settles"));
         assert_eq!(settlement.result(), GenerateItemResult::Incomplete);
         let mut detail = details(occurrence_json());
         detail.insert("limit_kind".to_owned(), json!("occurrences"));

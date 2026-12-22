@@ -429,6 +429,8 @@ impl Upstream for Recorder {
         packages: &fsl_model_intake::ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         (
             CheckedUnit,
@@ -438,7 +440,9 @@ impl Upstream for Recorder {
         DriverRefusal,
     > {
         self.calls.borrow_mut().push(Call::Compile);
-        FslCg.compile(source, path, bytes, package_name, packages, limits, cancel)
+        FslCg.compile(
+            source, path, bytes, package_name, packages, limits, cancel, bounds, storage,
+        )
     }
 
     fn read_package(

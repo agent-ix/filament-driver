@@ -615,14 +615,16 @@ impl DriverRefusal {
             },
             Self::Generation(error) => match error {
                 RoutedGenerationError::Stopped(stop)
-                | RoutedGenerationError::Package(PackageRequestError::Stopped(stop)) => match stop {
-                    Stop::Cancelled { cause } => {
-                        let failure: StageFailure<fsl_foundation::diagnostic::LimitExceeded> =
-                            StageFailure::Cancelled(*cause);
-                        Some(failure.category())
+                | RoutedGenerationError::Package(PackageRequestError::Stopped(stop)) => {
+                    match stop {
+                        Stop::Cancelled { cause } => {
+                            let failure: StageFailure<fsl_foundation::diagnostic::LimitExceeded> =
+                                StageFailure::Cancelled(*cause);
+                            Some(failure.category())
+                        }
+                        _ => Some(Category::Incomplete),
                     }
-                    _ => Some(Category::Incomplete),
-                },
+                }
                 RoutedGenerationError::Kani(KaniObligationError::Stopped(stop)) => match stop {
                     Stop::Cancelled { cause } => {
                         let failure: StageFailure<fsl_foundation::diagnostic::LimitExceeded> =
@@ -1155,7 +1157,9 @@ fn generation_code(error: &RoutedGenerationError) -> Code {
         RoutedGenerationError::Kani(KaniObligationError::CheckedSelectionAllocation { .. }) => {
             Code::ResourceExhausted
         }
-        RoutedGenerationError::Kani(KaniObligationError::CheckedGraphRefused) => Code::InvalidPackage,
+        RoutedGenerationError::Kani(KaniObligationError::CheckedGraphRefused) => {
+            Code::InvalidPackage
+        }
         RoutedGenerationError::ContractScalar(inner) => match inner.as_ref() {
             ContractScalarError::Request(error) => package_request_code(error),
             ContractScalarError::Oracle(oracle) => oracle_code(oracle),

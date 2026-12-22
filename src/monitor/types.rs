@@ -93,7 +93,16 @@ pub(super) fn rational(
             }
         })
     };
-    Rational::new(part(&value.numerator)?, part(&value.denominator)?).map_err(|_| Error::Rational)
+    Rational::from_parts(
+        &part(&value.numerator)?,
+        &part(&value.denominator)?,
+        budget.bounds(),
+        budget.native_storage(),
+    )
+    .map_err(|stop| match stop {
+        filament_exact::Stop::Semantic(_) => Error::Rational,
+        stop => Error::BoundedStop(stop),
+    })
 }
 
 #[implements("FR-019-AC-2")]
@@ -166,7 +175,12 @@ fn units(
         )?;
         nodes.insert(super::lowering::key::own_key(node, budget)?, unit);
     }
-    let graph = UnitGraph::from_checked_nodes(&dimensions, &nodes)
+    let graph = UnitGraph::from_checked_nodes(
+        &dimensions,
+        &nodes,
+        budget.bounds(),
+        budget.native_storage(),
+    )
         .map_err(|cause| Error::UnitGraph(Box::new(format!("{cause:?}"))))?;
     UnitTable::declared(&graph, budget.bounds(), budget.native_storage())
         .map_err(Error::BoundedStop)
