@@ -26,7 +26,7 @@ use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_engine::spine::{check, package};
 use fsl_replay_spine::spine::{
     parse, refusal_or_fault, select, AdmittedModels, CheckedUnit, DependencyInput, EmittedUnit,
-    FrontEndFailure, ParseRequest, SpineStage,
+    FrontEndFailure, FrontEndStop, ParseRequest, SpineStage,
 };
 use fsl_route::routing::{route, RouteDisposition};
 use fsl_route::Candidate;
@@ -62,7 +62,15 @@ fn driver_refusal(failure: FrontEndFailure, operation: LifecycleOperation) -> Dr
         },
         failure => match refusal_or_fault(failure) {
             Ok(refusal) => DriverRefusal::Compile(refusal),
-            Err(fault) => DriverRefusal::Fault(DriverFault::Spine {
+            Err(FrontEndStop::Cancelled(cause)) => DriverRefusal::Cancelled {
+                stage: operation.stage(),
+                cause,
+            },
+            Err(FrontEndStop::Kernel(stop)) => DriverRefusal::CompileStopped {
+                stage: operation.stage(),
+                stop,
+            },
+            Err(FrontEndStop::Fault(fault)) => DriverRefusal::Fault(DriverFault::Spine {
                 stage: operation.stage(),
                 fault,
             }),
@@ -79,7 +87,9 @@ pub trait Upstream {
         &self,
         package: &CheckedPackage,
         items: &[OccurrenceKey],
-    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, ExportRefusal>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, filament_exact::Stop>;
     /// S1 to S4 and the E4 emitter, composed from FSL's typed lifecycle
     /// operations. The driver supplies no libraries (ADR-015 D-1): it does
     /// not yet support compiling a unit's `import`s against caller-supplied
@@ -157,8 +167,10 @@ impl Upstream for FslCg {
         &self,
         package: &CheckedPackage,
         items: &[OccurrenceKey],
-    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, ExportRefusal> {
-        Ok(fsl_package_read::export::export_bindings(package, items))
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, filament_exact::Stop> {
+        fsl_package_read::export::export_bindings(package, items, bounds, storage)
     }
     fn compile(
         &self,
@@ -256,8 +268,10 @@ impl Upstream for NativeRouteFslCg {
         &self,
         package: &CheckedPackage,
         items: &[OccurrenceKey],
-    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, ExportRefusal> {
-        FslCg.export_bindings(package, items)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, filament_exact::Stop> {
+        FslCg.export_bindings(package, items, bounds, storage)
     }
     fn compile(
         &self,

@@ -1091,10 +1091,16 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                             .iter()
                             .find(|row| &row.structural_node == declaration)
                             .ok_or_else(|| self.invalid(node))?;
-                        self.budget.reserve_storage(name.len())?;
-                        let member =
-                            MemberId::new(MemberOwner::Node(row.record_key.clone()), name.as_ref())
-                                .map_err(|_| self.invalid(node))?;
+                        let member = MemberId::construct(
+                            MemberOwner::Node(row.record_key.clone()),
+                            name.to_string(),
+                            self.budget.bounds(),
+                            self.budget.native_storage(),
+                        )
+                        .map_err(|stop| match stop {
+                            filament_exact::Stop::Semantic(_) => self.invalid(node),
+                            stop => Error::BoundedStop(stop),
+                        })?;
                         Operation::RecordField { value, member }
                     }
                     Some(CheckedOperationMember::Position { position, .. }) => {

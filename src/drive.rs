@@ -658,16 +658,8 @@ pub fn drive(
             .map(|item| item.occurrence().clone())
             .collect::<Vec<_>>();
         let results = upstream
-            .export_bindings(checked_unit.package(), &keys)
-            .map_err(|refusal| match refusal {
-                ExportRefusal::UnknownItem { item } => {
-                    DriverRefusal::Fault(DriverFault::ExportUnknownItem { item })
-                }
-                refusal @ (ExportRefusal::Unbound { .. }
-                | ExportRefusal::ForeignOperation { .. }
-                | ExportRefusal::MissingOperationFrame { .. }
-                | ExportRefusal::Fault(_)) => DriverRefusal::BindingsExport(refusal),
-            })?;
+            .export_bindings(checked_unit.package(), &keys, bounds, storage)
+            .map_err(DriverRefusal::BindingsStopped)?;
         if results.len() != items.len() {
             return Err(DriverRefusal::Fault(DriverFault::ExportCount {
                 requested: items.len(),

@@ -12,7 +12,7 @@ use filament_contract_model::{
     CheckedNodeId, CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageRefusalCause,
     CheckedPackageRefusalCode, CheckedPackageRefusalLocation, JsonPointer,
 };
-use filament_exact::{CancelCause, NodeKey, Stop};
+use filament_exact::{CancelCause, Needed, NodeKey, PhysicalStop, Stop};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::EmptyBackendIdentity;
 use ix_trace_rs::trace;
@@ -60,6 +60,31 @@ fn cg_reader_stop_retains_the_owner_stop_record() {
     assert!(refusal.package_read_refusal_projection().is_none());
     assert!(refusal.package_read_limit().is_none());
     assert!(refusal.to_string().contains("stopped"));
+}
+
+#[trace("FR-001-AC-22", "FR-009-AC-26")]
+#[test]
+fn fsl_lifecycle_and_binding_stops_keep_their_stage_and_native_cause() {
+    let compile = DriverRefusal::CompileStopped {
+        stage: fsl_replay_spine::spine::SpineStage::Check,
+        stop: Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::AtLeast(19),
+        }),
+    };
+    assert_eq!(compile.stage(), DriverStage::Compile(fsl_replay_spine::spine::SpineStage::Check));
+    assert_eq!(compile.code(), "resource_exhausted");
+    assert_eq!(compile.kind(), OutcomeKind::Limit);
+    assert_eq!(compile.fsl_category(), Some(Category::Incomplete));
+
+    let bindings = DriverRefusal::BindingsStopped(Stop::ValueLimit {
+        limit: filament_exact::LimitKind::TextInputBytes,
+        bound: 8,
+        needed: Needed::Exact(9),
+    });
+    assert_eq!(bindings.stage(), DriverStage::BindingsExport);
+    assert_eq!(bindings.code(), "stage_limit_exceeded");
+    assert_eq!(bindings.kind(), OutcomeKind::Limit);
+    assert!(bindings.to_string().contains("needed: Exact(9)"));
 }
 
 #[trace("FR-001-AC-5")]

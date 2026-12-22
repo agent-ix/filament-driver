@@ -31,6 +31,9 @@ pub enum DriverRefusal {
     /// The FSL binding export refused the run as a whole.
     #[error("FSL binding export refused the run: {0:?}")]
     BindingsExport(ExportRefusal),
+    /// The FSL binding export stopped under the request's bounds or cancellation.
+    #[error("FSL binding export stopped: {0:?}")]
+    BindingsStopped(Stop),
     /// A provider manifest supplied FSL's typed empty-identity refusal.
     #[error(transparent)]
     EmptyBackendIdentity(EmptyBackendIdentity),
@@ -90,6 +93,14 @@ pub enum DriverRefusal {
         stage: SpineStage,
         /// The caller's cancellation cause, unchanged.
         cause: CancelCause,
+    },
+    /// FSL's lifecycle stage stopped on a bounded kernel cause.
+    #[error("FSL {stage:?} lifecycle stopped: {stop:?}")]
+    CompileStopped {
+        /// The FSL lifecycle stage that stopped.
+        stage: SpineStage,
+        /// The original value, storage or semantic stop.
+        stop: Stop,
     },
     /// MD-2: a registered `BackendId` has no CG backend kind. Every
     /// unconverted id, in bytewise order. Raised before any negotiation.
@@ -557,6 +568,12 @@ impl DriverRefusal {
             Self::ScalarCall(refusal) => Some(refusal.category()),
             Self::FslAdmissionEvidence(refusal) => Some(refusal.category()),
             Self::ScalarBinding(refusal) => Some(refusal.code().category()),
+            Self::BindingsStopped(Stop::Cancelled { cause }) => {
+                let failure: StageFailure<fsl_foundation::diagnostic::LimitExceeded> =
+                    StageFailure::Cancelled(*cause);
+                Some(failure.category())
+            }
+            Self::BindingsStopped(_) => Some(Category::Incomplete),
             Self::HandoffCatalogUnavailable(_) => Some(Category::InternalFailure),
             Self::HandoffStopped(Stop::Cancelled { cause }) => {
                 let failure: StageFailure<fsl_foundation::diagnostic::LimitExceeded> =
@@ -634,6 +651,15 @@ impl DriverRefusal {
                     StageFailure::Cancelled(*cause);
                 Some(failure.category())
             }
+            Self::CompileStopped {
+                stop: Stop::Cancelled { cause },
+                ..
+            } => {
+                let failure: StageFailure<fsl_foundation::diagnostic::LimitExceeded> =
+                    StageFailure::Cancelled(*cause);
+                Some(failure.category())
+            }
+            Self::CompileStopped { .. } => Some(Category::Incomplete),
             _ => None,
         }
     }
@@ -647,9 +673,11 @@ impl DriverRefusal {
     pub fn code(&self) -> String {
         match self {
             Self::BindingsExport(refusal) => refusal.code().as_str().to_owned(),
+            Self::BindingsStopped(stop) => bounded_stop_code(stop).as_str().to_owned(),
             Self::EmptyBackendIdentity(refusal) => refusal.code().as_str().to_owned(),
             Self::EmptyLinkedManifestAdvertisements => "invalid_capability".to_owned(),
             Self::Cancelled { .. } => Code::Cancelled.as_str().to_owned(),
+            Self::CompileStopped { stop, .. } => bounded_stop_code(stop).as_str().to_owned(),
             Self::Registration(refusals) => refusals.first().map_or_else(
                 || "invalid_capability".to_owned(),
                 |refusal| refusal.catalog_code().to_string(),
@@ -725,6 +753,7 @@ impl DriverRefusal {
             Self::BindingsExport(_) | Self::Fault(DriverFault::ExportCount { .. }) => {
                 DriverStage::BindingsExport
             }
+            Self::BindingsStopped(_) => DriverStage::BindingsExport,
             Self::Fault(DriverFault::ExportUnknownItem { .. }) => DriverStage::Handoff,
             Self::EmptyBackendIdentity(_) => DriverStage::Registry,
             Self::EmptyLinkedManifestAdvertisements => DriverStage::Registry,
@@ -741,6 +770,7 @@ impl DriverRefusal {
             | Self::ScalarNotTractable { .. }
             | Self::ScalarStaleTractabilityEvidence { .. } => DriverStage::Replay,
             Self::Cancelled { stage, .. } => DriverStage::Compile(*stage),
+            Self::CompileStopped { stage, .. } => DriverStage::Compile(*stage),
             Self::UnknownBackend { .. } | Self::Fault(DriverFault::VocabularyMismatch { .. }) => {
                 DriverStage::Conversion
             }
@@ -796,9 +826,19 @@ impl DriverRefusal {
         match self {
             Self::BindingsExport(ExportRefusal::Fault(_)) => OutcomeKind::Fault,
             Self::BindingsExport(_) => OutcomeKind::Refused,
+            Self::BindingsStopped(Stop::Cancelled { .. }) => OutcomeKind::Cancelled,
+            Self::BindingsStopped(Stop::ValueLimit { .. } | Stop::Physical(_)) => {
+                OutcomeKind::Limit
+            }
+            Self::BindingsStopped(Stop::Semantic(_)) => OutcomeKind::Refused,
             Self::EmptyBackendIdentity(_) => OutcomeKind::Refused,
             Self::EmptyLinkedManifestAdvertisements => OutcomeKind::Refused,
             Self::Cancelled { .. } => OutcomeKind::Cancelled,
+            Self::CompileStopped { stop, .. } => match bounded_stop_code(stop) {
+                Code::Cancelled => OutcomeKind::Cancelled,
+                Code::StageLimitExceeded | Code::ResourceExhausted => OutcomeKind::Limit,
+                _ => OutcomeKind::Refused,
+            },
             Self::ScalarCall(refusal) => outcome_kind_for_fsl(refusal.category()),
             Self::FslAdmissionEvidence(refusal) => outcome_kind_for_fsl(refusal.category()),
             Self::ScalarBinding(refusal) => outcome_kind_for_fsl(refusal.code().category()),
