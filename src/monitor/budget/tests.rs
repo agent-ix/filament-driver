@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Live storage reservations across retained allocations and key scratch.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_exact::CancelCause;
@@ -14,6 +15,14 @@ fn key() -> CheckedNodeId {
         package: "independent-key".into(),
         path: Vec::new(),
         ordinal: 0,
+    }
+}
+
+fn nested_checked_key() -> CheckedNodeId {
+    CheckedNodeId {
+        package: "independent-key".into(),
+        path: vec![CheckedNodePathSegment::Node(Arc::new(key()))],
+        ordinal: 1,
     }
 }
 
@@ -239,32 +248,57 @@ fn key_inspection_keeps_only_live_storage_charged() {
 
 #[ix_trace_rs::trace("FR-015-AC-15", "FR-019-AC-2")]
 #[test]
-fn cancellation_before_key_inspection_releases_scratch_with_original_cause() {
+fn cancellation_during_key_walk_releases_scratch_with_original_cause() {
     for native in [false, true] {
-        let cancel = Cancel::new();
-        let mut budget = Budget::new(
+        let storage = StorageBudget::new(StorageClass::Workspace, 64);
+        let holder = Arc::new(OnceLock::<Cancel>::new());
+        let observer_holder = Arc::downgrade(&holder);
+        let observer_storage = storage.clone();
+        let retained = Arc::new(AtomicU64::new(0));
+        let observer_retained = Arc::clone(&retained);
+        let armed = Arc::new(AtomicBool::new(false));
+        let observer_armed = Arc::clone(&armed);
+        let cancel = Cancel::observing(move || {
+            if observer_armed.load(Ordering::Acquire)
+                && observer_storage.live() > observer_retained.load(Ordering::Acquire)
+            {
+                if let Some(holder) = observer_holder.upgrade() {
+                    if let Some(cancel) = holder.get() {
+                        cancel.cancel(CancelCause::Deadline);
+                    }
+                }
+            }
+        });
+        holder.set(cancel.clone()).unwrap();
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
+        let mut budget = Budget::with_owners(
             MonitorPreparationLimits {
                 value_occurrences: u64::MAX,
                 storage: 64,
             },
             &cancel,
+            bounds,
+            storage.clone(),
         );
         let arena = retain_arena(&mut budget, 32);
-        let retained = budget.storage();
-        // This is the deterministic pre-inspect barrier: storage is already
-        // live when the inherited owner is cancelled, so inspection must
-        // refuse without releasing the retained allocation.
-        cancel.cancel(CancelCause::Deadline);
+        let retained_bytes = storage.live();
+        retained.store(retained_bytes, Ordering::Release);
+        armed.store(true, Ordering::Release);
         assert!(matches!(
             if native {
                 budget.inspect(&native_key())
             } else {
-                budget.inspect(&key())
+                budget.inspect(&nested_checked_key())
             },
             Err(MonitorPreparationError::Cancelled(CancelCause::Deadline))
         ));
         assert_eq!(budget.value_occurrences(), u64::MAX);
-        assert_eq!(budget.storage(), retained);
+        assert_eq!(budget.storage(), retained_bytes);
+        assert_eq!(budget.scratch_storage(), 0, "walk scratch is released");
+        assert_eq!(storage.live(), retained_bytes);
         let bytes = arena.capacity();
         drop(arena);
         budget.release_storage(bytes).unwrap(); // Cleanup must not poll cancellation.

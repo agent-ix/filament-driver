@@ -24,6 +24,7 @@ thiserror = "=2.0.20"
 weavatrix-lsp-wire = "=0.2.0"
 
 [dev-dependencies]
+filament-exact = { version = "0.3.0", git = "https://github.com/agent-ix/filament-exact", branch = "track/bounded-exec", features = ["test-support"] }
 tempfile = "=3.27.0"
 url = "=2.5.9"
 

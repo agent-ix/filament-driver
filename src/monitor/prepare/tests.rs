@@ -7,7 +7,7 @@ use std::rc::Rc;
 use filament_contract_model::CheckedPackageReadLimits;
 use filament_contract_runtime::monitor::StepBudget;
 use filament_exact::{
-    Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass, StorageLease, ValueLimits,
+    Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass, ValueLimits,
 };
 use filament_observation::authority::{
     self, clock, progress, AuthoritySelection, Context, History, Limits, OpenClosed,
@@ -319,9 +319,10 @@ fn progress_row(
     }
 }
 
-#[trace("FR-019-AC-1", "FR-019-AC-2", "FR-019-AC-7")]
-#[test]
-fn complete_preparation_and_monitor_retain_real_storage_leases_until_drop() {
+fn prepare_real_monitor(
+    storage_limit: u64,
+    observer: &mut dyn FnMut(&'static str, &[u64], u64),
+) -> Result<PreparedMonitorProgram, Error> {
     let root = real_plan_root();
     let test_cancel = Cancel::new();
     let test_bounds = Bounds::new(value_limits(), test_cancel);
@@ -356,7 +357,7 @@ fn complete_preparation_and_monitor_retain_real_storage_leases_until_drop() {
     )
     .expect("the expected Time dimension is a checked node ID");
     let cancel = Cancel::new();
-    let prepared = prepare_monitor(
+    prepare_monitor_with_phase_observer(
         root,
         selection,
         Some(progress),
@@ -373,34 +374,51 @@ fn complete_preparation_and_monitor_retain_real_storage_leases_until_drop() {
         &expected_time_dimension,
         MonitorPreparationLimits {
             value_occurrences: 1_000_000,
-            storage: 64 * 1024 * 1024,
+            storage: storage_limit,
         },
         &cancel,
+        observer,
     )
+}
+
+#[trace("FR-019-AC-1", "FR-019-AC-2", "FR-019-AC-7")]
+#[test]
+fn complete_preparation_uses_one_cumulative_storage_cap_and_retains_leases_until_drop() {
+    let mut phases = Vec::new();
+    let prepared = prepare_real_monitor(64 * 1024 * 1024, &mut |phase, leases, live| {
+        phases.push((phase, leases.to_vec(), live));
+    })
     .expect("complete bounded monitor preparation");
-    drop((
-        observation_subject,
-        source,
-        claim,
-        clock,
-        observation_source,
-        expected_time_dimension_key,
-        expected_time_dimension,
-    ));
+    assert_eq!(
+        phases
+            .iter()
+            .map(|(phase, _, _)| *phase)
+            .collect::<Vec<_>>(),
+        ["closure", "types", "lowering", "layout"]
+    );
+    for pair in phases.windows(2) {
+        let (_, previous, previous_live) = &pair[0];
+        let (_, current, current_live) = &pair[1];
+        assert!(
+            current.starts_with(previous),
+            "each later phase retains the earlier lease prefix"
+        );
+        let new_bytes = current[previous.len()..].iter().sum::<u64>();
+        assert!(new_bytes > 0, "each real phase retains new storage");
+        assert!(
+            *current_live >= previous_live.saturating_add(new_bytes),
+            "the shared storage owner accounts for each retained phase"
+        );
+    }
 
     let owner = Rc::downgrade(&prepared._leases);
-    let retained_bytes = prepared
-        ._leases
-        .borrow()
-        .iter()
-        .map(StorageLease::bytes)
-        .sum::<u64>();
     assert!(
-        retained_bytes > 0,
+        !prepared._leases.borrow().is_empty(),
         "the prepared program retains charged leases"
     );
     assert!(owner.upgrade().is_some(), "the program owns its leases");
 
+    let cancel = Cancel::new();
     let monitor = prepared
         .build(
             StepBudget {

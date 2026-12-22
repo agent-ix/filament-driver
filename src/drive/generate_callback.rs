@@ -1327,9 +1327,7 @@ mod contract_model_refusal_tests {
     use filament_contract_model::{
         CheckedNodeId, CheckedNodePathSegment, CheckedPackageLimit, ContractFeatureRecordV1,
     };
-    use filament_exact::{
-        Bounds, Cancel, NodeKey, PathSegment, StorageBudget, StorageClass,
-    };
+    use filament_exact::{Bounds, Cancel, NodeKey, PathSegment, StorageBudget, StorageClass};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_command::command::{
         GenerateItemResult, GenerateRequestItem, GenerateSettlement, GenerateTarget,
@@ -1494,7 +1492,8 @@ mod contract_model_refusal_tests {
 )]
 mod generation_error_tests {
     use std::num::NonZeroU64;
-    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
     use filament_exact::{
         Bounds, Cancel, CancelCause, LimitKind, Stop, StorageBudget, StorageClass,
@@ -1748,8 +1747,21 @@ mod generation_error_tests {
     #[test]
     fn callback_maps_cancelled_owner_at_a_real_generation_call() {
         let fixture = fixture();
-        let cancel = Cancel::new();
-        cancel.cancel(CancelCause::Requested);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handle = Arc::new(Mutex::new(None::<Cancel>));
+        let calls_in_observer = Arc::clone(&calls);
+        let handle_in_observer = Arc::clone(&handle);
+        let cancel = Cancel::observing(move || {
+            if calls_in_observer.fetch_add(1, Ordering::SeqCst) == 0 {
+                handle_in_observer
+                    .lock()
+                    .expect("cancel token lock")
+                    .as_ref()
+                    .expect("the token is installed before generation")
+                    .cancel(CancelCause::Requested);
+            }
+        });
+        *handle.lock().expect("cancel token lock") = Some(cancel.clone());
         let bounds = Bounds::new(
             fsl_foundation::setting::default_value_limits(),
             cancel.clone(),
@@ -1763,6 +1775,7 @@ mod generation_error_tests {
                 cause: CancelCause::Requested
             }))
         ));
+        assert!(calls.load(Ordering::SeqCst) > 0);
         assert_selected_claim_failure(&fixture, error, GenerateItemResult::Incomplete, "cancelled");
     }
 

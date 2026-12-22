@@ -4,7 +4,7 @@
 
 use filament_contract_model::CheckedNodeId;
 use filament_contract_runtime::monitor::{Program, ProgramParts};
-use filament_exact::{Cancel, ValueArc};
+use filament_exact::{Cancel, StorageBudget, StorageLease, ValueArc};
 use filament_observation::authority::progress;
 use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps, PlanRoot};
 use ix_trace_rs::implements;
@@ -81,11 +81,57 @@ pub fn prepare_monitor(
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
 ) -> Result<PreparedMonitorProgram, Error> {
+    prepare_monitor_inner(
+        plan_root,
+        selection,
+        progress,
+        caps,
+        expected_time_dimension,
+        limits,
+        cancel,
+        None,
+    )
+}
+
+#[cfg(test)]
+fn prepare_monitor_with_phase_observer(
+    plan_root: PlanRoot,
+    selection: PlanAuthoritySelection<'_>,
+    progress: Option<progress::View>,
+    caps: PlanAuthorityValidationCaps,
+    expected_time_dimension: &CheckedNodeId,
+    limits: MonitorPreparationLimits,
+    cancel: &Cancel,
+    observer: &mut dyn FnMut(&'static str, &[u64], u64),
+) -> Result<PreparedMonitorProgram, Error> {
+    prepare_monitor_inner(
+        plan_root,
+        selection,
+        progress,
+        caps,
+        expected_time_dimension,
+        limits,
+        cancel,
+        Some(observer),
+    )
+}
+
+fn prepare_monitor_inner(
+    plan_root: PlanRoot,
+    selection: PlanAuthoritySelection<'_>,
+    progress: Option<progress::View>,
+    caps: PlanAuthorityValidationCaps,
+    expected_time_dimension: &CheckedNodeId,
+    limits: MonitorPreparationLimits,
+    cancel: &Cancel,
+    mut phase_observer: Option<&mut dyn FnMut(&'static str, &[u64], u64)>,
+) -> Result<PreparedMonitorProgram, Error> {
     let mut rows =
         collect_monitor_closure_rows(plan_root, selection, progress, caps, limits, cancel)?;
     let bounds = rows.bounds().clone();
     let storage = rows.storage().clone();
     let lease_owner = rows.lease_owner();
+    observe_phase(&mut phase_observer, "closure", &lease_owner, &storage);
     rows.read_closure(cancel, |authority, closure, facts| {
         let package = authority.admitted_package();
         let types = build_type_environment_with_lease_owner(
@@ -98,6 +144,7 @@ pub fn prepare_monitor(
             &storage,
             lease_owner.clone(),
         )?;
+        observe_phase(&mut phase_observer, "types", &lease_owner, &storage);
         let bodies = lower_entries_with_lease_owner(
             package,
             closure,
@@ -108,6 +155,7 @@ pub fn prepare_monitor(
             &storage,
             lease_owner.clone(),
         )?;
+        observe_phase(&mut phase_observer, "lowering", &lease_owner, &storage);
         let layout = derive_layout_with_lease_owner(
             package,
             authority,
@@ -120,6 +168,7 @@ pub fn prepare_monitor(
             &storage,
             lease_owner.clone(),
         )?;
+        observe_phase(&mut phase_observer, "layout", &lease_owner, &storage);
         let program = Program::try_new(
             ProgramParts {
                 layout,
@@ -136,4 +185,20 @@ pub fn prepare_monitor(
             _leases: lease_owner,
         })
     })?
+}
+
+fn observe_phase(
+    observer: &mut Option<&mut dyn FnMut(&'static str, &[u64], u64)>,
+    phase: &'static str,
+    lease_owner: &super::budget::LeaseOwner,
+    storage: &StorageBudget,
+) {
+    if let Some(observer) = observer.as_deref_mut() {
+        let leases = lease_owner
+            .borrow()
+            .iter()
+            .map(StorageLease::bytes)
+            .collect::<Vec<_>>();
+        observer(phase, &leases, storage.live());
+    }
 }

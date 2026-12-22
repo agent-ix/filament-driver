@@ -100,6 +100,8 @@ filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "8374
 tempfile = "=3.27.0"
 # FR-020-AC-14: `PathGuard::new` and `RequirementRecord::with_path_condition`.
 fsl-semantics-check = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec", features = ["test-support"] }
+# Deterministic cancellation-poll observers are used only by lifecycle tests.
+filament-exact = { version = "0.3.0", git = "https://github.com/agent-ix/filament-exact", branch = "track/bounded-exec", features = ["test-support"] }
 # The filament-examples gate needs the fetched suite; `make examples-check` runs it.
 [[test]]
 name = "examples_gate"

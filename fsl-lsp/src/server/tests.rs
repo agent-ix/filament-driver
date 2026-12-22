@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use fsl_cst::{ParserContext, SyntaxLimits};
@@ -154,17 +156,21 @@ fn queued_cancel_does_not_start_and_running_cancel_reaches_the_original_owner() 
     session.input(format(2)).unwrap();
     let (polling, first_poll) = mpsc::channel();
     let (release, resume) = mpsc::channel();
-    let resume = std::sync::Mutex::new(resume);
+    let resume = Mutex::new(resume);
+    let observed = AtomicBool::new(false);
     let active = RequestId::Integer(1);
-    session.admitted.get_mut(&active).unwrap().cancel = Cancel::new();
+    session.admitted.get_mut(&active).unwrap().cancel = Cancel::observing(move || {
+        if !observed.swap(true, Ordering::Relaxed) {
+            polling.send(()).unwrap();
+            resume
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+        }
+    });
     let work = session.take_work().unwrap();
     let worker = thread::spawn(move || {
-        polling.send(()).unwrap();
-        resume
-            .lock()
-            .unwrap()
-            .recv_timeout(Duration::from_secs(10))
-            .unwrap();
         let path = work.snapshot.stamp.path.to_str().unwrap();
         let parsed = fsl_cst::parse_with_cancel(
             &ParserContext::new(),
