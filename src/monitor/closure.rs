@@ -59,7 +59,7 @@ fn poll(cancel: &Cancel) -> Result<(), Error> {
 ///
 /// The strict read of the root's own final emission happens once, inside FSL's
 /// `admit_authority`; the driver makes none of its own.
-#[implements("FR-019-AC-3", "FR-019-AC-5", "FR-019-AC-6")]
+#[implements("FR-019-AC-2", "FR-019-AC-3", "FR-019-AC-5", "FR-019-AC-6")]
 pub fn collect_monitor_closure_rows(
     plan_root: PlanRoot,
     selection: PlanAuthoritySelection<'_>,

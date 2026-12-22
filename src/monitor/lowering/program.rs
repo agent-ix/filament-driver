@@ -68,8 +68,8 @@ struct Info {
     free: Vec<usize>,
 }
 
-struct Scope {
-    name: String,
+struct Scope<'a> {
+    name: &'a str,
     level: u64,
     local: LocalId,
 }
@@ -78,7 +78,7 @@ struct Frame<'a> {
     id: FunctionId,
     parameters: Vec<&'a CheckedNodeId>,
     locals: usize,
-    scope: Vec<Scope>,
+    scope: Vec<Scope<'a>>,
     memo: BTreeMap<&'a CheckedNodeId, ExpressionId>,
 }
 
@@ -245,6 +245,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             .ok_or_else(|| self.invalid(node))
     }
 
+    #[implements("FR-019-AC-2")]
     fn callee(&mut self, node: &'a CheckedNodeId) -> Result<FunctionId, Error> {
         if let Some(index) = self.callees.iter().position(|known| *known == node) {
             return Ok(FunctionId(index));
@@ -260,6 +261,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         Ok(id)
     }
 
+    #[implements("FR-019-AC-2")]
     fn function(&mut self, pending: &Pending<'a>) -> Result<Function, Error> {
         let (parameters, body) = match pending.entry_body {
             Some(term) => self.entry_shape(pending.node, term)?,
@@ -272,6 +274,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 if callable.context.is_some() || callable.frame.is_some() {
                     return Err(self.unsupported(pending.node));
                 }
+                self.budget
+                    .reserve_capacity::<&CheckedNodeId>(callable.parameters.len())?;
                 let parameters: Vec<&'a CheckedNodeId> = callable
                     .parameters
                     .iter()
@@ -353,9 +357,10 @@ impl<'a, 'b> Lowerer<'a, 'b> {
     /// A closed expression reads no argument or local, so any function may
     /// share it; the runtime requires such an expression to exist once.
     /// `free` lists the binder slots it reads that it does not itself bind.
-    fn analyze(&self, operation: &Operation) -> Info {
+    #[implements("FR-019-AC-2")]
+    fn analyze(&self, operation: &Operation, free_capacity: usize) -> Info {
         let mut closed = true;
-        let mut free: Vec<usize> = Vec::new();
+        let mut free: Vec<usize> = Vec::with_capacity(free_capacity);
         let read =
             |id: &ExpressionId, bound: &[usize], free: &mut Vec<usize>, closed: &mut bool| {
                 let info = &self.info[id.0];
@@ -459,19 +464,77 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         Info { closed, free }
     }
 
+    #[implements("FR-019-AC-2")]
+    fn analysis_capacity(&self, operation: &Operation) -> usize {
+        let free = |id: &ExpressionId| self.info[id.0].free.len();
+        let sum = |ids: &[ExpressionId]| ids.iter().map(free).fold(0usize, usize::saturating_add);
+        match operation {
+            Operation::Literal(_) | Operation::Argument { .. } => 0,
+            Operation::Local(_) => 1,
+            Operation::Call { arguments, .. }
+            | Operation::Tuple { positions: arguments }
+            | Operation::Union { positions: arguments, .. }
+            | Operation::Sequence { elements: arguments } => sum(arguments),
+            Operation::Record { fields } => fields
+                .iter()
+                .map(|(_, id)| free(id))
+                .fold(0usize, usize::saturating_add),
+            Operation::SequenceSize { value }
+            | Operation::SequenceFlatten { value }
+            | Operation::IntegerNegate { value }
+            | Operation::BooleanNot { value }
+            | Operation::TupleElement { value, .. }
+            | Operation::UnionIs { value, .. }
+            | Operation::UnionPayload { value, .. }
+            | Operation::RecordField { value, .. } => free(value),
+            Operation::IntegerAdd { left, right }
+            | Operation::IntegerSubtract { left, right }
+            | Operation::IntegerMultiply { left, right }
+            | Operation::IntegerOrder { left, right, .. }
+            | Operation::BooleanAnd { left, right }
+            | Operation::BooleanOr { left, right }
+            | Operation::Equality { left, right, .. } => {
+                free(left).saturating_add(free(right))
+            }
+            Operation::If {
+                condition,
+                when_true,
+                when_false,
+            } => free(condition)
+                .saturating_add(free(when_true))
+                .saturating_add(free(when_false)),
+            Operation::Let { value, body, .. } => free(value).saturating_add(free(body)),
+            Operation::SequenceFold {
+                sequence,
+                initial,
+                body,
+                ..
+            } => free(sequence)
+                .saturating_add(free(initial))
+                .saturating_add(free(body)),
+            Operation::SequenceMap { sequence, body, .. }
+            | Operation::SequenceFilter {
+                sequence,
+                predicate: body,
+                ..
+            } => free(sequence).saturating_add(free(body)),
+        }
+    }
+
     fn push(
         &mut self,
         node: &'a CheckedNodeId,
         value_type: ValueType,
         operation: Operation,
     ) -> Result<ExpressionId, Error> {
-        self.push_at(node, Vec::new(), value_type, operation)
+        self.push_at(node, None, value_type, operation)
     }
 
+    #[implements("FR-019-AC-2")]
     fn push_at(
         &mut self,
         node: &'a CheckedNodeId,
-        body_path: Vec<usize>,
+        body_path_index: Option<usize>,
         value_type: ValueType,
         operation: Operation,
     ) -> Result<ExpressionId, Error> {
@@ -481,19 +544,23 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             .ok_or_else(|| self.invalid(node))?;
         let key = key::own_key(original, &mut self.budget)?;
         let id = ExpressionId(self.expressions.len());
-        let info = self.analyze(&operation);
-        let body_path_len = if body_path.is_empty() && !info.free.is_empty() {
-            info.free.len().saturating_add(1)
-        } else {
-            body_path.len()
+        let free_capacity = self.analysis_capacity(&operation);
+        self.budget.reserve_capacity::<usize>(free_capacity)?;
+        let info = self.analyze(&operation, free_capacity);
+        let body_path_len = match body_path_index {
+            Some(_) => 1,
+            None if !info.free.is_empty() => info.free.len().saturating_add(1),
+            None => 0,
         };
         self.budget.reserve_capacity::<usize>(body_path_len)?;
-        let body_path = if body_path.is_empty() && !info.free.is_empty() {
+        let body_path = if let Some(index) = body_path_index {
+            vec![index]
+        } else if !info.free.is_empty() {
             std::iter::once(BINDER_SCOPED)
                 .chain(info.free.iter().copied())
                 .collect()
         } else {
-            body_path
+            Vec::new()
         };
         self.budget.push_key(&mut self.info, info)?;
         self.budget.push_key(&mut self.expressions, Expression {
@@ -507,6 +574,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
 
     /// Lower operand terms: a reference is its own node; an inline literal
     /// is located by its position in the parent's argument list.
+    #[implements("FR-019-AC-2")]
     fn operands(
         &mut self,
         frame: &mut Frame<'a>,
@@ -538,7 +606,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                     self.budget.reserve_capacity::<usize>(1)?;
                     let id = self.push_at(
                         node,
-                        vec![first + offset],
+                        Some(first + offset),
                         value_type,
                         Operation::Literal(literal),
                     )?;
@@ -556,8 +624,9 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         Ok(ids)
     }
 
+    #[implements("FR-019-AC-2")]
     fn literal(
-        &self,
+        &mut self,
         node: &CheckedNodeId,
         kind: &LiteralKind,
         value: &filament_contract_model::CheckedJson,
@@ -568,6 +637,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                     .as_str()
                     .or_else(|| value.number_text())
                     .ok_or_else(|| self.invalid(node))?;
+                self.budget.reserve_storage(text.len())?;
                 filament_exact::Value::Integer(
                     text.parse::<Integer>().map_err(|_| self.invalid(node))?,
                 )
@@ -575,9 +645,11 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             LiteralKind::Boolean => {
                 filament_exact::Value::Boolean(value.as_bool().ok_or_else(|| self.invalid(node))?)
             }
-            LiteralKind::String => filament_exact::Value::String(
-                value.as_str().ok_or_else(|| self.invalid(node))?.to_owned(),
-            ),
+            LiteralKind::String => {
+                let text = value.as_str().ok_or_else(|| self.invalid(node))?;
+                self.budget.reserve_storage(text.len())?;
+                filament_exact::Value::String(text.to_owned())
+            }
             _ => return Err(self.unsupported(node)),
         })
     }
@@ -586,6 +658,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
     /// recursion depth is bounded by the storage allowance: each level
     /// reserves [`LOWER_FRAME_BYTES`] and a deeper body is a typed storage
     /// stop rather than a stack overflow.
+    #[implements("FR-019-AC-2")]
     fn lower(
         &mut self,
         frame: &mut Frame<'a>,
@@ -597,6 +670,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         lowered
     }
 
+    #[implements("FR-019-AC-2")]
     fn lower_node(
         &mut self,
         frame: &mut Frame<'a>,
@@ -687,31 +761,34 @@ impl<'a, 'b> Lowerer<'a, 'b> {
     /// Close the binders above `depth`; expressions that read their slots are
     /// valid only inside, so they leave the function's sharing table.
     fn leave(&self, frame: &mut Frame<'a>, depth: usize) {
-        let gone: Vec<usize> = frame.scope[depth..]
-            .iter()
-            .map(|scope| scope.local.position)
-            .collect();
+        let (scope, memo) = (&frame.scope, &mut frame.memo);
+        let gone = &scope[depth..];
+        memo.retain(|_, id| {
+            !self.info[id.0]
+                .free
+                .iter()
+                .any(|slot| gone.iter().any(|scope| scope.local.position == *slot))
+        });
         frame.scope.truncate(depth);
-        frame
-            .memo
-            .retain(|_, id| !self.info[id.0].free.iter().any(|slot| gone.contains(slot)));
     }
 
-    fn bind(&mut self, frame: &mut Frame<'a>, name: &str) -> LocalId {
+    #[implements("FR-019-AC-2")]
+    fn bind(&mut self, frame: &mut Frame<'a>, name: &'a str) -> Result<LocalId, Error> {
         let local = LocalId {
             function: frame.id,
             position: frame.locals,
         };
         frame.locals += 1;
         let level = (frame.parameters.len() + frame.scope.len()) as u64;
-        frame.scope.push(Scope {
-            name: name.to_owned(),
+        self.budget.push_key(&mut frame.scope, Scope {
+            name,
             level,
             local,
-        });
-        local
+        })?;
+        Ok(local)
     }
 
+    #[implements("FR-019-AC-2")]
     fn value(
         &mut self,
         frame: &mut Frame<'a>,
@@ -744,6 +821,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                         _ => None,
                     })
                     .ok_or_else(|| self.invalid(node))?;
+                self.budget
+                    .reserve_storage(declared.admitted_name.len())?;
                 let member = MemberId::new(
                     MemberOwner::Node(row.record_key.clone()),
                     declared.admitted_name.as_ref(),
@@ -783,6 +862,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 .iter()
                 .find(|declared| declared.member.identifier() == case)
                 .ok_or_else(|| self.invalid(node))?;
+            self.budget
+                .reserve_storage(declared.member.identifier().len())?;
             let positions = self.operands(frame, node, payload, 0)?;
             return self.push(
                 node,
@@ -796,6 +877,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         Err(self.unsupported(node))
     }
 
+    #[implements("FR-019-AC-2")]
     fn application(
         &mut self,
         frame: &mut Frame<'a>,
@@ -851,7 +933,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 };
                 let value = self.lower(frame, init)?;
                 let depth = frame.scope.len();
-                let binding = self.bind(frame, name);
+                let binding = self.bind(frame, name)?;
                 let body = self.lower(frame, body)?;
                 self.leave(frame, depth);
                 Operation::Let {
@@ -900,8 +982,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 let sequence = self.lower(frame, sequence)?;
                 let initial = self.lower(frame, initial)?;
                 let depth = frame.scope.len();
-                let accumulator = self.bind(frame, accumulator);
-                let item = self.bind(frame, item);
+                let accumulator = self.bind(frame, accumulator)?;
+                let item = self.bind(frame, item)?;
                 let body = self.lower(frame, body)?;
                 self.leave(frame, depth);
                 Operation::SequenceFold {
@@ -925,7 +1007,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 };
                 let sequence = self.lower(frame, sequence)?;
                 let depth = frame.scope.len();
-                let item = self.bind(frame, item);
+                let item = self.bind(frame, item)?;
                 let body = self.lower(frame, body)?;
                 self.leave(frame, depth);
                 if read.identity.ends_with("map") {
@@ -956,6 +1038,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                             .iter()
                             .find(|row| &row.structural_node == declaration)
                             .ok_or_else(|| self.invalid(node))?;
+                        self.budget.reserve_storage(name.len())?;
                         let member =
                             MemberId::new(MemberOwner::Node(row.record_key.clone()), name.as_ref())
                                 .map_err(|_| self.invalid(node))?;
@@ -984,6 +1067,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                     .iter()
                     .find(|equality| &equality.id.application == node)
                     .ok_or_else(|| self.unsupported(node))?;
+                self.budget
+                    .reserve_storage(std::mem::size_of::<CheckedEquality>())?;
                 Operation::Equality {
                     left,
                     right,
@@ -992,6 +1077,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             }
             _ => {
                 let ids = self.operands(frame, node, arguments, 0)?;
+                self.budget.reserve_capacity::<ValueType>(ids.len())?;
                 let types: Vec<_> = ids
                     .iter()
                     .map(|id| self.expressions[id.0].value_type.clone())
@@ -1005,7 +1091,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
 }
 
 /// A variable node is the closed two-binding aggregate `{name, level}`.
-fn parameter_shape(members: &[CheckedTerm]) -> Option<(String, u64)> {
+#[implements("FR-019-AC-2")]
+fn parameter_shape(members: &[CheckedTerm]) -> Option<(&str, u64)> {
     let [name, level] = members else { return None };
     let (CheckedBindingNameKind::Other("name"), CheckedTerm::Literal { value: name, .. }) =
         binding_kind(name)?
@@ -1018,7 +1105,7 @@ fn parameter_shape(members: &[CheckedTerm]) -> Option<(String, u64)> {
         return None;
     };
     Some((
-        name.as_str()?.to_owned(),
+        name.as_str()?,
         level
             .as_str()
             .or_else(|| level.number_text())?

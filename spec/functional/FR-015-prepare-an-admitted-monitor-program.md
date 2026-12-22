@@ -215,7 +215,7 @@ non-Timed plan lacking a clock row is still needed to qualify the no-token
 compilation blocker. Complete generated record closure, order/progress and
 full `Program` preparation remain Planned.
 
-### Public entry shape and unresolved input handoff
+### Public entry shape and admitted input handoff
 
 The public entry's request/result shape SHALL be:
 
@@ -231,14 +231,15 @@ prepare_monitor(
 ) -> Result<PreparedMonitorProgram, MonitorPreparationError>
 ```
 
-`MonitorPreparationRequest` SHALL carry the plan root, the authority
-selection and progress view, and the independent canonical selection, with
-the exact fields of
-[FR-019](FR-019-prepare-the-complete-monitor-program-under-one-budget.md). It
-SHALL carry no operating limits. It SHALL NOT accept `ProgramParts`, a caller-built
-`TypeEnvironment`, replacement bodies or a callback supplying semantics.
-The package SHALL resolve its selected root and four entries itself; a foreign
-borrowed view SHALL NOT replace that resolution.
+The `prepare_monitor` arguments above carry the plan root, authority selection,
+progress view, validation caps, expected Time dimension, request limits and
+the request cancellation handle. `MonitorPreparationRequest` remains the
+independent input to partial selection and clock-admission entry points; it
+does not replace the public `prepare_monitor` arguments. Preparation SHALL
+NOT accept `ProgramParts`, a caller-built `TypeEnvironment`, replacement
+bodies or a callback supplying semantics. The package SHALL resolve its
+selected root and four entries itself; a foreign borrowed view SHALL NOT
+replace that resolution.
 
 The request's exact public fields, the consumed FSL plan-root interface and
 the same-emission order and progress authority are fixed by
@@ -414,7 +415,7 @@ projection/callable failure payloads.
 | FR-015-AC-5 | Planned until IR-721 lands. Reachable equalities join same-acquisition producer witnesses against final admitted identities and adopt CheckedEquality without rechecking. Missing, conflicting, foreign and stale-after-rewrite rows refuse with exact native cause/locus; no seal/mint or fallback schedule path exists in the driver. | Test |
 | FR-015-AC-6 | Planned until IR-721 lands. A seventeen-binding plan retains the ordered State fields, buffers, exact event_position and admitted opaque activation-status type. Zero and above-host-width capacities retain their values without a local cap, bound interval table or status-schema restriction. | Test |
 | FR-015-AC-7 | Planned until IR-721 lands. A reachable admitted operation absent from RT gives typed unsupported lowering at that operation before init; an unrelated unsupported node outside the closure does not block the plan. Neither invokes a callback, evaluator, parser, compiler or replacement temporal algorithm. | Test |
-| FR-015-AC-8 | Planned until IR-721 lands. Work/storage exhaustion, cancellation, upstream nominal/equality refusal and RT ProgramRefusal preserve distinct typed causes/loci, return no partial program and leave every input unchanged except the caller budget, whose cumulative consumption retains every charge admitted before the stop. A broken lowering invariant is a driver fault rather than input refusal; expected operating failure is not a fault. No preparation failure becomes a temporal verdict, StepResourceStop or ExecutorInvariantFailure. | Test |
+| FR-015-AC-8 | Value-size, named search/cardinality, storage, deadline and cancellation stops retain distinct typed causes. Upstream nominal/equality refusal and RT ProgramRefusal preserve their typed causes and loci. Every refusal returns no partial program. A broken lowering invariant is a driver fault rather than input refusal; expected operating failure is not a fault. No preparation failure becomes a temporal verdict, StepResourceStop or ExecutorInvariantFailure. Traversal work is not counted. | Test |
 | FR-015-AC-9 | Planned until IR-721 lands. After producer/reader preparation is dropped, two builds of one prepared owner have independent fresh state. Actual admitted entries execute with explicit StepBudget; baseline event, watermark, poll and gap controls preserve RT's event-position/baseline rules and exact outcomes. Preparation itself invokes no entry or build. | Test |
 | FR-015-AC-10 | Planned until IR-721 lands. Real producer/read/lower/RT execution is compared with FSL's independent tick reference for RT FR-276's boundary, uncertainty, buffer21/22, wrap/gap, changed identity/order, activation and typed-stop controls. FSpec vectors are read by reference. Construction diagnostics and a single pilot plan receive no complete FR-276 execution credit. | Test |
 | FR-015-AC-11 | Planned until IR-721 lands. A large selected closure amid an unrelated long graph visits only relevant reachable nodes/edges and identity/value material under the caller's named bounds, without a whole-package sort or repeated full indexing. A value-size or named search/cardinality bound stops at its documented boundary; no traversal counter or work limit controls termination. | Test |

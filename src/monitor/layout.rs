@@ -38,7 +38,9 @@ fn binding(
     })
 }
 
-fn integer(text: &str) -> Result<Integer, Error> {
+#[implements("FR-019-AC-2")]
+fn integer(text: &str, budget: &mut Budget<'_>) -> Result<Integer, Error> {
+    budget.reserve_storage(text.len())?;
     text.parse::<Integer>().map_err(|_| Error::Rational)
 }
 
@@ -127,11 +129,22 @@ pub(super) fn derive_layout_with_lease_owner(
                 })?,
                 &mut budget,
             )?,
-            capacity: integer(buffer.capacity())?,
+            capacity: integer(buffer.capacity(), &mut budget)?,
         });
     }
-    let retained_text = context.subject().len();
-    budget.reserve_storage(std::mem::size_of::<Layout>().saturating_add(retained_text))?;
+    let retained_bytes = [
+        context.package_lock().len(),
+        context.subject().len(),
+        context.occurrence().len(),
+        context.profile().len(),
+        context.clock_binding().len(),
+        authority.admitted_order().len(),
+        authority.progress_context().len(),
+        plan.counter().len(),
+    ]
+    .into_iter()
+    .fold(0usize, usize::saturating_add);
+    budget.reserve_storage(std::mem::size_of::<Layout>().saturating_add(retained_bytes))?;
     Ok(Layout {
         root: own_key(context.root_key(), &mut budget)?,
         clause: own_key(context.clause_key(), &mut budget)?,
@@ -153,9 +166,9 @@ pub(super) fn derive_layout_with_lease_owner(
         time_dimension: own_key(dimension, &mut budget)?,
         counter_width_bits: plan.counter_width_bits(),
         max_reading_gap: plan.max_reading_gap(),
-        max_event_rate: rational(plan.max_event_rate())?,
-        uncertainty: rational(plan.uncertainty())?,
+        max_event_rate: rational(plan.max_event_rate(), &mut budget)?,
+        uncertainty: rational(plan.uncertainty(), &mut budget)?,
         buffers,
-        activation_capacity: integer(plan.activation_capacity())?,
+        activation_capacity: integer(plan.activation_capacity(), &mut budget)?,
     })
 }

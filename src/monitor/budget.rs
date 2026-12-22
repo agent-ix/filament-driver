@@ -6,6 +6,7 @@ use std::mem::size_of;
 use std::rc::Rc;
 
 use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, StorageLease, ValueLimits};
+use ix_trace_rs::implements;
 
 use super::{
     material::Material, AdmittedMonitorSelection, MonitorPreparationError, MonitorPreparationLimits,
@@ -25,6 +26,7 @@ pub(super) struct Budget<'a> {
 }
 
 impl<'a> Budget<'a> {
+    #[implements("FR-019-AC-2")]
     pub(super) fn new(limits: MonitorPreparationLimits, cancel: &'a Cancel) -> Self {
         let mut value_limits = ValueLimits::default();
         value_limits.value_occurrences = limits.value_occurrences;
@@ -37,6 +39,7 @@ impl<'a> Budget<'a> {
     }
 
     /// Resume one phase with the request's original shared owners.
+    #[implements("FR-019-AC-2")]
     pub(super) fn with_owners(
         limits: MonitorPreparationLimits,
         cancel: &'a Cancel,
@@ -52,6 +55,7 @@ impl<'a> Budget<'a> {
         )
     }
 
+    #[implements("FR-019-AC-2")]
     pub(super) fn with_lease_owner(
         limits: MonitorPreparationLimits,
         cancel: &'a Cancel,
@@ -69,6 +73,7 @@ impl<'a> Budget<'a> {
     }
 
     /// Resume with the exact same value and storage owners retained by admission.
+    #[implements("FR-019-AC-2")]
     pub(super) fn resume(
         selection: &AdmittedMonitorSelection<'_>,
         cancel: &'a Cancel,
@@ -108,6 +113,7 @@ impl<'a> Budget<'a> {
         value.inspect_material(self)
     }
 
+    #[implements("FR-019-AC-2")]
     pub(super) fn push_key<T>(
         &mut self,
         pending: &mut Vec<T>,
@@ -149,6 +155,7 @@ impl<'a> Budget<'a> {
     }
 
     /// Reserve additional live allocation capacity before allocating.
+    #[implements("FR-019-AC-2")]
     pub(super) fn reserve_storage(&mut self, bytes: usize) -> Result<(), MonitorPreparationError> {
         self.visit(0)?;
         let next = u64::try_from(bytes).unwrap_or(u64::MAX);
@@ -165,6 +172,7 @@ impl<'a> Budget<'a> {
     /// This is for one-shot retained vectors whose exact cardinality is known
     /// from an already admitted row. Incremental vectors should use
     /// `push_key`, which charges each growth before reserving it.
+    #[implements("FR-019-AC-2")]
     pub(super) fn reserve_capacity<T>(
         &mut self,
         capacity: usize,
@@ -180,6 +188,7 @@ impl<'a> Budget<'a> {
     }
 
     /// Release actual freed capacity. Cleanup never polls cancellation.
+    #[implements("FR-019-AC-2")]
     pub(super) fn release_storage(&mut self, bytes: usize) -> Result<(), MonitorPreparationError> {
         let released = u64::try_from(bytes).unwrap_or(u64::MAX);
         let reserved = self.storage();
@@ -214,6 +223,7 @@ impl<'a> Budget<'a> {
         self.native_storage.live()
     }
 
+    #[implements("FR-019-AC-2")]
     pub(super) fn lease_owner(&self) -> LeaseOwner {
         Rc::clone(&self.leases)
     }

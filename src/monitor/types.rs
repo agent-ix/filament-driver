@@ -39,6 +39,7 @@ fn unsupported_source_type(package: &CheckedPackageV2, node: &CheckedNodeId) -> 
     }
 }
 
+#[implements("FR-019-AC-2")]
 fn qualified_name(segments: &[Box<str>], budget: &mut Budget<'_>) -> Result<String, Error> {
     let bytes = segments
         .iter()
@@ -49,6 +50,7 @@ fn qualified_name(segments: &[Box<str>], budget: &mut Budget<'_>) -> Result<Stri
     Ok(segments.join("."))
 }
 
+#[implements("FR-019-AC-2")]
 fn source_record_fields(
     package: &CheckedPackageV2,
     record: &filament_contract_model::SelectedSourceRecordRow,
@@ -80,11 +82,22 @@ fn source_record_fields(
         .collect()
 }
 
-pub(super) fn rational(value: &CheckedRational) -> Result<Rational, Error> {
+#[implements("FR-019-AC-2")]
+pub(super) fn rational(
+    value: &CheckedRational,
+    budget: &mut Budget<'_>,
+) -> Result<Rational, Error> {
+    budget.reserve_storage(
+        value
+            .numerator
+            .len()
+            .saturating_add(value.denominator.len()),
+    )?;
     let part = |text: &str| text.parse::<Integer>().map_err(|_| Error::Rational);
     Rational::new(part(&value.numerator)?, part(&value.denominator)?).map_err(|_| Error::Rational)
 }
 
+#[implements("FR-019-AC-2")]
 fn units(
     closure: &SelectedMonitorTypeClosure<'_>,
     budget: &mut Budget<'_>,
@@ -140,8 +153,8 @@ fn units(
         let unit = UnitNode::checked(
             super::lowering::key::own_key(dimension, budget)?,
             target,
-            rational(scale)?,
-            rational(offset)?,
+            rational(scale, budget)?,
+            rational(offset, budget)?,
             NominalDeclaration::default(),
         )
         .map_err(|cause| Error::UnitGraph(Box::new(format!("{cause:?}"))))?;
@@ -238,6 +251,13 @@ pub(super) fn build_type_environment_with_lease_owner(
             return Err(unsupported_source_type(package, &union.structural_node));
         }
         budget.reserve_capacity::<UnionMemberDeclaration>(union.members.len())?;
+        budget.reserve_storage(
+            union
+                .members
+                .iter()
+                .map(|member| member.member.identifier().len())
+                .fold(0usize, usize::saturating_add),
+        )?;
         let members = union
             .members
             .iter()

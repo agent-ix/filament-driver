@@ -7,6 +7,7 @@ use filament_contract_model::{
     ClockConfiguration, LawRole,
 };
 use filament_exact::{Bounds, Cancel, StorageBudget};
+use ix_trace_rs::implements;
 
 use crate::monitor_refusal::{target_mismatch_at, TargetPremise};
 
@@ -244,6 +245,7 @@ pub fn admit_monitor_selection<'a>(
     select_with_budget(request, &mut budget)
 }
 
+#[implements("FR-019-AC-2")]
 pub(super) fn select_with_budget<'a>(
     request: &'a MonitorPreparationRequest<'a>,
     budget: &mut Budget<'_>,
@@ -343,6 +345,7 @@ pub(super) fn resume_clock<'a>(
     clock_with_budget(selection.request, selection.plan, &mut budget)
 }
 
+#[implements("FR-019-AC-2")]
 fn clock_with_budget<'a>(
     request: &'a MonitorPreparationRequest<'a>,
     plan: CheckedMonitorPlanRef<'a>,
