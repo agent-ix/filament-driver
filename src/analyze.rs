@@ -370,7 +370,9 @@ fn cause_diagnostic_for_kind(
 mod tests {
     use std::collections::BTreeSet;
 
-    use filament_exact::{NodeKey, Origin, PathSegment, Role};
+    use filament_exact::{
+        Bounds, Cancel, NodeKey, Origin, PathSegment, Role, StorageBudget, StorageClass,
+    };
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::bound::DomainKind;
     use fsl_foundation::RequestIndex;
@@ -382,6 +384,27 @@ mod tests {
     use fsl_analyze::analyze::Engines;
 
     const KIND: Capability = Capability::TemporalSatisfaction;
+
+    fn occurrence(package: &str, node_name: &str, role_name: &str) -> OccurrenceKey {
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Workspace, 4096);
+        let node = NodeKey::construct(
+            package.to_owned(),
+            vec![PathSegment::Text(node_name.to_owned())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .expect("the bounded fixture node is admitted");
+        let role = Role::construct(role_name.to_owned(), &bounds, &storage)
+            .expect("the bounded fixture role is admitted");
+        let origin =
+            Origin::construct(role, 0, &bounds, &storage).expect("the fixture origin is admitted");
+        OccurrenceKey::new(node, origin)
+    }
 
     fn descriptor(id: &str, modes: &[Mode]) -> BackendDescriptor {
         BackendDescriptor::new(
@@ -410,11 +433,9 @@ mod tests {
     }
 
     fn item(extent: ExtentClassification, backend: Option<&str>) -> ClaimItem {
-        let node = NodeKey::new("test", vec![PathSegment::Text("claim".to_owned())], 0)
-            .expect("a valid node");
         ClaimItem {
             request_index: RequestIndex::new(0),
-            claim: OccurrenceKey::new(node, Origin::new(Role::new("claim"), 0)),
+            claim: occurrence("test", "claim", "claim"),
             kind: KIND,
             extent,
             backend: backend.map(BackendId::new),
@@ -664,18 +685,9 @@ mod tests {
         let negotiation = AnalyzeNegotiation {
             manifest: registry.descriptors().map(manifest_entry).collect(),
         };
-        let node = filament_exact::NodeKey::new(
-            "qualification",
-            vec![filament_exact::PathSegment::Text("claim".to_owned())],
-            0,
-        )
-        .unwrap();
         let item = ClaimItem {
             request_index: fsl_foundation::RequestIndex::new(0),
-            claim: filament_semantic_value::provenance::OccurrenceKey::new(
-                node,
-                filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
-            ),
+            claim: occurrence("qualification", "claim", "claim"),
             kind,
             extent: fsl_route::request::ExtentClassification::Unbounded {
                 finite_bound_available,

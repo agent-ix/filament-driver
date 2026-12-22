@@ -280,6 +280,7 @@ mod tests {
     use fsl_foundation::{Setting, SettingLimits, UsageCause, UsageRefusal};
     use fsl_replay_base::limits::spine_limits::SpineLimits;
     use fsl_replay_spine::spine::Call;
+    use ix_trace_rs::trace;
 
     use super::{LimitError, LimitOverrides};
 
@@ -291,6 +292,7 @@ mod tests {
             canonical_values: false,
             snapshot: None,
             accounting: fsl_foundation::setting::default_value_limits(),
+            storage: Default::default(),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: Default::default(),
             clocks: Default::default(),
@@ -323,6 +325,7 @@ mod tests {
             observation_limits: fsl_semantics_model::model::observation::ObservationLimits::default(
             ),
             accounting: fsl_foundation::setting::default_value_limits(),
+            cancel: filament_exact::Cancel::new(),
             clocks: Default::default(),
         }
     }

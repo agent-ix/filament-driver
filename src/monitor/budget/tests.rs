@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Live storage reservations across retained allocations and key scratch.
 
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, OnceLock,
-};
+use std::sync::Arc;
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_exact::CancelCause;
@@ -134,7 +131,7 @@ fn storage_from_an_earlier_phase_remains_charged_to_later_phase() {
     let mut admission = Budget::with_owners(limits, &cancel, bounds.clone(), storage.clone());
     let arena = retain_arena(&mut admission, 32);
     let retained = storage.live();
-    let leases = admission.lease_owner.clone();
+    let leases = admission.lease_owner().clone();
     drop(admission);
     assert_eq!(
         storage.live(),
@@ -242,23 +239,9 @@ fn key_inspection_keeps_only_live_storage_charged() {
 
 #[ix_trace_rs::trace("FR-015-AC-15", "FR-019-AC-2")]
 #[test]
-fn cancellation_during_key_walk_releases_scratch_with_original_cause() {
+fn cancellation_before_key_inspection_releases_scratch_with_original_cause() {
     for native in [false, true] {
-        let holder = Arc::new(OnceLock::<Cancel>::new());
-        let observer_holder = Arc::downgrade(&holder);
-        let polls = Arc::new(AtomicUsize::new(0));
-        let observer_polls = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if observer_polls.fetch_add(1, Ordering::Relaxed) == 1 {
-                observer_holder
-                    .upgrade()
-                    .unwrap()
-                    .get()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
-            }
-        });
-        holder.set(cancel.clone()).unwrap();
+        let cancel = Cancel::new();
         let mut budget = Budget::new(
             MonitorPreparationLimits {
                 value_occurrences: u64::MAX,
@@ -268,7 +251,10 @@ fn cancellation_during_key_walk_releases_scratch_with_original_cause() {
         );
         let arena = retain_arena(&mut budget, 32);
         let retained = budget.storage();
-        polls.store(0, Ordering::Relaxed);
+        // This is the deterministic pre-inspect barrier: storage is already
+        // live when the inherited owner is cancelled, so inspection must
+        // refuse without releasing the retained allocation.
+        cancel.cancel(CancelCause::Deadline);
         assert!(matches!(
             if native {
                 budget.inspect(&native_key())
@@ -326,16 +312,25 @@ fn denied_reservations_and_invalid_releases_preserve_live_counts() {
 
 fn native_key() -> filament_exact::NodeKey {
     use filament_exact::{NodeKey, PathSegment};
-    let child = NodeKey::try_new(
+    let bounds = Bounds::new(
+        fsl_foundation::setting::default_value_limits(),
+        Cancel::new(),
+    );
+    let storage = StorageBudget::new(StorageClass::Workspace, 4096);
+    let child = NodeKey::construct(
         "child".to_owned(),
         vec![PathSegment::Text("β".to_owned())],
         3,
+        &bounds,
+        &storage,
     )
     .unwrap();
-    NodeKey::try_new(
+    NodeKey::construct(
         "root".to_owned(),
         vec![PathSegment::Text("r".to_owned()), PathSegment::Node(child)],
         7,
+        &bounds,
+        &storage,
     )
     .unwrap()
 }

@@ -1764,7 +1764,7 @@ mod lowering_order_tests {
         SpineLimits::default().imports.execution_resources(&cancel)
     }
 
-    fn driven_unit() -> Driven {
+    fn driven_unit() -> Driven<'static> {
         let source = "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
              function inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n";
@@ -1827,12 +1827,17 @@ mod lowering_order_tests {
             ))
         };
 
-        let mut parts = item.parts();
+        let (fixture_bounds, fixture_storage) = owners();
+        let mut parts = item
+            .parts(&fixture_bounds, &fixture_storage)
+            .expect("the real request item copies within fixture owners");
         parts.occurrence = OccurrenceKey::new(
-            filament_exact::NodeKey::new(
+            filament_exact::NodeKey::construct(
                 "missing".to_owned(),
                 vec![filament_exact::PathSegment::Text("n".to_owned())],
                 0,
+                &fixture_bounds,
+                &fixture_storage,
             )
             .expect("a fixture key"),
             parts.occurrence.origin().clone(),
@@ -1898,84 +1903,101 @@ mod scalar_native_tractability_tests {
     use ix_trace_rs::trace;
     use std::num::NonZeroU64;
 
-    fn drive_scalar(
-        upstream: &impl crate::Upstream,
-        execute_native: bool,
-    ) -> Result<Driven, DriverRefusal> {
-        let source = format!(
-            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"{}\";\n\
-             function inc using v(x: Int[0, 9]): Int[0, 10] pure {{ x + 1 }}\n",
-            "filament.value.complete/v1"
-        );
-        let packages = fsl_model_intake::ModelPackageInput::new();
-        let call = Call {
-            function: "inc".to_owned(),
-            arguments: vec![CallArgument {
-                parameter: "x".to_owned(),
-                value: Value::Integer(Integer::from(4_i64)),
-            }],
-            wire_arguments: Vec::new(),
-            canonical_values: false,
-            snapshot: None,
-            accounting: fsl_foundation::setting::default_value_limits(),
-            supplied: Default::default(),
-            backend: Default::default(),
-            clocks: Default::default(),
-            live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
-        };
-        let environment = ObjectEnvironment::default();
-        let installation = KaniInstallation::new("/nonexistent/cargo-kani");
-        let target = Path::new("/nonexistent/target");
-        let registry = crate::build_registry(&[crate::ProviderManifest {
-            identity: "kani".to_owned(),
-            advertises: vec![(
-                Some("value-validity".to_owned()),
-                Some("bounded".to_owned()),
-            )],
-            domains: Some(vec!["integer".to_owned()]),
-            bounds: None,
-            fairness_kinds: None,
-            wire: None,
-        }])
-        .expect("the Kani provider registers");
-        let scalar_execution = ScalarExecutionInput {
-            call: &call,
-            replay_limits: fsl_replay_base::bounds::ReplayLimits::default(),
-            environment: &environment,
-            native: Some(ScalarNativeInput {
-                installation: &installation,
-                target_directory: target,
-            }),
-        };
-        drive(
-            upstream,
-            CompileInput {
-                source: SourceIdentity::new("agent-ix", "ir-1530"),
-                package_name: "native-tractability",
-                path: "native-tractability.native",
-                bytes: source.as_bytes(),
-                packages: &packages,
-                limits: SpineLimits::default(),
-                cancel: Cancel::new(),
-            },
-            &registry,
-            None,
-            GenerationInput {
-                kani: Some(KaniInput {
-                    ceilings: ProofCeilings {
-                        memory_bytes: NonZeroU64::new(1 << 30).expect("positive limit"),
-                        wall_clock: std::time::Duration::from_secs(60),
-                    },
-                    subject_path: "crate::subject",
-                    unwind: 3,
-                }),
-                scalar_execution: execute_native.then_some(scalar_execution),
-            },
-        )
+    struct ScalarFixture {
+        source: String,
+        packages: fsl_model_intake::ModelPackageInput,
+        call: Call,
+        environment: ObjectEnvironment,
+        installation: KaniInstallation,
     }
 
-    fn run(upstream: &impl crate::Upstream) -> Result<Driven, DriverRefusal> {
-        drive_scalar(upstream, true)
+    impl ScalarFixture {
+        fn new() -> Self {
+            let source = format!(
+                "language \"ix:native\" edition \"1-draft\";\nprofile v = \"{}\";\n\
+             function inc using v(x: Int[0, 9]): Int[0, 10] pure {{ x + 1 }}\n",
+                "filament.value.complete/v1"
+            );
+            Self {
+                source,
+                packages: fsl_model_intake::ModelPackageInput::new(),
+                call: Call {
+                    function: "inc".to_owned(),
+                    arguments: vec![CallArgument {
+                        parameter: "x".to_owned(),
+                        value: Value::Integer(Integer::from(4_i64)),
+                    }],
+                    wire_arguments: Vec::new(),
+                    canonical_values: false,
+                    snapshot: None,
+                    accounting: fsl_foundation::setting::default_value_limits(),
+                    storage: Default::default(),
+                    supplied: Default::default(),
+                    backend: Default::default(),
+                    clocks: Default::default(),
+                    live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
+                },
+                environment: ObjectEnvironment::default(),
+                installation: KaniInstallation::new("/nonexistent/cargo-kani"),
+            }
+        }
+
+        fn drive(
+            &self,
+            upstream: &impl crate::Upstream,
+            execute_native: bool,
+        ) -> Result<Driven<'_>, DriverRefusal> {
+            let registry = crate::build_registry(&[crate::ProviderManifest {
+                identity: "kani".to_owned(),
+                advertises: vec![(
+                    Some("value-validity".to_owned()),
+                    Some("bounded".to_owned()),
+                )],
+                domains: Some(vec!["integer".to_owned()]),
+                bounds: None,
+                fairness_kinds: None,
+                wire: None,
+            }])
+            .expect("the Kani provider registers");
+            let scalar_execution = ScalarExecutionInput {
+                call: &self.call,
+                replay_limits: fsl_replay_base::bounds::ReplayLimits::default(),
+                environment: &self.environment,
+                native: Some(ScalarNativeInput {
+                    installation: &self.installation,
+                    target_directory: Path::new("/nonexistent/target"),
+                }),
+            };
+            drive(
+                upstream,
+                CompileInput {
+                    source: SourceIdentity::new("agent-ix", "ir-1530"),
+                    package_name: "native-tractability",
+                    path: "native-tractability.native",
+                    bytes: self.source.as_bytes(),
+                    packages: &self.packages,
+                    limits: SpineLimits::default(),
+                    cancel: Cancel::new(),
+                },
+                &registry,
+                None,
+                GenerationInput {
+                    kani: Some(KaniInput {
+                        ceilings: ProofCeilings {
+                            memory_bytes: NonZeroU64::new(1 << 30).expect("positive limit"),
+                            wall_clock: std::time::Duration::from_secs(60),
+                        },
+                        subject_path: "crate::subject",
+                        unwind: 3,
+                    }),
+                    scalar_execution: execute_native.then_some(scalar_execution),
+                },
+            )
+        }
+    }
+
+    fn run(upstream: &impl crate::Upstream) -> Result<(), DriverRefusal> {
+        ScalarFixture::new().drive(upstream, true).map(|_| ())
     }
 
     /// A general-route scalar harness is refused with CG's typed row before the paired runner
@@ -2010,7 +2032,10 @@ mod scalar_native_tractability_tests {
     #[trace("TC-016", "FR-009-AC-26")]
     #[test]
     fn general_route_scalar_with_current_evidence_is_refused_before_the_paired_native_run() {
-        let driven = drive_scalar(&crate::FslCg, false).expect("generation succeeds");
+        let fixture = ScalarFixture::new();
+        let driven = fixture
+            .drive(&crate::FslCg, false)
+            .expect("generation succeeds");
         let generated = driven
             .generation
             .items
@@ -2070,6 +2095,7 @@ mod native_receipt_integration_tests {
     use filament_contract_codegen::{KaniInstallation, ProofCeilings};
     use filament_exact::{Integer, Value};
     use fsl_replay_spine::spine::CallArgument;
+    use ix_trace_rs::trace;
     use std::io::Write as _;
     use std::num::NonZeroU64;
     use std::path::PathBuf;
@@ -2215,12 +2241,13 @@ mod native_receipt_integration_tests {
             &call.accounting,
             execution.storage_bytes(),
         ));
-        let native_value = receipt
-            .native_outcome()
-            .clone()
-            .completed()
-            .expect("the native outcome is completed");
-        assert_eq!(native_value.to_string(), "5");
+        let native_value = match receipt.native_outcome() {
+            filament_exact::Outcome::Completed(value) => value,
+            filament_exact::Outcome::Stopped(stop) => {
+                panic!("the native outcome stopped: {stop:?}")
+            }
+        };
+        assert_eq!(native_value, &Integer::from(5_i64));
         let mut changed_artifacts = driven
             .generation()
             .oracle_artifacts
@@ -2569,25 +2596,39 @@ fn cg_evidence(evidence: &fsl_route::ItemEvidence) -> Option<cg::RequestedEviden
 #[cfg(test)]
 mod kani_form_projection_tests {
     use filament_contract_model::CheckedNodeId;
-    use filament_exact::NodeKey;
-    use filament_exact::PathSegment;
+    use filament_exact::{Bounds, Cancel, NodeKey, PathSegment, StorageBudget, StorageClass};
     use ix_trace_rs::trace;
 
     use super::resolve_checked_node;
     use crate::{DriverFault, DriverRefusal, DriverStage, OutcomeKind};
 
+    fn owners() -> (Bounds, StorageBudget) {
+        (
+            Bounds::new(
+                fsl_foundation::setting::default_value_limits(),
+                Cancel::new(),
+            ),
+            StorageBudget::new(StorageClass::Workspace, 4096),
+        )
+    }
+
     fn key(name: &str, ordinal: u64) -> NodeKey {
-        NodeKey::new(
+        let (bounds, storage) = owners();
+        NodeKey::construct(
             "pkg".to_owned(),
             vec![PathSegment::Text(name.to_owned())],
             ordinal,
+            &bounds,
+            &storage,
         )
         .expect("a fixture key is admissible")
     }
 
     fn checked(key: &NodeKey) -> CheckedNodeId {
+        let (bounds, storage) = owners();
         serde_json::from_value(
-            fsl_foundation::node_wire::node_key_to_json(key).expect("the key encodes"),
+            fsl_foundation::node_wire::node_key_to_json(key, &bounds, &storage)
+                .expect("the key encodes"),
         )
         .expect("the wire form is a checked node identity")
     }
@@ -2612,8 +2653,15 @@ mod kani_form_projection_tests {
 
         let child = key("operand", 0);
         let other_child = key("operand", 1);
-        let wanted = NodeKey::new("pkg".to_owned(), vec![PathSegment::Node(child.clone())], 0)
-            .expect("a nested source key is valid");
+        let (bounds, storage) = owners();
+        let wanted = NodeKey::construct(
+            "pkg".to_owned(),
+            vec![PathSegment::Node(child.clone())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .expect("a nested source key is valid");
         let resolved = |child: &NodeKey| CheckedNodeId {
             package: "pkg".into(),
             path: vec![CheckedNodePathSegment::Node(Arc::new(checked(child)))],

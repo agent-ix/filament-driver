@@ -15,6 +15,9 @@ use super::lowering::lower_entries_with_lease_owner;
 use super::types::build_type_environment_with_lease_owner;
 use super::{MonitorPreparationError as Error, MonitorPreparationLimits};
 
+#[cfg(test)]
+mod tests;
+
 /// A complete program plus the driver's retained storage leases for all
 /// preparation allocations that became part of its type, body and layout.
 pub struct PreparedMonitorProgram {

@@ -3,6 +3,7 @@
 
 use super::*;
 use filament_contract_model::CheckedPackageReadLimits;
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
@@ -23,6 +24,11 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
         function read using v(r: Reading): Integer pure { r.amount }\n";
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let bounds = Bounds::new(
+        fsl_foundation::setting::default_value_limits(),
+        cancel.clone(),
+    );
+    let storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
     let packages = fsl_model_intake::ModelPackageInput::new();
     let parsed = parse(
         &ParseRequest {
@@ -35,7 +41,7 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
     )
     .unwrap()
     .into_value();
-    let models = select(&parsed, &packages, limits.model, &cancel)
+    let models = select(&parsed, &packages, limits.model, &bounds, &storage)
         .unwrap()
         .into_value();
     let declarations = fsl_semantics_check::check::PackageDeclarations::assemble(
@@ -44,6 +50,8 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
         parsed.unit().clone(),
         models.selected_models().clone(),
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let mut source_use = fsl_package_write::UseEmissionBudget::new(limits.package.emit(), &cancel);
@@ -65,10 +73,8 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
         &emission,
         emission.evidence(),
         CheckedPackageReadLimits::bounded(),
-        MonitorPreparationLimits {
-            value_occurrences: 100_000,
-            storage: 1_000_000,
-        },
+        &bounds,
+        &storage,
     )
     .unwrap();
     let row = admitted
@@ -77,7 +83,16 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
         .unwrap();
     assert_eq!(row.source_authority.as_ref(), "agent-ix");
     assert_eq!(row.source_identity.as_ref(), "clock-row-refusal");
-    let fields = source_record_fields(admitted.package(), row).unwrap();
+    let mut budget = super::super::budget::Budget::with_owners(
+        MonitorPreparationLimits {
+            value_occurrences: 100_000,
+            storage: 1_000_000,
+        },
+        &cancel,
+        bounds,
+        storage,
+    );
+    let fields = source_record_fields(admitted.package(), row, &mut budget).unwrap();
     assert_eq!(fields.len(), 1);
     assert_eq!(fields[0].value_type(), &ValueType::Integer);
     let original = row.structural_node.clone();
@@ -85,7 +100,7 @@ fn clock_record_member_refuses_without_a_substitute_runtime_type() {
     clock_row.members[0].type_node = None;
     clock_row.members[0].value_type = None;
     clock_row.members[0].member_type = Some("ix://filament/native/Clock".into());
-    let error = match source_record_fields(admitted.package(), &clock_row) {
+    let error = match source_record_fields(admitted.package(), &clock_row, &mut budget) {
         Ok(_) => panic!("a clock entry has no runtime value representation"),
         Err(error) => error,
     };

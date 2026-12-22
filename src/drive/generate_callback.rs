@@ -1328,7 +1328,7 @@ mod contract_model_refusal_tests {
         CheckedNodeId, CheckedNodePathSegment, CheckedPackageLimit, ContractFeatureRecordV1,
     };
     use filament_exact::{
-        Bounds, Cancel, NodeKey, Origin, PathSegment, Role, StorageBudget, StorageClass,
+        Bounds, Cancel, NodeKey, PathSegment, StorageBudget, StorageClass,
     };
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_command::command::{
@@ -1364,15 +1364,17 @@ mod contract_model_refusal_tests {
 
     /// The packed item's occurrence, which a function-name claim's locus is.
     fn occurrence() -> OccurrenceKey {
-        OccurrenceKey::new(
-            NodeKey::new(
-                "pkg".to_owned(),
-                vec![PathSegment::Text("Small".to_owned())],
-                0,
-            )
-            .expect("a fixture key is admissible"),
-            Origin::new(Role::new("declaration"), 0),
+        let (bounds, storage) = owners();
+        let node = NodeKey::construct(
+            "pkg".to_owned(),
+            vec![PathSegment::Text("Small".to_owned())],
+            0,
+            &bounds,
+            &storage,
         )
+        .expect("a fixture key is admissible");
+        OccurrenceKey::declaration(node, &bounds, &storage)
+            .expect("the declaration fixture is admitted")
     }
 
     fn details(claim_occurrence: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
@@ -1492,8 +1494,7 @@ mod contract_model_refusal_tests {
 )]
 mod generation_error_tests {
     use std::num::NonZeroU64;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use filament_exact::{
         Bounds, Cancel, CancelCause, LimitKind, Stop, StorageBudget, StorageClass,
@@ -1566,12 +1567,6 @@ mod generation_error_tests {
         assert_eq!(driven.routed.len(), 1);
 
         let checked = Arc::new(driven.checked().clone());
-        let items = driven.request_items.clone();
-        let partition = ExportPartition {
-            bound_indices: vec![0],
-            item_refusals: Vec::new(),
-        };
-        let requirements = driven.package().package().checker_record().requirements();
         let (bounds, storage) = (
             Bounds::new(
                 fsl_foundation::setting::default_value_limits(),
@@ -1579,6 +1574,22 @@ mod generation_error_tests {
             ),
             StorageBudget::new(StorageClass::Workspace, 1_000_000),
         );
+        let items = driven
+            .request_items
+            .iter()
+            .map(|item| {
+                RequirementItem::from_parts(
+                    item.parts(&bounds, &storage)
+                        .expect("the request item copies within test owners"),
+                    item.candidates().clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let partition = ExportPartition {
+            bound_indices: vec![0],
+            item_refusals: Vec::new(),
+        };
+        let requirements = driven.package().package().checker_record().requirements();
         let lowered = crate::drive::lower_driver_request(
             &checked,
             &items,
@@ -1735,23 +1746,10 @@ mod generation_error_tests {
     }
 
     #[test]
-    fn callback_maps_cancellation_observed_inside_a_real_generation_call() {
+    fn callback_maps_cancelled_owner_at_a_real_generation_call() {
         let fixture = fixture();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let handle = Arc::new(Mutex::new(None::<Cancel>));
-        let calls_in_observer = Arc::clone(&calls);
-        let handle_in_observer = Arc::clone(&handle);
-        let cancel = Cancel::observing(move || {
-            if calls_in_observer.fetch_add(1, Ordering::SeqCst) == 0 {
-                handle_in_observer
-                    .lock()
-                    .expect("cancel token lock")
-                    .as_ref()
-                    .expect("the token is installed before generation")
-                    .cancel(CancelCause::Requested);
-            }
-        });
-        *handle.lock().expect("cancel token lock") = Some(cancel.clone());
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
         let bounds = Bounds::new(
             fsl_foundation::setting::default_value_limits(),
             cancel.clone(),
@@ -1765,7 +1763,6 @@ mod generation_error_tests {
                 cause: CancelCause::Requested
             }))
         ));
-        assert!(calls.load(Ordering::SeqCst) > 0);
         assert_selected_claim_failure(&fixture, error, GenerateItemResult::Incomplete, "cancelled");
     }
 

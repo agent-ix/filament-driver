@@ -12,12 +12,58 @@ use filament_contract_model::{
     CheckedNodeId, CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageRefusalCause,
     CheckedPackageRefusalCode, CheckedPackageRefusalLocation, JsonPointer,
 };
-use filament_exact::{CancelCause, Needed, NodeKey, PhysicalStop, Stop};
+use filament_exact::{
+    Bounds, Cancel, CancelCause, Needed, NodeKey, Origin, PathSegment, PhysicalStop, Role, Stop,
+    StorageBudget, StorageClass,
+};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::EmptyBackendIdentity;
 use ix_trace_rs::trace;
 
 use super::{DriverFault, DriverRefusal, DriverStage, OutcomeKind};
+
+fn test_owners() -> (Bounds, StorageBudget) {
+    (
+        Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        ),
+        StorageBudget::new(StorageClass::Workspace, 4096),
+    )
+}
+
+fn test_node(package: &str, name: &str) -> NodeKey {
+    let (bounds, storage) = test_owners();
+    NodeKey::construct(
+        package.to_owned(),
+        vec![PathSegment::Text(name.to_owned())],
+        0,
+        &bounds,
+        &storage,
+    )
+    .expect("the bounded fixture node is admitted")
+}
+
+fn test_occurrence(
+    name: &str,
+    role_name: &str,
+) -> filament_semantic_value::provenance::OccurrenceKey {
+    let (bounds, storage) = test_owners();
+    let role = Role::construct(role_name.to_owned(), &bounds, &storage)
+        .expect("the bounded fixture role is admitted");
+    filament_semantic_value::provenance::OccurrenceKey::new(
+        NodeKey::construct(
+            "pkg".to_owned(),
+            vec![PathSegment::Text(name.to_owned())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .expect("the bounded fixture node is admitted"),
+        Origin::construct(role, 0, &bounds, &storage)
+            .expect("the bounded fixture origin is admitted"),
+    )
+}
 
 #[trace("FR-001-AC-5", "FR-001-AC-22")]
 #[test]
@@ -758,12 +804,7 @@ fn tc_004_a_fault_is_an_internal_fault_with_runtime_invariant() {
     // broken invariant between emission and admission reaches this.
     let fault = DriverRefusal::Fault(DriverFault::UnknownNode {
         request_index: 1,
-        node: NodeKey::new(
-            "pkg".to_owned(),
-            vec![filament_exact::PathSegment::Text("n".to_owned())],
-            0,
-        )
-        .expect("a fixture key is admissible"),
+        node: test_node("pkg", "n"),
     });
     assert_eq!(fault.kind(), OutcomeKind::Fault);
     assert_eq!(fault.code(), "runtime_invariant");
@@ -1133,17 +1174,7 @@ fn every_requirement_record_mismatch_is_a_distinct_generation_fault() {
 #[trace("TC-034", "FR-020-AC-4", "FR-020-AC-14")]
 #[test]
 fn requirement_record_faults_are_generation_runtime_invariants() {
-    let key = |name: &str| {
-        filament_semantic_value::provenance::OccurrenceKey::new(
-            NodeKey::new(
-                "pkg".to_owned(),
-                vec![filament_exact::PathSegment::Text(name.to_owned())],
-                0,
-            )
-            .expect("a fixture key is admissible"),
-            filament_exact::Origin::new(filament_exact::Role::new("expression"), 0),
-        )
-    };
+    let key = |name: &str| test_occurrence(name, "expression");
     let faults = [
         DriverFault::RequirementRecordAbsent {
             request_index: 2,

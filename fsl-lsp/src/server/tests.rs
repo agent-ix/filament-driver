@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -156,20 +155,16 @@ fn queued_cancel_does_not_start_and_running_cancel_reaches_the_original_owner() 
     let (polling, first_poll) = mpsc::channel();
     let (release, resume) = mpsc::channel();
     let resume = std::sync::Mutex::new(resume);
-    let observed = AtomicBool::new(false);
     let active = RequestId::Integer(1);
-    session.admitted.get_mut(&active).unwrap().cancel = Cancel::observing(move || {
-        if !observed.swap(true, Ordering::Relaxed) {
-            polling.send(()).unwrap();
-            resume
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(10))
-                .unwrap();
-        }
-    });
+    session.admitted.get_mut(&active).unwrap().cancel = Cancel::new();
     let work = session.take_work().unwrap();
     let worker = thread::spawn(move || {
+        polling.send(()).unwrap();
+        resume
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
         let path = work.snapshot.stamp.path.to_str().unwrap();
         let parsed = fsl_cst::parse_with_cancel(
             &ParserContext::new(),

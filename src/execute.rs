@@ -285,6 +285,7 @@ mod tests {
                 canonical_values: false,
                 snapshot: None,
                 accounting: value_limits(),
+                storage: Default::default(),
                 supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
                 backend: Default::default(),
                 clocks: Default::default(),
