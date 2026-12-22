@@ -92,9 +92,8 @@ document to FSL's existing snapshot admission.
 - The CLI SHALL accept `prepare.code_bytes` for JIT calls and pass its value
   to FSL. An interpreter selection refuses this setting.
 - When Linux or macOS delivers SIGINT or SIGTERM during function execution,
-  the CLI SHALL cancel the execution and settlement handles separately,
-  preserve the first cancellation cause, finish provider cleanup and report
-  FSL's outcome once.
+  the CLI SHALL cancel the request owner once, preserve the first cancellation
+  cause, finish provider cleanup and report FSL's outcome once.
 - The driver SHALL preserve FSL's actual typed outcome when an object lookup
   is absent, including FSL's `Undefined` outcome where FR-090 specifies it.
 - If a population argument names an identity with no binding in the supplied
@@ -120,7 +119,7 @@ document to FSL's existing snapshot admission.
 | FR-004-AC-9 | The CLI supplies no separate object environment. FSL owns the initially empty environment and any snapshot admission. Public library callers still supply their required environment. | Inspection (TC-011) |
 | FR-004-AC-10 | The engine-invocation callback is private to the driver implementation; public `execute` supplies FSL `spine::run`, and the public API, CLI, configuration, environment, and production default expose no callback selector. | Inspection |
 | FR-004-AC-11 | On ordinary and provider-enabled runs, a supported JIT source call gives the same semantic outcome bytes as the interpreter. An unsupported entry returns `untranslatable-entry` (21) even when the interpreter can complete it. AOT refuses before opening any input. A linked JIT non-call refuses before provider startup. Both return `backend-not-supplied` (21). | Test (TC-011) |
-| FR-004-AC-12 | On both run paths, independently exhausting either JIT preparation bound reports `stage_limit_exceeded` (22) with the setting, bound and attempted count. Raising that bound permits the call. Interpreter calls refuse either setting (20). | Test (TC-011) |
+| FR-004-AC-12 | On both run paths, exhausting the JIT preparation size limit reports FSL's typed bounded stop as `stage_limit_exceeded` (22), with its setting and bound. Raising that limit permits the call. Interpreter calls refuse the setting (20). | Test (TC-011) |
 | FR-004-AC-13 | During interpreter or JIT execution on either run path, SIGTERM gives one incomplete outcome (22) with `cancelled/requested`, null last stage and no result. A prior deadline retains `cancelled/deadline`. During settlement, SIGINT or SIGTERM preserves the completed function result, marks an open requirement incomplete with `cancelled/requested` and exits 22 after provider cleanup. | Test (TC-011, TC-028) |
 
 ## Dependencies
