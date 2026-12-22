@@ -1019,7 +1019,7 @@ fn native_limits_match(
         )
 }
 
-#[implements("FR-009-AC-26")]
+#[implements("FR-009-AC-12")]
 fn native_storage_matches(receipt_storage_bytes: u64, request_storage_bytes: u64) -> bool {
     receipt_storage_bytes == request_storage_bytes
 }
@@ -1694,7 +1694,7 @@ mod scalar_receipt_tests {
     }
 
     #[test]
-    #[trace("FR-009-AC-26")]
+    #[trace("FR-009-AC-12")]
     fn native_receipt_storage_uses_the_effective_request_ceiling() {
         assert!(native_storage_matches(64, 64));
         assert!(
@@ -2117,7 +2117,7 @@ mod native_receipt_integration_tests {
     /// a distinct retained context.
     /// Trace: FR-009-AC-12, TC-016.
     #[test]
-    #[trace("FR-009-AC-26")]
+    #[trace("FR-009-AC-12")]
     #[ignore = "kani lane: paired proof/native execution uses the installed Kani backend"]
     fn successful_native_receipt_is_authenticated_against_retained_limits() {
         let source = format!(
@@ -2137,6 +2137,7 @@ mod native_receipt_integration_tests {
             canonical_values: false,
             snapshot: None,
             accounting: fsl_foundation::setting::default_value_limits(),
+            storage: Default::default(),
             supplied: Default::default(),
             backend: Default::default(),
             clocks: Default::default(),
@@ -2188,8 +2189,7 @@ mod native_receipt_integration_tests {
                 packages: &packages,
                 limits: {
                     let mut limits = SpineLimits::default();
-                    limits.imports.storage = 1 << 20;
-                    limits.imports.read_storage_bytes = 1;
+                    limits.imports.storage = 8 << 20;
                     limits
                 },
                 cancel: cancel.clone(),

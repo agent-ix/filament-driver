@@ -52,7 +52,7 @@ Scope: FR-025-AC-1 through FR-025-AC-10 except FR-025-AC-4 (TC-044). Ticket: QSL
 - A refusal outcome is appended to stdout in the selected format, including
   after already-written events, and no refusal writes to stderr.
 - Step 11: target preparation uses the caller's `monitor.max_activations` and
-  enforces `monitor.preparation_work_units` and `monitor.preparation_storage`
+  enforces `monitor.preparation_callers` and `monitor.preparation_storage`
   before records; each one-short refusal retains FSL's outcome fields and exit
   22. Without `target`, there is no preparation. The invalid-target refusal
   exits 20 and is byte-equal to FSL's document in JSON mode and to FSL's text

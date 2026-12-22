@@ -131,9 +131,9 @@ unit test `removing_a_table_option_removes_it_from_parser_and_help`.
   nothing to stderr; the first-argument form writes one stderr line, exit 20.
 - Step 14: every message equals the text AC-31 gives; `help --format json`
   suggests no verb; no `--limit` list names a setting the verb does not accept.
-  The run help identifies `prepare.compile_work_units` and `prepare.code_bytes`
-  as JIT source-call settings. The unknown-setting list includes both with
-  `--engine jit` and neither with the default or explicit interpreter.
+  The run help identifies `prepare.code_bytes` as a JIT source-call setting.
+  The unknown-setting list includes it with `--engine jit` and excludes it
+  with the default or explicit interpreter.
 - Step 15: `help <verb>` and `<verb> --help` agree byte for byte, exit status
   included, for all thirteen verbs; root help ends with the two sections.
 - Step 16: the first refuses `invalid-request` naming `--handoff`, exit 20;

@@ -90,7 +90,7 @@ consumed, not re-raised.
   specifies.
 - When the request has FSL FR-644's optional `target`, the caller SHALL provide
   `monitor.max_activations` through `--limit`; that caller setting is separate
-  from the target object. `monitor.preparation_work_units` and
+  from the target object. `monitor.preparation_callers` and
   `monitor.preparation_storage` are passed through as caller bounds for FSL's
   target-plan preparation.
 
@@ -130,7 +130,7 @@ consumed, not re-raised.
   exposed monitor bound before calling FSL. A caller value overrides the
   request value for that bound; other request values remain unchanged.
 - The driver SHALL pass the resolved caller bounds
-  `monitor.preparation_work_units` and `monitor.preparation_storage` bounds to
+  `monitor.preparation_callers` and `monitor.preparation_storage` bounds to
   FSL. When the request has `target`, it SHALL pass the required caller-supplied
   `monitor.max_activations` value separately from the target. Without
   `target`, `monitor.max_activations` is operation-unavailable and its
@@ -159,7 +159,7 @@ clauses `Reaches` (`eventually holds(r.level = 2)`) and `Never`
 | FR-025-AC-7 | `--input <file>` gives the same bytes and exit code as the same records on standard input; an unopenable `--input` file refuses with exit 20, and stdout holds the command-error document in machine mode or its selected text rendering in text mode, with no stderr output. | Test (TC-039) |
 | FR-025-AC-8 | In text mode, over AC-1's fixture and records, stdout holds one event line `<record> <clause> <category> settled\|pending` per event, then one `<clause> <category> settled\|pending` line per clause and the line `records <n> refused <m>`, and the exit is 10. | Test (TC-039) |
 | FR-025-AC-9 | SIGTERM or SIGINT while standard input is still open ends the run with no further record read: the driver retains the events already emitted and writes FSL's original monitor summary of the admitted prefix, including its actual `requested` cancellation cause, as the final machine-mode line; text mode renders that same summary, stderr remains empty, and the process exits with the summary's original code. Over `Never`, a pending prefix at level 0 retains one record and exits 22; a prefix at levels 0 and 2 retains both records and the admitted violation, and exits 10. | Test (TC-039) |
-| FR-025-AC-10 | With an AC-1 request and no `target`, monitor preparation is not run, even when both preparation bounds are zero, and the stream matches AC-1. With a valid FR-644 target whose `max_event_rate` is `null`, `--limit monitor.max_activations=8` supplies activation capacity 8 separately; preparation precedes record reading and uses the default event rate. If measured preparation work is W and storage is S, limits W and S permit the stream, while work W-1 or storage S-1 independently returns FSL's unchanged `stage_limit_exceeded` outcome with the matching kind, bound, actual and setting, exit 22, before records are read. An invalid target returns FSL's unchanged `invalid-request` document, naming `target`, exit 20, before records are read. | Test (TC-039, TC-050) |
+| FR-025-AC-10 | With an AC-1 request and no `target`, monitor preparation is not run, even when both preparation bounds are zero, and the stream matches AC-1. With a valid FR-644 target whose `max_event_rate` is `null`, `--limit monitor.max_activations=8` supplies activation capacity 8 separately; preparation precedes record reading and uses the default event rate. If admitted preparation caller count is C and storage is S, limits C and S permit the stream, while a caller count C-1 or storage S-1 independently returns FSL's unchanged `stage_limit_exceeded` outcome with the matching kind, bound, actual and setting, exit 22, before records are read. An invalid target returns FSL's unchanged `invalid-request` document, naming `target`, exit 20, before records are read. | Test (TC-039, TC-050) |
 
 ## Dependencies
 

@@ -526,7 +526,7 @@ mod tests {
 
     #[test]
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
-    fn value_limits_reject_retired_and_unknown_members_before_dispatch() {
+    fn value_limits_reject_unknown_members_before_dispatch() {
         let zero = || {
             serde_json::json!({
                 "integer_bits": "0",
@@ -539,12 +539,7 @@ mod tests {
                 "value_occurrences": "0"
             })
         };
-        for member in [
-            "work_units",
-            "result_units",
-            "projection_bytes",
-            "unexpected",
-        ] {
+        for member in ["unexpected"] {
             let mut limits = zero();
             limits[member] = serde_json::json!("0");
             let expected = format!("/envelope/value_limits/{member}");

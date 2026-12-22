@@ -69,14 +69,9 @@ This case covers FR-004-AC-1 through FR-004-AC-13.
     output bytes with the interpreter's. Run a JIT-unsupported entry that the
     interpreter can evaluate. Check an unlinked AOT selection against missing
     inputs and a linked JIT non-call against a provider startup marker.
-14. On each path, lower one of `prepare.compile_work_units` and
-    `prepare.code_bytes` while funding the other. Retry with the low bound
-    raised. Repeat the overrides with the interpreter.
-15. On Linux or macOS, use the debug-only meter observer to signal a running
-    recursive call on each engine and path. Check that the same source at
-    depth zero completes without reaching the observer threshold. Repeat
-    with an execution deadline set before SIGTERM.
-16. Send SIGINT and SIGTERM in separate runs while a process provider is
+14. On each JIT path, lower `prepare.code_bytes` and retry with the bound
+    raised. Repeat the override with the interpreter and verify it is refused.
+15. Send SIGINT and SIGTERM in separate runs while a process provider is
     settling an open requirement after the function completed (TC-028).
 
 The tests live in `src/execute.rs` and `fsl-cli/tests/binary_process.rs`,

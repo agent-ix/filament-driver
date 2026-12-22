@@ -89,9 +89,8 @@ document to FSL's existing snapshot admission.
   before reading the request. For JIT, FSL admits only a source function call
   before provider startup. The CLI SHALL use that selection unchanged on
   plain and provider-enabled runs, including calls carrying requirements.
-- The CLI SHALL accept `prepare.compile_work_units` and `prepare.code_bytes`
-  independently for JIT calls and pass their values to FSL. An interpreter
-  selection refuses these settings.
+- The CLI SHALL accept `prepare.code_bytes` for JIT calls and pass its value
+  to FSL. An interpreter selection refuses this setting.
 - When Linux or macOS delivers SIGINT or SIGTERM during function execution,
   the CLI SHALL cancel the execution and settlement handles separately,
   preserve the first cancellation cause, finish provider cleanup and report

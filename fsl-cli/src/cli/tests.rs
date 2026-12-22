@@ -160,18 +160,37 @@ fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
 #[test]
 #[trace("FR-003-AC-10")]
 fn plain_and_provider_runs_share_the_same_value_limit_owner_map() {
-    let limits =
-        LimitOverrides::parse(&["s1.nodes=7".to_owned(), "value.integer_bits=23".to_owned()])
-            .expect("FSL parses stage and value settings");
-    let settings = super::request_override_maps(&limits);
-    let request = super::commands::run_request_overrides(None, &settings);
-    assert_eq!(
-        request.limits,
-        Some(&std::collections::BTreeMap::from([
-            (Setting::S1Nodes, 7),
-            (Setting::ValueIntegerBits, 23),
-        ]))
+    let options = parse_run(&[
+        OsString::from("run.json"),
+        OsString::from("--limit"),
+        OsString::from("s1.nodes=7"),
+        OsString::from("--limit"),
+        OsString::from("value.integer_bits=23"),
+    ])
+    .expect("both route builders accept the same parsed run options");
+    let settings = super::request_override_maps(&options.limits);
+    let negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
+    let plain = super::commands::plain_run_request(
+        &options,
+        &negotiation,
+        None,
+        &settings,
+        filament_driver::run_engines(Vec::new()).unwrap(),
     );
+    let provider = super::commands::provider_run_request(
+        &options,
+        &negotiation,
+        None,
+        &settings,
+        filament_driver::run_engines(Vec::new()).unwrap(),
+        fsl_analyze::provider::ProviderOptions::default(),
+    );
+    let expected = Some(&std::collections::BTreeMap::from([
+        (Setting::S1Nodes, 7),
+        (Setting::ValueIntegerBits, 23),
+    ]));
+    assert_eq!(plain.overrides.limits, expected);
+    assert_eq!(provider.overrides.limits, expected);
 }
 
 #[test]
@@ -215,6 +234,32 @@ fn retained_replay_final_poll_keeps_an_inherited_cancellation() {
         Some(CancelCause::Requested),
         "the final pre-publication poll preserves the request cancellation"
     );
+}
+
+#[test]
+#[trace("FR-026-AC-7")]
+fn retained_replay_deadline_is_checked_after_result_serialization() {
+    let guard = crate::signals::DeadlineGuard::new(super::Cancel::new(), std::time::Duration::ZERO)
+        .unwrap();
+    let mut result = super::CommandResult::document(super::OutcomeDocument::new(
+        super::Operation::Replay,
+        None,
+        super::Category::Success,
+    ));
+    result.publication_deadline = Some(super::PublicationDeadline {
+        guard,
+        path: PathBuf::from("request.json"),
+    });
+    let mut published = Vec::new();
+    let category = super::emit_result_with(&result, OutputFormat::Json, |bytes| {
+        published.extend_from_slice(bytes);
+        Ok(())
+    });
+    assert_eq!(category, super::Category::Incomplete);
+    let document: serde_json::Value =
+        serde_json::from_slice(&published).expect("typed refusal is published as JSON");
+    assert_eq!(document["category"], "incomplete");
+    assert_eq!(document["diagnostics"][0]["cause"], "deadline");
 }
 
 #[test]

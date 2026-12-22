@@ -1126,6 +1126,14 @@ struct CommandResult {
     /// The command wrote its result as a stream already (monitor), so a
     /// non-success category with no document is its verdict, not a lost result.
     streamed: bool,
+    /// A retained-frame deadline kept alive through final serialization and
+    /// the last cancellation check immediately before publication.
+    publication_deadline: Option<PublicationDeadline>,
+}
+
+struct PublicationDeadline {
+    guard: crate::signals::DeadlineGuard,
+    path: PathBuf,
 }
 
 impl CommandResult {
@@ -1141,6 +1149,7 @@ impl CommandResult {
             analyze_document: None,
             render_sources: None,
             streamed: false,
+            publication_deadline: None,
         }
     }
 
@@ -1156,6 +1165,7 @@ impl CommandResult {
             analyze_document: None,
             render_sources: None,
             streamed: false,
+            publication_deadline: None,
         }
     }
 
@@ -1173,6 +1183,7 @@ impl CommandResult {
             analyze_document: None,
             render_sources: None,
             streamed: false,
+            publication_deadline: None,
         }
     }
 
@@ -1404,6 +1415,7 @@ fn native_result_with_category(document: serde_json::Value, category: Category) 
         analyze_document: Some(document),
         render_sources: None,
         streamed: false,
+        publication_deadline: None,
     }
 }
 
@@ -1461,6 +1473,7 @@ fn lifecycle_result_with(
         analyze_document: Some(document),
         render_sources: None,
         streamed: false,
+        publication_deadline: None,
     }
 }
 
@@ -1884,6 +1897,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
         analyze_document: None,
         render_sources: None,
         streamed: true,
+        publication_deadline: None,
     }
 }
 
@@ -2441,6 +2455,15 @@ fn message_document(operation: Operation, category: Category, message: String) -
 /// Emit one result document with the kit's canonical JSON and stream APIs.
 #[implements("FSpec-FR-561-AC-2")]
 fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
+    emit_result_with(result, format, streams::write_primary_stdout)
+}
+
+#[implements("FR-026-AC-7")]
+fn emit_result_with(
+    result: &CommandResult,
+    format: OutputFormat,
+    mut write_primary: impl FnMut(&[u8]) -> io::Result<()>,
+) -> Category {
     if result.output == CommandOutput::ConfigurationPreflight {
         let mut stderr = io::stderr().lock();
         let _ = write_result_diagnostics(result, format, &mut stderr);
@@ -2491,8 +2514,11 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
             .map(|text| text.as_bytes().to_vec())
     };
     let mut category = result.category;
+    if let Some(expired) = publication_expiration(result, format) {
+        return emit_result_with(&expired, format, write_primary);
+    }
     if let Some(primary) = primary {
-        match streams::write_primary_stdout(&primary) {
+        match write_primary(&primary) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return result.category,
             Err(error) => {
@@ -2512,6 +2538,21 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
         }
     }
     category
+}
+
+#[implements("FR-026-AC-7")]
+fn publication_expiration(result: &CommandResult, format: OutputFormat) -> Option<CommandResult> {
+    let deadline = result.publication_deadline.as_ref()?;
+    let cause = deadline.guard.poll()?;
+    let refusal =
+        fsl_replay::ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled { cause });
+    Some(with_format(
+        CommandResult::document(OutcomeDocument::from_replay_refusal_at(
+            &refusal,
+            deadline.path.to_str(),
+        )),
+        format,
+    ))
 }
 
 pub(super) fn entrypoint() -> ExitCode {

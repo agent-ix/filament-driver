@@ -20,7 +20,7 @@ invocations before reading the directory, and refuses every `inspect` without
 
 1. In a per-test folder, write FSL FR-665-AC-1's `native-compile/1` request
    for the spine fixture with the `handoff` member
-   `{"directory": "handoff", "package_name": "spine", "native_join": {"work_units": 1000000, "storage": 1000000}}`
+   `{"directory": "handoff", "package_name": "spine", "native_join": {"storage": 1000000}}`
    and run `fsl compile <request> --format json`; call the written directory
    `H`.
 2. Run `fsl inspect --handoff H --format json`; compare stdout with the
