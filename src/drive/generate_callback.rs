@@ -801,17 +801,15 @@ fn select_source_generate_items(
             matched.candidates().clone(),
         ));
         let settlement = generic_unsupported_diagnostic(
-                request_index,
-                item,
-                Some(&claim),
-                "selected backend generation adapter is not available for this target",
-                bounds,
-                storage,
-            )
-            .map(GenerateSettlement::unsupported)
-            .unwrap_or_else(|stop| {
-                driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
-            });
+            request_index,
+            item,
+            Some(&claim),
+            "selected backend generation adapter is not available for this target",
+            bounds,
+            storage,
+        )
+        .map(GenerateSettlement::unsupported)
+        .unwrap_or_else(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)));
         selections.push(GenerateSelection::Settled(settlement));
     }
     Ok(())
@@ -946,17 +944,15 @@ impl GenerateDriver<'_> {
                 route_candidates(&requirements, evidence, self.registry, named.as_ref());
             items.push(Some(RequirementItem::from_parts(parts, candidates)));
             let settlement = generic_unsupported_diagnostic(
-                    index,
-                    item,
-                    claim.as_ref(),
-                    "selected backend generation adapter is not available for this target",
-                    bounds,
-                    storage,
-                )
-                .map(GenerateSettlement::unsupported)
-                .unwrap_or_else(|stop| {
-                    driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
-                });
+                index,
+                item,
+                claim.as_ref(),
+                "selected backend generation adapter is not available for this target",
+                bounds,
+                storage,
+            )
+            .map(GenerateSettlement::unsupported)
+            .unwrap_or_else(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)));
             selections.push(GenerateSelection::Settled(settlement));
         }
         Ok(PreparedPackageItems {
