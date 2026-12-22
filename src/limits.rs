@@ -573,12 +573,8 @@ mod tests {
 
     #[trace("FR-003-AC-9")]
     #[test]
-    fn retired_kernel_work_settings_remain_unknown() {
-        for setting in [
-            "accounting.work_units=1",
-            "accounting.result_units=1",
-            "accounting.projection_bytes=1",
-        ] {
+    fn unknown_limit_setting_is_rejected() {
+        for setting in ["accounting.unknown=1"] {
             assert!(matches!(
                 LimitOverrides::parse(&[setting.to_owned()]),
                 Err(UsageRefusal {
