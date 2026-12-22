@@ -2,8 +2,8 @@
 
 use super::*;
 
-use filament_exact::{Bounds, StorageBudget, StorageClass};
-use fsl_foundation::Setting;
+use filament_exact::{Bounds, Stop, StorageBudget, StorageClass};
+use fsl_foundation::{Setting, SettingLimits};
 
 /// Driver implementation of FSL's native-generate lifecycle callback.
 ///
@@ -86,7 +86,9 @@ impl GenerateExecutor for GenerateDriver<'_> {
                         checked,
                         Some(requirements),
                         None,
-                        vec![None; requested.len()],
+                        std::iter::repeat_with(|| None)
+                            .take(requested.len())
+                            .collect(),
                         Vec::with_capacity(requested.len()),
                     )
                 }
@@ -107,7 +109,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             return Err(incomplete_settlement(cause));
         }
 
-        let rows = GeneratePackageRequirementRows::new(&checked);
+        let rows = GeneratePackageRequirementRows::new(&checked, &bounds, &storage);
         if let Some(requirement_map) = requirement_map.as_ref() {
             select_source_generate_items(
                 self.registry,
@@ -115,6 +117,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 requirement_map,
                 requested,
                 cancel,
+                        &bounds,
+                        &storage,
                 &mut selected_items,
                 &mut selections,
             )?;
@@ -132,7 +136,9 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     GenerateInvariant::SelectedRequestIndexLost,
                 ));
             };
-            let mut parts = selected.parts();
+            let mut parts = selected
+                .parts(&bounds, &storage)
+                .map_err(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)))?;
             parts.index = fsl_foundation::RequestIndex::new(packed_index);
             packed_items.push(RequirementItem::from_parts(
                 parts,
@@ -169,7 +175,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                         &checked,
                         &packed_items,
                         &partition,
-                        &package.requirement_rows(),
+                        &package.requirement_rows(&bounds, &storage),
                     )
                 },
             )
@@ -221,7 +227,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             &kinds,
         )
         .map_err(driver_refusal_settlement)?;
-        for settlement in &settlements {
+        for settlement in settlements {
             let packed_index = settlement.request_index;
             let Some(index) = request_indexes.get(packed_index).copied() else {
                 continue;
@@ -238,8 +244,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 })?;
             let cg_disposition = settlement
                 .backend
-                .as_ref()
-                .map(|backend| backend.disposition.clone());
+                .map(|backend| backend.disposition);
             // FR-834-AC-6: the diagnostic names the selected backend. A Kani form
             // refusal can only come from the selected Kani backend; otherwise the
             // diagnostic names the backend the request named, if any.
@@ -463,33 +468,68 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     let source_map = vec![GenerateSourceMapEntry::whole_artifact(
                         claim.occurrence(),
                         bytes.len(),
-                    )];
+                        &prepared.bounds,
+                        &prepared.storage,
+                    )?];
                     artifacts.push(GenerateArtifact {
                         kind: kind.to_owned(),
                         identity: path.to_owned(),
                         bytes,
                         source_map,
                     });
+                    Ok::<(), Stop>(())
                 };
-                add_artifact(
+                if let Err(stop) = add_artifact(
                     "proof-harness",
                     &harness.rust.path,
                     harness.rust.contents.as_bytes().to_vec(),
-                );
-                add_artifact(
+                ) {
+                    return caller_generation_refusal(
+                        request_index,
+                        item,
+                        claim.occurrence(),
+                        DriverRefusal::LoweringStopped(stop),
+                    );
+                }
+                if let Err(stop) = add_artifact(
                     "proof-harness-record",
                     &harness.record.path,
                     harness.record.contents.as_bytes().to_vec(),
-                );
+                ) {
+                    return caller_generation_refusal(
+                        request_index,
+                        item,
+                        claim.occurrence(),
+                        DriverRefusal::LoweringStopped(stop),
+                    );
+                }
                 for artifact in generation.oracle_artifacts.unwrap_or_default() {
-                    add_artifact(
+                    if let Err(stop) = add_artifact(
                         "oracle",
                         &artifact.path,
                         artifact.contents.as_bytes().to_vec(),
-                    );
+                    ) {
+                        return caller_generation_refusal(
+                            request_index,
+                            item,
+                            claim.occurrence(),
+                            DriverRefusal::LoweringStopped(stop),
+                        );
+                    }
                 }
                 match serde_json::to_vec(record.as_ref()) {
-                    Ok(bytes) => add_artifact("obligation-record", "obligation-record.json", bytes),
+                    Ok(bytes) => {
+                        if let Err(stop) =
+                            add_artifact("obligation-record", "obligation-record.json", bytes)
+                        {
+                            return caller_generation_refusal(
+                                request_index,
+                                item,
+                                claim.occurrence(),
+                                DriverRefusal::LoweringStopped(stop),
+                            );
+                        }
+                    }
                     Err(_) => {
                         return internal_generate_execution(
                             GenerateInvariant::ObligationRecordEncodingFailed,
@@ -612,7 +652,7 @@ fn caller_generation_refusal(
         ("target".to_owned(), serde_json::json!(item.target.as_str())),
         (
             "occurrence".to_owned(),
-            serde_json::json!(occurrence.to_string()),
+            serde_json::json!(format!("{occurrence:?}")),
         ),
         (
             "typed_stop".to_owned(),
@@ -633,6 +673,8 @@ fn select_source_generate_items(
     requirement_map: &RequirementMap,
     requested: &[GenerateRequestItem],
     cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     selected_items: &mut [Option<RequirementItem>],
     selections: &mut Vec<GenerateSelection>,
 ) -> Result<(), GenerateSettlement> {
@@ -648,10 +690,13 @@ fn select_source_generate_items(
             Ok(claim) => claim,
             Err(error) => {
                 selected_items[request_index] = None;
-                selections.push(GenerateSelection::Settled(error.settlement_for_item(
+                selections.push(GenerateSelection::Settled(package_item_settlement(
+                    error,
                     request_index,
                     item,
                     None,
+                    bounds,
+                    storage,
                 )));
                 continue;
             }
@@ -690,21 +735,25 @@ fn select_source_generate_items(
             .collect::<Vec<_>>();
         let [matched] = matches.as_slice() else {
             selected_items[request_index] = None;
-            selections.push(GenerateSelection::Settled(
-                GeneratePackageItemError::ClaimKindUnresolved {
-                    claim: item.claim.clone(),
-                    kind: item.kind.clone(),
-                }
-                .settlement_for_item(request_index, item, Some(&claim)),
-            ));
+            selections.push(GenerateSelection::Settled(package_item_settlement(
+                    GeneratePackageItemError::ClaimKindUnresolved {
+                        claim: item.claim.clone(),
+                        kind: item.kind.clone(),
+                    },
+                    request_index,
+                    item,
+                    Some(&claim),
+                    bounds,
+                    storage,
+                )));
             continue;
         };
+        let mut parts = matched
+            .parts(bounds, storage)
+            .map_err(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)))?;
+        parts.index = fsl_foundation::RequestIndex::new(request_index);
         selected_items[request_index] = Some(RequirementItem::from_parts(
-            {
-                let mut parts = matched.parts();
-                parts.index = fsl_foundation::RequestIndex::new(request_index);
-                parts
-            },
+            parts,
             matched.candidates().clone(),
         ));
         selections.push(GenerateSelection::Settled(GenerateSettlement::unsupported(
@@ -717,6 +766,43 @@ fn select_source_generate_items(
         )));
     }
     Ok(())
+}
+
+fn package_item_settlement(
+    error: GeneratePackageItemError,
+    request_index: usize,
+    item: &GenerateRequestItem,
+    claim: Option<&GenerateClaimContext>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> GenerateSettlement {
+    match error.settlement_for_item(request_index, item, claim, bounds, storage) {
+        Ok(settlement) => settlement,
+        Err(error) => package_item_stopped_settlement(error, request_index, item),
+    }
+}
+
+fn package_item_stopped_settlement(
+    error: GeneratePackageItemError,
+    request_index: usize,
+    item: &GenerateRequestItem,
+) -> GenerateSettlement {
+    let stop = match &error {
+        GeneratePackageItemError::Stopped(stop) => Some(stop),
+        GeneratePackageItemError::NativeJoin { failure, .. } => failure.stop(),
+        GeneratePackageItemError::FunctionClauseUnread {
+            native_join: Some(failure),
+            ..
+        } => failure.stop(),
+        _ => None,
+    };
+    match stop.cloned() {
+        Some(stop) => driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)),
+        None => internal_generate_settlement(GenerateInvariant::FslStageFault(format!(
+            "non-stop package item error escaped settlement at request {request_index} for {}: {error:?}",
+            item.claim
+        ))),
+    }
 }
 
 impl GenerateDriver<'_> {
@@ -742,28 +828,46 @@ impl GenerateDriver<'_> {
                         .unwrap_or(filament_exact::CancelCause::Requested),
                 ));
             }
-            let rows = package.requirement_rows();
-            let claim_result = rows.claim_context(&item.claim);
+            let rows = package.requirement_rows(bounds, storage);
+            let (claim, claim_error) = match rows.claim_context(&item.claim) {
+                Ok(claim) => (Some(claim), None),
+                Err(error) => (None, Some(error)),
+            };
             let kind = match fsl_semantics_check::check::capability_from_wire(&item.kind) {
                 Ok(kind) => kind,
                 Err(_) => {
                     items.push(None);
-                    selections.push(GenerateSelection::Settled(match &claim_result {
-                        Err(error) => error.settlement_for_item(index, item, None),
-                        Ok(_) => invalid_kind_settlement(index, item),
-                    }));
+                    let settlement = match claim_error {
+                        Some(error) => package_item_settlement(
+                            error,
+                            index,
+                            item,
+                            None,
+                            bounds,
+                            storage,
+                        ),
+                        None => invalid_kind_settlement(index, item),
+                    };
+                    selections.push(GenerateSelection::Settled(settlement));
                     continue;
                 }
             };
-            let claim = claim_result.ok();
             let route = rows.claim_route(&item.claim, kind);
-            if let (Err(error), None) = (&route, &claim) {
-                items.push(None);
-                selections.push(GenerateSelection::Settled(
-                    error.settlement_for_item(index, item, None),
-                ));
-                continue;
-            }
+            let route = match route {
+                Ok(route) => route,
+                Err(error) => {
+                    items.push(None);
+                    selections.push(GenerateSelection::Settled(package_item_settlement(
+                        error,
+                        index,
+                        item,
+                        claim.as_ref(),
+                        bounds,
+                        storage,
+                    )));
+                    continue;
+                }
+            };
             let named = match item.backend.as_deref() {
                 Some(name) => match BackendId::from_wire(name) {
                     Ok(backend) => Some(backend),
@@ -777,26 +881,18 @@ impl GenerateDriver<'_> {
                 },
                 None => None,
             };
-            let Ok(route) = route else {
-                items.push(None);
-                selections.push(GenerateSelection::Settled(
-                    GeneratePackageItemError::ClaimKindUnresolved {
-                        claim: item.claim.clone(),
-                        kind: item.kind.clone(),
-                    }
-                    .settlement_for_item(index, item, claim.as_ref()),
-                ));
-                continue;
-            };
             let (requirements, evidence, mut parts) =
                 match package.route_context_for(&route, index, &subject, bounds, storage) {
                     Ok(context) => context,
                     Err(error) => {
                         items.push(None);
-                        selections.push(GenerateSelection::Settled(error.settlement_for_item(
+                        selections.push(GenerateSelection::Settled(package_item_settlement(
+                            error,
                             index,
                             item,
                             claim.as_ref(),
+                            bounds,
+                            storage,
                         )));
                         continue;
                     }
@@ -849,7 +945,8 @@ impl GenerateDriver<'_> {
             &parsed,
             source.model_packages(),
             source.spine_limits().model,
-            cancel,
+            bounds,
+            storage,
         )
         .map_err(front_end_failure_settlement)?
         .into_value();
