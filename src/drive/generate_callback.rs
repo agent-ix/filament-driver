@@ -117,8 +117,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 requirement_map,
                 requested,
                 cancel,
-                        &bounds,
-                        &storage,
+                &bounds,
+                &storage,
                 &mut selected_items,
                 &mut selections,
             )?;
@@ -736,16 +736,16 @@ fn select_source_generate_items(
         let [matched] = matches.as_slice() else {
             selected_items[request_index] = None;
             selections.push(GenerateSelection::Settled(package_item_settlement(
-                    GeneratePackageItemError::ClaimKindUnresolved {
-                        claim: item.claim.clone(),
-                        kind: item.kind.clone(),
-                    },
-                    request_index,
-                    item,
-                    Some(&claim),
-                    bounds,
-                    storage,
-                )));
+                GeneratePackageItemError::ClaimKindUnresolved {
+                    claim: item.claim.clone(),
+                    kind: item.kind.clone(),
+                },
+                request_index,
+                item,
+                Some(&claim),
+                bounds,
+                storage,
+            )));
             continue;
         };
         let mut parts = matched
