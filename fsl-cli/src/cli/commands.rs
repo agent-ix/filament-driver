@@ -1600,6 +1600,8 @@ fn replay_frame(
             directory,
             command_limits.replay_input_bytes(),
             limits.dependent_bytes,
+            &bounds,
+            &storage,
             cancel,
         )?;
         let request_deadline = wire

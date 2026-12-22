@@ -29,12 +29,20 @@ pub fn replay_function_e9(
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ReplayE9Result, ReplayRefusal> {
-    let (wire, model_packages, replay_limits, _envelope) = request.into_parts();
+    let (wire, model_packages, bounds, storage, replay_limits, _envelope) = request.into_parts();
     let decoded = fsl_replay::decode_replay_request(wire, replay_limits);
-    let result = fsl_replay::replay(
-        fsl_replay::ReplayJob::new(decoded, &model_packages, replay_limits, output_owner)
-            .with_cancel(cancel),
-    )?;
+    let mut context =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    cancel.poll();
+    context.poll().map_err(ReplayRefusal::Stopped)?;
+    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+        decoded,
+        &model_packages,
+        replay_limits,
+        &mut context,
+        output_owner,
+        &storage,
+    ))?;
     Ok(ReplayE9Result::Function(Box::new(result)))
 }
 
@@ -47,7 +55,8 @@ pub fn replay_frame_e9(
     request: FrameReplayRequest,
     cancel: &Cancel,
 ) -> Result<ReplayE9Result, ReplayRefusal> {
-    let (wire, model_packages, envelope, replay_limits, _unranged) = request.into_parts();
+    let (wire, model_packages, envelope, _bounds, _storage, replay_limits, _unranged) =
+        request.into_parts();
     fsl_replay::replay_frame(wire, &model_packages, &envelope, replay_limits, cancel)
         .map(|result| ReplayE9Result::Frame(Box::new(result)))
 }
@@ -72,7 +81,9 @@ pub fn replay_retained_frame_e9(
     let (wire, model_packages, envelope, replay_limits) = request.into_parts();
     cancel.poll();
     if let Some(cause) = cancel.cause() {
-        return Err(ReplayRefusal::Cancelled(cause));
+        return Err(ReplayRefusal::ValueMaterialization(
+            filament_exact::Stop::Cancelled { cause },
+        ));
     }
     fsl_replay::replay_frame(wire, &model_packages, &envelope, replay_limits, cancel)
         .map(|result: FrameReplayResult| ReplayE9Result::Frame(Box::new(result)))
@@ -91,7 +102,8 @@ pub fn derive_state_clause_e9_request(
     preparation: StateClauseReplayPreparation,
     cancel: &Cancel,
 ) -> Result<StateClauseReplayRequest, StateClauseReplayError> {
-    let (wire, model_packages, envelope, replay_limits) = preparation.derivation_parts();
+    let (wire, model_packages, envelope, _bounds, _storage, replay_limits) =
+        preparation.derivation_parts();
     let derived = fsl_replay::derive_state_clause_witness(
         wire.clone(),
         model_packages,
@@ -111,7 +123,7 @@ pub fn replay_state_clause_e9(
     request: StateClauseReplayRequest,
     cancel: &Cancel,
 ) -> Result<ReplayE9Result, ReplayRefusal> {
-    let (wire, model_packages, envelope, replay_limits) = request.into_parts();
+    let (wire, model_packages, envelope, _bounds, _storage, replay_limits) = request.into_parts();
     fsl_replay::replay_state_clause(wire, &model_packages, &envelope, replay_limits, cancel)
         .map(|result| ReplayE9Result::StateClause(Box::new(result)))
 }

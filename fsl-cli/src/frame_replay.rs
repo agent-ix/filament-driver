@@ -250,6 +250,8 @@ impl FrameTransport<'_> {
         directory: &Path,
         package_bytes: u64,
         dependent_bytes: usize,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         cancel: &Cancel,
     ) -> Result<fsl_replay::ReplayRequestWire, IntakeError> {
         poll(cancel)?;
@@ -258,6 +260,8 @@ impl FrameTransport<'_> {
         let mut wire = fsl_command::replay_request::read(
             self.request.get().as_bytes(),
             package_bytes,
+            bounds,
+            storage,
             |path, _pointer| {
                 poll(cancel)?;
                 let resolved = provision_path(&root, path)?;
