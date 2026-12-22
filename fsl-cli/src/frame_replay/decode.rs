@@ -465,7 +465,7 @@ mod tests {
                 ("alpha", "filament.value.complete/v1")
             ]
         );
-        let limits = value_limits(&packet["run_limits"], "/envelope/run_limits").unwrap();
+        let limits = value_limits(&packet["value_limits"], "/envelope/value_limits").unwrap();
         assert_eq!(
             limits,
             ValueLimits {
@@ -506,7 +506,7 @@ mod tests {
     #[test]
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
     fn value_limit_lexemes_refuse_without_defaulting_and_keep_the_exact_path() {
-        let at = "/envelope/run_limits/value_occurrences";
+        let at = "/envelope/value_limits/value_occurrences";
         for value in [
             serde_json::json!("00"),
             serde_json::json!("+1"),
@@ -547,9 +547,9 @@ mod tests {
         ] {
             let mut limits = zero();
             limits[member] = serde_json::json!("0");
-            let expected = format!("/envelope/run_limits/{member}");
+            let expected = format!("/envelope/value_limits/{member}");
             assert!(matches!(
-                value_limits(&limits, "/envelope/run_limits"),
+                value_limits(&limits, "/envelope/value_limits"),
                 Err(IntakeError::Shape { pointer, .. }) if pointer == expected
             ));
         }

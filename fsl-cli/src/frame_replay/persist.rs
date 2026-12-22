@@ -99,7 +99,7 @@ pub(crate) fn persist_producer_pair(
         ("occurrence_key", packet.occurrence_key.is_some()),
         ("clause_node", packet.clause_node.is_some()),
         ("profile_selections", packet.profile_selections.is_some()),
-        ("run_limits", packet.run_limits.is_some()),
+        ("value_limits", packet.run_limits.is_some()),
         ("declared_domains", packet.declared_domains.is_some()),
         ("backend", packet.backend.is_some()),
         ("trace_position", packet.trace_position.is_some()),
