@@ -82,9 +82,9 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
         engines,
     );
     match crate::signals::run_local(|signals| {
-        let cancel = Cancel::new();
-        let _session = signals.activate_reporting(cancel.clone());
-        run_selected(request, &selected, &signals, &cancel)
+        let cancel = crate::signals::execution_cancel(&signals);
+        let _session = signals.activate_reporting(cancel.as_ref().clone());
+        run_selected(request, &selected, cancel.as_ref())
     }) {
         Ok(result) => run_result(result),
         Err(error) => CommandResult::failure(
@@ -94,20 +94,16 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
     }
 }
 
-/// A verb signal reaches both handles. Item settlement can stop independently.
+/// Run with the one caller-owned cancellation handle from intake onward.
 #[implements("FR-004-AC-11", "FR-004-AC-13")]
 fn run_selected(
     request: command::RunRequest<'_>,
     selected: &command::LinkedExecution,
-    signals: &crate::signals::SignalContext,
-    settlement: &Cancel,
+    cancel: &Cancel,
 ) -> Result<command::RunResult, Box<command::RunError>> {
-    let execution = crate::signals::execution_cancel(settlement);
-    let _session = signals.activate_execution(execution.as_ref().clone());
     command::run(&command::RunRequest {
         execution: Some(selected.execution()),
-        execution_cancel: Some(&execution),
-        cancel: Some(settlement),
+        cancel: Some(cancel),
         ..request
     })
 }
@@ -1211,14 +1207,19 @@ pub(super) fn with_started_providers<T>(
     let limits = arguments.limits;
     let memory_limit_requested = arguments.memory_limit_requested();
     crate::signals::run_local(move |signals| {
-        let cancel = Cancel::new();
+        let cancel = crate::signals::execution_cancel(&signals);
         let _session = if reporting {
-            signals.activate_reporting(cancel.clone())
+            signals.activate_reporting(cancel.as_ref().clone())
         } else {
-            signals.activate(cancel.clone())
+            signals.activate(cancel.as_ref().clone())
         };
-        let mut providers =
-            start_providers(config, &limits, memory_limit_requested, &signals, &cancel)?;
+        let mut providers = start_providers(
+            config,
+            &limits,
+            memory_limit_requested,
+            &signals,
+            cancel.as_ref(),
+        )?;
         let negotiation =
             match filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors) {
                 Ok(negotiation) => negotiation,
@@ -1238,7 +1239,7 @@ pub(super) fn with_started_providers<T>(
             provider_limits: limits,
             ..fsl_analyze::provider::ProviderOptions::default()
         };
-        let written = entry(&negotiation, engines, &options, &cancel, &signals);
+        let written = entry(&negotiation, engines, &options, cancel.as_ref(), &signals);
         providers.close();
         Ok(written)
     })
@@ -1280,7 +1281,7 @@ fn run_with_providers(
         config,
         &options.providers,
         true,
-        move |negotiation, engines, provider_options, cancel, signals| {
+        |negotiation, engines, provider_options, cancel, signals| {
             let request = provider_run_request(
                 &options,
                 negotiation,
@@ -1289,7 +1290,7 @@ fn run_with_providers(
                 engines,
                 *provider_options,
             );
-            run_selected(request, selected, signals, cancel)
+            run_selected(request, selected, cancel)
         },
     );
     match ran {

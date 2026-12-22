@@ -22,7 +22,7 @@ harness = false
 [features]
 # Opt-in TC-018 seam; it is absent from default features and only active in
 # builds with debug assertions. Other builds reject explicit feature selection.
-tc018-test-adapter = []
+tc018-test-adapter = ["filament-exact/test-support"]
 
 [dependencies]
 filament-semantic-value = { version = "0.1.6", git = "https://github.com/agent-ix/filament-semantic-value", branch = "track/bounded-exec" }

@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use super::{provider_run, FSL, PROVIDER_BACKEND};
 
-/// The adapter pauses on the execution handle's 10,000th poll. The identical
+/// The adapter pauses on the request handle's 10,000th poll. The identical
 /// program at depth zero completes without reaching that poll. Only recursive
 /// evaluation varies, so this synchronization excludes intake and preparation.
 fn invoke(engine: &str, provider: bool, depth: u64, deadline: bool) -> Output {

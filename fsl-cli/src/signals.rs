@@ -166,18 +166,6 @@ impl SignalContext {
         }
     }
 
-    /// An earlier signal may already have stopped provider startup or
-    /// negotiation. Catch it here without copying an item-only cancellation.
-    #[implements("FR-004-AC-13")]
-    pub(crate) fn activate_execution(&self, cancel: Cancel) -> ActiveSession {
-        let session = self.activate_reporting(cancel.clone());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if self.shared.received.load(Ordering::Acquire) != 0 {
-            cancel.cancel(CancelCause::Requested);
-        }
-        session
-    }
-
     fn register(&self, cancel: Cancel, reports: bool) -> ActiveSession {
         let token = self.shared.next_token.fetch_add(1, Ordering::Relaxed);
         lock_active(&self.shared).insert(token, cancel);
@@ -218,20 +206,30 @@ impl SignalContext {
     }
 }
 
-/// Give the function its own handle even when no providers are configured.
+/// Create the one run handle before provider startup so intake, execution,
+/// settlement, and publication all observe the same cancellation owner.
 #[implements("FR-004-AC-13")]
-pub(crate) fn execution_cancel(_settlement: &Cancel) -> Arc<Cancel> {
-    #[cfg(all(feature = "tc018-test-adapter", debug_assertions))]
+pub(crate) fn execution_cancel(signals: &SignalContext) -> Arc<Cancel> {
+    #[cfg(all(
+        feature = "tc018-test-adapter",
+        debug_assertions,
+        any(target_os = "linux", target_os = "macos")
+    ))]
     if let Some(marker) = std::env::var_os("TC018_RUN_ACTIVE") {
-        return observed_execution(_settlement.clone(), marker);
+        return observed_execution(signals.shared.clone(), marker);
     }
+    let _ = signals;
     Arc::new(Cancel::new())
 }
 
 /// The opt-in process fixture pauses at a cancellation poll in the long-running
 /// call. The same source with a short call never reaches this threshold.
-#[cfg(all(feature = "tc018-test-adapter", debug_assertions))]
-fn observed_execution(settlement: Cancel, marker: std::ffi::OsString) -> Arc<Cancel> {
+#[cfg(all(
+    feature = "tc018-test-adapter",
+    debug_assertions,
+    any(target_os = "linux", target_os = "macos")
+))]
+fn observed_execution(shared: Arc<Shared>, marker: std::ffi::OsString) -> Arc<Cancel> {
     use filament_exact::CancelCause;
     use std::time::{Duration, Instant};
 
@@ -252,10 +250,10 @@ fn observed_execution(settlement: Cancel, marker: std::ffi::OsString) -> Arc<Can
                 return;
             }
             let start = Instant::now();
-            while settlement.cause() != Some(CancelCause::Requested) {
+            while shared.received.load(Ordering::Acquire) == 0 {
                 assert!(
                     start.elapsed() < Duration::from_secs(10),
-                    "no signal at the registered settlement handle"
+                    "no signal reached the registered request handle"
                 );
                 std::thread::sleep(Duration::from_millis(1));
             }
