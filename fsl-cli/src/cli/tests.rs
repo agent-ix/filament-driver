@@ -302,17 +302,12 @@ fn retained_replay_deadline_is_checked_after_result_serialization() {
 #[test]
 #[trace("FR-026-AC-6", "FR-026-AC-7")]
 fn bounded_frame_stop_keeps_fsl_replay_step_diagnostic() {
-    let error = crate::frame_replay::IntakeError::BoundedStop(
-        filament_exact::Stop::Cancelled {
-            cause: filament_exact::CancelCause::Deadline,
-        },
-    );
+    let error = crate::frame_replay::IntakeError::BoundedStop(filament_exact::Stop::Cancelled {
+        cause: filament_exact::CancelCause::Deadline,
+    });
     assert!(error.to_string().contains("Cancelled"));
-    let refusal = super::commands::frame_intake_refusal(
-        error,
-        Path::new("request.json"),
-        OutputFormat::Json,
-    );
+    let refusal =
+        super::commands::frame_intake_refusal(error, Path::new("request.json"), OutputFormat::Json);
     let document = refusal.document.expect("typed stop becomes FSL document");
     assert_eq!(document.category(), super::Category::Incomplete);
     assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S8));

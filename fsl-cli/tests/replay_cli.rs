@@ -751,12 +751,8 @@ fn generic_replay_projects_the_successful_reader_result_after_provider_start() {
         &replay_request(directory.path(), &package),
     );
 
-    let native = replay_with_limits(
-        &request,
-        RunLimits::default(),
-        &CommandLimits::replay(),
-    )
-    .expect("a valid generic replay returns the successful reader result");
+    let native = replay_with_limits(&request, RunLimits::default(), &CommandLimits::replay())
+        .expect("a valid generic replay returns the successful reader result");
     let native_document = native
         .outcome
         .as_ref()
