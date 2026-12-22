@@ -201,7 +201,7 @@ fn position_failure(failure: DocumentFailure) -> RpcError {
             ErrorCode::RequestFailed,
             format!("FSL position answer exceeded its limit ({cause:?})"),
         ),
-        DocumentFailure::AuthoringStopped { stop, .. } => bounded_stop_failure(*stop),
+        DocumentFailure::AuthoringStopped { stop, .. } => bounded_stop_failure(&stop),
         DocumentFailure::NoCheckedView { diagnostics } => {
             let message = diagnostics
                 .into_iter()
@@ -258,7 +258,7 @@ fn stage_failure(failure: &FrontEndFailure) -> RpcError {
     }
 }
 
-fn bounded_stop_failure(stop: Stop) -> RpcError {
+fn bounded_stop_failure(stop: &Stop) -> RpcError {
     match stop {
         Stop::Cancelled { .. } => RpcError::new(ErrorCode::RequestCancelled, "Request cancelled"),
         stop => RpcError::new(
