@@ -148,7 +148,7 @@ fn shutdown_settles_running_and_queued_requests_before_its_reply() {
 
 #[trace("FR-032-AC-7")]
 #[test]
-fn queued_cancel_does_not_start_work_and_running_cancel_reaches_the_original_meter() {
+fn queued_cancel_does_not_start_and_running_cancel_reaches_the_original_owner() {
     let mut bytes = Vec::new();
     let mut session = ready(&mut bytes);
     session.input(format(1)).unwrap();

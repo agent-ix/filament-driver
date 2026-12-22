@@ -718,7 +718,7 @@ fn cancellation_boundaries(
 }
 
 /// Cancel from a second thread on exactly the target FSL charge, waiting for
-/// that thread to record the cause before the meter polls the handle.
+/// that thread to record the cause before the bounded owner polls the handle.
 fn cancel_on_charge(
     target: usize,
     cause: CancelCause,
