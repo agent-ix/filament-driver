@@ -2,7 +2,7 @@
 //! Iterative conversion of original structural fields through the native key constructor.
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
-use filament_exact::{NodeKey, NodeKeyConstructionError, PathSegment};
+use filament_exact::{NodeKey, PathSegment, SemanticStop, Stop};
 use ix_trace_rs::implements;
 
 use super::{storage, Budget, Error};
@@ -79,14 +79,17 @@ pub(in crate::monitor) fn own_key(
                 });
             };
             let package = storage::text(&frame.source.package, &mut key_budget)?;
-            let key =
-                NodeKey::try_new_with(package, frame.path, frame.source.ordinal, &mut |bytes| {
-                    key_budget.reserve_storage(bytes)
-                })
-                .map_err(|error| match error {
-                    NodeKeyConstructionError::Policy(error) => error,
-                    NodeKeyConstructionError::Construction(error) => Error::Key(error),
-                })?;
+            let key = NodeKey::construct(
+                package,
+                frame.path,
+                frame.source.ordinal,
+                key_budget.bounds(),
+                key_budget.native_storage(),
+            )
+            .map_err(|stop| match stop {
+                Stop::Semantic(SemanticStop::NodeKey(error)) => Error::Key(error),
+                stop => Error::BoundedStop(stop),
+            })?;
             // Scratch leases remain local to this conversion and drop with
             // its worklists; owned text and nested keys retain request leases.
             if let Some(parent) = frames.last_mut() {
