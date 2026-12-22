@@ -96,7 +96,7 @@ fn assemble(
             };
             if callable.context.is_some()
                 || callable.frame.is_some()
-                || !matches!(&callable.identity, CheckedCallableIdentity::Function(id) if id == root)
+                || !matches!(&callable.identity, CheckedCallableIdentity::Function(id) if id == *root)
             {
                 return Err(unsupported(package, root)?);
             }

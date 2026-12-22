@@ -283,17 +283,18 @@ pub(crate) fn diagnostic_for_codegen_settlement(
             manifest,
             kind,
             request,
-            cause.clone(),
+            cause,
         )),
     }
 }
 
 /// The `unbounded-extent` diagnostic: the kind, the candidate and the modes
 /// its manifest advertises for the kind.
+#[implements("FSpec-FR-290-AC-14")]
 fn unbounded(
     manifest: &[cg::NegotiationDescriptor],
     kind: Capability,
-    backend: String,
+    backend: &str,
 ) -> DispositionDiagnostic {
     let modes = cg::CapabilityKind::from_label(fsl_semantics_check::check::capability_wire(kind))
         .and_then(|kind| {
@@ -316,7 +317,7 @@ fn unbounded(
         code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
         payload: Payload::Unbounded {
             kind,
-            candidate: BackendId::new(backend),
+            candidate: BackendId::new(backend.to_owned()),
             modes,
             bound: None,
             // FSL emits None when an unbounded operation contract root has no name; Driver has only Codegen's disposition here, preserving its existing omitted integer_bound.
@@ -325,11 +326,12 @@ fn unbounded(
     }
 }
 
+#[implements("FSpec-FR-290-AC-14")]
 fn cause_diagnostic_for_kind(
     manifest: &[cg::NegotiationDescriptor],
     kind: Capability,
     request: &cg::RequestItem,
-    cause: cg::Cause,
+    cause: &cg::Cause,
 ) -> DispositionDiagnostic {
     let unsupported = |cause| DispositionDiagnostic {
         code: CatalogCode::new("unsupported_projection", cause),
@@ -339,7 +341,7 @@ fn cause_diagnostic_for_kind(
     match cause {
         cg::Cause::UnknownBackend { backend } => DispositionDiagnostic {
             code: CatalogCode::new("invalid_capability", "unknown-backend"),
-            payload: Payload::Backend(BackendId::new(backend)),
+            payload: Payload::Backend(BackendId::new(backend.clone())),
         },
         cg::Cause::AmbiguousBackend { .. } => invalid("ambiguous-backend"),
         cg::Cause::InconsistentCandidates { .. } | cg::Cause::KaniFormInvalid { .. } => {

@@ -74,7 +74,7 @@ pub enum SourceRecordAdmissionError {
     #[error("source-record witness join failed: {0}")]
     Join(#[source] ExactTypeProjectionBoundedError),
     /// The caller's original bounded execution stop.
-    #[error("source-record admission stopped: {0}")]
+    #[error("source-record admission stopped: {0:?}")]
     Stopped(filament_exact::Stop),
 }
 
