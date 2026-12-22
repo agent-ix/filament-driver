@@ -607,6 +607,23 @@ impl DriverRefusal {
                 RoutedGenerationError::Kani(KaniObligationError::CheckedSelectionAllocation {
                     ..
                 }) => Some(Category::Incomplete),
+                RoutedGenerationError::ContractScalar(inner) => match inner.as_ref() {
+                    ContractScalarError::Oracle(
+                        OracleGenerationError::Stopped(stop)
+                        | OracleGenerationError::KaniReaderStopped(stop),
+                    ) => match stop {
+                        Stop::Cancelled { cause } => {
+                            let failure: StageFailure<fsl_foundation::diagnostic::LimitExceeded> =
+                                StageFailure::Cancelled(*cause);
+                            Some(failure.category())
+                        }
+                        _ => Some(Category::Incomplete),
+                    },
+                    ContractScalarError::Oracle(OracleGenerationError::ReaderBoundsExceeded) => {
+                        Some(Category::Incomplete)
+                    }
+                    _ => None,
+                },
                 _ => None,
             },
             Self::Cancelled { cause, .. } => {
