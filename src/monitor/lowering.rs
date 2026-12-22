@@ -22,16 +22,6 @@ use filament_exact::ValueType;
 use super::{budget::Budget, MonitorPreparationError as Error, MonitorPreparationLimits};
 use crate::monitor_refusal::unsupported_at;
 
-/// Convert one admitted structural identity to its native key under the
-/// preparation limits, through the owner's key constructor.
-pub(super) fn node_key(
-    source: &CheckedNodeId,
-    limits: MonitorPreparationLimits,
-    cancel: &Cancel,
-) -> Result<filament_exact::NodeKey, Error> {
-    key::own_key(source, &mut Budget::new(limits, cancel))
-}
-
 type NativeArenas = (Vec<FunctionId>, Vec<Function>, Vec<Expression>);
 
 /// Lower the closed Integer/Boolean capability declared by FR-017.

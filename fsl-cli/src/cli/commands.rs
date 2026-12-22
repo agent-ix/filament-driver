@@ -56,7 +56,7 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
         return run_with_providers(options, config, clocks, &selected);
     }
     let request_limits = request_override_maps(&options.limits);
-    let negotiation = match filament_driver::AnalyzeNegotiation::fsl() {
+    let mut negotiation = match filament_driver::AnalyzeNegotiation::fsl() {
         Ok(negotiation) => negotiation,
         Err(error) => {
             return CommandResult::failure(
@@ -76,7 +76,7 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
     };
     let request = plain_run_request(
         &options,
-        &negotiation,
+        &mut negotiation,
         clocks.as_deref(),
         &request_limits,
         engines,
@@ -97,15 +97,13 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
 /// Run with the one caller-owned cancellation handle from intake onward.
 #[implements("FR-004-AC-11", "FR-004-AC-13")]
 fn run_selected(
-    request: command::RunRequest<'_>,
+    mut request: command::RunRequest<'_>,
     selected: &command::LinkedExecution,
     cancel: &Cancel,
 ) -> Result<command::RunResult, Box<command::RunError>> {
-    command::run(&command::RunRequest {
-        execution: Some(selected.execution()),
-        cancel: Some(cancel),
-        ..request
-    })
+    request.execution = Some(selected.execution());
+    request.cancel = Some(cancel);
+    command::run(&mut request)
 }
 
 /// Retain the coordinator's outcome, native value, exit category and sources.
@@ -154,7 +152,7 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
         limits: (!request_limits.is_empty()).then_some(&request_limits),
         ..command::RequestOverrides::default()
     };
-    let negotiation = match filament_driver::AnalyzeNegotiation::fsl() {
+    let mut negotiation = match filament_driver::AnalyzeNegotiation::fsl() {
         Ok(negotiation) => negotiation,
         Err(error) => {
             return CommandResult::failure(
@@ -168,7 +166,7 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
         let _session = signals.activate_reporting(cancel.clone());
         run_export_request(
             &options.request,
-            &negotiation,
+            &mut negotiation,
             RunLimits::default(),
             overrides,
             options.selection,
@@ -206,7 +204,7 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
 #[implements("FR-002-AC-44")]
 pub(super) fn run_export_request(
     path: &Path,
-    negotiation: &filament_driver::AnalyzeNegotiation,
+    negotiation: &mut filament_driver::AnalyzeNegotiation,
     limits: RunLimits,
     overrides: command::RequestOverrides<'_>,
     selection: command::ExportSelection,
@@ -217,7 +215,7 @@ pub(super) fn run_export_request(
     request.overrides = overrides;
     request.export = Some(selection);
     request.cancel = Some(cancel);
-    command::run(&request)
+    command::run(&mut request)
 }
 
 /// The text-mode hint of an export refusal for a missing `export` or
@@ -1197,7 +1195,7 @@ pub(super) fn with_started_providers<T>(
     arguments: &ProviderArguments,
     reporting: bool,
     entry: impl FnOnce(
-        &filament_driver::AnalyzeNegotiation,
+        &mut filament_driver::AnalyzeNegotiation,
         Vec<fsl_analyze::analyze::Engine>,
         &fsl_analyze::provider::ProviderOptions,
         &Cancel,
@@ -1220,7 +1218,7 @@ pub(super) fn with_started_providers<T>(
             &signals,
             cancel.as_ref(),
         )?;
-        let negotiation =
+        let mut negotiation =
             match filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors) {
                 Ok(negotiation) => negotiation,
                 Err(error) => {
@@ -1239,7 +1237,13 @@ pub(super) fn with_started_providers<T>(
             provider_limits: limits,
             ..fsl_analyze::provider::ProviderOptions::default()
         };
-        let written = entry(&negotiation, engines, &options, cancel.as_ref(), &signals);
+        let written = entry(
+            &mut negotiation,
+            engines,
+            &options,
+            cancel.as_ref(),
+            &signals,
+        );
         providers.close();
         Ok(written)
     })
@@ -1306,7 +1310,7 @@ fn run_with_providers(
 #[implements("FR-003-AC-10")]
 pub(super) fn plain_run_request<'a>(
     options: &'a RunOptions,
-    negotiation: &'a filament_driver::AnalyzeNegotiation,
+    negotiation: &'a mut filament_driver::AnalyzeNegotiation,
     clocks: Option<&'a serde_json::value::RawValue>,
     limits: &'a BTreeMap<fsl_foundation::Setting, u64>,
     providers: Vec<fsl_analyze::analyze::Engine>,
@@ -1322,7 +1326,7 @@ pub(super) fn plain_run_request<'a>(
 #[implements("FR-003-AC-10")]
 pub(super) fn provider_run_request<'a>(
     options: &'a RunOptions,
-    negotiation: &'a filament_driver::AnalyzeNegotiation,
+    negotiation: &'a mut filament_driver::AnalyzeNegotiation,
     clocks: Option<&'a serde_json::value::RawValue>,
     limits: &'a BTreeMap<fsl_foundation::Setting, u64>,
     providers: Vec<fsl_analyze::analyze::Engine>,
@@ -1471,7 +1475,7 @@ fn replay_generic_in_session(
             Ok(providers) => providers,
             Err(error) => return error.into_result(Operation::Replay),
         };
-    let negotiation =
+    let mut negotiation =
         match filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors) {
             Ok(negotiation) => negotiation,
             Err(error) => {
@@ -1646,16 +1650,17 @@ fn replay_frame(
         Ok(result) => result,
         Err(error) => return frame_codegen_refusal(error, &options.path, format),
     };
-    let result = match filament_driver::replay_retained_frame_e9(prepared, cancel) {
-        Ok(filament_driver::ReplayE9Result::Frame(result)) => result,
-        Ok(_) => {
-            return CommandResult::failure(
-                Category::InternalFailure,
-                "retained frame replay returned a different replay family",
-            );
-        }
-        Err(refusal) => return frame_native_refusal(&refusal, &options.path, format),
-    };
+    let result =
+        match filament_driver::replay_retained_frame_e9(prepared, &bounds, &storage, cancel) {
+            Ok(filament_driver::ReplayE9Result::Frame(result)) => result,
+            Ok(_) => {
+                return CommandResult::failure(
+                    Category::InternalFailure,
+                    "retained frame replay returned a different replay family",
+                );
+            }
+            Err(refusal) => return frame_native_refusal(&refusal, &options.path, format),
+        };
     let mut output = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,

@@ -13,7 +13,7 @@
 use filament_checked::model::capability::Capability;
 use filament_contract_codegen as cg;
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_analyze::analyze::document::{EvalContext, Negotiate};
+use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, ItemForm, Payload};
 use fsl_foundation::BackendId;
 use fsl_route::routing::RouteDisposition;
@@ -33,7 +33,7 @@ pub fn analyze(
     path: &std::path::Path,
     limits: fsl_command::command::RunLimits,
     caller: &fsl_command::command::CommandLimits,
-    negotiation: &AnalyzeNegotiation,
+    negotiation: &mut AnalyzeNegotiation,
     engines: Vec<fsl_analyze::analyze::Engine>,
     options: &fsl_analyze::provider::ProviderOptions,
     cancel: &filament_exact::Cancel,
@@ -117,12 +117,14 @@ pub fn run_engines(
 
 impl Negotiate for AnalyzeNegotiation {
     fn negotiate(
-        &self,
+        &mut self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-        owner: &EvalContext<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+        cancel: &filament_exact::Cancel,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-        settle(&self.manifest, item, candidates, owner)
+        settle(&self.manifest, item, candidates, bounds, storage, cancel)
     }
 }
 
@@ -150,8 +152,15 @@ fn cg_reduction(kind: fsl_foundation::ReductionKind) -> cg::Reduction {
 fn request_item(
     item: &ClaimItem,
     candidates: &CandidateOutcome,
-    owner: &EvalContext<'_>,
+    bounds_owner: &filament_exact::Bounds,
+    storage_owner: &filament_exact::StorageBudget,
+    cancel: &filament_exact::Cancel,
 ) -> Result<cg::RequestItem, filament_exact::Stop> {
+    if cancel.poll() {
+        if let Some(cause) = cancel.cause() {
+            return Err(filament_exact::Stop::Cancelled { cause });
+        }
+    }
     let (extent, finite_bound_available) = match item.extent {
         fsl_route::request::ExtentClassification::Bounded => (cg::Mode::Bounded, false),
         fsl_route::request::ExtentClassification::Unbounded {
@@ -166,7 +175,7 @@ fn request_item(
                 temporal
                     .proof_bounds
                     .iter()
-                    .map(|bound| bound.checked_copy(owner.bounds(), owner.builder()))
+                    .map(|bound| bound.checked_copy(bounds_owner, storage_owner))
                     .collect::<Result<Vec<_>, _>>()?,
             );
             requirements.fairness = temporal
@@ -186,7 +195,7 @@ fn request_item(
                 hybrid
                     .proof_bounds
                     .iter()
-                    .map(|bound| bound.checked_copy(owner.bounds(), owner.builder()))
+                    .map(|bound| bound.checked_copy(bounds_owner, storage_owner))
                     .collect::<Result<Vec<_>, _>>()?,
             );
             requirements.hybrid_dynamics = true;
@@ -246,16 +255,20 @@ fn settle(
     manifest: &[cg::NegotiationDescriptor],
     item: &ClaimItem,
     candidates: &CandidateOutcome,
-    owner: &EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    cancel: &filament_exact::Cancel,
 ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-    let request = match request_item(item, candidates, owner) {
+    let request = match request_item(item, candidates, bounds, storage, cancel) {
         Ok(request) => request,
+        // The current FSL Negotiate callback returns only a route tuple, so it
+        // cannot carry this owner's typed Stop back to the command boundary.
+        // Keep this mapping marked as an API blocker rather than silently
+        // inventing a verdict for a bounded Codegen preparation failure.
         Err(_) => return (RouteDisposition::InvalidRequest, None),
     };
-    let mut generation = cg::kani::generate::context::GenerationContext::new(
-        owner.bounds().clone(),
-        owner.builder().clone(),
-    );
+    let mut generation =
+        cg::kani::generate::context::GenerationContext::new(bounds.clone(), storage.clone());
     match cg::negotiate_item(&mut generation, manifest, &request) {
         Ok(disposition) => read_back(manifest, item, &request, disposition),
         Err(_) => (
@@ -470,29 +483,25 @@ mod tests {
         }
     }
 
-    fn with_eval_context<R>(run: impl FnOnce(&EvalContext<'_>) -> R) -> R {
+    fn with_owner<R>(run: impl FnOnce(&Bounds, &StorageBudget, &Cancel) -> R) -> R {
+        let cancel = Cancel::new();
         let bounds = Bounds::new(
             fsl_foundation::setting::default_value_limits(),
-            Cancel::new(),
+            cancel.clone(),
         );
-        let context = EvalContext::route_root(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-            fsl_eval::context::StorageSettings {
-                builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
-            },
-        );
-        run(&context)
+        let storage = StorageBudget::new(StorageClass::Workspace, 4096);
+        run(&bounds, &storage, &cancel)
     }
 
     fn settle_over(
         registry: &Registry,
-        negotiation: &AnalyzeNegotiation,
+        negotiation: &mut AnalyzeNegotiation,
         item: &ClaimItem,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         let outcome = registry.candidates(KIND, item.backend.as_ref());
-        with_eval_context(|context| negotiation.negotiate(item, &outcome, context))
+        with_owner(|bounds, storage, cancel| {
+            negotiation.negotiate(item, &outcome, bounds, storage, cancel)
+        })
     }
 
     fn code(diagnostic: Option<&DispositionDiagnostic>) -> (&str, &str) {
@@ -512,10 +521,10 @@ mod tests {
     #[trace("TC-1741", "FSpec-FR-711-AC-1")]
     #[test]
     fn a_both_mode_engine_serves_each_extent() {
-        let (registry, negotiation) = world(&[("en-1", &[Mode::Bounded, Mode::Unbounded])]);
+        let (registry, mut negotiation) = world(&[("en-1", &[Mode::Bounded, Mode::Unbounded])]);
         for extent in [ExtentClassification::Bounded, UNBOUNDED_BOUNDABLE] {
             let (disposition, diagnostic) =
-                settle_over(&registry, &negotiation, &item(extent, None));
+                settle_over(&registry, &mut negotiation, &item(extent, None));
             assert_eq!(
                 disposition,
                 RouteDisposition::Supported(Candidate::new(BackendId::new("en-1")))
@@ -529,9 +538,12 @@ mod tests {
     #[trace("TC-1741", "FSpec-FR-711-AC-2", "FSpec-FR-290-AC-14")]
     #[test]
     fn an_unbounded_extent_with_a_bound_available_requires_a_bound() {
-        let (registry, negotiation) = world(&[("en-1", &[Mode::Bounded])]);
-        let (disposition, diagnostic) =
-            settle_over(&registry, &negotiation, &item(UNBOUNDED_BOUNDABLE, None));
+        let (registry, mut negotiation) = world(&[("en-1", &[Mode::Bounded])]);
+        let (disposition, diagnostic) = settle_over(
+            &registry,
+            &mut negotiation,
+            &item(UNBOUNDED_BOUNDABLE, None),
+        );
         assert_eq!(disposition, RouteDisposition::RequiresBound);
         assert_eq!(
             code(diagnostic.as_ref()),
@@ -545,9 +557,12 @@ mod tests {
     #[trace("TC-1741", "FSpec-FR-711-AC-2")]
     #[test]
     fn an_unbounded_extent_with_no_bound_is_unsupported() {
-        let (registry, negotiation) = world(&[("en-1", &[Mode::Bounded])]);
-        let (disposition, diagnostic) =
-            settle_over(&registry, &negotiation, &item(UNBOUNDED_UNBOUNDABLE, None));
+        let (registry, mut negotiation) = world(&[("en-1", &[Mode::Bounded])]);
+        let (disposition, diagnostic) = settle_over(
+            &registry,
+            &mut negotiation,
+            &item(UNBOUNDED_UNBOUNDABLE, None),
+        );
         assert_eq!(disposition, RouteDisposition::Unsupported);
         assert_eq!(
             code(diagnostic.as_ref()),
@@ -560,10 +575,10 @@ mod tests {
     #[trace("TC-1741", "FSpec-FR-711-AC-2")]
     #[test]
     fn a_bounded_extent_on_a_bounded_engine_is_supported() {
-        let (registry, negotiation) = world(&[("en-1", &[Mode::Bounded])]);
+        let (registry, mut negotiation) = world(&[("en-1", &[Mode::Bounded])]);
         let (disposition, diagnostic) = settle_over(
             &registry,
-            &negotiation,
+            &mut negotiation,
             &item(ExtentClassification::Bounded, None),
         );
         assert_eq!(
@@ -579,16 +594,19 @@ mod tests {
     #[trace("TC-1741", "FSpec-FR-711-AC-2")]
     #[test]
     fn an_unbounded_only_engine_settles_each_extent_by_the_mode_table() {
-        let (registry, negotiation) = world(&[("en-1", &[Mode::Unbounded])]);
-        let (disposition, _) =
-            settle_over(&registry, &negotiation, &item(UNBOUNDED_UNBOUNDABLE, None));
+        let (registry, mut negotiation) = world(&[("en-1", &[Mode::Unbounded])]);
+        let (disposition, _) = settle_over(
+            &registry,
+            &mut negotiation,
+            &item(UNBOUNDED_UNBOUNDABLE, None),
+        );
         assert_eq!(
             disposition,
             RouteDisposition::Supported(Candidate::new(BackendId::new("en-1")))
         );
         let (disposition, diagnostic) = settle_over(
             &registry,
-            &negotiation,
+            &mut negotiation,
             &item(ExtentClassification::Bounded, None),
         );
         assert_eq!(disposition, RouteDisposition::Unsupported);
@@ -606,9 +624,9 @@ mod tests {
     #[trace("TC-1741", "FSpec-FR-711-AC-1")]
     #[test]
     fn the_candidate_rows_settle_as_the_table_states() {
-        let (empty, none) = world(&[]);
+        let (empty, mut none) = world(&[]);
         let extent = ExtentClassification::Bounded;
-        let (disposition, diagnostic) = settle_over(&empty, &none, &item(extent, None));
+        let (disposition, diagnostic) = settle_over(&empty, &mut none, &item(extent, None));
         assert_eq!(disposition, RouteDisposition::Unsupported);
         assert_eq!(
             code(diagnostic.as_ref()),
@@ -617,8 +635,9 @@ mod tests {
         assert_eq!(diagnostic.map(|d| d.payload), Some(Payload::Kind(KIND)));
 
         let both = [Mode::Bounded, Mode::Unbounded];
-        let (registry, negotiation) = world(&[("en-1", &both), ("en-9", &both)]);
-        let (disposition, diagnostic) = settle_over(&registry, &negotiation, &item(extent, None));
+        let (registry, mut negotiation) = world(&[("en-1", &both), ("en-9", &both)]);
+        let (disposition, diagnostic) =
+            settle_over(&registry, &mut negotiation, &item(extent, None));
         assert_eq!(disposition, RouteDisposition::InvalidRequest);
         assert_eq!(
             code(diagnostic.as_ref()),
@@ -628,7 +647,7 @@ mod tests {
         let missing = BackendId::new("no-such-backend");
         let (disposition, diagnostic) = settle_over(
             &registry,
-            &negotiation,
+            &mut negotiation,
             &item(extent, Some("no-such-backend")),
         );
         assert_eq!(disposition, RouteDisposition::InvalidRequest);
@@ -642,7 +661,7 @@ mod tests {
         );
 
         let (disposition, diagnostic) =
-            settle_over(&registry, &negotiation, &item(extent, Some("en-9")));
+            settle_over(&registry, &mut negotiation, &item(extent, Some("en-9")));
         assert_eq!(
             disposition,
             RouteDisposition::Supported(Candidate::new(BackendId::new("en-9")))
@@ -656,7 +675,7 @@ mod tests {
     #[trace("TC-1741", "FSpec-FR-711-AC-5")]
     #[test]
     fn analyze_dispositions_equal_the_item_entrys() {
-        let negotiation = AnalyzeNegotiation::fsl().expect("the engines register");
+        let mut negotiation = AnalyzeNegotiation::fsl().expect("the engines register");
         let mut run = Engines::fsl().expect("engines");
         for engine in run_engines(Vec::new()).expect("the hybrid engine registers") {
             run.with(engine).expect("a new backend");
@@ -692,30 +711,25 @@ mod tests {
         for kind in kinds {
             for extent in extents {
                 for named in [None, Some("en-1"), Some("no-such-backend")] {
+                    let cancel = Cancel::new();
                     let bounds = Bounds::new(
                         fsl_foundation::setting::default_value_limits(),
-                        Cancel::new(),
+                        cancel.clone(),
                     );
-                    let context = EvalContext::route_root(
-                        &bounds,
-                        filament_eval::StorageLimits::default(),
-                        fsl_eval::context::StorageSettings {
-                            builder: "storage.builder_bytes",
-                            pending: "storage.pending_bytes",
-                        },
-                    );
+                    let storage = StorageBudget::new(StorageClass::Workspace, 4096);
                     let mut claim = item(extent, named);
                     claim.kind = kind;
                     let outcome = registry.candidates(kind, claim.backend.as_ref());
-                    let (disposition, _) = negotiation.negotiate(&claim, &outcome, &context);
+                    let (disposition, _) =
+                        negotiation.negotiate(&claim, &outcome, &bounds, &storage, &cancel);
                     let mut generation = cg::kani::generate::context::GenerationContext::new(
-                        context.bounds().clone(),
-                        context.builder().clone(),
+                        bounds.clone(),
+                        storage.clone(),
                     );
                     let entry = cg::negotiate_item(
                         &mut generation,
                         negotiation.manifest(),
-                        &request_item(&claim, &outcome, &context)
+                        &request_item(&claim, &outcome, &bounds, &storage, &cancel)
                             .expect("the test owner admits the proof bounds"),
                     )
                     .expect("no Kani form is read");
@@ -743,7 +757,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        let negotiation = AnalyzeNegotiation {
+        let mut negotiation = AnalyzeNegotiation {
             manifest: registry.descriptors().map(manifest_entry).collect(),
         };
         let item = ClaimItem {
@@ -759,8 +773,9 @@ mod tests {
             form: None,
         };
         let candidates = registry.candidates(kind, None);
-        let (disposition, diagnostic) =
-            with_eval_context(|context| negotiation.negotiate(&item, &candidates, context));
+        let (disposition, diagnostic) = with_owner(|bounds, storage, cancel| {
+            negotiation.negotiate(&item, &candidates, bounds, storage, cancel)
+        });
         (
             disposition,
             diagnostic.expect("the extent refusal retains its actual diagnostic"),

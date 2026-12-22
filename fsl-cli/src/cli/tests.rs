@@ -169,17 +169,18 @@ fn plain_and_provider_runs_share_the_same_value_limit_owner_map() {
     ])
     .expect("both route builders accept the same parsed run options");
     let settings = super::request_override_maps(&options.limits);
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
+    let mut plain_negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
+    let mut provider_negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
     let plain = super::commands::plain_run_request(
         &options,
-        &negotiation,
+        &mut plain_negotiation,
         None,
         &settings,
         filament_driver::run_engines(Vec::new()).unwrap(),
     );
     let provider = super::commands::provider_run_request(
         &options,
-        &negotiation,
+        &mut provider_negotiation,
         None,
         &settings,
         filament_driver::run_engines(Vec::new()).unwrap(),
@@ -1119,7 +1120,7 @@ fn pre_cancelled_export_returns_cancelled_and_publishes_no_output() {
     let directory = tempfile::tempdir().unwrap();
     let request_path = directory.path().join("not-read.json");
     let output_path = directory.path().join("exported.rs");
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
     let overrides = RequestOverrides {
         output: Some(&output_path),
         ..RequestOverrides::default()
@@ -1129,7 +1130,7 @@ fn pre_cancelled_export_returns_cancelled_and_publishes_no_output() {
     cancel.cancel(CancelCause::Requested);
     let error = super::commands::run_export_request(
         &request_path,
-        &negotiation,
+        &mut negotiation,
         RunLimits::default(),
         overrides,
         ExportSelection::Ordinary,

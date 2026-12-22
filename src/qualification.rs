@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Driver-hosted complete FSL qualification assembly (FSL FR-567).
 
-use std::borrow::Cow;
 use std::path::Path;
 
 use fsl_command::command::{CommandLimits, RunCause, RunError, RunLimits, RunResult};
@@ -52,13 +51,7 @@ impl DriverAnalysis {
     fn prepare(
         &self,
         operation: fsl_replay::Operation,
-    ) -> Result<
-        (
-            Cow<'_, crate::AnalyzeNegotiation>,
-            Vec<fsl_analyze::analyze::Engine>,
-        ),
-        Box<RunError>,
-    > {
+    ) -> Result<(crate::AnalyzeNegotiation, Vec<fsl_analyze::analyze::Engine>), Box<RunError>> {
         let registration_fault = |_| {
             Box::new(RunError::new(
                 operation,
@@ -67,8 +60,8 @@ impl DriverAnalysis {
             ))
         };
         let negotiation = match &self.negotiation {
-            Some(negotiation) => Cow::Borrowed(negotiation),
-            None => Cow::Owned(crate::AnalyzeNegotiation::fsl().map_err(registration_fault)?),
+            Some(negotiation) => negotiation.clone(),
+            None => crate::AnalyzeNegotiation::fsl().map_err(registration_fault)?,
         };
         let engines = crate::run_engines(self.providers.clone()).map_err(registration_fault)?;
         Ok((negotiation, engines))
@@ -98,12 +91,12 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
         caller: &CommandLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<RunResult, Box<RunError>> {
-        let (negotiation, engines) = self.prepare(fsl_replay::Operation::Analyze)?;
+        let (mut negotiation, engines) = self.prepare(fsl_replay::Operation::Analyze)?;
         crate::analyze(
             path,
             limits,
             caller,
-            negotiation.as_ref(),
+            &mut negotiation,
             engines,
             &self.options,
             cancel,
@@ -115,7 +108,7 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
         &self,
         request: fsl_qualification::qualify::NativeCompositionRequest<'_>,
     ) -> Result<fsl_replay_planner::planner::PlannerResult, Box<RunError>> {
-        let (negotiation, engines) = self.prepare(fsl_replay::Operation::Analyze)?;
+        let (mut negotiation, engines) = self.prepare(fsl_replay::Operation::Analyze)?;
         let fsl_qualification::qualify::NativeCompositionRequest {
             path,
             limits,
@@ -130,7 +123,7 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
             path,
             limits,
             caller,
-            negotiation.as_ref(),
+            &mut negotiation,
             engines,
             &self.options,
             cancel,
@@ -148,14 +141,14 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
         overrides: &fsl_command::command::RequestOverrides<'_>,
         cancel: &filament_exact::Cancel,
     ) -> Result<RunResult, Box<RunError>> {
-        let (negotiation, engines) = self.prepare(fsl_replay::Operation::Execute)?;
-        let mut request = fsl_command::command::RunRequest::new(path, negotiation.as_ref());
+        let (mut negotiation, engines) = self.prepare(fsl_replay::Operation::Execute)?;
+        let mut request = fsl_command::command::RunRequest::new(path, &mut negotiation);
         request.limits = limits;
         request.overrides = *overrides;
         request.providers = engines;
         request.options = self.options;
         request.cancel = Some(cancel);
-        fsl_command::command::run(&request)
+        fsl_command::command::run(&mut request)
     }
 }
 

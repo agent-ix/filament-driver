@@ -32,7 +32,7 @@ pub fn replay_function_e9(
     let (wire, model_packages, bounds, storage, replay_limits, _envelope) = request.into_parts();
     let decoded = fsl_replay::decode_replay_request(wire, replay_limits);
     let mut context =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        fsl_replay_spine::route::route_ctx_with_owner(&bounds, (*storage).clone(), cancel);
     cancel.poll();
     context.poll().map_err(ReplayRefusal::Stopped)?;
     let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
@@ -55,10 +55,18 @@ pub fn replay_frame_e9(
     request: FrameReplayRequest,
     cancel: &Cancel,
 ) -> Result<ReplayE9Result, ReplayRefusal> {
-    let (wire, model_packages, envelope, _bounds, _storage, replay_limits, _unranged) =
+    let (wire, model_packages, envelope, bounds, storage, replay_limits, _unranged) =
         request.into_parts();
-    fsl_replay::replay_frame(wire, &model_packages, &envelope, replay_limits, cancel)
-        .map(|result| ReplayE9Result::Frame(Box::new(result)))
+    fsl_replay::replay_frame(
+        wire,
+        &model_packages,
+        &envelope,
+        replay_limits,
+        &bounds,
+        &storage,
+        cancel,
+    )
+    .map(|result| ReplayE9Result::Frame(Box::new(result)))
 }
 
 /// Prepares a retained frame replay request under the caller's selected grants.
@@ -76,17 +84,21 @@ pub fn prepare_retained_frame_e9(
 #[implements("FR-009-AC-31")]
 pub fn replay_retained_frame_e9(
     request: RetainedFrameReplayRequest,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     cancel: &Cancel,
 ) -> Result<ReplayE9Result, ReplayRefusal> {
     let (wire, model_packages, envelope, replay_limits) = request.into_parts();
-    cancel.poll();
-    if let Some(cause) = cancel.cause() {
-        return Err(ReplayRefusal::ValueMaterialization(
-            filament_exact::Stop::Cancelled { cause },
-        ));
-    }
-    fsl_replay::replay_frame(wire, &model_packages, &envelope, replay_limits, cancel)
-        .map(|result: FrameReplayResult| ReplayE9Result::Frame(Box::new(result)))
+    fsl_replay::replay_frame(
+        wire,
+        &model_packages,
+        &envelope,
+        replay_limits,
+        bounds,
+        storage,
+        cancel,
+    )
+    .map(|result: FrameReplayResult| ReplayE9Result::Frame(Box::new(result)))
 }
 
 /// Runs FSL's state-clause witness derivation and returns Codegen's validated E-9 request.
@@ -102,13 +114,15 @@ pub fn derive_state_clause_e9_request(
     preparation: StateClauseReplayPreparation,
     cancel: &Cancel,
 ) -> Result<StateClauseReplayRequest, StateClauseReplayError> {
-    let (wire, model_packages, envelope, _bounds, _storage, replay_limits) =
+    let (wire, model_packages, envelope, bounds, storage, replay_limits) =
         preparation.derivation_parts();
     let derived = fsl_replay::derive_state_clause_witness(
-        wire.clone(),
+        wire,
         model_packages,
         envelope,
         replay_limits,
+        &bounds,
+        &storage,
         cancel,
     );
     preparation.with_derived_witness(derived)
@@ -123,9 +137,17 @@ pub fn replay_state_clause_e9(
     request: StateClauseReplayRequest,
     cancel: &Cancel,
 ) -> Result<ReplayE9Result, ReplayRefusal> {
-    let (wire, model_packages, envelope, _bounds, _storage, replay_limits) = request.into_parts();
-    fsl_replay::replay_state_clause(wire, &model_packages, &envelope, replay_limits, cancel)
-        .map(|result| ReplayE9Result::StateClause(Box::new(result)))
+    let (wire, model_packages, envelope, bounds, storage, replay_limits) = request.into_parts();
+    fsl_replay::replay_state_clause(
+        wire,
+        &model_packages,
+        &envelope,
+        replay_limits,
+        &bounds,
+        &storage,
+        cancel,
+    )
+    .map(|result| ReplayE9Result::StateClause(Box::new(result)))
 }
 
 /// Runs a Codegen-prepared invariant request through the shared FSL E-9 clause entrypoint.
