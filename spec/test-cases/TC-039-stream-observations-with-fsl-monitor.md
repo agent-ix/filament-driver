@@ -38,12 +38,16 @@ Scope: FR-025-AC-1 through FR-025-AC-10 except FR-025-AC-4 (TC-044). Ticket: QSL
     `--limit monitor.max_activations=8`; verify the target omits
     `max_activations`, the effective activation capacity is 8, the plan is
     prepared before the first record, and the default event rate is used.
-    Measure preparation work W and storage S, run at W/S and at W-1 and S-1
-    separately, and confirm each one-short refusal is returned unchanged
-    before any record is read. Run the same fixture without `target` and with
-    both preparation limits 0; confirm no preparation is charged. Then give
-    `target` an unknown member and verify the invalid-target request refusal
-    in JSON and text mode against FSL's `monitor` result (AC-10; TC-050).
+    Using the same request owner, run once with a storage budget that admits
+    preparation and once with a budget one byte below the measured need. In
+    the latter run, confirm that FSL's typed storage stop and stop record are
+    preserved unchanged, with no record read. Verify that the owner carries
+    the same bounds, storage budget and cancellation state through preparation
+    and monitoring; do not count preparation work. Run the same fixture
+    without `target` and confirm target-plan preparation is not invoked. Then
+    give `target` an unknown member and verify the invalid-target request
+    refusal in JSON and text mode against FSL's `monitor` result (AC-10;
+    TC-050).
 
 ## Expected Results
 
@@ -52,8 +56,9 @@ Scope: FR-025-AC-1 through FR-025-AC-10 except FR-025-AC-4 (TC-044). Ticket: QSL
 - A refusal outcome is appended to stdout in the selected format, including
   after already-written events, and no refusal writes to stderr.
 - Step 11: target preparation uses the caller's `monitor.max_activations` and
-  enforces `monitor.preparation_callers` and `monitor.preparation_storage`
-  before records; each one-short refusal retains FSL's outcome fields and exit
-  22. Without `target`, there is no preparation. The invalid-target refusal
-  exits 20 and is byte-equal to FSL's document in JSON mode and to FSL's text
-  rendering in text mode, with stdout only.
+  the same request owner's bounds, storage budget and cancellation state as
+  monitoring. A storage stop preserves FSL's typed Stop and StopRecord fields
+  and exits 22 before records are read. Preparation does not count work.
+  Without `target`, target-plan preparation is not invoked. The invalid-target
+  refusal exits 20 and is byte-equal to FSL's document in JSON mode and to
+  FSL's text rendering in text mode, with stdout only.
