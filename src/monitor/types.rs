@@ -107,15 +107,12 @@ fn units(
         budget.reserve_capacity::<(NodeKey, Integer)>(dimension.terms.len())?;
         let mut terms = Vec::with_capacity(dimension.terms.len());
         for term in &dimension.terms {
-            let exponent = Integer::parse_canonical(
-                &term.exponent,
-                budget.bounds(),
-                budget.native_storage(),
-            )
-            .map_err(|stop| match stop {
-                filament_exact::Stop::Semantic(_) => Error::Rational,
-                stop => Error::BoundedStop(stop),
-            })?;
+            let exponent =
+                Integer::parse_canonical(&term.exponent, budget.bounds(), budget.native_storage())
+                    .map_err(|stop| match stop {
+                        filament_exact::Stop::Semantic(_) => Error::Rational,
+                        stop => Error::BoundedStop(stop),
+                    })?;
             terms.push((
                 super::lowering::key::own_key(&term.dimension_node_id, budget)?,
                 exponent,

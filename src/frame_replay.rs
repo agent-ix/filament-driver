@@ -20,8 +20,8 @@ use filament_contract_codegen::{
 };
 use filament_contract_model::{ContractSourceV1, TemporalBinding};
 use filament_exact::Stop;
-use fsl_foundation::SourceIdentity;
 use fsl_foundation::exec::{Exec, StorageOwner};
+use fsl_foundation::SourceIdentity;
 use fsl_replay_base::outcome::call_site_refusal::CallSiteRefusal;
 use fsl_replay_base::shared_wire::request_clocks::RequestClocks;
 use fsl_replay_spine::spine::{
@@ -101,10 +101,7 @@ impl Driven {
         .map_err(frame_model_intake_failure)?;
         let exec = Exec::route_root(
             inputs.run.bounds.as_ref(),
-            StorageOwner::new(
-                inputs.run.storage.as_ref().clone(),
-                "storage.builder_bytes",
-            ),
+            StorageOwner::new(inputs.run.storage.as_ref().clone(), "storage.builder_bytes"),
         );
         let located = call_site_context()
             .call_site::<fsl_package_write::UseEmissionBudget, _>(
@@ -284,7 +281,9 @@ mod tests {
         let failure = frame_model_intake_failure(
             fsl_semantics_model::model::intake::ReadFailure::Stopped(stop.clone()),
         );
-        assert!(matches!(failure, FrameReplayFailure::ModelIntakeStopped(actual) if actual == stop));
+        assert!(
+            matches!(failure, FrameReplayFailure::ModelIntakeStopped(actual) if actual == stop)
+        );
     }
 
     fn row(name: &str, unit: &str) -> TemporalBinding {

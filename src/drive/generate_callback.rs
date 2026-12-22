@@ -242,9 +242,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 .ok_or_else(|| {
                     internal_generate_settlement(GenerateInvariant::EnvelopeOmittedRequestItem)
                 })?;
-            let cg_disposition = settlement
-                .backend
-                .map(|backend| backend.disposition);
+            let cg_disposition = settlement.backend.map(|backend| backend.disposition);
             // FR-834-AC-6: the diagnostic names the selected backend. A Kani form
             // refusal can only come from the selected Kani backend; otherwise the
             // diagnostic names the backend the request named, if any.
@@ -838,14 +836,9 @@ impl GenerateDriver<'_> {
                 Err(_) => {
                     items.push(None);
                     let settlement = match claim_error {
-                        Some(error) => package_item_settlement(
-                            error,
-                            index,
-                            item,
-                            None,
-                            bounds,
-                            storage,
-                        ),
+                        Some(error) => {
+                            package_item_settlement(error, index, item, None, bounds, storage)
+                        }
                         None => invalid_kind_settlement(index, item),
                     };
                     selections.push(GenerateSelection::Settled(settlement));

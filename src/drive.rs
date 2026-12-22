@@ -2604,8 +2604,7 @@ fn route_supported(
     let mut indexes = Vec::new();
     let mut dispositions = Vec::new();
     for settlement in settlements {
-        let Some(cg::ItemSettlement { disposition, .. }) = settlement.backend
-        else {
+        let Some(cg::ItemSettlement { disposition, .. }) = settlement.backend else {
             continue;
         };
         let cg::SettlementDisposition::Supported { backend } = &disposition else {

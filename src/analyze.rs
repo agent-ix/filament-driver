@@ -279,12 +279,9 @@ pub(crate) fn diagnostic_for_codegen_settlement(
             CatalogCode::new("requires_bound", "requires-bound"),
         )),
         cg::SettlementDisposition::Unsupported { cause }
-        | cg::SettlementDisposition::InvalidRequest { cause } => Some(cause_diagnostic_for_kind(
-            manifest,
-            kind,
-            request,
-            cause,
-        )),
+        | cg::SettlementDisposition::InvalidRequest { cause } => {
+            Some(cause_diagnostic_for_kind(manifest, kind, request, cause))
+        }
     }
 }
 

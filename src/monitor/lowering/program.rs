@@ -1133,10 +1133,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                     right,
                     checked: Box::new(
                         CheckedEquality::from_admitted_decision(&decision.decision)
-                            .checked_copy(
-                                self.budget.bounds(),
-                                self.budget.native_storage(),
-                            )
+                            .checked_copy(self.budget.bounds(), self.budget.native_storage())
                             .map_err(Error::BoundedStop)?,
                     ),
                 }

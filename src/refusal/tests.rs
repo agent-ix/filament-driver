@@ -71,7 +71,10 @@ fn fsl_lifecycle_and_binding_stops_keep_their_stage_and_native_cause() {
             requested: Needed::AtLeast(19),
         }),
     };
-    assert_eq!(compile.stage(), DriverStage::Compile(fsl_replay_spine::spine::SpineStage::Check));
+    assert_eq!(
+        compile.stage(),
+        DriverStage::Compile(fsl_replay_spine::spine::SpineStage::Check)
+    );
     assert_eq!(compile.code(), "resource_exhausted");
     assert_eq!(compile.kind(), OutcomeKind::Limit);
     assert_eq!(compile.fsl_category(), Some(Category::Incomplete));
@@ -121,11 +124,11 @@ fn loci(path: Option<&str>) -> Vec<CheckedPackageRefusalLocation> {
 #[trace("TC-004", "FR-001-AC-5")]
 #[test]
 fn new_oracle_failures_preserve_code_kind_stage_and_exact_payload() {
+    use filament_exact::{Needed, PhysicalStop, Stop};
     use filament_semantic_value::declaration::{
         DeclarationCause, EnvironmentFailure, InvalidDeclaration,
     };
     use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
-    use filament_exact::{Needed, PhysicalStop, Stop};
 
     let cases = [
         (

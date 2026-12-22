@@ -175,7 +175,10 @@ fn scratch_release_does_not_release_retained_output_leases() {
     let mut budget = Budget::with_owners(
         limits,
         &cancel,
-        Bounds::new(fsl_foundation::setting::default_value_limits(), cancel.clone()),
+        Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        ),
         storage.clone(),
     );
     budget.reserve_storage(32).unwrap();
