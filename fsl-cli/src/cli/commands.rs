@@ -178,8 +178,7 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
     let ran = crate::signals::run_local(|signals| {
         let cancel = Cancel::new();
         let _session = signals.activate_reporting(cancel.clone());
-        request.cancel = Some(&cancel);
-        command::run(&request)
+        run_export_request(&mut request, &cancel)
     });
     let runner = match ran {
         Ok(Ok(result)) => result,
@@ -207,6 +206,15 @@ pub(super) fn export(options: &ExportOptions, format: OutputFormat) -> CommandRe
         );
     };
     with_format(CommandResult::document(document), format)
+}
+
+#[implements("FR-002-AC-44")]
+pub(super) fn run_export_request(
+    request: &mut command::RunRequest<'_>,
+    cancel: &Cancel,
+) -> Result<command::RunResult, Box<command::RunError>> {
+    request.cancel = Some(cancel);
+    command::run(request)
 }
 
 /// The text-mode hint of an export refusal for a missing `export` or

@@ -956,3 +956,37 @@ fn every_route_registry_is_part_of_the_one_linked_set() {
     assert_eq!(union, all);
     assert!(all.contains("kani") && all.contains("fsl-hybrid-reference"));
 }
+
+#[test]
+#[trace("FR-002-AC-44")]
+fn pre_cancelled_export_returns_cancelled_and_publishes_no_output() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::{
+        ExportSelection, RequestOverrides, RunCause, RunLimits, RunRequest,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let request_path = directory.path().join("not-read.json");
+    let output_path = directory.path().join("exported.rs");
+    let negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
+    let mut request = RunRequest::new(&request_path, &negotiation);
+    request.limits = RunLimits::default();
+    request.overrides = RequestOverrides {
+        output: Some(&output_path),
+        ..RequestOverrides::default()
+    };
+    request.export = Some(ExportSelection::Ordinary);
+
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let error = super::commands::run_export_request(&mut request, &cancel)
+        .expect_err("a pre-cancelled export stops before reading or publishing");
+    assert!(matches!(
+        error.cause,
+        RunCause::InputCancelled {
+            cause: CancelCause::Requested,
+            ..
+        }
+    ));
+    assert!(!output_path.exists());
+}
