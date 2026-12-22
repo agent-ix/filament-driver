@@ -1390,14 +1390,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
             .get("format")
             .and_then(serde_json::Value::as_str);
         if selected == Some("native-frame-replay/1") {
-            return replay_frame(
-                options,
-                &caller,
-                &raw,
-                &cancel,
-                &_deadline,
-                format,
-            );
+            return replay_frame(options, &caller, &raw, &cancel, &_deadline, format);
         }
         if let Some(other) =
             selected.filter(|selected| *selected != WireFormat::ReplayRequest.as_str())
@@ -1414,14 +1407,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
                 format,
             );
         }
-        replay_generic_in_session(
-            options,
-            caller,
-            config,
-            format,
-            &cancel,
-            &signals,
-        )
+        replay_generic_in_session(options, caller, config, format, &cancel, &signals)
     }) {
         Ok(result) => result,
         Err(error) => CommandResult::failure(
@@ -1443,26 +1429,22 @@ fn replay_generic_in_session(
     let path = options.path.clone();
     let limits = options.providers.limits;
     let memory_limit_requested = options.providers.memory_limit_requested();
-    let mut providers = match start_providers(
-        config,
-        &limits,
-        memory_limit_requested,
-        signals,
-        cancel,
-    ) {
-        Ok(providers) => providers,
-        Err(error) => return error.into_result(Operation::Replay),
-    };
-    let negotiation = match filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors) {
-        Ok(negotiation) => negotiation,
-        Err(error) => {
-            providers.close();
-            return CommandResult::failure(
-                Category::InternalFailure,
-                format!("could not register replay providers: {}", error),
-            );
-        }
-    };
+    let mut providers =
+        match start_providers(config, &limits, memory_limit_requested, signals, cancel) {
+            Ok(providers) => providers,
+            Err(error) => return error.into_result(Operation::Replay),
+        };
+    let negotiation =
+        match filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors) {
+            Ok(negotiation) => negotiation,
+            Err(error) => {
+                providers.close();
+                return CommandResult::failure(
+                    Category::InternalFailure,
+                    format!("could not register replay providers: {}", error),
+                );
+            }
+        };
     let engines = match filament_driver::run_engines(std::mem::take(&mut providers.engines)) {
         Ok(engines) => engines,
         Err(error) => {
@@ -1478,12 +1460,8 @@ fn replay_generic_in_session(
         ..fsl_analyze::provider::ProviderOptions::default()
     };
     let _ = (negotiation, engines, provider_options);
-    let replayed = command::replay_with_limits_and_cancel(
-        &path,
-        RunLimits::default(),
-        &caller,
-        cancel,
-    );
+    let replayed =
+        command::replay_with_limits_and_cancel(&path, RunLimits::default(), &caller, cancel);
     providers.close();
     match replayed {
         Ok(result) => match result.outcome {
@@ -1590,7 +1568,9 @@ fn replay_frame(
             .copied();
         let effective_deadline = replay_deadline_ms(command_limits.deadline_ms(), request_deadline);
         let request_guard = (effective_deadline < command_limits.deadline_ms())
-            .then(|| inherited_deadline.shorter(std::time::Duration::from_millis(effective_deadline)))
+            .then(|| {
+                inherited_deadline.shorter(std::time::Duration::from_millis(effective_deadline))
+            })
             .transpose()
             .map_err(|error| crate::frame_replay::IntakeError::Deadline(error.to_string()))?;
         if request_guard
@@ -1599,7 +1579,9 @@ fn replay_frame(
             .is_some()
         {
             return Err(crate::frame_replay::IntakeError::Cancelled(
-                cancel.cause().unwrap_or(filament_exact::CancelCause::Deadline),
+                cancel
+                    .cause()
+                    .unwrap_or(filament_exact::CancelCause::Deadline),
             ));
         }
         let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(

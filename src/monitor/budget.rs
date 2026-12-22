@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::mem::size_of;
 use std::rc::Rc;
 
-use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, StorageLease, ValueLimits};
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, StorageLease};
 use ix_trace_rs::implements;
 
 use super::{
@@ -29,7 +29,7 @@ pub(super) struct Budget<'a> {
 impl<'a> Budget<'a> {
     #[implements("FR-019-AC-2")]
     pub(super) fn new(limits: MonitorPreparationLimits, cancel: &'a Cancel) -> Self {
-        let mut value_limits = ValueLimits::default();
+        let mut value_limits = fsl_foundation::setting::default_value_limits();
         value_limits.value_occurrences = limits.value_occurrences;
         Self::with_owners(
             limits,
@@ -85,7 +85,7 @@ impl<'a> Budget<'a> {
             limits: selection.request().limits,
             bounds: selection.bounds.clone(),
             native_storage: selection.storage.clone(),
-            leases: selection.lease_owner(),
+            leases: selection.lease_owner.clone(),
             scratch_leases: Rc::new(RefCell::new(Vec::new())),
         })
     }
@@ -182,13 +182,14 @@ impl<'a> Budget<'a> {
             }
             let extra_slots = pending.capacity() - before - 1;
             if extra_slots != 0 {
-                let extra = extra_slots.checked_mul(slot).ok_or(
-                    MonitorPreparationError::Storage {
-                        limit: self.limits.storage,
-                        consumed: self.storage(),
-                        next: u64::MAX,
-                    },
-                )?;
+                let extra =
+                    extra_slots
+                        .checked_mul(slot)
+                        .ok_or(MonitorPreparationError::Storage {
+                            limit: self.limits.storage,
+                            consumed: self.storage(),
+                            next: u64::MAX,
+                        })?;
                 self.reserve_to_owner(extra, owner)?;
             }
         }
@@ -210,12 +211,19 @@ impl<'a> Budget<'a> {
     }
 
     #[implements("FR-019-AC-2")]
-    pub(super) fn reserve_scratch_storage(&mut self, bytes: usize) -> Result<(), MonitorPreparationError> {
+    pub(super) fn reserve_scratch_storage(
+        &mut self,
+        bytes: usize,
+    ) -> Result<(), MonitorPreparationError> {
         let owner = Rc::clone(&self.scratch_leases);
         self.reserve_to_owner(bytes, &owner)
     }
 
-    pub(super) fn reserve_scratch_storage_for(&mut self, bytes: usize, owner: &LeaseOwner) -> Result<(), MonitorPreparationError> {
+    pub(super) fn reserve_scratch_storage_for(
+        &mut self,
+        bytes: usize,
+        owner: &LeaseOwner,
+    ) -> Result<(), MonitorPreparationError> {
         self.reserve_to_owner(bytes, owner)
     }
 
@@ -224,20 +232,28 @@ impl<'a> Budget<'a> {
         capacity: usize,
         owner: &LeaseOwner,
     ) -> Result<(), MonitorPreparationError> {
-        let bytes = capacity.checked_mul(size_of::<T>()).ok_or(
-            MonitorPreparationError::Storage {
-                limit: self.limits.storage,
-                consumed: self.storage(),
-                next: u64::MAX,
-            },
-        )?;
+        let bytes =
+            capacity
+                .checked_mul(size_of::<T>())
+                .ok_or(MonitorPreparationError::Storage {
+                    limit: self.limits.storage,
+                    consumed: self.storage(),
+                    next: u64::MAX,
+                })?;
         self.reserve_to_owner(bytes, owner)
     }
 
-    fn reserve_to_owner(&mut self, bytes: usize, owner: &LeaseOwner) -> Result<(), MonitorPreparationError> {
+    fn reserve_to_owner(
+        &mut self,
+        bytes: usize,
+        owner: &LeaseOwner,
+    ) -> Result<(), MonitorPreparationError> {
         self.visit(0)?;
         let next = u64::try_from(bytes).unwrap_or(u64::MAX);
-        let lease = self.native_storage.reserve(next).map_err(MonitorPreparationError::BoundedStop)?;
+        let lease = self
+            .native_storage
+            .reserve(next)
+            .map_err(MonitorPreparationError::BoundedStop)?;
         owner.borrow_mut().push(lease);
         Ok(())
     }
@@ -267,13 +283,14 @@ impl<'a> Budget<'a> {
         &mut self,
         capacity: usize,
     ) -> Result<(), MonitorPreparationError> {
-        let bytes = capacity
-            .checked_mul(size_of::<T>())
-            .ok_or(MonitorPreparationError::Storage {
-                limit: self.limits.storage,
-                consumed: self.storage(),
-                next: u64::MAX,
-            })?;
+        let bytes =
+            capacity
+                .checked_mul(size_of::<T>())
+                .ok_or(MonitorPreparationError::Storage {
+                    limit: self.limits.storage,
+                    consumed: self.storage(),
+                    next: u64::MAX,
+                })?;
         self.reserve_storage(bytes)
     }
 
@@ -282,13 +299,14 @@ impl<'a> Budget<'a> {
         &mut self,
         capacity: usize,
     ) -> Result<(), MonitorPreparationError> {
-        let bytes = capacity
-            .checked_mul(size_of::<T>())
-            .ok_or(MonitorPreparationError::Storage {
-                limit: self.limits.storage,
-                consumed: self.storage(),
-                next: u64::MAX,
-            })?;
+        let bytes =
+            capacity
+                .checked_mul(size_of::<T>())
+                .ok_or(MonitorPreparationError::Storage {
+                    limit: self.limits.storage,
+                    consumed: self.storage(),
+                    next: u64::MAX,
+                })?;
         self.reserve_scratch_storage(bytes)
     }
 
@@ -364,13 +382,19 @@ impl<'a> Budget<'a> {
                 released: before,
             });
         };
-        let bytes = usize::try_from(released)
-            .map_err(|_| MonitorPreparationError::StorageAccounting { reserved: current, released })?;
+        let bytes =
+            usize::try_from(released).map_err(|_| MonitorPreparationError::StorageAccounting {
+                reserved: current,
+                released,
+            })?;
         let owner = Rc::clone(&self.scratch_leases);
         self.release_from(&owner, bytes)
     }
 
-    pub(super) fn release_scratch_storage(&mut self, bytes: usize) -> Result<(), MonitorPreparationError> {
+    pub(super) fn release_scratch_storage(
+        &mut self,
+        bytes: usize,
+    ) -> Result<(), MonitorPreparationError> {
         let owner = Rc::clone(&self.scratch_leases);
         self.release_from(&owner, bytes)
     }
@@ -394,7 +418,9 @@ impl<'a> Budget<'a> {
             if bytes <= remaining {
                 remaining -= bytes;
             } else {
-                lease.resize(bytes - remaining).map_err(MonitorPreparationError::BoundedStop)?;
+                lease
+                    .resize(bytes - remaining)
+                    .map_err(MonitorPreparationError::BoundedStop)?;
                 owner.borrow_mut().push(lease);
                 remaining = 0;
             }

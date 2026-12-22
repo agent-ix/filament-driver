@@ -57,14 +57,9 @@ fn source_record_fields(
     budget: &mut Budget<'_>,
 ) -> Result<Vec<FieldDeclaration>, Error> {
     budget.reserve_capacity::<FieldDeclaration>(record.members.len())?;
-    budget.reserve_storage(
-        record
-            .members
-            .iter()
-            .fold(0usize, |bytes, member| {
-                bytes.saturating_add(member.admitted_name.len())
-            }),
-    )?;
+    budget.reserve_storage(record.members.iter().fold(0usize, |bytes, member| {
+        bytes.saturating_add(member.admitted_name.len())
+    }))?;
     record
         .members
         .iter()
@@ -120,7 +115,9 @@ fn units(
         let key = super::lowering::key::own_key(&dimension.structural_node, budget)?;
         let node = DimensionNode::checked(terms, NominalDeclaration::default())
             .map_err(|cause| Error::UnitGraph(Box::new(format!("{cause:?}"))))?;
-        budget.reserve_storage(std::mem::size_of::<(NodeKey, DimensionNode)>() + 3 * std::mem::size_of::<usize>())?;
+        budget.reserve_storage(
+            std::mem::size_of::<(NodeKey, DimensionNode)>() + 3 * std::mem::size_of::<usize>(),
+        )?;
         dimensions.insert(key, node);
     }
     let mut nodes: BTreeMap<NodeKey, UnitNode> = BTreeMap::new();
@@ -158,7 +155,9 @@ fn units(
             NominalDeclaration::default(),
         )
         .map_err(|cause| Error::UnitGraph(Box::new(format!("{cause:?}"))))?;
-        budget.reserve_storage(std::mem::size_of::<(NodeKey, UnitNode)>() + 3 * std::mem::size_of::<usize>())?;
+        budget.reserve_storage(
+            std::mem::size_of::<(NodeKey, UnitNode)>() + 3 * std::mem::size_of::<usize>(),
+        )?;
         nodes.insert(super::lowering::key::own_key(node, budget)?, unit);
     }
     let graph = UnitGraph::from_checked_nodes(&dimensions, &nodes)
@@ -177,13 +176,8 @@ pub(super) fn build_type_environment_with_lease_owner(
     storage: &StorageBudget,
     lease_owner: super::budget::LeaseOwner,
 ) -> Result<TypeEnvironment, Error> {
-    let mut budget = Budget::with_lease_owner(
-        limits,
-        cancel,
-        bounds.clone(),
-        storage.clone(),
-        lease_owner,
-    );
+    let mut budget =
+        Budget::with_lease_owner(limits, cancel, bounds.clone(), storage.clone(), lease_owner);
     let composite_count = facts
         .source_records
         .len()

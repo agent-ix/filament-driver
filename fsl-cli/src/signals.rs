@@ -18,13 +18,13 @@
 //! unsandboxed permissions.
 
 use std::collections::BTreeMap;
-use std::sync::mpsc::{self, Sender};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::implements;
@@ -76,10 +76,10 @@ impl DeadlineGuard {
         let worker = std::thread::Builder::new()
             .name("fsl-request-deadline".to_owned())
             .spawn(move || {
-            if receiver.recv_timeout(duration).is_err() {
-                worker_cancel.cancel(CancelCause::Deadline);
-            }
-        })?;
+                if receiver.recv_timeout(duration).is_err() {
+                    worker_cancel.cancel(CancelCause::Deadline);
+                }
+            })?;
         Ok(Self {
             cancel,
             started,
@@ -394,7 +394,10 @@ mod tests {
         let guard = super::DeadlineGuard::new(cancel.clone(), Duration::from_secs(60))
             .expect("the test can start the short-lived deadline worker");
         let future = Instant::now() + Duration::from_secs(61);
-        assert_eq!(guard.poll_at(future), Some(filament_exact::CancelCause::Deadline));
+        assert_eq!(
+            guard.poll_at(future),
+            Some(filament_exact::CancelCause::Deadline)
+        );
         assert_eq!(cancel.cause(), Some(filament_exact::CancelCause::Deadline));
     }
 

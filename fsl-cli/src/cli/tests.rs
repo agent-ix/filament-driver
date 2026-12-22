@@ -160,11 +160,9 @@ fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
 #[test]
 #[trace("FR-003-AC-10")]
 fn plain_and_provider_runs_share_the_same_value_limit_owner_map() {
-    let limits = LimitOverrides::parse(&[
-        "s1.nodes=7".to_owned(),
-        "value.integer_bits=23".to_owned(),
-    ])
-    .expect("FSL parses stage and value settings");
+    let limits =
+        LimitOverrides::parse(&["s1.nodes=7".to_owned(), "value.integer_bits=23".to_owned()])
+            .expect("FSL parses stage and value settings");
     let settings = super::request_override_maps(&limits);
     let request = super::commands::run_request_overrides(None, &settings);
     assert_eq!(
@@ -744,10 +742,7 @@ fn run_options_keep_the_requested_engine_and_limits() {
     assert_eq!(options.engine, ExecutionEngine::Interpreter);
     assert_eq!(
         options.limits.values(),
-        &[(
-            fsl_foundation::Setting::S1InputBytes,
-            1024,
-        )]
+        &[(fsl_foundation::Setting::S1InputBytes, 1024,)]
     );
     assert!(!options.providers.given());
 }
@@ -1003,9 +998,7 @@ fn every_route_registry_is_part_of_the_one_linked_set() {
 #[trace("FR-002-AC-44")]
 fn pre_cancelled_export_returns_cancelled_and_publishes_no_output() {
     use filament_exact::{Cancel, CancelCause};
-    use fsl_command::command::{
-        ExportSelection, RequestOverrides, RunCause, RunLimits,
-    };
+    use fsl_command::command::{ExportSelection, RequestOverrides, RunCause, RunLimits};
 
     let directory = tempfile::tempdir().unwrap();
     let request_path = directory.path().join("not-read.json");

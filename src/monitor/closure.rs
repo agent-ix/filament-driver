@@ -11,7 +11,7 @@ use filament_contract_model::{
     SelectedMonitorTypeClosure, SelectedSourceCollectionRow, SelectedSourceRecordRow,
     SelectedSourceTupleRow, SelectedSourceUnionRow,
 };
-use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 use filament_observation::authority::progress;
 use fsl_analyze::monitor_root::{
     AdmittedPlanAuthority, PlanAuthoritySelection, PlanAuthorityValidationCaps, PlanRoot,
@@ -68,7 +68,7 @@ pub fn collect_monitor_closure_rows(
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
 ) -> Result<MonitorClosureRows, Error> {
-    let mut value_limits = ValueLimits::default();
+    let mut value_limits = fsl_foundation::setting::default_value_limits();
     value_limits.value_occurrences = limits.value_occurrences;
     let bounds = Bounds::new(value_limits, cancel.clone());
     let storage = StorageBudget::new(StorageClass::Workspace, limits.storage);

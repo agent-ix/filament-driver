@@ -209,11 +209,9 @@ fn execute_using(
             projected_nodes: request.limits.package.projected_nodes,
         },
     );
-    let document = OutcomeDocument::from_run(
-        &mut outcome,
-        Some((&mut output_admission, &wire_limits)),
-    )
-    .map_err(ExecutionFailure::OutcomeProjection)?;
+    let document =
+        OutcomeDocument::from_run(&mut outcome, Some((&mut output_admission, &wire_limits)))
+            .map_err(ExecutionFailure::OutcomeProjection)?;
     match outcome {
         Ok(outcome) => Ok(ExecutionResult { outcome, document }),
         Err(refusal) => Err(ExecutionFailure::Run {

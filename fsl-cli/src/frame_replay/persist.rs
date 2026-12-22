@@ -57,9 +57,7 @@ pub(crate) enum PersistenceError {
 impl From<fsl_package_base::wire_id::BoundedWireGraphError> for PersistenceError {
     fn from(error: fsl_package_base::wire_id::BoundedWireGraphError) -> Self {
         match error {
-            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
-                Self::BoundedStop(stop)
-            }
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => Self::BoundedStop(stop),
             fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => Self::Graph(error),
         }
     }
@@ -939,9 +937,9 @@ mod tests {
         let stop = Stop::Cancelled {
             cause: CancelCause::Deadline,
         };
-        let error = PersistenceError::from(
-            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop.clone()),
-        );
+        let error = PersistenceError::from(fsl_package_base::wire_id::BoundedWireGraphError::Stop(
+            stop.clone(),
+        ));
         assert!(matches!(error, PersistenceError::BoundedStop(actual) if actual == stop));
     }
 

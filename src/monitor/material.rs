@@ -74,7 +74,9 @@ impl Material for NodeKey {
                 for segment in node.path() {
                     match segment {
                         PathSegmentView::Text(text) => text.inspect_material(budget)?,
-                        PathSegmentView::Node(child) => budget.push_scratch_key(&mut pending, child)?,
+                        PathSegmentView::Node(child) => {
+                            budget.push_scratch_key(&mut pending, child)?
+                        }
                     }
                 }
             }

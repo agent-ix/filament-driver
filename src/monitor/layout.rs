@@ -57,13 +57,8 @@ pub(super) fn derive_layout_with_lease_owner(
     storage: &StorageBudget,
     lease_owner: super::budget::LeaseOwner,
 ) -> Result<Layout, Error> {
-    let mut budget = Budget::with_lease_owner(
-        limits,
-        cancel,
-        bounds.clone(),
-        storage.clone(),
-        lease_owner,
-    );
+    let mut budget =
+        Budget::with_lease_owner(limits, cancel, bounds.clone(), storage.clone(), lease_owner);
     let plan = closure.plan();
     let context = closure.layout_context();
     let dimension = closure.tick_unit_dimension();

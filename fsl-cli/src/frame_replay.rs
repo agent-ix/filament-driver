@@ -61,9 +61,7 @@ pub(crate) enum IntakeError {
 impl From<fsl_package_base::wire_id::BoundedWireGraphError> for IntakeError {
     fn from(error: fsl_package_base::wire_id::BoundedWireGraphError) -> Self {
         match error {
-            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
-                Self::BoundedStop(stop)
-            }
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => Self::BoundedStop(stop),
             fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => Self::Graph(error),
         }
     }
@@ -535,9 +533,9 @@ mod tests {
         let stop = Stop::Cancelled {
             cause: CancelCause::Deadline,
         };
-        let error = IntakeError::from(
-            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop.clone()),
-        );
+        let error = IntakeError::from(fsl_package_base::wire_id::BoundedWireGraphError::Stop(
+            stop.clone(),
+        ));
         assert!(matches!(error, IntakeError::BoundedStop(actual) if actual == stop));
     }
 

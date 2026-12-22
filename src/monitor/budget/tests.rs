@@ -127,24 +127,23 @@ fn storage_from_an_earlier_phase_remains_charged_to_later_phase() {
         value_occurrences: 1,
         storage: 64,
     };
-    let mut values = ValueLimits::default();
+    let mut values = fsl_foundation::setting::default_value_limits();
     values.value_occurrences = 1;
     let bounds = Bounds::new(values, cancel.clone());
     let storage = StorageBudget::new(StorageClass::Workspace, limits.storage);
     let mut admission = Budget::with_owners(limits, &cancel, bounds.clone(), storage.clone());
     let arena = retain_arena(&mut admission, 32);
     let retained = storage.live();
-    let leases = admission.lease_owner();
+    let leases = admission.lease_owner.clone();
     drop(admission);
-    assert_eq!(storage.live(), retained, "the output owner keeps phase leases");
-
-    let mut lowering = Budget::with_lease_owner(
-        limits,
-        &cancel,
-        bounds,
-        storage.clone(),
-        leases.clone(),
+    assert_eq!(
+        storage.live(),
+        retained,
+        "the output owner keeps phase leases"
     );
+
+    let mut lowering =
+        Budget::with_lease_owner(limits, &cancel, bounds, storage.clone(), leases.clone());
     lowering
         .reserve_scratch_storage(64 - usize::try_from(retained).unwrap())
         .unwrap();
@@ -176,7 +175,7 @@ fn scratch_release_does_not_release_retained_output_leases() {
     let mut budget = Budget::with_owners(
         limits,
         &cancel,
-        Bounds::new(ValueLimits::default(), cancel.clone()),
+        Bounds::new(fsl_foundation::setting::default_value_limits(), cancel.clone()),
         storage.clone(),
     );
     budget.reserve_storage(32).unwrap();
@@ -187,7 +186,14 @@ fn scratch_release_does_not_release_retained_output_leases() {
     let retained = budget.lease_owner();
     budget.release_scratch(before).unwrap();
     assert_eq!(storage.live(), 32);
-    assert_eq!(retained.borrow().iter().map(StorageLease::bytes).sum::<u64>(), 32);
+    assert_eq!(
+        retained
+            .borrow()
+            .iter()
+            .map(StorageLease::bytes)
+            .sum::<u64>(),
+        32
+    );
 }
 
 #[test]

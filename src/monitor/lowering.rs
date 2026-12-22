@@ -81,8 +81,16 @@ fn assemble(
         let function = if let Some(existing) = existing {
             existing
         } else {
-            let search_bound = budget.remaining();
-            let read = package.source_callable(root, search_bound)?;
+            let read = package
+                .source_callable_bounded(root, budget.bounds(), budget.native_storage())
+                .map_err(|error| match error {
+                    filament_contract_model::CheckedCallableBoundedError::Refused(error) => {
+                        Error::CallableRead(Box::new(error))
+                    }
+                    filament_contract_model::CheckedCallableBoundedError::Stopped(stop) => {
+                        Error::BoundedStop(stop)
+                    }
+                })?;
             let Some(callable) = read.callable() else {
                 return Err(unsupported(package, root)?);
             };

@@ -24,10 +24,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::diagnostic::Staged;
 use fsl_foundation::source::{SourceReadCause, SourceReadError, SourceReadRefusal};
 use fsl_foundation::wire_format::WireFormat;
-use fsl_foundation::{
-    Setting, SettingLimits, Source, SourceIdentity, UsageCause,
-    UsageRefusal,
-};
+use fsl_foundation::{Setting, SettingLimits, Source, SourceIdentity, UsageCause, UsageRefusal};
 use fsl_replay::OutcomeDocument;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
@@ -1056,9 +1053,7 @@ fn apply_export_limits(
 
 /// Carry only the caller-named settings into FSL's request override maps.
 #[implements("FR-003-AC-12")]
-fn request_override_maps(
-    overrides: &LimitOverrides,
-) -> BTreeMap<Setting, u64> {
+fn request_override_maps(overrides: &LimitOverrides) -> BTreeMap<Setting, u64> {
     overrides.values().iter().copied().collect()
 }
 

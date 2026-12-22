@@ -48,7 +48,11 @@ fn push_charged<T>(
         let bytes = additional
             .checked_mul(size_of::<T>())
             .ok_or_else(|| overflow(budget))?;
-        if scratch { budget.reserve_scratch_storage(bytes)?; } else { budget.reserve_storage(bytes)?; }
+        if scratch {
+            budget.reserve_scratch_storage(bytes)?;
+        } else {
+            budget.reserve_storage(bytes)?;
+        }
         if let Err(error) = values.try_reserve_exact(additional) {
             if !scratch {
                 budget.release_storage(bytes)?;
@@ -59,7 +63,11 @@ fn push_charged<T>(
             .checked_mul(size_of::<T>())
             .ok_or_else(|| overflow(budget))?;
         if actual > bytes {
-            if scratch { budget.reserve_scratch_storage(actual - bytes)?; } else { budget.reserve_storage(actual - bytes)?; }
+            if scratch {
+                budget.reserve_scratch_storage(actual - bytes)?;
+            } else {
+                budget.reserve_storage(actual - bytes)?;
+            }
         }
         *reservation = reservation
             .checked_add(actual)

@@ -134,13 +134,18 @@ pub(in crate::monitor) fn lower_entries_with_lease_owner<'a>(
         plan.on_gap(),
     ];
     for (index, entry) in entries.iter().enumerate() {
-        lowerer.budget.push_scratch_key(&mut lowerer.callees, entry.node_id())?;
-        lowerer.budget.push_scratch_key(&mut lowerer.queue, Pending {
-            id: FunctionId(index),
-            node: entry.node_id(),
-            entry_key: Some(entry.structural_key()),
-            entry_body: Some(entry.body()),
-        })?;
+        lowerer
+            .budget
+            .push_scratch_key(&mut lowerer.callees, entry.node_id())?;
+        lowerer.budget.push_scratch_key(
+            &mut lowerer.queue,
+            Pending {
+                id: FunctionId(index),
+                node: entry.node_id(),
+                entry_key: Some(entry.structural_key()),
+                entry_body: Some(entry.body()),
+            },
+        )?;
     }
     let mut functions: Vec<Option<Function>> = Vec::new();
     while let Some(pending) = lowerer.queue.pop() {
@@ -152,7 +157,9 @@ pub(in crate::monitor) fn lower_entries_with_lease_owner<'a>(
         }
         functions[pending.id.0] = Some(function);
     }
-    lowerer.budget.reserve_capacity::<Function>(functions.len())?;
+    lowerer
+        .budget
+        .reserve_capacity::<Function>(functions.len())?;
     let functions = functions
         .into_iter()
         .map(|function| {
@@ -239,12 +246,15 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         }
         let id = FunctionId(self.callees.len());
         self.budget.push_scratch_key(&mut self.callees, node)?;
-        self.budget.push_scratch_key(&mut self.queue, Pending {
-            id,
-            node,
-            entry_key: None,
-            entry_body: None,
-        })?;
+        self.budget.push_scratch_key(
+            &mut self.queue,
+            Pending {
+                id,
+                node,
+                entry_key: None,
+                entry_body: None,
+            },
+        )?;
         Ok(id)
     }
 
@@ -254,19 +264,31 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let (parameters, body) = match pending.entry_body {
             Some(term) => self.entry_shape(pending.node, term, &frame_leases)?,
             None => {
-                let search_bound = self.budget.remaining();
-                let read = self.package.source_callable(pending.node, search_bound)?;
+                let read = self
+                    .package
+                    .source_callable_bounded(
+                        pending.node,
+                        self.budget.bounds(),
+                        self.budget.native_storage(),
+                    )
+                    .map_err(|error| match error {
+                        filament_contract_model::CheckedCallableBoundedError::Refused(error) => {
+                            Error::CallableRead(Box::new(error))
+                        }
+                        filament_contract_model::CheckedCallableBoundedError::Stopped(stop) => {
+                            Error::BoundedStop(stop)
+                        }
+                    })?;
                 let callable = read
                     .callable()
                     .ok_or_else(|| self.unsupported(pending.node))?;
                 if callable.context.is_some() || callable.frame.is_some() {
                     return Err(self.unsupported(pending.node));
                 }
-                self.budget
-                    .reserve_scratch_capacity_for::<&CheckedNodeId>(
-                        callable.parameters.len(),
-                        &frame_leases,
-                    )?;
+                self.budget.reserve_scratch_capacity_for::<&CheckedNodeId>(
+                    callable.parameters.len(),
+                    &frame_leases,
+                )?;
                 let parameters: Vec<&'a CheckedNodeId> = callable
                     .parameters
                     .iter()
@@ -276,7 +298,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 (parameters, body)
             }
         };
-        self.budget.reserve_capacity::<ValueType>(parameters.len())?;
+        self.budget
+            .reserve_capacity::<ValueType>(parameters.len())?;
         let mut types = Vec::with_capacity(parameters.len());
         for parameter in &parameters {
             let semantic = self.semantic_type(parameter)?;
@@ -470,9 +493,16 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             Operation::Literal(_) | Operation::Argument { .. } => 0,
             Operation::Local(_) => 1,
             Operation::Call { arguments, .. }
-            | Operation::Tuple { positions: arguments }
-            | Operation::Union { positions: arguments, .. }
-            | Operation::Sequence { elements: arguments } => sum(arguments),
+            | Operation::Tuple {
+                positions: arguments,
+            }
+            | Operation::Union {
+                positions: arguments,
+                ..
+            }
+            | Operation::Sequence {
+                elements: arguments,
+            } => sum(arguments),
             Operation::Record { fields } => fields
                 .iter()
                 .map(|(_, id)| free(id))
@@ -491,9 +521,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             | Operation::IntegerOrder { left, right, .. }
             | Operation::BooleanAnd { left, right }
             | Operation::BooleanOr { left, right }
-            | Operation::Equality { left, right, .. } => {
-                free(left).saturating_add(free(right))
-            }
+            | Operation::Equality { left, right, .. } => free(left).saturating_add(free(right)),
             Operation::If {
                 condition,
                 when_true,
@@ -543,7 +571,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let key = key::own_key(original, &mut self.budget)?;
         let id = ExpressionId(self.expressions.len());
         let free_capacity = self.analysis_capacity(&operation);
-        self.budget.reserve_scratch_capacity::<usize>(free_capacity)?;
+        self.budget
+            .reserve_scratch_capacity::<usize>(free_capacity)?;
         let info = self.analyze(&operation, free_capacity);
         let body_path_len = match body_path_index {
             Some(_) => 1,
@@ -561,12 +590,15 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             Vec::new()
         };
         self.budget.push_scratch_key(&mut self.info, info)?;
-        self.budget.push_key(&mut self.expressions, Expression {
-            key,
-            body_path,
-            value_type,
-            operation,
-        })?;
+        self.budget.push_key(
+            &mut self.expressions,
+            Expression {
+                key,
+                body_path,
+                value_type,
+                operation,
+            },
+        )?;
         Ok(id)
     }
 
@@ -780,11 +812,11 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         };
         frame.locals += 1;
         let level = (frame.parameters.len() + frame.scope.len()) as u64;
-        self.budget.push_scratch_key_for(&frame.leases, &mut frame.scope, Scope {
-            name,
-            level,
-            local,
-        })?;
+        self.budget.push_scratch_key_for(
+            &frame.leases,
+            &mut frame.scope,
+            Scope { name, level, local },
+        )?;
         Ok(local)
     }
 
@@ -821,8 +853,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                         _ => None,
                     })
                     .ok_or_else(|| self.invalid(node))?;
-                self.budget
-                    .reserve_storage(declared.admitted_name.len())?;
+                self.budget.reserve_storage(declared.admitted_name.len())?;
                 let member = MemberId::new(
                     MemberOwner::Node(row.record_key.clone()),
                     declared.admitted_name.as_ref(),

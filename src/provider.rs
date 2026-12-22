@@ -538,7 +538,7 @@ mod tests {
         KaniExecutableHarness, KaniFailureCause, KaniFailurePhase, KaniNoVerdictDiagnostics,
         KaniStreamExcerpt,
     };
-    use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass, ValueLimits};
+    use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass};
     use filament_exact::{Integer, Rational};
     use fsl_foundation::BackendId;
     use fsl_foundation::SourceIdentity;
@@ -615,7 +615,10 @@ mod tests {
                 .expect("checked expression node")
                 .node_id
                 .clone();
-            let bounds = Bounds::new(ValueLimits::default(), Cancel::new());
+            let bounds = Bounds::new(
+                fsl_foundation::setting::default_value_limits(),
+                Cancel::new(),
+            );
             let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
             let lowered = checked
                 .lower(
