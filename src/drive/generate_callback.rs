@@ -800,8 +800,7 @@ fn select_source_generate_items(
             parts,
             matched.candidates().clone(),
         ));
-        selections.push(GenerateSelection::Settled(GenerateSettlement::unsupported(
-            generic_unsupported_diagnostic(
+        let settlement = generic_unsupported_diagnostic(
                 request_index,
                 item,
                 Some(&claim),
@@ -812,8 +811,8 @@ fn select_source_generate_items(
             .map(GenerateSettlement::unsupported)
             .unwrap_or_else(|stop| {
                 driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
-            }),
-        )));
+            });
+        selections.push(GenerateSelection::Settled(settlement));
     }
     Ok(())
 }
@@ -946,8 +945,7 @@ impl GenerateDriver<'_> {
             let candidates =
                 route_candidates(&requirements, evidence, self.registry, named.as_ref());
             items.push(Some(RequirementItem::from_parts(parts, candidates)));
-            selections.push(GenerateSelection::Settled(GenerateSettlement::unsupported(
-                generic_unsupported_diagnostic(
+            let settlement = generic_unsupported_diagnostic(
                     index,
                     item,
                     claim.as_ref(),
@@ -958,8 +956,8 @@ impl GenerateDriver<'_> {
                 .map(GenerateSettlement::unsupported)
                 .unwrap_or_else(|stop| {
                     driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
-                }),
-            )));
+                });
+            selections.push(GenerateSelection::Settled(settlement));
         }
         Ok(PreparedPackageItems {
             checked,
@@ -1156,7 +1154,9 @@ fn contract_model_refusal_settlement(
     };
     match unsupported_diagnostic_at(index, item, occurrence, &message, bounds, storage) {
         Ok(diagnostic) => Ok(GenerateSettlement::unsupported(diagnostic)),
-        Err(stop) => Ok(driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))),
+        Err(stop) => Ok(driver_refusal_settlement(DriverRefusal::LoweringStopped(
+            stop,
+        ))),
     }
 }
 
@@ -1329,7 +1329,9 @@ mod contract_model_refusal_tests {
     use filament_contract_model::{
         CheckedNodeId, CheckedNodePathSegment, CheckedPackageLimit, ContractFeatureRecordV1,
     };
-    use filament_exact::{Bounds, Cancel, NodeKey, Origin, PathSegment, Role, StorageBudget, StorageClass};
+    use filament_exact::{
+        Bounds, Cancel, NodeKey, Origin, PathSegment, Role, StorageBudget, StorageClass,
+    };
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_command::command::{
         GenerateItemResult, GenerateRequestItem, GenerateSettlement, GenerateTarget,
@@ -1388,12 +1390,9 @@ mod contract_model_refusal_tests {
 
     fn occurrence_json() -> serde_json::Value {
         let (bounds, storage) = owners();
-        let node = fsl_foundation::node_wire::node_key_to_json(
-            occurrence().node(),
-            &bounds,
-            &storage,
-        )
-        .expect("fixture node fits the request owner");
+        let node =
+            fsl_foundation::node_wire::node_key_to_json(occurrence().node(), &bounds, &storage)
+                .expect("fixture node fits the request owner");
         json!({"node": node.to_string(), "role": "declaration", "ordinal": 0})
     }
 
@@ -1402,7 +1401,10 @@ mod contract_model_refusal_tests {
     }
 
     fn owners() -> (Bounds, StorageBudget) {
-        let bounds = Bounds::new(fsl_foundation::setting::default_value_limits(), Cancel::new());
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        );
         let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
         (bounds, storage)
     }

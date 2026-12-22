@@ -441,7 +441,15 @@ impl Upstream for Recorder {
     > {
         self.calls.borrow_mut().push(Call::Compile);
         FslCg.compile(
-            source, path, bytes, package_name, packages, limits, cancel, bounds, storage,
+            source,
+            path,
+            bytes,
+            package_name,
+            packages,
+            limits,
+            cancel,
+            bounds,
+            storage,
         )
     }
 

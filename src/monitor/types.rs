@@ -181,7 +181,7 @@ fn units(
         budget.bounds(),
         budget.native_storage(),
     )
-        .map_err(|cause| Error::UnitGraph(Box::new(format!("{cause:?}"))))?;
+    .map_err(|cause| Error::UnitGraph(Box::new(format!("{cause:?}"))))?;
     UnitTable::declared(&graph, budget.bounds(), budget.native_storage())
         .map_err(Error::BoundedStop)
 }

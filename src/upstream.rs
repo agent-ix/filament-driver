@@ -291,7 +291,15 @@ impl Upstream for NativeRouteFslCg {
         storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
         FslCg.compile(
-            source, path, bytes, package_name, packages, limits, cancel, bounds, storage,
+            source,
+            path,
+            bytes,
+            package_name,
+            packages,
+            limits,
+            cancel,
+            bounds,
+            storage,
         )
     }
     fn read_package(
