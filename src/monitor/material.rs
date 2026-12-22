@@ -9,7 +9,7 @@ use filament_contract_model::{
 
 use filament_exact::{NodeKey, PathSegmentView};
 
-use super::{MonitorPreparationError, budget::Budget};
+use super::{budget::Budget, MonitorPreparationError};
 
 type ReadResult = Result<(), MonitorPreparationError>;
 

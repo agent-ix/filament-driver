@@ -6,7 +6,7 @@ use filament_contract_model::CheckedPackageReadLimits;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
-use fsl_replay_spine::spine::{ParseRequest, parse, select};
+use fsl_replay_spine::spine::{parse, select, ParseRequest};
 use ix_trace_rs::trace;
 
 /// Unsupported-refusal component: a clock-shaped member refuses as Unsupported with

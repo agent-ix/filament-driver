@@ -200,15 +200,17 @@ fn request_item(item: &ClaimItem, candidates: &CandidateOutcome) -> cg::RequestI
         ),
     };
     cg::RequestItem {
-        kind: cg::CapabilityKind::from_label(fsl_semantics_check::check::capability_wire(item.kind))
-            .map_or_else(
-                || {
-                    cg::RequestedKind::Unknown(
-                        fsl_semantics_check::check::capability_wire(item.kind).to_owned(),
-                    )
-                },
-                cg::RequestedKind::Known,
-            ),
+        kind: cg::CapabilityKind::from_label(fsl_semantics_check::check::capability_wire(
+            item.kind,
+        ))
+        .map_or_else(
+            || {
+                cg::RequestedKind::Unknown(
+                    fsl_semantics_check::check::capability_wire(item.kind).to_owned(),
+                )
+            },
+            cg::RequestedKind::Known,
+        ),
         extent: Some(cg::ExtentClassification {
             extent,
             finite_bound_available,

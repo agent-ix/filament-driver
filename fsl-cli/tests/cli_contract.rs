@@ -10,6 +10,7 @@ use std::{
     process::Command,
 };
 
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_command::command::{self, CheckInputs};
 use fsl_cst::format::{format_with_limits, FormatLimits, FormatRefusal};
@@ -17,11 +18,10 @@ use fsl_foundation::{
     diagnostic::{Code, Staged},
     Setting, SettingLimits, Source, SourceIdentity,
 };
-use filament_exact::Cancel;
 use fsl_replay::OutcomeDocument;
-use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_spine::spine::{
     check, package, parse, select, DependencyInput, PackageEmissionLimits, ParseRequest,
 };
@@ -235,11 +235,7 @@ fn write_parent_order_model(directory: &Path, filename: &str) {
     .expect("write the test-local ParentOrder model");
 }
 
-fn write_counter_clause_request(
-    directory: &Path,
-    expression: &str,
-    current_value: u64,
-) -> PathBuf {
+fn write_counter_clause_request(directory: &Path, expression: &str, current_value: u64) -> PathBuf {
     std::fs::copy(COUNTER_MODEL, directory.join("counter-model.json"))
         .expect("write the driver-owned Counter model");
     std::fs::write(
@@ -332,7 +328,7 @@ fn check_outcome_bytes(path: &'static str) -> Vec<u8> {
     fsl_command::outcome_format::outcome_document_bytes(
         command::check_outcome(Path::new(path), &CheckInputs::default()).document(),
     )
-        .expect("FSL serializes its check outcome")
+    .expect("FSL serializes its check outcome")
 }
 
 fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
@@ -411,15 +407,16 @@ fn format_outcome_bytes(path: &'static str) -> Vec<u8> {
 
 fn argument_refusal_bytes(operation: Operation, message: &str) -> Vec<u8> {
     fsl_command::outcome_format::outcome_document_bytes(
-        &OutcomeDocument::new(operation, None, Code::InvalidRequest.category())
-        .with_diagnostics(vec![OutcomeDiagnostic::new(
-            None,
-            Code::InvalidRequest.as_str(),
-            None,
-            message,
-        )]),
+        &OutcomeDocument::new(operation, None, Code::InvalidRequest.category()).with_diagnostics(
+            vec![OutcomeDiagnostic::new(
+                None,
+                Code::InvalidRequest.as_str(),
+                None,
+                message,
+            )],
+        ),
     )
-        .expect("FSL serializes the argument refusal")
+    .expect("FSL serializes the argument refusal")
 }
 
 fn assert_fsl_document(cli_stdout: &[u8], fsl_bytes: &[u8]) {
@@ -817,12 +814,11 @@ fn check_markdown_source_read_refusal_keeps_requested_identity() {
     .expect_err("invalid UTF-8 must be refused at source admission");
     let diagnostic = fsl_cst::diagnostic::source_refusal(*refusal, limits.source.source_bytes);
     let expected = fsl_command::outcome_format::outcome_document_bytes(
-        &OutcomeDocument::new(Operation::Check, None, diagnostic.code.category())
-            .with_diagnostics(vec![fsl_replay_spine::spine::from_source_diagnostic(
-                &diagnostic,
-            )]),
+        &OutcomeDocument::new(Operation::Check, None, diagnostic.code.category()).with_diagnostics(
+            vec![fsl_replay_spine::spine::from_source_diagnostic(&diagnostic)],
+        ),
     )
-        .expect("serialize typed source refusal");
+    .expect("serialize typed source refusal");
     assert_fsl_document(&output.stdout, &expected);
 
     let outcome: serde_json::Value =
@@ -1623,15 +1619,16 @@ fn check_missing_source_emits_fsl_io_error_document() {
     assert!(message.starts_with(&format!("could not read source {missing}:")));
 
     let expected = fsl_command::outcome_format::outcome_document_bytes(
-        &OutcomeDocument::new(Operation::Check, None, Code::IoError.category())
-        .with_diagnostics(vec![OutcomeDiagnostic::new(
-            None,
-            Code::IoError.as_str(),
-            None,
-            message,
-        )]),
+        &OutcomeDocument::new(Operation::Check, None, Code::IoError.category()).with_diagnostics(
+            vec![OutcomeDiagnostic::new(
+                None,
+                Code::IoError.as_str(),
+                None,
+                message,
+            )],
+        ),
     )
-        .expect("FSL serializes the check I/O outcome");
+    .expect("FSL serializes the check I/O outcome");
     assert_fsl_document(&output.stdout, &expected);
 }
 
@@ -2250,7 +2247,12 @@ fn compile_refuses_recognized_unavailable_limit_setting() {
     let output = Command::new(FSL)
         .arg("compile")
         .arg(&missing_request)
-        .args(["--limit", "admission.population_members=5", "--format", "json"])
+        .args([
+            "--limit",
+            "admission.population_members=5",
+            "--format",
+            "json",
+        ])
         .output()
         .expect("compile with a recognized but unavailable limit");
 
@@ -2262,7 +2264,10 @@ fn compile_refuses_recognized_unavailable_limit_setting() {
     let message = refusal["diagnostics"][0]["message"]
         .as_str()
         .expect("limit refusal has a message");
-    assert!(message.contains("admission.population_members"), "{message}");
+    assert!(
+        message.contains("admission.population_members"),
+        "{message}"
+    );
     assert!(
         message.contains("unavailable for the `compile` operation"),
         "{message}"

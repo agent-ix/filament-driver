@@ -208,15 +208,13 @@ fn engine_preflight_order() {
 #[test]
 fn run_jit_limit_overrides() {
     for configured in [false, true] {
-        for (setting, bound, raised, other, cause) in [
-            (
-                "prepare.code_bytes",
-                1,
-                67108864,
-                "s1.nodes=50000",
-                "input-bytes-exceeded",
-            ),
-        ] {
+        for (setting, bound, raised, other, cause) in [(
+            "prepare.code_bytes",
+            1,
+            67108864,
+            "s1.nodes=50000",
+            "input-bytes-exceeded",
+        )] {
             let directory = tempfile::tempdir().unwrap();
             let root = directory.path();
             write_input(root, &fixture(root, configured));

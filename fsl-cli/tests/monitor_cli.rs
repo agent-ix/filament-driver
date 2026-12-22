@@ -9,9 +9,9 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use filament_exact::Cancel;
-use fsl_command::command::{CommandLimits, MonitorPreparationLimits, RunLimits, monitor};
+use fsl_command::command::{monitor, CommandLimits, MonitorPreparationLimits, RunLimits};
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[path = "common/test_provider_path.rs"]
 mod test_provider_path;
@@ -380,11 +380,9 @@ fn a_recorded_trace_streams_events_then_the_summary_with_the_verdict_exit() {
     let (summary, events) = lines.split_last().expect("lines");
     assert_eq!(summary["format"], "filament.monitor-summary/1", "{summary}");
     assert!(!events.is_empty());
-    assert!(
-        events
-            .iter()
-            .all(|event| event["format"] == "filament.monitor-event/1")
-    );
+    assert!(events
+        .iter()
+        .all(|event| event["format"] == "filament.monitor-event/1"));
     assert!(
         events.iter().any(|event| event["clause"] == "Never"
             && event["record"] == 2
@@ -535,11 +533,9 @@ fn provider_config_routes_the_request_items_to_the_started_plugin() {
                 .any(|row| row["backend"] == PROVIDER_BACKEND)),
         "{summary}"
     );
-    assert!(
-        !std::fs::read_to_string(&log)
-            .expect("the plugin logged its request")
-            .is_empty()
-    );
+    assert!(!std::fs::read_to_string(&log)
+        .expect("the plugin logged its request")
+        .is_empty());
 
     std::fs::remove_file(&log).expect("the request log");
     let limited = run(

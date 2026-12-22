@@ -26,8 +26,8 @@ use fsl_replay_engine::value_check::{ParameterDomain, ValueTarget};
 use fsl_semantics_check::check::capability_from_wire;
 
 use crate::process_provider::{
-    Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome, TransportOutcome,
-    adapter_outcome,
+    adapter_outcome, Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome,
+    TransportOutcome,
 };
 
 #[cfg(test)]
@@ -681,14 +681,14 @@ fn admitted_answers(request: &ProviderRequest<'_>, answered: Vec<Answered>) -> V
 )]
 mod tests {
     use super::{
-        ClaimParameter, PackageGraph, ParameterKind, Unreadable, UnusableCounterexample,
-        assignment_values,
+        assignment_values, ClaimParameter, PackageGraph, ParameterKind, Unreadable,
+        UnusableCounterexample,
     };
     use filament_exact::Cancel;
     use filament_exact::{Integer, NodeKey, Value};
     use fsl_foundation::SourceIdentity;
     use fsl_replay_base::limits::spine_limits::SpineLimits;
-    use fsl_replay_spine::spine::{DependencyInput, ParseRequest, check, parse, select};
+    use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
     use ix_trace_rs::trace;
 
     /// The emitted package of one function over two `Integer` parameters, with

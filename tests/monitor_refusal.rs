@@ -4,21 +4,21 @@
 use std::sync::LazyLock;
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedOccurrence, CheckedOccurrenceRole,
+    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedOccurrence, CheckedOccurrenceRole,
     CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedPackageV2, CheckedTerm, read_checked_package,
+    CheckedPackageV2, CheckedTerm,
 };
 use filament_driver::monitor_refusal::{
-    MonitorLocusErrorCode, TargetPremise, target_mismatch_at, unsupported_at,
+    target_mismatch_at, unsupported_at, MonitorLocusErrorCode, TargetPremise,
 };
 use filament_exact::Cancel;
 use filament_exact::{Integer, Rational};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_package_base::{Emission, V2ReadLimits};
-use fsl_package_write::{MonitorPlanWire, emit_monitor_plan_over};
+use fsl_package_write::{emit_monitor_plan_over, MonitorPlanWire};
 use fsl_replay_base::limits::spine_limits::SpineLimits;
-use fsl_replay_spine::spine::{DependencyInput, ParseRequest, check, parse, select};
+use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
 use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 

@@ -5,10 +5,10 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use filament_contract_codegen::{
-    Candidate, DecidedRunRefusal, KaniExecutableHarness, KaniExecutionEvidence,
-    KaniExecutionRefusal, KaniExecutionRequest, KaniInstallation, KindOutput, RoutedItemOutput,
-    StaleNotTractable, TerminalPairError, TractabilityLoadError, TractabilityTable,
-    UnsupportedObligation, execute_kani_obligation_decided, run_terminal_value,
+    execute_kani_obligation_decided, run_terminal_value, Candidate, DecidedRunRefusal,
+    KaniExecutableHarness, KaniExecutionEvidence, KaniExecutionRefusal, KaniExecutionRequest,
+    KaniInstallation, KindOutput, RoutedItemOutput, StaleNotTractable, TerminalPairError,
+    TractabilityLoadError, TractabilityTable, UnsupportedObligation,
 };
 use filament_exact::{Cancel, CancelCause};
 use fsl_command::outcome_format::outcome_document_bytes;
@@ -559,14 +559,14 @@ mod tests {
     use serde_json::Value;
 
     use super::{
+        execute_kani_obligation_decided, kani_execution_request, provider_failure,
         KaniExecutionLimits, KaniProvider, KaniProviderFailure, ProviderItemResult, ProviderLimits,
         ProviderManifest, ProviderOutcomeError, ProviderRequest, ProviderResults,
-        ProviderTerminalError, execute_kani_obligation_decided, kani_execution_request,
-        provider_failure,
+        ProviderTerminalError,
     };
     use crate::{CompileInput, GenerationInput, KaniInput};
-    use filament_contract_codegen::KaniInstallation;
     use filament_contract_codegen::routed_contract_lowering_profile;
+    use filament_contract_codegen::KaniInstallation;
     use filament_contract_codegen::{
         AdmittedItemAccounting, KaniExecutionEvidence, KindOutput, ObligationDisposition,
         ObligationRecord, ObligationSubject, RoutedItemOutput,

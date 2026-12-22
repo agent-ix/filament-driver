@@ -11,19 +11,19 @@ use std::process::{Command, Output};
 use std::{num::NonZeroU64, time::Duration};
 
 use filament_contract_codegen::{
-    ProofCeilings, WitnessDecodeLimits, state_frame_capture_support as frame_capture,
+    state_frame_capture_support as frame_capture, ProofCeilings, WitnessDecodeLimits,
 };
 use filament_exact::{Cancel, Identifier};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{
-    BackendId, QualifiedName, SourceIdentity,
     budget::{OutputAdmission, OutputAdmissionLimits},
+    BackendId, QualifiedName, SourceIdentity,
 };
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::{CallerLimits, ReplayContextRun, ReplayRequestWire};
-use fsl_replay_spine::spine::{DependencyInput, SuppliedLibrary, call_site::call_site};
+use fsl_replay_spine::spine::{call_site::call_site, DependencyInput, SuppliedLibrary};
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[path = "../src/frame_replay.rs"]
 mod frame_replay;
@@ -234,7 +234,7 @@ fn source(file: &str, identity: &str) -> Value {
 
 fn entry() -> QualifiedName {
     QualifiedName::new(vec![
-        filament_exact::Identifier::new("entry").expect("a name"),
+        filament_exact::Identifier::new("entry").expect("a name")
     ])
     .expect("a qualified name")
 }
@@ -1210,7 +1210,7 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
 #[trace("FR-006-AC-34")]
 fn generic_replay_delegates_unclassifiable_intake_after_configured_provider_start() {
     use fsl_command::command::{
-        CommandLimits, IntakeLimitKind, RunCause, RunLimits, replay_with_limits,
+        replay_with_limits, CommandLimits, IntakeLimitKind, RunCause, RunLimits,
     };
     use fsl_command::outcome_format::outcome_document_bytes;
 

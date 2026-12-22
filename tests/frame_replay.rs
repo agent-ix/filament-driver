@@ -10,8 +10,8 @@ use filament_contract_codegen::{
     WitnessDecodeLimits,
 };
 use filament_driver::{
-    CompileInput, Driven, FrameReplayFailure, FslCg, GenerationInput, KaniInput, ProviderManifest,
-    build_registry, drive, replay_frame_e9,
+    build_registry, drive, replay_frame_e9, CompileInput, Driven, FrameReplayFailure, FslCg,
+    GenerationInput, KaniInput, ProviderManifest,
 };
 use filament_exact::Identifier;
 use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
@@ -22,8 +22,8 @@ use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::call_site_refusal::ClauseName;
 use fsl_replay_base::shared_wire::request_clocks::RequestClocks;
 use fsl_replay_base::witness::ClaimedChange;
-use fsl_replay_spine::spine::{DependencyInput, default_accounting};
-use fsl_replay_spine::spine::{OperationName, call_site::CallSiteContext};
+use fsl_replay_spine::spine::{call_site::CallSiteContext, OperationName};
+use fsl_replay_spine::spine::{default_accounting, DependencyInput};
 use fsl_semantics_model::model::observation::{DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -543,13 +543,11 @@ fn frame_projection_rejects_missing_changed_and_caller_populated_associations() 
         occurrence: fixture.site.frame_occurrence.clone(),
     });
     assert_join_fault(fixture.driven.prepare_frame_replay(inputs));
-    assert!(
-        fixture
-            .driven
-            .request_items
-            .iter()
-            .any(|item| item.occurrence() != &fixture.site.frame_occurrence)
-    );
+    assert!(fixture
+        .driven
+        .request_items
+        .iter()
+        .any(|item| item.occurrence() != &fixture.site.frame_occurrence));
     for item in &fixture.driven.request_items {
         if item.occurrence() == &fixture.site.frame_occurrence {
             continue;

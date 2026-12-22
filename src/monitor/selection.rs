@@ -8,7 +8,7 @@ use filament_contract_model::{
 };
 use filament_exact::{Bounds, Cancel, StorageBudget};
 
-use crate::monitor_refusal::{TargetPremise, target_mismatch_at};
+use crate::monitor_refusal::{target_mismatch_at, TargetPremise};
 
 use super::budget::Budget;
 use super::{

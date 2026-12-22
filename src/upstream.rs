@@ -7,29 +7,29 @@
 //! still run the real functions.
 
 use filament_contract_codegen::{
-    BackendKind, BackendProviderEnvelope, ContractItemSettlement, ContractNegotiationError,
-    ContractRequestPosition, GenerationContexts, NegotiationDescriptor, RoutedGeneration,
-    RoutedGenerationError, RoutedGenerationItem, generate_routed, negotiate_contract_package,
+    generate_routed, negotiate_contract_package, BackendKind, BackendProviderEnvelope,
+    ContractItemSettlement, ContractNegotiationError, ContractRequestPosition, GenerationContexts,
+    NegotiationDescriptor, RoutedGeneration, RoutedGenerationError, RoutedGenerationItem,
 };
 use filament_contract_model::{
-    CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedPackageV2, ContractPackageV1, read_checked_package_bounded,
+    read_checked_package_bounded, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageV2, ContractPackageV1,
 };
 use filament_exact::{Bounds, Cancel, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::SourceIdentity;
 use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::SourceIdentity;
 use fsl_model_intake::ModelPackageInput;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::export::{BoundItem, ExportRefusal};
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_engine::spine::{check, package};
 use fsl_replay_spine::spine::{
-    AdmittedModels, CheckedUnit, DependencyInput, EmittedUnit, FrontEndFailure, ParseRequest,
-    SpineStage, parse, refusal_or_fault, select,
+    parse, refusal_or_fault, select, AdmittedModels, CheckedUnit, DependencyInput, EmittedUnit,
+    FrontEndFailure, ParseRequest, SpineStage,
 };
+use fsl_route::routing::{route, RouteDisposition};
 use fsl_route::Candidate;
-use fsl_route::routing::{RouteDisposition, route};
 use fsl_semantics_check::check::RequirementMap;
 use ix_trace_rs::implements;
 
@@ -315,11 +315,11 @@ impl Upstream for NativeRouteFslCg {
 mod tests {
     use filament_exact::CancelCause;
     use filament_semantic_value::catalog::InternalFault;
-    use fsl_foundation::Setting;
     use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
+    use fsl_foundation::Setting;
     use fsl_replay_spine::spine::CompileRefusal;
 
-    use super::{DriverFault, DriverRefusal, LifecycleOperation, SpineStage, driver_refusal};
+    use super::{driver_refusal, DriverFault, DriverRefusal, LifecycleOperation, SpineStage};
     use crate::{DriverStage, OutcomeKind};
 
     const OPERATIONS: [(LifecycleOperation, SpineStage); 4] = [

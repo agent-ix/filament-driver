@@ -7,17 +7,17 @@ use std::process::{Command, Output};
 use filament_driver::{
     execute, ExecutionEngine, ExecutionFailure, ExecutionRequest, ObjectEnvironment,
 };
+use filament_exact::Cancel;
 use filament_exact::{Integer, Value};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::SourceIdentity;
+use fsl_replay::OutcomeDocument;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_spine::spine::{
     check, default_accounting, package, parse, select, Call, CallArgument, DependencyInput,
     PackageEmissionLimits, ParseRequest, DEFAULT_WORK_UNITS,
 };
-use filament_exact::Cancel;
-use fsl_replay::OutcomeDocument;
 use ix_trace_rs::trace;
 
 #[path = "common/requests.rs"]
@@ -66,10 +66,7 @@ fn expected(document: &OutcomeDocument) -> (Vec<u8>, i32) {
     let mut encoded = fsl_command::outcome_format::outcome_document_bytes(document)
         .expect("encode library document");
     encoded.push(b'\n');
-    (
-        encoded,
-        i32::from(document.category().exit_code()),
-    )
+    (encoded, i32::from(document.category().exit_code()))
 }
 
 fn library_check(path: &str, bytes: &[u8]) -> OutcomeDocument {
@@ -379,8 +376,9 @@ fn binary_run_equals_the_library_run_under_each_integer_division_law() {
                     {"parameter": "a", "value": {"type":"integer","value":"-7"}}, {"parameter": "b", "value": {"type":"integer","value":"3"}}]}}})
             .to_string(),
         );
-        let admitted = fsl_semantics_check::check::admit_integer_division(&[role.reference()], None)
-            .expect("the law is admitted");
+        let admitted =
+            fsl_semantics_check::check::admit_integer_division(&[role.reference()], None)
+                .expect("the law is admitted");
         let library = library_execute_with_law(
             &path,
             DIVISION_SOURCE.as_bytes(),

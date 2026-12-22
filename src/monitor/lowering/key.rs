@@ -4,7 +4,7 @@
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_exact::{NodeKey, NodeKeyConstructionError, PathSegment};
 
-use super::{Budget, Error, storage};
+use super::{storage, Budget, Error};
 
 struct Frame<'a> {
     source: &'a CheckedNodeId,

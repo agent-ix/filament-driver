@@ -2224,11 +2224,7 @@ fn sparse_plugin_result_refusal_uses_its_provider_array_offset() {
 #[trace("FR-005-AC-11", "FR-006-AC-19")]
 #[test]
 fn plugin_replay_and_vacuity_claims_are_tool_failures() {
-    for cause in [
-        "replay-parity",
-        "replay-refused",
-        "kani_vacuous_proof",
-    ] {
+    for cause in ["replay-parity", "replay-refused", "kani_vacuous_proof"] {
         let request = AnalyzeRequest::new(
             cause,
             serde_json::json!([
@@ -2332,10 +2328,7 @@ fn a_later_provider_start_or_hello_failure_closes_earlier_sessions() {
             "unknown-mode" => "did not register",
             _ => unreachable!(),
         };
-        assert!(
-            detail.contains(expected_failure),
-            "{failure}: {document}"
-        );
+        assert!(detail.contains(expected_failure), "{failure}: {document}");
         assert_eq!(std::fs::read(shutdown).unwrap(), b"shutdown", "{failure}");
         assert!(
             !log.exists(),
@@ -3377,7 +3370,7 @@ fn unsupported_result_refuses_during_check() {
 /// This models an IR producer that can express a signature the source checker refuses.
 fn population_sequence_package(directory: &std::path::Path, models: &serde_json::Value) {
     use fsl_package_base::wire_id::{resolve_operand_slots, write_operand_rows};
-        use serde_json::{json, Value};
+    use serde_json::{json, Value};
 
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";

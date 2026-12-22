@@ -6,7 +6,7 @@ use std::mem::size_of;
 use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, StorageLease, ValueLimits};
 
 use super::{
-    AdmittedMonitorSelection, MonitorPreparationError, MonitorPreparationLimits, material::Material,
+    material::Material, AdmittedMonitorSelection, MonitorPreparationError, MonitorPreparationLimits,
 };
 
 #[cfg(test)]

@@ -2,8 +2,8 @@
 //! Live storage reservations across retained allocations and key scratch.
 
 use std::sync::{
-    Arc, OnceLock,
     atomic::{AtomicUsize, Ordering},
+    Arc, OnceLock,
 };
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};

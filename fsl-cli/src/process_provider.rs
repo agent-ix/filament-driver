@@ -21,9 +21,9 @@ use filament_plugin_host::{
 use fsl_foundation::BackendId;
 use fsl_route::{BackendDescriptor, ProviderOrigin};
 use ix_trace_rs::implements;
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 
 /// Locates the Cargo-built process fixture test target. The classic layout puts
 /// it beside the unit-test executable in `target/<profile>/deps`; the
@@ -662,8 +662,8 @@ where
 )]
 mod tests {
     use ix_trace_rs::trace;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     use filament_driver::{
@@ -672,10 +672,10 @@ mod tests {
     };
     use filament_exact::Cancel;
     use fsl_foundation::BackendId;
-    use fsl_route::{BackendDescriptor, Candidate, ProviderOrigin, descriptor_from_manifest};
+    use fsl_route::{descriptor_from_manifest, BackendDescriptor, Candidate, ProviderOrigin};
     use serde::Deserialize;
 
-    use super::{HostProcessProvider, fixture_executable};
+    use super::{fixture_executable, HostProcessProvider};
     use crate::test_support::with_provider_request;
 
     #[derive(Debug, Deserialize)]
@@ -1181,7 +1181,7 @@ mod tests {
         use filament_plugin_host::{FrameError, PluginError};
         use fsl_replay_base::proof_result::ToolFailure;
 
-        use super::{TransportOutcome, transport_outcome};
+        use super::{transport_outcome, TransportOutcome};
 
         type Error = PluginError<(), (), ()>;
         let cancel = Cancel::new();
@@ -1243,7 +1243,7 @@ mod tests {
     fn host_reported_cancellation_is_recorded_and_never_a_malformed_frame() {
         use filament_plugin_host::PluginError;
 
-        use super::{TransportOutcome, transport_outcome};
+        use super::{transport_outcome, TransportOutcome};
 
         type Error = PluginError<(), (), ()>;
         let cancel = Cancel::new();

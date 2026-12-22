@@ -1103,8 +1103,8 @@ fn registry_entries(
 mod generate_registry_tests {
     use std::sync::Arc;
 
-    use super::{GenerateRegistryEntry, registry_entries};
-    use crate::{ProviderManifest, build_registry};
+    use super::{registry_entries, GenerateRegistryEntry};
+    use crate::{build_registry, ProviderManifest};
 
     /// The registry retains the admitted Kani manifest's tool object on its
     /// wire entry. No acceptance criterion is asserted here.
@@ -1176,8 +1176,8 @@ mod contract_model_refusal_tests {
         GenerateItemResult, GenerateRequestItem, GenerateSettlement, GenerateTarget,
         GenerateTerminal,
     };
-    use fsl_replay_base::outcome::OutcomeLocus;
     use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+    use fsl_replay_base::outcome::OutcomeLocus;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1316,7 +1316,7 @@ mod generation_error_tests {
     use fsl_replay_base::limits::spine_limits::SpineLimits;
 
     use super::*;
-    use crate::{ProviderManifest, build_registry};
+    use crate::{build_registry, ProviderManifest};
 
     struct Fixture {
         checked: Arc<CheckedPackageV2>,

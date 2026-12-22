@@ -6,7 +6,7 @@ mod generate_error;
 pub use generate_callback::{GenerateDriver, GeneratePreparedState};
 
 use generate_error::{
-    GenerateInvariant, internal_generate_execution, internal_generate_settlement,
+    internal_generate_execution, internal_generate_settlement, GenerateInvariant,
 };
 
 use std::collections::BTreeMap;
@@ -33,10 +33,10 @@ use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_package_base::EmittedPackage;
 use fsl_package_read::export::ExportRefusal;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
-use fsl_replay_base::outcome::OutcomeLocus;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+use fsl_replay_base::outcome::OutcomeLocus;
 use fsl_replay_spine::spine::{AdmittedModels, BindOutcome, Call, CheckedUnit, ScalarOccurrence};
-use fsl_route::request::{ExtentClassification, RequirementItem, items_from_requirements};
+use fsl_route::request::{items_from_requirements, ExtentClassification, RequirementItem};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, CandidateOutcome, CandidateSet, EvidenceKind, Registry};
 use fsl_semantics_check::check::RequirementMap;
@@ -1768,7 +1768,7 @@ mod scalar_native_tractability_tests {
     use super::*;
     use filament_contract_codegen::ProofCeilings;
     use filament_exact::{Integer, Value};
-    use fsl_replay_spine::spine::{CallArgument, default_accounting};
+    use fsl_replay_spine::spine::{default_accounting, CallArgument};
     use ix_trace_rs::trace;
     use std::num::NonZeroU64;
 
@@ -1943,7 +1943,7 @@ mod native_receipt_integration_tests {
     use super::*;
     use filament_contract_codegen::{KaniInstallation, ProofCeilings};
     use filament_exact::{Integer, Value};
-    use fsl_replay_spine::spine::{CallArgument, default_accounting};
+    use fsl_replay_spine::spine::{default_accounting, CallArgument};
     use std::io::Write as _;
     use std::num::NonZeroU64;
     use std::path::PathBuf;

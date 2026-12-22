@@ -778,7 +778,7 @@ impl ProviderStartFailure {
 /// operating system's reason when it did not launch, the admission refusal
 /// when its hello was refused, otherwise what the host saw it do.
 fn start_failure_message(name: &str, error: &CliProviderError) -> String {
-    use crate::process_provider::{AdapterError, describe_host_failure};
+    use crate::process_provider::{describe_host_failure, AdapterError};
     use filament_plugin_host::PluginError;
 
     let detail = match error {
@@ -1223,13 +1223,9 @@ pub(super) fn with_started_providers<T>(
 fn with_started_generation_providers<T: Send + 'static>(
     config: crate::provider_config::ProviderConfig,
     arguments: &ProviderArguments,
-    entry: impl FnOnce(
-        &[fsl_route::BackendDescriptor],
-        &[filament_driver::ProviderManifest],
-        &Cancel,
-    ) -> T
-    + Send
-    + 'static,
+    entry: impl FnOnce(&[fsl_route::BackendDescriptor], &[filament_driver::ProviderManifest], &Cancel) -> T
+        + Send
+        + 'static,
 ) -> io::Result<Result<T, ProviderStartFailure>> {
     let limits = arguments.limits;
     let memory_limit_requested = arguments.memory_limit_requested();
@@ -1758,7 +1754,7 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
 mod provider_message_tests {
     use ix_trace_rs::trace;
 
-    use super::{CliProviderError, driver_refusal_message, start_failure_message};
+    use super::{driver_refusal_message, start_failure_message, CliProviderError};
     use crate::process_provider::{AdapterError, AdmissionFailure};
     use filament_plugin_host::PluginError;
 

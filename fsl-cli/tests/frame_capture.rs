@@ -9,8 +9,8 @@ use filament_contract_codegen::kani::run::capture::{
 use filament_contract_codegen::kani::run::launch::LaunchOutcome;
 use filament_contract_codegen::state_frame_capture_support as fixture;
 use filament_contract_codegen::{
-    KaniExecutionRequest, KaniInstallation, KaniRunOutcome, ProofCeilings, WitnessDecodeLimits,
-    execute_kani_obligation,
+    execute_kani_obligation, KaniExecutionRequest, KaniInstallation, KaniRunOutcome, ProofCeilings,
+    WitnessDecodeLimits,
 };
 use filament_exact::{Cancel, StorageBudget, StorageClass};
 use ix_trace_rs::trace;

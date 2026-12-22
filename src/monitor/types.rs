@@ -19,8 +19,8 @@ use filament_semantic_value::{
 };
 
 use super::{
-    MonitorPreparationError as Error, MonitorPreparationLimits, closure::ClosureFacts,
-    lowering::node_key,
+    closure::ClosureFacts, lowering::node_key, MonitorPreparationError as Error,
+    MonitorPreparationLimits,
 };
 
 #[cfg(test)]

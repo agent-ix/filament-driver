@@ -2,21 +2,21 @@
 //! Real ordinary-source scalar lowering; no monitor Program or runtime construction claim.
 
 use filament_contract_model::{
-    CheckedCallableIdentity, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits,
-    SelectedExactIdentities, read_checked_package,
+    read_checked_package, CheckedCallableIdentity, CheckedNodeId, CheckedPackageDispatchResult,
+    CheckedPackageReadLimits, SelectedExactIdentities,
 };
 use filament_contract_runtime::monitor::{FunctionId, Operation};
 use filament_driver::monitor::{
-    MonitorPreparationError, MonitorPreparationLimits, lowering::lower_scalar_functions,
+    lowering::lower_scalar_functions, MonitorPreparationError, MonitorPreparationLimits,
 };
 use filament_exact::{
     Bounds, Cancel, CancelCause, OrderingOperator, StorageBudget, StorageClass, ValueLimits,
     ValueType,
 };
-use fsl_foundation::{SourceIdentity, node_wire::node_key_to_json};
+use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
 use fsl_model_intake::package_input;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
-use fsl_replay_spine::spine::{DependencyInput, ParseRequest, check, parse, select};
+use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
 use ix_trace_rs::trace;
 
 /// These native views are acquired in explicit setup, outside any assembly
@@ -487,16 +487,14 @@ function letValue using v(a: Integer): Integer pure { let x = a in x + a }
         "agent-ix/scalar-healthy-after-refusal",
         SCALAR_NAMES,
     );
-    assert!(
-        lower_scalar_functions(
-            &healthy.package,
-            &healthy.originals[..1],
-            &healthy.identities,
-            allowances(),
-            &Cancel::new()
-        )
-        .is_ok()
-    );
+    assert!(lower_scalar_functions(
+        &healthy.package,
+        &healthy.originals[..1],
+        &healthy.identities,
+        allowances(),
+        &Cancel::new()
+    )
+    .is_ok());
 }
 
 #[trace("FR-017-AC-5")]

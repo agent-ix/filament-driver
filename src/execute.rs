@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The driver's selected FSL execution engine (FR-004).
 
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
+use fsl_command::outcome_format::outcome_document_bytes;
 use fsl_foundation::Code;
 use fsl_foundation::SourceIdentity;
-use filament_exact::Cancel;
 use fsl_replay::OutcomeDocument;
-use fsl_command::outcome_format::outcome_document_bytes;
-use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
-use fsl_replay_spine::spine::{Call, CallOutcome, DependencyInput, RunRefusal};
+use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_engine::spine::run;
+use fsl_replay_spine::spine::{Call, CallOutcome, DependencyInput, RunRefusal};
 use fsl_semantics_model::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
@@ -96,7 +96,9 @@ pub struct ExecutionResult {
 impl ExecutionResult {
     /// Serialize FSL's canonical `filament-outcome/1` document for this call.
     /// The driver does not define or translate the document shape.
-    pub fn outcome_bytes(&self) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
+    pub fn outcome_bytes(
+        &self,
+    ) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
         outcome_document_bytes(&self.document)
     }
 }
@@ -133,15 +135,17 @@ impl ExecutionFailure {
     /// Consume the failure into FSL's native execute document.
     pub fn into_document(self) -> OutcomeDocument {
         match self {
-            Self::UnsupportedEngine(engine) => {
-                OutcomeDocument::new(fsl_replay_base::outcome::label::Operation::Execute, None, Category::Unsupported)
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        None,
-                        Code::UnimplementedCapability.as_str(),
-                        None,
-                        format!("execution engine {engine} is not linked into this binary"),
-                    )])
-            }
+            Self::UnsupportedEngine(engine) => OutcomeDocument::new(
+                fsl_replay_base::outcome::label::Operation::Execute,
+                None,
+                Category::Unsupported,
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                None,
+                Code::UnimplementedCapability.as_str(),
+                None,
+                format!("execution engine {engine} is not linked into this binary"),
+            )]),
             Self::Run { document, .. } => *document,
             Self::OutcomeProjection(error) => OutcomeDocument::new(
                 fsl_replay_base::outcome::label::Operation::Execute,
@@ -220,6 +224,7 @@ mod tests {
     use std::sync::LazyLock;
 
     use filament_exact::Value;
+    use filament_exact::{Cancel, CancelCause};
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::object_closure::ObjectClosure;
     use fsl_command::outcome_format::outcome_document_bytes;
@@ -227,21 +232,18 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use fsl_model_intake::package_input;
     use fsl_replay::OutcomeDocument;
-    use filament_exact::{Cancel, CancelCause};
     use fsl_replay_base::limits::spine_limits::SpineLimits;
-    use fsl_replay_spine::spine::{
-        Call, CallArgument, CallOutcome, CallValue, DependencyInput,
-    };
+    use fsl_replay_spine::spine::{Call, CallArgument, CallOutcome, CallValue, DependencyInput};
     use fsl_replay_spine::spine::{CompileRefusal, RunRefusal};
     use fsl_semantics_model::model::dispatch::GeneralizationClosure;
     use fsl_semantics_model::model::domain_package::DomainPackageRecord;
     use fsl_semantics_model::model::object_environment::ObjectEnvironment;
     use fsl_semantics_model::model::population::{
-        BoundedAdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
-        PopulationMember, admit_binding_bounded,
+        admit_binding_bounded, BoundedAdmissionOutcome, PopulationAdmissionLimits,
+        PopulationDocument, PopulationMember,
     };
 
-    use super::{ExecutionEngine, ExecutionFailure, ExecutionRequest, execute};
+    use super::{execute, ExecutionEngine, ExecutionFailure, ExecutionRequest};
 
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
@@ -580,8 +582,7 @@ mod tests {
         let result = execute(request).expect("interpreter runs");
         assert_eq!(
             result.outcome_bytes().expect("FSL encodes outcome"),
-            outcome_document_bytes(&expected_document)
-                .expect("FSL encodes direct run document")
+            outcome_document_bytes(&expected_document).expect("FSL encodes direct run document")
         );
         assert_eq!(result.document.category(), Category::Success);
     }
@@ -711,8 +712,7 @@ mod tests {
             actual
                 .outcome_bytes()
                 .expect("driver encodes FSL's undefined outcome"),
-            outcome_document_bytes(&expected)
-                .expect("direct FSL encodes its undefined outcome")
+            outcome_document_bytes(&expected).expect("direct FSL encodes its undefined outcome")
         );
     }
 
@@ -740,10 +740,8 @@ mod tests {
             RunRefusal::WrongValueKind { position: 0 }
         ));
         assert_eq!(
-            outcome_document_bytes(&document)
-                .expect("driver encodes FSL's population refusal"),
-            outcome_document_bytes(&expected)
-                .expect("direct FSL encodes its population refusal")
+            outcome_document_bytes(&document).expect("driver encodes FSL's population refusal"),
+            outcome_document_bytes(&expected).expect("direct FSL encodes its population refusal")
         );
     }
 
@@ -762,12 +760,10 @@ mod tests {
             )
             .expect("valid JSON document");
             assert_eq!(json["diagnostics"][0]["code"], "unimplemented_capability");
-            assert!(
-                json["diagnostics"][0]["message"]
-                    .as_str()
-                    .expect("diagnostic message")
-                    .contains(engine.as_str())
-            );
+            assert!(json["diagnostics"][0]["message"]
+                .as_str()
+                .expect("diagnostic message")
+                .contains(engine.as_str()));
         }
     }
 
@@ -855,8 +851,8 @@ mod tests {
             RunRefusal::Cancelled(CancelCause::Requested)
         ));
         assert_eq!(format!("{refusal:?}"), format!("{expected_refusal:?}"));
-        let expected_bytes = outcome_document_bytes(&expected_document)
-            .expect("FSL encodes cancellation");
+        let expected_bytes =
+            outcome_document_bytes(&expected_document).expect("FSL encodes cancellation");
         assert_eq!(
             outcome_document_bytes(&document).expect("driver returns FSL document"),
             expected_bytes
@@ -864,8 +860,7 @@ mod tests {
 
         let failure = ExecutionFailure::Run { refusal, document };
         assert_eq!(
-            outcome_document_bytes(&failure.into_document())
-                .expect("failure returns FSL document"),
+            outcome_document_bytes(&failure.into_document()).expect("failure returns FSL document"),
             expected_bytes
         );
     }

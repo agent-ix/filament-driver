@@ -995,11 +995,9 @@ fn kani_oracle_refusals_are_pairwise_distinct() {
     });
     assert_eq!(composite_equality.code(), "invalid-request");
     assert_eq!(composite_equality.kind(), OutcomeKind::Refused);
-    assert!(
-        composite_equality
-            .to_string()
-            .contains("composite equality has no fieldwise equality proof against Exact")
-    );
+    assert!(composite_equality
+        .to_string()
+        .contains("composite equality has no fieldwise equality proof against Exact"));
 }
 
 fn requirement_occurrence() -> filament_contract_codegen::RequirementOccurrence {

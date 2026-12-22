@@ -8,7 +8,7 @@ mod operation;
 mod program;
 mod storage;
 
-pub use program::{LOWER_FRAME_BYTES, LoweredBodies, lower_entries};
+pub use program::{lower_entries, LoweredBodies, LOWER_FRAME_BYTES};
 
 use filament_contract_model::{
     CheckedCallable, CheckedCallableIdentity, CheckedNodeId, CheckedPackageV2, CheckedTerm,
@@ -18,7 +18,7 @@ use filament_contract_runtime::monitor::{Expression, ExpressionId, Function, Fun
 use filament_exact::Cancel;
 use filament_exact::ValueType;
 
-use super::{MonitorPreparationError as Error, MonitorPreparationLimits, budget::Budget};
+use super::{budget::Budget, MonitorPreparationError as Error, MonitorPreparationLimits};
 use crate::monitor_refusal::unsupported_at;
 
 /// Convert one admitted structural identity to its native key under the

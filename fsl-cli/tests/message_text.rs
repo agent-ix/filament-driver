@@ -230,16 +230,14 @@ fn run_text_mode_renders_items() {
          profile v = \"filament.value.complete/v1\";\n\
          function IdInt using v(a: Integer): Integer pure { a }\n",
     );
-    let call = |function: &str, arguments: Value| {
-        json!({"call": {"function": function, "arguments": arguments}})
-    };
+    let call = |function: &str, arguments: Value| json!({"call": {"function": function, "arguments": arguments}});
     let request = json!({"format": "native-run/1", "request": {"models": [],
-        "program": {"source": source("calls.fsl")},
-        "items": {"selections": [
-            call("IdInt", json!([{"parameter": "a",
-                "value": {"type": "integer", "value": "3"}}])),
-            call("Nope", json!([])),
-        ]}}});
+    "program": {"source": source("calls.fsl")},
+    "items": {"selections": [
+        call("IdInt", json!([{"parameter": "a",
+            "value": {"type": "integer", "value": "3"}}])),
+        call("Nope", json!([])),
+    ]}}});
     let (code, text) = run_text(directory.path(), &request);
     assert_eq!(code, Some(20), "{text}");
     assert_eq!(
@@ -454,7 +452,10 @@ fn analyze_text_renders_not_markov_cause() {
     );
     assert_eq!(text.status.code(), machine.status.code(), "{text:?}");
     let document: Value = serde_json::from_slice(&machine.stdout).expect("analyze document");
-    assert_eq!(document["items"][0]["record"]["cause"]["kind"], "not-markov");
+    assert_eq!(
+        document["items"][0]["record"]["cause"]["kind"],
+        "not-markov"
+    );
     let rendered = stdout(&text);
     let line = rendered.lines().next().expect("item line");
     assert!(

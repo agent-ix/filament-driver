@@ -5,19 +5,19 @@ use filament_contract_model::{
     CheckedNodeId, CheckedPackageReadLimits, ExactTypeProjectionBoundedError,
     ExactTypeProjectionErrorCode, SelectedExactIdentities,
 };
-use filament_driver::monitor::MonitorPreparationLimits;
 use filament_driver::monitor::source_record::{
-    AdmittedSourceRecords, SourceRecordAdmissionError, SourceRecordAdmissionErrorCode,
-    admit_source_records as admit_source_records_bounded,
+    admit_source_records as admit_source_records_bounded, AdmittedSourceRecords,
+    SourceRecordAdmissionError, SourceRecordAdmissionErrorCode,
 };
+use filament_driver::monitor::MonitorPreparationLimits;
 use filament_exact::{
     Bounds, Cancel, LimitKind, Presence, Stop, StorageBudget, StorageClass, ValueLimits, ValueType,
 };
-use fsl_foundation::{SourceIdentity, node_wire::node_key_to_json};
+use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
 use fsl_model_intake::package_input;
 use fsl_package_base::Emission;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
-use fsl_replay_spine::spine::{DependencyInput, ParseRequest, check, parse, select};
+use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
 use ix_trace_rs::trace;
 
 #[path = "common/dependency_fixtures.rs"]
@@ -377,16 +377,14 @@ fn native_structural_controls_reject_corrupt_claims_without_granting_authority()
     )
     .unwrap();
     let (bounds, storage) = owners(JOIN_LIMITS);
-    assert!(
-        SelectedExactIdentities::empty()
-            .with_source_record_rows_bounded(
-                admitted.package(),
-                foreign.rows().cloned(),
-                &bounds,
-                &storage,
-            )
-            .is_err()
-    );
+    assert!(SelectedExactIdentities::empty()
+        .with_source_record_rows_bounded(
+            admitted.package(),
+            foreign.rows().cloned(),
+            &bounds,
+            &storage,
+        )
+        .is_err());
 }
 
 #[trace("FR-018-AC-3")]
@@ -480,7 +478,7 @@ fn native_opaque_claim_acceptance_does_not_replace_emission_authority() {
 #[test]
 fn final_real_plan_root_emission_retains_its_source_record_rows() {
     use filament_exact::{Integer, Rational};
-    use fsl_analyze::monitor_root::{PlanRootRequest, emit_plan_root};
+    use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
     use fsl_replay_engine::monitor_plan::{MonitorTarget, TimingObligationSettings};
     use fsl_semantics_library::library::LibraryName;
 
@@ -592,12 +590,10 @@ temporal SelectedMonitor using timed over (candidate: Selected::ConfigVersion) c
     for row in admitted.rows() {
         assert!(admitted.package().node_kind(&row.structural_node).is_some());
         for member in &row.members {
-            assert!(
-                admitted
-                    .package()
-                    .node_kind(member.type_node.as_ref().unwrap())
-                    .is_some()
-            );
+            assert!(admitted
+                .package()
+                .node_kind(member.type_node.as_ref().unwrap())
+                .is_some());
         }
     }
     for (original_name, admitted_name) in [("origin_tick", "origin"), ("amount", "value")] {

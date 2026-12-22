@@ -8,7 +8,7 @@ use filament_contract_model::{
 };
 use filament_driver::{
     monitor::MonitorPreparationLimits,
-    monitor_refusal::{MonitorLocusCopyError, copy_monitor_locus},
+    monitor_refusal::{copy_monitor_locus, MonitorLocusCopyError},
 };
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;

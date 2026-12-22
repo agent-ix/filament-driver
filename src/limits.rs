@@ -2,8 +2,8 @@
 //! Resolve and apply FR-003's caller-selected FSL limit settings through FSL.
 
 use fsl_foundation::{Setting, SettingLimits, UsageRefusal};
-use fsl_replay_base::limits::CallerLimits;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::limits::CallerLimits;
 use fsl_replay_spine::spine::{Call, ClauseRunRequest};
 use fsl_semantics_model::model::observation::ObservationLimits;
 
