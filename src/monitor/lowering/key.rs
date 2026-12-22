@@ -4,7 +4,7 @@
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_exact::{NodeKey, NodeKeyConstructionError, PathSegment};
 
-use super::{storage, Budget, Error};
+use super::{Budget, Error, storage};
 
 struct Frame<'a> {
     source: &'a CheckedNodeId,
@@ -63,7 +63,7 @@ pub(super) fn own_key(source: &CheckedNodeId, budget: &mut Budget<'_>) -> Result
                 | CheckedNodePathSegment::Dependency { .. } => {
                     return Err(Error::InvalidAdmittedScalar {
                         node: Box::new(source.clone()),
-                    })
+                    });
                 }
             }
         } else {
@@ -125,7 +125,7 @@ mod tests {
             };
             let mut budget = Budget::new(
                 MonitorPreparationLimits {
-                    callers: u64::MAX,
+                    value_occurrences: u64::MAX,
                     storage: u64::MAX,
                 },
                 &cancel,

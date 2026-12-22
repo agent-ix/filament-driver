@@ -109,8 +109,7 @@ fn loci(path: Option<&str>) -> Vec<CheckedPackageRefusalLocation> {
 #[test]
 fn new_oracle_failures_preserve_code_kind_stage_and_exact_payload() {
     use filament_semantic_value::declaration::{
-        DeclarationCause, EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind,
-        InvalidDeclaration, StorageRequest, StorageUnit,
+        DeclarationCause, EnvironmentFailure, InvalidDeclaration, StorageRequest, StorageUnit,
     };
     use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
 
@@ -139,13 +138,6 @@ fn new_oracle_failures_preserve_code_kind_stage_and_exact_payload() {
             )),
             "invalid_package",
             OutcomeKind::Refused,
-        ),
-        (
-            OracleGenerationError::EnvironmentAdmission(EnvironmentFailure::Limit(
-                EnvironmentLimit::new(EnvironmentLimitKind::WorkUnits, 17, 18),
-            )),
-            "resource_exhausted",
-            OutcomeKind::Limit,
         ),
         (
             OracleGenerationError::EnvironmentAdmission(EnvironmentFailure::Allocation(
@@ -524,7 +516,7 @@ fn cg_package_read_refusal_preserves_projection_and_maps_its_typed_code_and_caus
 
 #[trace("TC-004", "FR-001-AC-22")]
 #[test]
-fn cg_package_read_incomplete_maps_each_permitted_limit_and_faults_diagnostics() {
+fn cg_package_read_incomplete_maps_each_size_limit_and_faults_diagnostics() {
     let cases = [
         (
             CheckedPackageLimit::Bytes,
@@ -545,11 +537,6 @@ fn cg_package_read_incomplete_maps_each_permitted_limit_and_faults_diagnostics()
             CheckedPackageLimit::Occurrences,
             "occurrence-count-exceeded",
             "CheckedPackageReadLimits.occurrences",
-        ),
-        (
-            CheckedPackageLimit::Work,
-            "work-budget-exceeded",
-            "CheckedPackageReadLimits.work",
         ),
     ];
     for (limit_kind, cause, setting) in cases {
@@ -1020,9 +1007,11 @@ fn kani_oracle_refusals_are_pairwise_distinct() {
     });
     assert_eq!(composite_equality.code(), "invalid-request");
     assert_eq!(composite_equality.kind(), OutcomeKind::Refused);
-    assert!(composite_equality
-        .to_string()
-        .contains("composite equality has no fieldwise equality proof against Exact"));
+    assert!(
+        composite_equality
+            .to_string()
+            .contains("composite equality has no fieldwise equality proof against Exact")
+    );
 }
 
 fn requirement_occurrence() -> filament_contract_codegen::RequirementOccurrence {

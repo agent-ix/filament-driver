@@ -9,14 +9,14 @@ use filament_contract_model::{
 
 use filament_exact::{NodeKey, PathSegmentView};
 
-use super::{budget::Budget, MonitorPreparationError};
+use super::{MonitorPreparationError, budget::Budget};
 
 type ReadResult = Result<(), MonitorPreparationError>;
 
 /// The closed set of material inspected by this preparation phase.
 ///
 /// Material inspection does not charge by byte or representation shape. The
-/// caller-count owner charges each top-level inspected value; storage remains
+/// caller-owned value bounds apply per operation; storage remains
 /// separately bounded for the iterative structural-key worklist.
 pub(super) trait Material {
     fn inspect_material(&self, budget: &mut Budget<'_>) -> ReadResult;

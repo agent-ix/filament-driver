@@ -4,21 +4,21 @@
 use std::sync::LazyLock;
 
 use filament_contract_model::{
-    read_checked_package, CheckedNodeId, CheckedNodeKind, CheckedOccurrence, CheckedOccurrenceRole,
+    CheckedNodeId, CheckedNodeKind, CheckedOccurrence, CheckedOccurrenceRole,
     CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedPackageV2, CheckedTerm,
+    CheckedPackageV2, CheckedTerm, read_checked_package,
 };
 use filament_driver::monitor_refusal::{
-    target_mismatch_at, unsupported_at, MonitorLocusErrorCode, TargetPremise,
+    MonitorLocusErrorCode, TargetPremise, target_mismatch_at, unsupported_at,
 };
 use filament_exact::Cancel;
 use filament_exact::{Integer, Rational};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_package_base::{Emission, V2ReadLimits};
-use fsl_package_write::{emit_monitor_plan_over, MonitorPlanWire};
+use fsl_package_write::{MonitorPlanWire, emit_monitor_plan_over};
 use fsl_replay_base::limits::spine_limits::SpineLimits;
-use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
+use fsl_replay_spine::spine::{DependencyInput, ParseRequest, check, parse, select};
 use fsl_semantics_library::library::LibraryName;
 use ix_trace_rs::trace;
 
@@ -362,7 +362,9 @@ fn operations_and_native_child_paths_retain_the_original_terms() {
         );
         for (index, argument) in arguments.iter().enumerate() {
             let CheckedTerm::Reference { target } = argument else {
-                panic!("the actual source operation uses an admitted child reference, not a nested application");
+                panic!(
+                    "the actual source operation uses an admitted child reference, not a nested application"
+                );
             };
             let child = unsupported_at(package, node, &[index], kind, None).unwrap();
             assert_eq!(child.operation, None, "the nonempty path names a reference");
@@ -584,10 +586,7 @@ fn bounded_copy_preserves_actual_resolved_target_axes() {
         &actual.locus.structural_key,
         &actual.locus.body_path,
         actual.locus.occurrence.as_ref(),
-        MonitorPreparationLimits {
-            work: u64::MAX,
-            storage: u64::MAX,
-        },
+        MonitorPreparationLimits { storage: u64::MAX },
         &Cancel::new(),
     )
     .unwrap();

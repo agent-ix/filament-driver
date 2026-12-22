@@ -2,7 +2,8 @@
 
 use super::*;
 
-use fsl_foundation::{Setting, SettingLimits};
+use filament_exact::{Bounds, StorageBudget, StorageClass};
+use fsl_foundation::Setting;
 
 /// Driver implementation of FSL's native-generate lifecycle callback.
 ///
@@ -11,7 +12,6 @@ use fsl_foundation::{Setting, SettingLimits};
 /// share one registration snapshot.
 pub struct GenerateDriver<'a> {
     registry: &'a AdmittedRegistry,
-    generation_work_limit: u64,
     generation_storage_limit: u64,
 }
 
@@ -30,7 +30,6 @@ impl<'a> GenerateDriver<'a> {
         };
         Self {
             registry,
-            generation_work_limit: bound(Setting::I2WorkUnits),
             generation_storage_limit: bound(Setting::I2NativeJoinStorage),
         }
     }
@@ -43,8 +42,8 @@ pub struct GeneratePreparedState {
     descriptors: Vec<cg::NegotiationDescriptor>,
     items: Vec<RequirementItem>,
     request_indexes: Vec<usize>,
-    generation_budget: NativeJoinBudget,
-    cancel: Cancel,
+    bounds: Bounds,
+    storage: StorageBudget,
 }
 
 struct PreparedPackageItems {
@@ -72,6 +71,11 @@ impl GenerateExecutor for GenerateDriver<'_> {
         requested: &[GenerateRequestItem],
         cancel: &Cancel,
     ) -> GeneratePreparation<Self::Prepared> {
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
+        let storage = StorageBudget::new(StorageClass::Workspace, self.generation_storage_limit);
         let registry_entries = registry_entries(self.registry)?;
         let (checked, requirement_map, package_projection, mut selected_items, mut selections) =
             match inputs {
@@ -86,7 +90,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     )
                 }
                 GenerateAdmittedInputs::Package(package) => {
-                    let prepared = self.prepare_package_items(package, requested, cancel)?;
+                    let prepared =
+                        self.prepare_package_items(package, requested, cancel, &bounds, &storage)?;
                     (
                         prepared.checked,
                         None,
@@ -306,11 +311,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 descriptors: prepared_envelope.generation_descriptors,
                 items: packed_items,
                 request_indexes,
-                generation_budget: NativeJoinBudget::new(
-                    self.generation_work_limit,
-                    self.generation_storage_limit,
-                ),
-                cancel: cancel.clone(),
+                bounds,
+                storage,
             },
             selections,
             registry_entries.clone(),
@@ -419,7 +421,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             }),
         };
         let mut context =
-            cg::GenerationContext::new(&mut prepared.generation_budget, &prepared.cancel);
+            cg::GenerationContext::new(prepared.bounds.clone(), prepared.storage.clone());
         let generation = match cg::generate_routed(
             &mut context,
             &prepared.checked,
@@ -710,12 +712,13 @@ impl GenerateDriver<'_> {
         package: &mut fsl_command::command::GeneratePackageInputs,
         requested: &[GenerateRequestItem],
         cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<PreparedPackageItems, GenerateSettlement> {
         let checked = Arc::new(package.package().clone());
         let mut items = Vec::with_capacity(requested.len());
         let mut selections = Vec::with_capacity(requested.len());
         let subject = package.subject().clone();
-        let hybrid_work_limit = package.limits().read.work;
         for (index, item) in requested.iter().enumerate() {
             if cancel.poll() {
                 return Err(incomplete_settlement(
@@ -771,7 +774,7 @@ impl GenerateDriver<'_> {
                 continue;
             };
             let (requirements, evidence, mut parts) =
-                match package.route_context_for(&route, index, &subject, hybrid_work_limit) {
+                match package.route_context_for(&route, index, &subject, bounds, storage) {
                     Ok(context) => context,
                     Err(error) => {
                         items.push(None);
@@ -1081,8 +1084,8 @@ fn registry_entries(
 mod generate_registry_tests {
     use std::sync::Arc;
 
-    use super::{registry_entries, GenerateRegistryEntry};
-    use crate::{build_registry, ProviderManifest};
+    use super::{GenerateRegistryEntry, registry_entries};
+    use crate::{ProviderManifest, build_registry};
 
     /// The registry retains the admitted Kani manifest's tool object on its
     /// wire entry. No acceptance criterion is asserted here.
@@ -1154,8 +1157,8 @@ mod contract_model_refusal_tests {
         GenerateItemResult, GenerateRequestItem, GenerateSettlement, GenerateTarget,
         GenerateTerminal,
     };
-    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
     use fsl_replay_base::outcome::OutcomeLocus;
+    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1238,17 +1241,14 @@ mod contract_model_refusal_tests {
         assert_eq!(settlement, expected);
     }
 
-    /// A limit the contract model's lowering of one item reached settles that
-    /// item `incomplete` with `resource_exhausted`, naming the limit kind, the
-    /// limit and the consumed count; it is not an internal failure. No
-    /// criterion owns a per-item lowering limit in generate, so this test
-    /// carries no trace tag. CG's lowering work limit is fixed at 65,536, so
-    /// no CLI request can reach it practically; this is the unit case.
+    /// A package occurrence size bound reached during lowering settles that
+    /// item `incomplete` with `resource_exhausted`, naming the limit and
+    /// observed size; it is not an internal failure.
     #[test]
     fn failed_record_settles_incomplete_naming_the_limit() {
         let record = ContractFeatureRecordV1::Failed {
             node_id: node(),
-            limit_kind: CheckedPackageLimit::Work,
+            limit_kind: CheckedPackageLimit::Occurrences,
             limit: "65536".into(),
             consumed: "65537".into(),
         };
@@ -1257,7 +1257,7 @@ mod contract_model_refusal_tests {
                 .unwrap_or_else(|_| panic!("a failed record settles"));
         assert_eq!(settlement.result(), GenerateItemResult::Incomplete);
         let mut detail = details(occurrence_json());
-        detail.insert("limit_kind".to_owned(), json!("work"));
+        detail.insert("limit_kind".to_owned(), json!("occurrences"));
         detail.insert("limit".to_owned(), json!("65536"));
         detail.insert("consumed".to_owned(), json!("65537"));
         let expected = GenerateSettlement::from_diagnostic(
@@ -1267,7 +1267,7 @@ mod contract_model_refusal_tests {
                 "resource_exhausted",
                 None,
                 "the code generator stopped lowering claim `Small` for target `aot-crate` \
-                 at its work limit (65537 over 65536), so no backend was chosen",
+                 at its occurrence limit (65537 over 65536), so no backend was chosen",
             )
             .with_details(Some(detail)),
         );
@@ -1286,8 +1286,9 @@ mod generation_error_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use filament_contract_model::NativeJoinBudget;
-    use filament_exact::{Cancel, CancelCause};
+    use filament_exact::{
+        Bounds, Cancel, CancelCause, LimitKind, Stop, StorageBudget, StorageClass,
+    };
     use fsl_command::command::{
         GenerateItemResult, GenerateKaniContext, GenerateRequestItem, GenerateTarget,
     };
@@ -1296,7 +1297,7 @@ mod generation_error_tests {
     use fsl_replay_base::limits::spine_limits::SpineLimits;
 
     use super::*;
-    use crate::{build_registry, ProviderManifest};
+    use crate::{ProviderManifest, build_registry};
 
     struct Fixture {
         checked: Arc<CheckedPackageV2>,
@@ -1405,8 +1406,8 @@ mod generation_error_tests {
 
     fn call_codegen(
         fixture: &Fixture,
-        budget: &mut NativeJoinBudget,
-        cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         positions: &[cg::ContractRequestPosition],
     ) -> Result<cg::RoutedGeneration, cg::RoutedGenerationError> {
         let request_item = fixture.items.first().expect("the fixture item is retained");
@@ -1441,7 +1442,7 @@ mod generation_error_tests {
                 requirement_records: &fixture.lowered.records,
             }),
         };
-        let mut generation = cg::GenerationContext::new(budget, cancel);
+        let mut generation = cg::GenerationContext::new(bounds.clone(), storage.clone());
         cg::generate_routed(
             &mut generation,
             &fixture.checked,
@@ -1470,32 +1471,38 @@ mod generation_error_tests {
     }
 
     #[test]
-    fn callback_maps_a_real_generation_budget_denial_at_the_selected_claim() {
+    fn callback_maps_a_real_generation_value_bound_denial_at_the_selected_claim() {
         let fixture = fixture();
-        let mut full_budget = NativeJoinBudget::new(16_000_000, 1_000_000);
+        let full_bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        );
+        let full_storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
         let successful = call_codegen(
             &fixture,
-            &mut full_budget,
-            &Cancel::new(),
+            &full_bounds,
+            &full_storage,
             &fixture.lowered.positions,
         )
         .expect("the funded baseline call succeeds");
         assert_eq!(successful.items.len(), 1);
-        let required_work = full_budget.consumed().work;
-        assert!(required_work > 0, "the generation call consumes work");
-
-        let mut one_short = NativeJoinBudget::new(required_work - 1, 1_000_000);
+        let mut short_limits = fsl_foundation::setting::default_value_limits();
+        short_limits.value_occurrences = 1;
+        let short_bounds = Bounds::new(short_limits, Cancel::new());
+        let short_storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
         let error = call_codegen(
             &fixture,
-            &mut one_short,
-            &Cancel::new(),
+            &short_bounds,
+            &short_storage,
             &fixture.lowered.positions,
         )
-        .expect_err("one unit below the real funded call refuses");
+        .expect_err("the selected value occurrence bound refuses the real call");
         assert!(matches!(
             &error,
-            cg::RoutedGenerationError::Kani(cg::KaniObligationError::Stopped(stop))
-                if stop.code() == filament_contract_model::CheckedTraversalBudgetErrorCode::Exhausted
+            cg::RoutedGenerationError::Kani(cg::KaniObligationError::Stopped(Stop::ValueLimit {
+                limit: LimitKind::ValueOccurrences,
+                ..
+            }))
         ));
         assert_selected_claim_failure(
             &fixture,
@@ -1523,17 +1530,18 @@ mod generation_error_tests {
             }
         });
         *handle.lock().expect("cancel token lock") = Some(cancel.clone());
-        let mut budget = NativeJoinBudget::new(16_000_000, 1_000_000);
-        let error = call_codegen(&fixture, &mut budget, &cancel, &fixture.lowered.positions)
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
+        let storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
+        let error = call_codegen(&fixture, &bounds, &storage, &fixture.lowered.positions)
             .expect_err("the callback's real CG call observes cancellation");
         assert!(matches!(
             &error,
-            cg::RoutedGenerationError::Kani(cg::KaniObligationError::Stopped(
-                filament_contract_model::CheckedTraversalBudgetError::Cancelled {
-                    cause: CancelCause::Requested,
-                    ..
-                }
-            ))
+            cg::RoutedGenerationError::Kani(cg::KaniObligationError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
         ));
         assert!(calls.load(Ordering::SeqCst) > 0);
         assert_selected_claim_failure(&fixture, error, GenerateItemResult::Incomplete, "cancelled");
@@ -1550,8 +1558,12 @@ mod generation_error_tests {
             panic!("the real callback fixture starts with its selected item");
         };
         *result_selection = cg::ContractDriverResultSelection::NotApplicable;
-        let mut budget = NativeJoinBudget::new(16_000_000, 1_000_000);
-        let error = call_codegen(&fixture, &mut budget, &Cancel::new(), &positions)
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
+        let error = call_codegen(&fixture, &bounds, &storage, &positions)
             .expect_err("the selected scalar mismatch is a typed request refusal");
         assert!(matches!(
             &error,

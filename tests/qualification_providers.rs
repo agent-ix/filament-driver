@@ -16,7 +16,7 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_qualification::qualify::{NativeAnalysis, NativeCompositionRequest};
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const BACKEND: &str = "qualification.configured-provider";
 
@@ -133,11 +133,13 @@ fn configured_provider_and_limits_reach_repeated_hosted_analysis() {
         assert_eq!(seen.lock().unwrap().len(), call, "{outcome}");
         assert_eq!(outcome["items"][0]["record"]["result"], "inconclusive");
         assert_eq!(outcome["items"][0]["record"]["backend"], BACKEND);
-        assert!(outcome["registry"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["backend"] == BACKEND));
+        assert!(
+            outcome["registry"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["backend"] == BACKEND)
+        );
     }
     assert_eq!(*seen.lock().unwrap(), vec![options.provider_limits; 2]);
 }
@@ -151,11 +153,13 @@ fn default_host_keeps_the_configured_provider_list_empty() {
         outcome["items"][0]["record"]["diagnostic"]["cause"],
         "unknown-backend"
     );
-    assert!(!outcome["registry"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|entry| entry["backend"] == BACKEND));
+    assert!(
+        !outcome["registry"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["backend"] == BACKEND)
+    );
 }
 
 #[test]
@@ -242,7 +246,7 @@ fn composition_fixture(
         "output".to_owned(),
         json!({"package":"composition-package.json"}),
     );
-    compile.insert("handoff".to_owned(), json!({"directory":"composition-handoff", "package_name":"analyze-unit", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}));
+    compile.insert("handoff".to_owned(), json!({"directory":"composition-handoff", "package_name":"analyze-unit", "native_join":{"storage":16777216_u64}}));
     let compile_path = path.with_file_name("compile-composition.json");
     std::fs::write(
         &compile_path,

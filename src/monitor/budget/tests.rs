@@ -2,8 +2,8 @@
 //! Live storage reservations across retained allocations and key scratch.
 
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc, OnceLock,
+    atomic::{AtomicUsize, Ordering},
 };
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
@@ -20,7 +20,7 @@ fn key() -> CheckedNodeId {
     }
 }
 
-/// Material shape and text length do not change the caller-count bound.
+/// Inspection does not accumulate traversal work across values.
 #[trace("FR-019-AC-2")]
 #[test]
 fn temporal_binding_inspection_counts_one_value_independent_of_its_shape() {
@@ -28,7 +28,7 @@ fn temporal_binding_inspection_counts_one_value_independent_of_its_shape() {
 
     let cancel = Cancel::new();
     let limits = MonitorPreparationLimits {
-        callers: u64::MAX,
+        value_occurrences: u64::MAX,
         storage: 1_000,
     };
     let mut binding = TemporalBinding {
@@ -49,38 +49,36 @@ fn temporal_binding_inspection_counts_one_value_independent_of_its_shape() {
     });
     let mut present = Budget::new(limits, &cancel);
     present.inspect(&binding).unwrap();
-    assert_eq!(absent.callers(), 1);
-    assert_eq!(present.callers(), 1);
-    let total = present.callers();
+    assert_eq!(absent.value_occurrences(), limits.value_occurrences);
+    assert_eq!(present.value_occurrences(), limits.value_occurrences);
+    let total = present.value_occurrences();
     let mut exact = Budget::new(
         MonitorPreparationLimits {
-            callers: total,
+            value_occurrences: total,
             ..limits
         },
         &cancel,
     );
     exact.inspect(&binding).unwrap();
-    assert_eq!(exact.callers(), total);
+    assert_eq!(exact.value_occurrences(), total);
     assert_eq!(exact.storage(), 0);
     let mut short = Budget::new(
         MonitorPreparationLimits {
-            callers: total - 1,
+            value_occurrences: 0,
             ..limits
         },
         &cancel,
     );
     assert!(matches!(
         short.inspect(&binding),
-        Err(MonitorPreparationError::CallerCount {
-            consumed: 0,
-            next: 1,
-            ..
-        })
+        Err(MonitorPreparationError::BoundedStop(
+            filament_exact::Stop::ValueLimit { bound: 0, .. }
+        ))
     ));
     assert_eq!(
-        short.callers(),
+        short.value_occurrences(),
         0,
-        "denied caller input is not counted as inspected"
+        "the request keeps its configured size ceiling"
     );
     assert_eq!(short.storage(), 0);
 }
@@ -97,29 +95,29 @@ fn retain_arena(budget: &mut Budget<'_>, bytes: usize) -> Vec<u8> {
 fn retained_arena_and_key_scratch_share_one_live_limit() {
     let cancel = Cancel::new();
     let slot = size_of::<&CheckedNodeId>();
+    let storage_limit = 32 + slot as u64;
     let mut budget = Budget::new(
         MonitorPreparationLimits {
-            callers: u64::MAX,
-            storage: 64,
+            value_occurrences: u64::MAX,
+            storage: storage_limit,
         },
         &cancel,
     );
     let arena = retain_arena(&mut budget, 32);
     let retained = budget.storage();
-    // Leave precisely one worklist slot alongside an actual retained allocation.
-    budget.limits.storage = retained + u64::try_from(slot).unwrap();
+    // Leave precisely one worklist slot alongside the retained arena.
     let mut root = key();
     root.path = (0..3)
         .map(|_| CheckedNodePathSegment::Node(Arc::new(key())))
         .collect();
     assert!(matches!(
         budget.inspect(&root),
-        Err(MonitorPreparationError::Storage { consumed, next, .. })
-            if consumed == retained + u64::try_from(slot).unwrap()
-                && next == u64::try_from(slot).unwrap()
+        Err(MonitorPreparationError::BoundedStop(
+            filament_exact::Stop::Physical(_)
+        ))
     ));
     assert_eq!(budget.storage(), retained);
-    assert_eq!(budget.remaining_storage(), u64::try_from(slot).unwrap());
+    assert_eq!(budget.remaining_storage(), storage_limit - retained);
     // Released traversal scratch is reusable; repeated walks do not accumulate it.
     budget.inspect(&key()).unwrap();
     budget.inspect(&key()).unwrap();
@@ -131,24 +129,21 @@ fn retained_arena_and_key_scratch_share_one_live_limit() {
 }
 
 #[test]
-fn key_caller_count_failure_releases_scratch_and_preserves_retained_storage() {
+fn key_inspection_does_not_accumulate_work_and_preserves_storage() {
     let cancel = Cancel::new();
     let mut budget = Budget::new(
         MonitorPreparationLimits {
-        callers: 1,
+            value_occurrences: 1,
             storage: 64,
         },
         &cancel,
     );
     let arena = retain_arena(&mut budget, 32);
     let retained = budget.storage();
-    assert!(matches!(
-        budget.inspect(&key()),
-        Err(MonitorPreparationError::CallerCount { consumed: 1, .. })
-    ));
+    budget.inspect(&key()).unwrap();
     assert_eq!(budget.storage(), retained);
-    assert_eq!(budget.callers(), 1);
-    assert_eq!(budget.remaining(), 0);
+    assert_eq!(budget.value_occurrences(), 1);
+    assert_eq!(budget.remaining(), 1);
     let bytes = arena.capacity();
     drop(arena);
     budget.release_storage(bytes).unwrap();
@@ -175,7 +170,7 @@ fn cancellation_during_key_walk_releases_scratch_with_original_cause() {
         holder.set(cancel.clone()).unwrap();
         let mut budget = Budget::new(
             MonitorPreparationLimits {
-                callers: u64::MAX,
+                value_occurrences: u64::MAX,
                 storage: 64,
             },
             &cancel,
@@ -191,7 +186,7 @@ fn cancellation_during_key_walk_releases_scratch_with_original_cause() {
             },
             Err(MonitorPreparationError::Cancelled(CancelCause::Deadline))
         ));
-        assert_eq!(budget.callers(), 1); // Root pushed, scratch allocated, then cancelled.
+        assert_eq!(budget.value_occurrences(), u64::MAX);
         assert_eq!(budget.storage(), retained);
         let bytes = arena.capacity();
         drop(arena);
@@ -205,7 +200,7 @@ fn denied_reservations_and_invalid_releases_preserve_live_counts() {
     let cancel = Cancel::new();
     let mut budget = Budget::new(
         MonitorPreparationLimits {
-            callers: 10,
+            value_occurrences: 10,
             storage: 32,
         },
         &cancel,
@@ -213,11 +208,9 @@ fn denied_reservations_and_invalid_releases_preserve_live_counts() {
     let arena = retain_arena(&mut budget, 32);
     assert!(matches!(
         budget.reserve_storage(1),
-        Err(MonitorPreparationError::Storage {
-            limit: 32,
-            consumed: 32,
-            next: 1,
-        })
+        Err(MonitorPreparationError::BoundedStop(
+            filament_exact::Stop::Physical(_)
+        ))
     ));
     assert!(matches!(
         budget.release_storage(33),
@@ -257,45 +250,45 @@ fn native_key() -> filament_exact::NodeKey {
 
 #[ix_trace_rs::trace("FR-015-AC-15")]
 #[test]
-fn native_key_inspection_counts_one_value_and_releases_all_scratch() {
+fn native_key_inspection_checks_value_bound_and_releases_all_scratch() {
     let key = native_key();
     let cancel = Cancel::new();
     let mut exact = Budget::new(
         MonitorPreparationLimits {
-            callers: 3,
+            value_occurrences: 3,
             storage: 64,
         },
         &cancel,
     );
     exact.inspect(&key).unwrap();
-    assert_eq!(exact.callers(), 3);
+    assert_eq!(exact.value_occurrences(), 3);
     assert_eq!(exact.storage(), 0);
     let mut one_under = Budget::new(
         MonitorPreparationLimits {
-            callers: 2,
+            value_occurrences: 0,
             storage: 64,
         },
         &cancel,
     );
     assert!(matches!(
         one_under.inspect(&key),
-        Err(MonitorPreparationError::CallerCount {
-            limit: 2,
-            consumed: 2,
-            next: 1,
-        })
+        Err(MonitorPreparationError::BoundedStop(
+            filament_exact::Stop::ValueLimit { bound: 0, .. }
+        ))
     ));
     assert_eq!(one_under.storage(), 0);
     let mut denied = Budget::new(
         MonitorPreparationLimits {
-            callers: 39,
+            value_occurrences: 39,
             storage: 0,
         },
         &cancel,
     );
     assert!(matches!(
         denied.inspect(&key),
-        Err(MonitorPreparationError::Storage { consumed: 0, .. })
+        Err(MonitorPreparationError::BoundedStop(
+            filament_exact::Stop::Physical(_)
+        ))
     ));
     assert_eq!(denied.storage(), 0);
 }
@@ -315,7 +308,7 @@ fn current_owner_boundary_operands_count_as_one_caller_value() {
         ordinal: 0,
     };
     let limits = MonitorPreparationLimits {
-        callers: u64::MAX,
+        value_occurrences: u64::MAX,
         storage: u64::MAX,
     };
     let mut slot_budget = Budget::new(limits, &cancel);
@@ -326,21 +319,22 @@ fn current_owner_boundary_operands_count_as_one_caller_value() {
     index_budget
         .inspect(&index)
         .expect("inspect native document index");
-    assert_eq!(slot_budget.callers(), index_budget.callers());
+    assert_eq!(
+        slot_budget.value_occurrences(),
+        index_budget.value_occurrences()
+    );
     assert_eq!(slot_budget.storage(), 0);
     let mut limited = Budget::new(
         MonitorPreparationLimits {
-            callers: slot_budget.callers() - 1,
+            value_occurrences: 0,
             ..limits
         },
         &cancel,
     );
     assert!(matches!(
         limited.inspect(&node),
-        Err(MonitorPreparationError::CallerCount {
-            limit: 1,
-            consumed: 1,
-            next: 1,
-        })
+        Err(MonitorPreparationError::BoundedStop(
+            filament_exact::Stop::ValueLimit { bound: 0, .. }
+        ))
     ));
 }

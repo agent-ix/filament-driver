@@ -7,29 +7,29 @@
 //! still run the real functions.
 
 use filament_contract_codegen::{
-    generate_routed, negotiate_contract_package, BackendKind, BackendProviderEnvelope,
-    ContractItemSettlement, ContractNegotiationError, ContractRequestPosition, GenerationContexts,
-    NegotiationDescriptor, RoutedGeneration, RoutedGenerationError, RoutedGenerationItem,
+    BackendKind, BackendProviderEnvelope, ContractItemSettlement, ContractNegotiationError,
+    ContractRequestPosition, GenerationContexts, NegotiationDescriptor, RoutedGeneration,
+    RoutedGenerationError, RoutedGenerationItem, generate_routed, negotiate_contract_package,
 };
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2, ContractPackageV1,
+    CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedPackageV2, ContractPackageV1, read_checked_package,
 };
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
+use fsl_foundation::diagnostic::StageFailure;
 use fsl_model_intake::ModelPackageInput;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::export::{BoundItem, ExportRefusal};
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_engine::spine::{check, package};
 use fsl_replay_spine::spine::{
-    parse, refusal_or_fault, select, AdmittedModels, CheckedUnit, DependencyInput, EmittedUnit,
-    FrontEndFailure, ParseRequest, SpineStage,
+    AdmittedModels, CheckedUnit, DependencyInput, EmittedUnit, FrontEndFailure, ParseRequest,
+    SpineStage, parse, refusal_or_fault, select,
 };
-use fsl_route::routing::{route, RouteDisposition};
 use fsl_route::Candidate;
+use fsl_route::routing::{RouteDisposition, route};
 use fsl_semantics_check::check::RequirementMap;
 use ix_trace_rs::implements;
 
@@ -309,11 +309,11 @@ impl Upstream for NativeRouteFslCg {
 mod tests {
     use filament_exact::CancelCause;
     use filament_semantic_value::catalog::InternalFault;
-    use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
     use fsl_foundation::Setting;
+    use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
     use fsl_replay_spine::spine::CompileRefusal;
 
-    use super::{driver_refusal, DriverFault, DriverRefusal, LifecycleOperation, SpineStage};
+    use super::{DriverFault, DriverRefusal, LifecycleOperation, SpineStage, driver_refusal};
     use crate::{DriverStage, OutcomeKind};
 
     const OPERATIONS: [(LifecycleOperation, SpineStage); 4] = [
@@ -363,19 +363,12 @@ mod tests {
 
     /// Trace: FR-001-AC-5
     #[test]
-    fn lifecycle_limits_preserve_fsl_payload_cause_and_field_stage() {
-        for (setting, expected_stage, code) in [
-            (
-                Setting::S1InputBytes,
-                SpineStage::Source,
-                "stage_limit_exceeded/input-bytes-exceeded",
-            ),
-            (
-                Setting::S3WorkUnits,
-                SpineStage::Check,
-                "stage_limit_exceeded/work-budget-exceeded",
-            ),
-        ] {
+    fn lifecycle_size_limits_preserve_fsl_payload_cause_and_field_stage() {
+        for (setting, expected_stage, code) in [(
+            Setting::S1InputBytes,
+            SpineStage::Source,
+            "stage_limit_exceeded/input-bytes-exceeded",
+        )] {
             let expected = LimitExceeded::new(setting, 8, 9);
             for (operation, _) in OPERATIONS {
                 let refusal = driver_refusal(StageFailure::Limit(expected.clone()), operation);

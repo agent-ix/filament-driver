@@ -10,11 +10,11 @@
 
 use std::sync::Arc;
 
-use filament_driver::{build_linked_providers, build_registry, GenerateDriver, ProviderManifest};
+use filament_driver::{GenerateDriver, ProviderManifest, build_linked_providers, build_registry};
 use filament_exact::Cancel;
 use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// A linked Kani descriptor that advertises temporal satisfaction.
 fn kani_registry() -> filament_driver::LinkedProviders<'static> {
@@ -169,7 +169,7 @@ fn package_route_result_to(
             "program":{"source":{"file":"unit.native","authority":"agent-ix",
                 "identity":"test:claims","document":"Claims","formal_revision":1}},
             "handoff":{"directory":"handoff","package_name":"test:claims",
-                "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+                "native_join":{"storage":16777216_u64}}
         }})
         .to_string(),
     )
@@ -471,7 +471,7 @@ fn compile_handoff(directory: &std::path::Path) {
         "program":{"source":source_reference()},
         "clocks":{"events":{"kind":"event_position","sequence_authority":"events"}},
         "handoff":{"directory":"handoff","package_name":"qsl4100:generate-route",
-            "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+            "native_join":{"storage":16777216_u64}}
     }});
     let compile_path = directory.join("compile.json");
     std::fs::write(&compile_path, serde_json::to_vec(&compile_request).unwrap())
@@ -571,9 +571,11 @@ fn selected_backend_without_a_generator_for_target_settles_unsupported_without_a
     assert_ac6_diagnostic(item, "temporal-satisfaction", Some("kani"), "aot-crate");
     assert!(item["artifacts"].as_array().unwrap().is_empty());
     let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
-    assert!(occurrence["node"]
-        .as_str()
-        .is_some_and(|node| !node.is_empty()));
+    assert!(
+        occurrence["node"]
+            .as_str()
+            .is_some_and(|node| !node.is_empty())
+    );
     assert_eq!(occurrence["role"], "claim");
     assert_eq!(occurrence["ordinal"], 0);
 }
@@ -596,9 +598,11 @@ fn empty_candidate_settlement_retains_the_authenticated_claim_occurrence() {
     assert_eq!(item["result"], "unsupported");
     assert_ac6_diagnostic(item, "temporal-satisfaction", None, "proof-harness");
     let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
-    assert!(occurrence["node"]
-        .as_str()
-        .is_some_and(|node| !node.is_empty()));
+    assert!(
+        occurrence["node"]
+            .as_str()
+            .is_some_and(|node| !node.is_empty())
+    );
     assert_eq!(occurrence["role"], "claim");
     assert_eq!(occurrence["ordinal"], 0);
 }

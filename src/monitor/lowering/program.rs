@@ -19,7 +19,7 @@ use filament_exact::Cancel;
 use filament_exact::{Integer, MemberId, MemberOwner, ValueType};
 use filament_semantic_value::declaration::CheckedEquality;
 
-use super::{key, operation, Budget, Error, MonitorPreparationLimits};
+use super::{Budget, Error, MonitorPreparationLimits, key, operation};
 use crate::monitor::ClosureFacts;
 use crate::monitor_refusal::unsupported_at;
 
@@ -817,8 +817,11 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 }
             }
             "filament.op.collection.fold" => {
-                let [CheckedTerm::Reference { target: sequence }, binding, CheckedTerm::Reference { target: initial }] =
-                    arguments
+                let [
+                    CheckedTerm::Reference { target: sequence },
+                    binding,
+                    CheckedTerm::Reference { target: initial },
+                ] = arguments
                 else {
                     return Err(self.unsupported(node));
                 };

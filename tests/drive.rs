@@ -20,25 +20,25 @@ use std::time::Duration;
 
 use filament_checked::model::capability::Capability;
 use filament_contract_codegen::{
-    generate_routed, BackendKind, BackendProviderEnvelope, Candidates, Cause, ClaimDisposition,
+    BackendKind, BackendProviderEnvelope, Candidates, Cause, ClaimDisposition,
     ContractItemSettlement, ContractNegotiationError, ContractRequestPosition, DerivedDomain,
     EnvelopeRefusal, GenerationContexts, KaniExecutionEvidence, KaniForm, KaniGenerationContext,
     KaniRequestInput, KaniRunOutcome, KaniSolver, KindOutput, MemoryObservation,
     NegotiationDescriptor, ObligationDisposition, ProofCeilings, RequirementRecords,
     RoutedGeneration, RoutedGenerationError, RoutedGenerationItem, SettlementDisposition,
-    UnsupportedObligation,
+    UnsupportedObligation, generate_routed,
 };
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
     CheckedPackageV2, CheckedTerm, ContractPackageV1,
 };
 use filament_driver::{
-    build_registry, drive, CompileInput, Driven, DriverFault, DriverRefusal, DriverStage, FslCg,
-    GenerationInput, KaniInput, KaniProvider, OutcomeKind, Provider, ProviderItemFailure,
-    ProviderItemResult, ProviderLimits, ProviderManifest, ProviderRequest,
-    RequirementRecordUnresolvedCause, ScalarExecutionInput, Upstream,
+    CompileInput, Driven, DriverFault, DriverRefusal, DriverStage, FslCg, GenerationInput,
+    KaniInput, KaniProvider, OutcomeKind, Provider, ProviderItemFailure, ProviderItemResult,
+    ProviderLimits, ProviderManifest, ProviderRequest, RequirementRecordUnresolvedCause,
+    ScalarExecutionInput, Upstream, build_registry, drive,
 };
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass, ValueLimits};
 use filament_exact::{Integer, Value};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::BackendId;
@@ -46,12 +46,12 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::spine_stage::SpineStage;
 use fsl_replay_spine::spine::{
-    check, default_accounting, package, parse, select, Call as FslCall, CallArgument, CheckedUnit,
-    CompileRefusal, DependencyInput, EmittedUnit, PackageEmissionLimits, ParseRequest,
+    Call as FslCall, CallArgument, CheckedUnit, CompileRefusal, DependencyInput, EmittedUnit,
+    PackageEmissionLimits, ParseRequest, check, default_accounting, package, parse, select,
 };
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{
-    descriptor_from_manifest, Candidate, ManifestMembers, ProviderOrigin, RegistrationCause,
+    Candidate, ManifestMembers, ProviderOrigin, RegistrationCause, descriptor_from_manifest,
 };
 use fsl_semantics_model::model::key::PopulationKey;
 use fsl_semantics_model::model::object_environment::ObjectEnvironment;
@@ -209,7 +209,9 @@ static OVERFLOW_UNIT: LazyLock<String> = LazyLock::new(shared_units::overflow_un
 /// comparison, so this unit has two requirement records in FSL occurrence-key
 /// order: the guard first and the `+` second for this checked package.
 static DEAD_BRANCH_UNIT: LazyLock<String> = LazyLock::new(|| {
-    unit("function unreachable_branch using v(x: Int[0, 9]): Int[0, 10] pure { if x > 20 then x + 100 else 0 }\n")
+    unit(
+        "function unreachable_branch using v(x: Int[0, 9]): Int[0, 10] pure { if x > 20 then x + 100 else 0 }\n",
+    )
 });
 
 /// RR-16: the same `x + 1` node is requested at two occurrences whose
@@ -1308,10 +1310,12 @@ fn all_export_refusals_send_zero_item_request_to_cg() {
     assert!(driven.settlements.is_empty());
     assert!(driven.generation().items.is_empty());
     assert!(recorder.calls().contains(&Call::Negotiate { items: 0 }));
-    assert!(!recorder
-        .calls()
-        .iter()
-        .any(|call| matches!(call, Call::Generate { .. })));
+    assert!(
+        !recorder
+            .calls()
+            .iter()
+            .any(|call| matches!(call, Call::Generate { .. }))
+    );
 }
 
 #[test]
@@ -1558,9 +1562,13 @@ fn direct_generation(
         }),
     };
     let source = recorder.source.borrow();
-    let mut budget = filament_contract_model::NativeJoinBudget::new(16_000_000, 1_000_000);
     let cancel = Cancel::new();
-    let mut generation = filament_contract_codegen::GenerationContext::new(&mut budget, &cancel);
+    let mut value_limits = ValueLimits::default();
+    value_limits.value_occurrences = 16_000_000;
+    let mut generation = filament_contract_codegen::GenerationContext::new(
+        Bounds::new(value_limits, cancel.clone()),
+        StorageBudget::new(StorageClass::Workspace, 1_000_000),
+    );
     generate_routed(
         &mut generation,
         source.as_deref().expect("negotiation retained its source"),
@@ -2165,12 +2173,12 @@ fn foreign_admitted_source_is_refused_by_negotiation_and_generation() {
             &recorder.envelope(),
         )
         .expect_err("a foreign source must not negotiate the original lowering");
-    let mut generation_budget =
-        filament_contract_model::NativeJoinBudget::new(16_000_000, 1_000_000);
     let generation_cancel = Cancel::new();
+    let mut generation_limits = ValueLimits::default();
+    generation_limits.value_occurrences = 16_000_000;
     let mut generation_context = filament_contract_codegen::GenerationContext::new(
-        &mut generation_budget,
-        &generation_cancel,
+        Bounds::new(generation_limits, generation_cancel.clone()),
+        StorageBudget::new(StorageClass::Workspace, 1_000_000),
     );
     let generation = FslCg
         .generate(
@@ -2298,16 +2306,19 @@ fn tc_006_rr16_preserves_each_occurrence_conversion_context() {
     let (position_pairs, remainder) = positions.as_chunks::<2>();
     assert!(remainder.is_empty(), "positions are grouped into pairs");
     for pair in position_pairs {
-        let [ContractRequestPosition::DriverItem {
-            node_id,
-            result_selection:
-                filament_contract_codegen::ContractDriverResultSelection::OwnResult {
-                    application,
-                    conversion: Some(conversion),
-                },
-        }, ContractRequestPosition::ContextRoot {
-            node_id: context_root,
-        }] = pair
+        let [
+            ContractRequestPosition::DriverItem {
+                node_id,
+                result_selection:
+                    filament_contract_codegen::ContractDriverResultSelection::OwnResult {
+                        application,
+                        conversion: Some(conversion),
+                    },
+            },
+            ContractRequestPosition::ContextRoot {
+                node_id: context_root,
+            },
+        ] = pair
         else {
             panic!("each driver add is followed by its direct narrow root: {pair:?}");
         };
@@ -3188,11 +3199,11 @@ fn tc_004_command_level_refusals_are_typed() {
         },
         {
             let mut limits = SpineLimits::default();
-            limits.checking = limits.checking.with_work_budget(1);
+            limits.checking = limits.checking.with_input_bytes(1);
             (
                 limits,
                 SpineStage::Check,
-                "stage_limit_exceeded/work-budget-exceeded",
+                "stage_limit_exceeded/input-bytes-exceeded",
             )
         },
     ] {
@@ -4000,12 +4011,16 @@ fn a_routed_item_without_a_record_refuses_before_generation() {
     assert_eq!(refusal.stage(), DriverStage::Generation);
     assert_eq!(refusal.kind(), OutcomeKind::Fault);
     let calls = recorder.calls();
-    assert!(calls
-        .iter()
-        .any(|call| matches!(call, Call::Negotiate { .. })));
-    assert!(!calls
-        .iter()
-        .any(|call| matches!(call, Call::Generate { .. })));
+    assert!(
+        calls
+            .iter()
+            .any(|call| matches!(call, Call::Negotiate { .. }))
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|call| matches!(call, Call::Generate { .. }))
+    );
 }
 
 fn rekey(
@@ -4216,15 +4231,19 @@ fn a_bound_operation_contract_item_projects_none_and_raises_no_fault() {
         "the function writes a value-validity record"
     );
     // The operation-contract item is not routed and not generated.
-    assert!(driven
-        .routed
-        .iter()
-        .all(|routed| routed.request_index != other));
-    assert!(driven
-        .generation()
-        .items
-        .iter()
-        .all(|item| item.request_index != other));
+    assert!(
+        driven
+            .routed
+            .iter()
+            .all(|routed| routed.request_index != other)
+    );
+    assert!(
+        driven
+            .generation()
+            .items
+            .iter()
+            .all(|item| item.request_index != other)
+    );
     // Its position carries no guard root: nothing but its own item position.
     let (_, positions) = recorder.generation_input();
     let mut spans: Vec<usize> = Vec::new();
@@ -4310,9 +4329,11 @@ fn two_capabilities_at_one_occurrence_project_only_the_value_validity_record() {
             .requirements()
             .clone(),
     );
-    assert!(rewritten
-        .get_kind(key, Capability::OperationContract)
-        .is_some());
+    assert!(
+        rewritten
+            .get_kind(key, Capability::OperationContract)
+            .is_some()
+    );
     assert!(rewritten.get_kind(key, Capability::ValueValidity).is_some());
 
     // RequirementRecords holds exactly the value-validity fields.

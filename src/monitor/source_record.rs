@@ -2,15 +2,14 @@
 //! Authentic FSL source-record witnesses joined to their own strict IR admission.
 
 use filament_contract_model::{
-    read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageHostAllocationFailed, CheckedPackageIncomplete, CheckedPackageReadLimits,
-    CheckedPackageRefusal, CheckedPackageV2, ExactTypeProjection, ExactTypeProjectionError,
-    NativeJoinBudget, SelectedExactIdentities, SelectedSourceRecordMemberRow,
-    SelectedSourceRecordRow,
+    CheckedPackageRefusal, CheckedPackageV2, ExactTypeProjection, ExactTypeProjectionBoundedError,
+    SelectedExactIdentities, SelectedSourceRecordMemberRow, SelectedSourceRecordRow,
 };
 use fsl_package_base::Emission;
 
-use super::request::MonitorPreparationLimits;
+use filament_exact::{Bounds, StorageBudget};
 
 /// Stable disposition of an independent source-record admission failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,6 +24,8 @@ pub enum SourceRecordAdmissionErrorCode {
     Internal,
     /// Native source-record joining failed or exhausted its allowance.
     Join,
+    /// Caller cancellation or storage stopped the bounded operation.
+    Stopped,
 }
 
 impl SourceRecordAdmissionErrorCode {
@@ -34,6 +35,7 @@ impl SourceRecordAdmissionErrorCode {
             Self::ReadRefused => "read_refused",
             Self::ReadIncomplete => "read_incomplete",
             Self::Join => "join",
+            Self::Stopped => "stopped",
             Self::CatalogUnavailable => "catalog_unavailable",
             Self::Internal => "internal",
         }
@@ -47,6 +49,7 @@ impl SourceRecordAdmissionErrorCode {
             Self::CatalogUnavailable,
             Self::Internal,
             Self::Join,
+            Self::Stopped,
         ]
     }
 
@@ -76,7 +79,10 @@ pub enum SourceRecordAdmissionError {
     HostAllocationFailed(CheckedPackageHostAllocationFailed),
     /// The native join's original error, including resource cause and source locus.
     #[error("source-record witness join failed: {0}")]
-    Join(#[source] ExactTypeProjectionError),
+    Join(#[source] ExactTypeProjectionBoundedError),
+    /// The caller's original bounded execution stop.
+    #[error("source-record admission stopped: {0}")]
+    Stopped(filament_exact::Stop),
 }
 
 impl SourceRecordAdmissionError {
@@ -86,6 +92,7 @@ impl SourceRecordAdmissionError {
             Self::ReadRefused(_) => SourceRecordAdmissionErrorCode::ReadRefused,
             Self::ReadIncomplete(_) => SourceRecordAdmissionErrorCode::ReadIncomplete,
             Self::Join(_) => SourceRecordAdmissionErrorCode::Join,
+            Self::Stopped(_) => SourceRecordAdmissionErrorCode::Stopped,
             Self::CatalogUnavailable(_) => SourceRecordAdmissionErrorCode::CatalogUnavailable,
             Self::HostAllocationFailed(_) => SourceRecordAdmissionErrorCode::Internal,
         }
@@ -116,16 +123,16 @@ impl AdmittedSourceRecords {
 
     /// Project an independently selected node using this owner's authentic rows.
     ///
-    /// `budget` is the caller's shared visit and storage allowance.
-    /// Native success visit counts and errors remain unchanged; it is not a
-    /// preparation-wide receipt.
+    /// `bounds` and `storage` are the request's shared owners.
+    /// The original bounded projection stop or refusal is preserved.
     pub fn project(
         &self,
         node: &CheckedNodeId,
-        budget: &mut NativeJoinBudget,
-    ) -> Result<ExactTypeProjection, ExactTypeProjectionError> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ExactTypeProjection, ExactTypeProjectionBoundedError> {
         self.package
-            .project_exact_type(node, &self.identities, budget)
+            .project_exact_type_bounded(node, &self.identities, bounds, storage)
     }
 }
 
@@ -135,18 +142,23 @@ impl AdmittedSourceRecords {
 /// evidence; model-dependent callers extend it with original domain documents
 /// through the native insertion API. IR validates those inputs.
 ///
-/// IR owns reader limits. The explicit caller-count and storage limits are charged by
-/// the native join; row materialization and producer acquisition are outside
-/// that allowance. This separate join budget does not establish cumulative
-/// cumulative preparation counts or complete storage qualification.
+/// IR owns reader size limits. The caller's value and storage owners are
+/// shared with both strict reading and the native join.
 /// No caller-created row or separately admitted package supplies authority.
 pub fn admit_source_records(
     emission: &Emission,
     evidence: &CheckedPackageEvidence,
     read_limits: CheckedPackageReadLimits,
-    join_limits: MonitorPreparationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<AdmittedSourceRecords, SourceRecordAdmissionError> {
-    let package = match read_checked_package(emission.package().bytes(), read_limits, evidence) {
+    let package = match filament_contract_model::read_checked_package_bounded(
+        emission.package().bytes(),
+        read_limits,
+        evidence,
+        bounds,
+        storage,
+    ) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
         CheckedPackageDispatchResult::Refused(error) => {
             return Err(SourceRecordAdmissionError::ReadRefused(Box::new(error)));
@@ -159,6 +171,9 @@ pub fn admit_source_records(
         }
         CheckedPackageDispatchResult::Incomplete(error) => {
             return Err(SourceRecordAdmissionError::ReadIncomplete(error));
+        }
+        CheckedPackageDispatchResult::Stopped(stop) => {
+            return Err(SourceRecordAdmissionError::Stopped(stop));
         }
     };
     let rows = emission
@@ -184,9 +199,8 @@ pub fn admit_source_records(
                 })
                 .collect(),
         });
-    let mut budget = NativeJoinBudget::new(join_limits.callers, join_limits.storage);
     let identities = SelectedExactIdentities::empty()
-        .with_source_record_rows(&package, rows, &mut budget)
+        .with_source_record_rows_bounded(&package, rows, bounds, storage)
         .map_err(SourceRecordAdmissionError::Join)?;
     Ok(AdmittedSourceRecords {
         package,

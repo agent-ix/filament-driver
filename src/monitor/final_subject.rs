@@ -2,16 +2,16 @@
 //! Bind an original FSL subject through its owner's final declaration lookup.
 
 use filament_contract_model::{
-    read_checked_package, CheckedNodeId, CheckedOccurrenceRole, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedNodeId, CheckedOccurrenceRole, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, read_checked_package,
 };
 use filament_exact::Cancel;
 use fsl_package_base::Emission;
 use fsl_replay_engine::monitor_plan::MonitorSubject;
 
 use super::{
-    budget::Budget, selection, AdmittedMonitorClockSelection, AdmittedMonitorSelection,
-    MonitorPreparationError as Error, MonitorPreparationRequest, MonitorSelectionField as Field,
+    AdmittedMonitorClockSelection, AdmittedMonitorSelection, MonitorPreparationError as Error,
+    MonitorPreparationRequest, MonitorSelectionField as Field, budget::Budget, selection,
 };
 
 /// An original native subject joined to one final immutable admitted selection.
@@ -27,7 +27,7 @@ pub struct AdmittedMonitorFinalSubject<'a> {
 }
 
 impl<'a> AdmittedMonitorFinalSubject<'a> {
-    /// Verified partial selection and its actual driver caller-count prefix.
+    /// Verified partial selection and its caller-owned value bounds.
     pub fn selection(&self) -> &AdmittedMonitorSelection<'a> {
         &self.selection
     }
@@ -43,7 +43,7 @@ impl<'a> AdmittedMonitorFinalSubject<'a> {
     pub fn declaration(&self) -> &'a CheckedNodeId {
         self.declaration
     }
-    /// Continue native clock admission without resetting the driver caller-count prefix.
+    /// Continue native clock admission with the same bounds and storage owners.
     ///
     /// Current Timed emissions read their native model-time source.
     /// Mapping success never supplies or derives a clock configuration.
@@ -79,7 +79,7 @@ pub fn admit_monitor_final_subject<'a>(
     let admitted = match read_checked_package(emission.package().bytes(), read_limits, evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
         CheckedPackageDispatchResult::Refused(native) => {
-            return Err(Error::EmissionRefused(Box::new(native)))
+            return Err(Error::EmissionRefused(Box::new(native)));
         }
         CheckedPackageDispatchResult::CatalogUnavailable(native) => {
             return Err(Error::CatalogUnavailable(native));
@@ -88,7 +88,7 @@ pub fn admit_monitor_final_subject<'a>(
             return Err(Error::HostAllocationFailed(failure));
         }
         CheckedPackageDispatchResult::Incomplete(native) => {
-            return Err(Error::EmissionIncomplete(Box::new(native)))
+            return Err(Error::EmissionIncomplete(Box::new(native)));
         }
     };
     budget.visit(0)?;

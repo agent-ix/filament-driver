@@ -81,7 +81,7 @@ mod tests {
         let cancel = Cancel::new();
         let mut budget = Budget::new(
             MonitorPreparationLimits {
-                callers: 1,
+                value_occurrences: 1,
                 storage: 4096,
             },
             &cancel,
@@ -90,9 +90,13 @@ mod tests {
         let before_storage = budget.storage();
 
         let result = push(&mut values, 99, &mut budget, &mut reservation);
-        assert!(
-            matches!(result, Err(Error::CallerCount { limit: 1, consumed: 1, next }) if next == u64::try_from(before.len()).unwrap())
-        );
+        assert!(matches!(
+            result,
+            Err(Error::BoundedStop(filament_exact::Stop::ValueLimit {
+                bound: 1,
+                ..
+            }))
+        ));
         assert_eq!(values, before);
         assert_eq!(values.capacity(), capacity);
         assert_eq!(values.as_ptr(), pointer);

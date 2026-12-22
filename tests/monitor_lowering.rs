@@ -2,19 +2,21 @@
 //! Real ordinary-source scalar lowering; no monitor Program or runtime construction claim.
 
 use filament_contract_model::{
-    read_checked_package, CheckedCallableIdentity, CheckedNodeId, CheckedPackageDispatchResult,
-    CheckedPackageReadLimits, NativeJoinBudget, SelectedExactIdentities,
+    CheckedCallableIdentity, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits,
+    SelectedExactIdentities, read_checked_package,
 };
 use filament_contract_runtime::monitor::{FunctionId, Operation};
 use filament_driver::monitor::{
-    lowering::lower_scalar_functions, MonitorPreparationError, MonitorPreparationLimits,
+    MonitorPreparationError, MonitorPreparationLimits, lowering::lower_scalar_functions,
 };
-use filament_exact::{OrderingOperator, ValueType};
-use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
+use filament_exact::{
+    Bounds, Cancel, CancelCause, OrderingOperator, StorageBudget, StorageClass, ValueLimits,
+    ValueType,
+};
+use fsl_foundation::{SourceIdentity, node_wire::node_key_to_json};
 use fsl_model_intake::package_input;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
-use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
-use filament_exact::{Cancel, CancelCause};
+use fsl_replay_spine::spine::{DependencyInput, ParseRequest, check, parse, select};
 use ix_trace_rs::trace;
 
 /// These native views are acquired in explicit setup, outside any assembly
@@ -75,16 +77,12 @@ function combineTwo using v(a: Integer, b: Integer): Integer pure { a + b }
         .iter()
         .chain([&first.body, &originals[0], &originals[1]])
     {
-        let mut budget = NativeJoinBudget::new(10_000, u64::MAX);
+        let (bounds, storage) = owners(10_000, u64::MAX);
         let projected = package
-            .project_exact_type(node, &identities, &mut budget)
+            .project_exact_type_bounded(node, &identities, &bounds, &storage)
             .expect("native projection of each actual primitive semantic type");
         assert_eq!(projected.node(), node);
         assert_eq!(projected.value_type(), &ValueType::Integer);
-        assert!(
-            projected.work() > 0,
-            "native type read carries its own work receipt"
-        );
     }
 }
 
@@ -148,8 +146,8 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
         other => panic!("strict IR admission of the original emission: {other:?}"),
     };
     let limits = allowances();
-    let mut budget = NativeJoinBudget::new(limits.work, limits.storage);
-    let identities = SelectedExactIdentities::from_stage_rows(
+    let (bounds, storage) = owners(10_000_000, limits.storage);
+    let identities = SelectedExactIdentities::from_stage_rows_bounded(
         &package,
         emission
             .emission()
@@ -161,7 +159,8 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
             .selected_exact_field_rows()
             .iter()
             .cloned(),
-        &mut budget,
+        &bounds,
+        &storage,
     )
     .expect("the native owner joins the actual producer's primitive setup rows");
     Fixture {
@@ -208,9 +207,17 @@ const SCALAR_NAMES: &[&str] = &[
 
 fn allowances() -> MonitorPreparationLimits {
     MonitorPreparationLimits {
-        work: 10_000_000,
         storage: 10_000_000,
     }
+}
+
+fn owners(value_occurrences: u64, storage: u64) -> (Bounds, StorageBudget) {
+    let mut values = ValueLimits::default();
+    values.value_occurrences = value_occurrences;
+    (
+        Bounds::new(values, Cancel::new()),
+        StorageBudget::new(StorageClass::Workspace, storage),
+    )
 }
 
 fn original_key(
@@ -480,14 +487,16 @@ function letValue using v(a: Integer): Integer pure { let x = a in x + a }
         "agent-ix/scalar-healthy-after-refusal",
         SCALAR_NAMES,
     );
-    assert!(lower_scalar_functions(
-        &healthy.package,
-        &healthy.originals[..1],
-        &healthy.identities,
-        allowances(),
-        &Cancel::new()
-    )
-    .is_ok());
+    assert!(
+        lower_scalar_functions(
+            &healthy.package,
+            &healthy.originals[..1],
+            &healthy.identities,
+            allowances(),
+            &Cancel::new()
+        )
+        .is_ok()
+    );
 }
 
 #[trace("FR-017-AC-5")]
@@ -499,14 +508,8 @@ fn independent_component_stops_and_package_scoping_remain_native() {
         lower_scalar_functions(&fixture.package, roots, &fixture.identities, limits, cancel)
     };
     assert!(matches!(
-        call(
-            MonitorPreparationLimits {
-                work: 0,
-                ..allowances()
-            },
-            &Cancel::new()
-        ),
-        Err(MonitorPreparationError::Work { limit: 0, .. })
+        call(MonitorPreparationLimits { storage: 0 }, &Cancel::new()),
+        Err(MonitorPreparationError::Storage { limit: 0, .. })
     ));
     assert!(matches!(
         call(
@@ -620,10 +623,10 @@ function boundedValue using v(a: Int[0, 9], b: Int[0, 9]): Integer pure { a + b 
         .source_callable(&fixture.originals[0], 100_000)
         .unwrap();
     let parameter = &read.callable().unwrap().parameters[0];
-    let mut budget = NativeJoinBudget::new(100_000, u64::MAX);
+    let (bounds, storage) = owners(100_000, u64::MAX);
     let projection = fixture
         .package
-        .project_exact_type(parameter, &fixture.identities, &mut budget)
+        .project_exact_type_bounded(parameter, &fixture.identities, &bounds, &storage)
         .unwrap();
     assert!(matches!(projection.value_type(), ValueType::Int(_)));
     let result = lower_scalar_functions(
@@ -719,10 +722,10 @@ function mixedValue using v(unused: Integer, flag: Boolean, retainedNumber: Inte
     let expected = vec![ValueType::Integer, ValueType::Boolean, ValueType::Integer];
     assert_eq!(callable.parameters.len(), expected.len());
     for (parameter, expected) in callable.parameters.iter().zip(&expected) {
-        let mut budget = NativeJoinBudget::new(100_000, u64::MAX);
+        let (bounds, storage) = owners(100_000, u64::MAX);
         let native = fixture
             .package
-            .project_exact_type(parameter, &fixture.identities, &mut budget)
+            .project_exact_type_bounded(parameter, &fixture.identities, &bounds, &storage)
             .unwrap();
         assert_eq!(native.value_type(), expected);
     }

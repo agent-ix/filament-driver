@@ -2,7 +2,7 @@
 //! Native analysis qualification through the production Driver host.
 
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -340,15 +340,17 @@ fn native_analysis_host_keeps_full_assembly_and_same_build_subject_version() {
     assert_eq!(failed.outcome.code, 1, "{}", failed.outcome.stdout);
     assert_eq!(document["parts"][0]["result"], "passed");
     assert_eq!(document["parts"][2]["result"], "failed");
-    assert!(document["parts"][2]["failures"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|failure| {
-            failure.as_str().is_some_and(|failure| {
-                failure.contains("parity/jit") && failure.contains("ReferenceFault")
+    assert!(
+        document["parts"][2]["failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|failure| {
+                failure.as_str().is_some_and(|failure| {
+                    failure.contains("parity/jit") && failure.contains("ReferenceFault")
+                })
             })
-        }));
+    );
 }
 
 #[test]

@@ -19,8 +19,8 @@ use filament_semantic_value::{
 };
 
 use super::{
-    closure::ClosureFacts, lowering::node_key, MonitorPreparationError as Error,
-    MonitorPreparationLimits,
+    MonitorPreparationError as Error, MonitorPreparationLimits, closure::ClosureFacts,
+    lowering::node_key,
 };
 
 #[cfg(test)]
@@ -190,8 +190,8 @@ pub fn build_type_environment(
     let environment = TypeEnvironment::bounded_with_cancel(
         composites,
         [],
-        // Caller counts do not become environment work units. Its own named
-        // environment bound remains at the owner's default.
+        // The environment keeps its own value limits; monitor preparation's
+        // shared bounds are applied to its native reads and retained storage.
         TypeEnvironmentLimits::default(),
         cancel,
     )

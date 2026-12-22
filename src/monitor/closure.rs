@@ -2,17 +2,16 @@
 //! Phases P1 and P3 to P6 of monitor preparation: admit the plan authority and
 //! read the selected type closure from one final emission.
 //!
-//! One fresh native join budget, sized from the caller-count limit and storage
-//! bound, pays FSL authority admission, the FSL row adapters and IR's closure
-//! read. Nothing here is an executable program.
+//! One caller-owned Bounds and StorageBudget pair flows through FSL authority
+//! admission, row adapters and IR closure reading. Nothing here is executable.
 
 use filament_contract_model::{
-    CheckedOccurrence, CheckedOccurrenceRole, NativeJoinBudget, NativeJoinLocus,
-    NativeJoinLocusSource, SelectedMonitorAuthorityRow, SelectedMonitorClosureRows,
-    SelectedMonitorTimeSource, SelectedMonitorTypeClosure, SelectedSourceCollectionRow,
-    SelectedSourceRecordRow, SelectedSourceTupleRow, SelectedSourceUnionRow,
+    CheckedOccurrence, CheckedOccurrenceRole, NativeJoinLocus, NativeJoinLocusSource,
+    SelectedMonitorAuthorityRow, SelectedMonitorClosureRows, SelectedMonitorTimeSource,
+    SelectedMonitorTypeClosure, SelectedSourceCollectionRow, SelectedSourceRecordRow,
+    SelectedSourceTupleRow, SelectedSourceUnionRow,
 };
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 use filament_observation::authority::progress;
 use fsl_analyze::monitor_root::{
     AdmittedPlanAuthority, PlanAuthoritySelection, PlanAuthorityValidationCaps, PlanRoot,
@@ -29,7 +28,8 @@ use super::{MonitorPreparationError as Error, MonitorPreparationLimits};
 /// inside a scope rather than stored next to them.
 pub struct MonitorClosureRows {
     authority: AdmittedPlanAuthority,
-    budget: NativeJoinBudget,
+    bounds: Bounds,
+    storage: StorageBudget,
     identities: ReadIdentityRows,
     equality: ReadEqualityRows,
     source_collections: Vec<SelectedSourceCollectionRow>,
@@ -66,27 +66,23 @@ pub fn collect_monitor_closure_rows(
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
 ) -> Result<MonitorClosureRows, Error> {
-    let mut budget = NativeJoinBudget::new(limits.callers, limits.storage);
+    let mut value_limits = ValueLimits::default();
+    value_limits.value_occurrences = limits.value_occurrences;
+    let bounds = Bounds::new(value_limits, cancel.clone());
+    let storage = StorageBudget::new(StorageClass::Workspace, limits.storage);
     poll(cancel)?;
     let authority = plan_root
-        .admit_authority(
-            selection,
-            progress,
-            caps,
-            &mut budget,
-            NativeJoinLocus {
-                source: NativeJoinLocusSource::PreparationSelection(0),
-                form: "plan_authority",
-            },
-        )
+        .admit_authority(selection, progress, caps, &bounds, &storage)
         .map_err(|error| Error::Authority(Box::new(error)))?;
     poll(cancel)?;
     let package = authority.admitted_package();
     let emission = authority.root().emission();
-    let identities = fsl_package_read::source_read::identity_rows(emission, package, &mut budget)
-        .map_err(|error| Error::IdentityRows(Box::new(error)))?;
+    let identities =
+        fsl_package_read::source_read::identity_rows(emission, package, &bounds, &storage)
+            .map_err(|error| Error::IdentityRows(Box::new(error)))?;
     poll(cancel)?;
-    let equality = fsl_package_read::source_read::equality_witness(emission, package, &mut budget)?;
+    let equality =
+        fsl_package_read::source_read::equality_witness(emission, package, &bounds, &storage)?;
     poll(cancel)?;
     let mut source_collections = Vec::new();
     for (index, row) in emission
@@ -97,7 +93,8 @@ pub fn collect_monitor_closure_rows(
         poll(cancel)?;
         source_collections.push(fsl_package_base::selected_source_collection_row_to_ir(
             row,
-            &mut budget,
+            &bounds,
+            &storage,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::AdapterRow(index),
                 form: "monitor_source_collection_row",
@@ -106,7 +103,8 @@ pub fn collect_monitor_closure_rows(
     }
     Ok(MonitorClosureRows {
         authority,
-        budget,
+        bounds,
+        storage,
         identities,
         equality,
         source_collections,
@@ -119,9 +117,14 @@ impl MonitorClosureRows {
         &self.authority
     }
 
-    /// The preparation budget after the phases run so far.
-    pub fn budget(&self) -> &NativeJoinBudget {
-        &self.budget
+    /// The same caller-owned value bounds used across every preparation phase.
+    pub fn bounds(&self) -> &Bounds {
+        &self.bounds
+    }
+
+    /// The same caller-owned live storage owner used across every preparation phase.
+    pub fn storage(&self) -> &StorageBudget {
+        &self.storage
     }
 
     /// Build the authority row (P5) and read the closure (P6), then hand the
@@ -169,7 +172,7 @@ impl MonitorClosureRows {
         .map_err(Error::AuthorityRow)?;
         poll(cancel)?;
         let closure = plan
-            .project_selected_type_closure(
+            .project_selected_type_closure_bounded(
                 SelectedMonitorClosureRows {
                     declarations: self.identities.declarations(),
                     fields: self.identities.fields(),
@@ -188,9 +191,17 @@ impl MonitorClosureRows {
                     equality_facts: self.equality.facts(),
                     authority: &row,
                 },
-                &mut self.budget,
+                &self.bounds,
+                &self.storage,
             )
-            .map_err(|error| Error::Closure(Box::new(error)))?;
+            .map_err(|error| match error {
+                filament_contract_model::SelectedMonitorTypeClosureBoundedError::Refused(error) => {
+                    Error::Closure(Box::new(error))
+                }
+                filament_contract_model::SelectedMonitorTypeClosureBoundedError::Stopped(stop) => {
+                    Error::BoundedStop(stop)
+                }
+            })?;
         let facts = ClosureFacts {
             source_records: self.identities.source_records(),
             source_tuples: emission.selected_source_tuple_rows(),

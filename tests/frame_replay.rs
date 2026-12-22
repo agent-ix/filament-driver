@@ -10,11 +10,11 @@ use filament_contract_codegen::{
     WitnessDecodeLimits,
 };
 use filament_driver::{
-    build_registry, drive, replay_frame_e9, CompileInput, Driven, FrameReplayFailure, FslCg,
-    GenerationInput, KaniInput, ProviderManifest,
+    CompileInput, Driven, FrameReplayFailure, FslCg, GenerationInput, KaniInput, ProviderManifest,
+    build_registry, drive, replay_frame_e9,
 };
-use filament_exact::Cancel;
 use filament_exact::Identifier;
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 use filament_exact::{Origin, Role};
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
@@ -22,8 +22,8 @@ use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::call_site_refusal::ClauseName;
 use fsl_replay_base::shared_wire::request_clocks::RequestClocks;
 use fsl_replay_base::witness::ClaimedChange;
-use fsl_replay_spine::spine::{call_site::CallSiteContext, OperationName};
-use fsl_replay_spine::spine::{default_accounting, DependencyInput};
+use fsl_replay_spine::spine::{DependencyInput, default_accounting};
+use fsl_replay_spine::spine::{OperationName, call_site::CallSiteContext};
 use fsl_semantics_model::model::observation::{DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -226,9 +226,13 @@ impl Fixture {
             })
             .map(|(_, node)| &node.node_id)
             .expect("the original FSL clause selects its admitted document-held node");
-        let mut budget = filament_contract_model::NativeJoinBudget::new(16_000_000, 1_000_000);
         let cancel = Cancel::new();
-        let mut generation = cg::GenerationContext::new(&mut budget, &cancel);
+        let mut value_limits = ValueLimits::default();
+        value_limits.value_occurrences = 16_000_000;
+        let mut generation = cg::GenerationContext::new(
+            Bounds::new(value_limits, cancel.clone()),
+            StorageBudget::new(StorageClass::Workspace, 1_000_000),
+        );
         let harness = cg::generate_state_frame_obligations(
             &mut generation,
             &cg::StateFrameRequest {
@@ -264,7 +268,10 @@ impl Fixture {
             .unwrap()
             .index()
             .get();
-        let transcript = format!("/// Test generated for harness `{}`\n/// Check for `assertion`: \"frame\"\n#[test]\nfn kani_concrete_playback_check_1() {{\n    let concrete_vals: Vec<Vec<u8>> = vec![\n        // 0\n        vec![0, 0, 0, 0, 0, 0, 0, 0],\n    ];\n    kani::concrete_playback_run(concrete_vals, check);\n}}\n", harness.harness_path());
+        let transcript = format!(
+            "/// Test generated for harness `{}`\n/// Check for `assertion`: \"frame\"\n#[test]\nfn kani_concrete_playback_check_1() {{\n    let concrete_vals: Vec<Vec<u8>> = vec![\n        // 0\n        vec![0, 0, 0, 0, 0, 0, 0, 0],\n    ];\n    kani::concrete_playback_run(concrete_vals, check);\n}}\n",
+            harness.harness_path()
+        );
         let clause_identity = located.site.obligation_identity().clone();
         Self {
             unit,
@@ -536,11 +543,13 @@ fn frame_projection_rejects_missing_changed_and_caller_populated_associations() 
         occurrence: fixture.site.frame_occurrence.clone(),
     });
     assert_join_fault(fixture.driven.prepare_frame_replay(inputs));
-    assert!(fixture
-        .driven
-        .request_items
-        .iter()
-        .any(|item| item.occurrence() != &fixture.site.frame_occurrence));
+    assert!(
+        fixture
+            .driven
+            .request_items
+            .iter()
+            .any(|item| item.occurrence() != &fixture.site.frame_occurrence)
+    );
     for item in &fixture.driven.request_items {
         if item.occurrence() == &fixture.site.frame_occurrence {
             continue;

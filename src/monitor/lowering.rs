@@ -8,17 +8,17 @@ mod operation;
 mod program;
 mod storage;
 
-pub use program::{lower_entries, LoweredBodies, LOWER_FRAME_BYTES};
+pub use program::{LOWER_FRAME_BYTES, LoweredBodies, lower_entries};
 
 use filament_contract_model::{
     CheckedCallable, CheckedCallableIdentity, CheckedNodeId, CheckedPackageV2, CheckedTerm,
-    NativeJoinBudget, SelectedExactIdentities,
+    ExactTypeProjectionBoundedError, SelectedExactIdentities,
 };
 use filament_contract_runtime::monitor::{Expression, ExpressionId, Function, FunctionId};
 use filament_exact::Cancel;
 use filament_exact::ValueType;
 
-use super::{budget::Budget, MonitorPreparationError as Error, MonitorPreparationLimits};
+use super::{MonitorPreparationError as Error, MonitorPreparationLimits, budget::Budget};
 use crate::monitor_refusal::unsupported_at;
 
 /// Convert one admitted structural identity to its native key under the
@@ -148,8 +148,12 @@ fn scalar_type(
     budget: &mut Budget<'_>,
 ) -> Result<ValueType, Error> {
     budget.inspect(node)?;
-    let mut native_budget = NativeJoinBudget::new(budget.remaining(), budget.remaining_storage());
-    let projection = package.project_exact_type(node, identities, &mut native_budget)?;
+    let projection = package
+        .project_exact_type_bounded(node, identities, budget.bounds(), budget.native_storage())
+        .map_err(|error| match error {
+            ExactTypeProjectionBoundedError::Refused(error) => Error::Projection(error),
+            ExactTypeProjectionBoundedError::Stopped(stop) => Error::BoundedStop(stop),
+        })?;
     match projection.value_type() {
         ValueType::Integer => Ok(ValueType::Integer),
         ValueType::Boolean => Ok(ValueType::Boolean),
@@ -330,7 +334,7 @@ fn lower_body(
                     None => {
                         return Err(Error::InvalidAdmittedScalar {
                             node: Box::new(node.clone()),
-                        })
+                        });
                     }
                 }
             }

@@ -989,9 +989,6 @@ fn package_read_limit_mapping(limit: CheckedPackageLimit) -> Option<(&'static st
             "occurrence-count-exceeded",
             "CheckedPackageReadLimits.occurrences",
         )),
-        CheckedPackageLimit::Work => {
-            Some(("work-budget-exceeded", "CheckedPackageReadLimits.work"))
-        }
         CheckedPackageLimit::Diagnostics => None,
     }
 }
@@ -1093,8 +1090,7 @@ fn oracle_code(error: &OracleGenerationError) -> Code {
         | OracleGenerationError::ArtifactCountExceeded { .. }
         | OracleGenerationError::BundleTooLarge { .. } => Code::ResourceExhausted,
         OracleGenerationError::PackageRequest(error) => package_request_code(error),
-        OracleGenerationError::ContractPackageUnavailable
-        | OracleGenerationError::InvalidTypeResolutionWorkLimit => Code::InvalidRequest,
+        OracleGenerationError::ContractPackageUnavailable => Code::InvalidRequest,
         OracleGenerationError::ClaimMapSerialization
         | OracleGenerationError::LocationMapSerialization
         | OracleGenerationError::InvalidPlanState
@@ -1308,10 +1304,6 @@ fn oracle_message(error: &OracleGenerationError) -> String {
             setting,
         } => {
             format!("the generated source is {bytes} byte(s), over {setting} limit {limit}")
-        }
-        OracleGenerationError::InvalidTypeResolutionWorkLimit => {
-            "the configured type-resolution work limit cannot represent its first denied count"
-                .to_owned()
         }
         OracleGenerationError::ArtifactTooLarge { bytes, limit } => {
             format!("generated artifact size {bytes} exceeds publication limit {limit}")

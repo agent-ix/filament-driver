@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::{
-    options, parse_invocation, read_source, relabel_header, CheckOptions, ExecutionEngine,
-    ExportOptions, Invocation, LimitOverrides, OptionRefusal, OutputFormat, RunOptions, Scan,
-    SpineLimits, Verb,
+    CheckOptions, ExecutionEngine, ExportOptions, Invocation, LimitOverrides, OptionRefusal,
+    OutputFormat, RunOptions, Scan, SpineLimits, Verb, options, parse_invocation, read_source,
+    relabel_header,
 };
 use fsl_foundation::{Setting, SettingName};
 use ix_trace_rs::trace;
@@ -84,7 +84,7 @@ fn cancellation_during_receive_preserves_the_original_monitor_prefix() {
             },
             RunLimits::default(),
             &CommandLimits::monitor(MonitorPreparationLimits {
-                callers: u64::MAX,
+                value_occurrences: u64::MAX,
                 storage: 268_435_456,
             }),
             &cancel,
@@ -397,14 +397,16 @@ fn export_options_accept_output_and_one_request_file() {
     let request_only = parse_export(&[OsString::from("request.json")])
         .expect("the request may name its own output");
     assert_eq!(request_only.output, None);
-    assert!(parse_export(&[
-        OsString::from("--output"),
-        OsString::from("model.tla"),
-        OsString::from("--output"),
-        OsString::from("other.tla"),
-        OsString::from("request.json"),
-    ])
-    .is_err());
+    assert!(
+        parse_export(&[
+            OsString::from("--output"),
+            OsString::from("model.tla"),
+            OsString::from("--output"),
+            OsString::from("other.tla"),
+            OsString::from("request.json"),
+        ])
+        .is_err()
+    );
 }
 
 #[test]
@@ -429,20 +431,24 @@ fn export_options_accept_repeated_export_and_compile_limits() {
     assert_eq!(limits.export.output_bytes, Some(4096));
     assert_eq!(limits.export.nodes, Some(20));
     assert_eq!(limits.source.source_bytes, 1024);
-    assert!(parse_export(&[
-        OsString::from("--output"),
-        OsString::from("model.tla"),
-        OsString::from("request.json"),
-        OsString::from("--limit"),
-        OsString::from("export.output_bytes=-1"),
-    ])
-    .is_err());
-    assert!(parse_export(&[
-        OsString::from("request.json"),
-        OsString::from("--limit"),
-        OsString::from("unknown.limit=5"),
-    ])
-    .is_err());
+    assert!(
+        parse_export(&[
+            OsString::from("--output"),
+            OsString::from("model.tla"),
+            OsString::from("request.json"),
+            OsString::from("--limit"),
+            OsString::from("export.output_bytes=-1"),
+        ])
+        .is_err()
+    );
+    assert!(
+        parse_export(&[
+            OsString::from("request.json"),
+            OsString::from("--limit"),
+            OsString::from("unknown.limit=5"),
+        ])
+        .is_err()
+    );
 }
 
 #[test]
@@ -460,19 +466,23 @@ fn export_options_route_evidence_and_reject_conflicting_inputs() {
             .selection,
         super::ExportSelection::Ordinary
     );
-    assert!(parse_export(&[
-        OsString::from("--evidence"),
-        OsString::from("evidence.json"),
-        OsString::from("--output"),
-        OsString::from("model.tla"),
-    ])
-    .is_err());
-    assert!(parse_export(&[
-        OsString::from("request.json"),
-        OsString::from("--evidence"),
-        OsString::from("evidence.json"),
-    ])
-    .is_err());
+    assert!(
+        parse_export(&[
+            OsString::from("--evidence"),
+            OsString::from("evidence.json"),
+            OsString::from("--output"),
+            OsString::from("model.tla"),
+        ])
+        .is_err()
+    );
+    assert!(
+        parse_export(&[
+            OsString::from("request.json"),
+            OsString::from("--evidence"),
+            OsString::from("evidence.json"),
+        ])
+        .is_err()
+    );
 }
 
 #[test]
@@ -503,10 +513,12 @@ fn export_without_an_export_member_is_invalid_input() {
     )
     .unwrap();
     assert_eq!(document["diagnostics"][0]["code"], "invalid-request");
-    assert!(document["diagnostics"][0]["message"]
-        .as_str()
-        .unwrap()
-        .contains("missing required member /request/export"));
+    assert!(
+        document["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("missing required member /request/export")
+    );
     assert!(document["last_stage"].is_null());
     assert!(document["result"].is_null());
     assert!(!output.exists());

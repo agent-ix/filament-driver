@@ -3,10 +3,10 @@
 
 use std::mem::size_of;
 
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, StorageLease, ValueLimits};
 
 use super::{
-    material::Material, AdmittedMonitorSelection, MonitorPreparationError, MonitorPreparationLimits,
+    AdmittedMonitorSelection, MonitorPreparationError, MonitorPreparationLimits, material::Material,
 };
 
 #[cfg(test)]
@@ -15,28 +15,44 @@ mod tests;
 pub(super) struct Budget<'a> {
     cancel: &'a Cancel,
     limits: MonitorPreparationLimits,
-    callers: u64,
-    storage: u64,
+    bounds: Bounds,
+    native_storage: StorageBudget,
+    leases: Vec<StorageLease>,
 }
 
 impl<'a> Budget<'a> {
     pub(super) fn new(limits: MonitorPreparationLimits, cancel: &'a Cancel) -> Self {
+        let mut value_limits = ValueLimits::default();
+        value_limits.value_occurrences = limits.value_occurrences;
         Self {
             cancel,
             limits,
-            callers: 0,
-            storage: 0,
+            bounds: Bounds::new(value_limits, cancel.clone()),
+            native_storage: StorageBudget::new(StorageClass::Workspace, limits.storage),
+            leases: Vec::new(),
         }
     }
 
-    /// Resume the same total allowance after admission, without resetting its caller prefix.
+    /// Resume with the exact same value and storage owners retained by admission.
     pub(super) fn resume(
         selection: &AdmittedMonitorSelection<'_>,
         cancel: &'a Cancel,
     ) -> Result<Self, MonitorPreparationError> {
-        let mut budget = Self::new(selection.request().limits, cancel);
-        budget.visit(selection.callers())?;
-        Ok(budget)
+        Ok(Self {
+            cancel,
+            limits: selection.request().limits,
+            bounds: selection.bounds.clone(),
+            native_storage: selection.storage.clone(),
+            leases: Vec::new(),
+        })
+    }
+
+    pub(super) fn bounds(&self) -> &Bounds {
+        &self.bounds
+    }
+
+    pub(super) fn native_storage(&self) -> &StorageBudget {
+        &self.native_storage
     }
 
     pub(super) fn visit(&mut self, next: u64) -> Result<(), MonitorPreparationError> {
@@ -44,15 +60,9 @@ impl<'a> Budget<'a> {
         if let Some(cause) = self.cancel.cause() {
             return Err(MonitorPreparationError::Cancelled(cause));
         }
-        if next > self.limits.callers.saturating_sub(self.callers) {
-            return Err(MonitorPreparationError::CallerCount {
-                limit: self.limits.callers,
-                consumed: self.callers,
-                next,
-            });
-        }
-        self.callers += next;
-        Ok(())
+        self.bounds
+            .check(filament_exact::LimitKind::ValueOccurrences, next)
+            .map_err(MonitorPreparationError::BoundedStop)
     }
 
     pub(super) fn inspect<T: Material + ?Sized>(
@@ -86,7 +96,7 @@ impl<'a> Budget<'a> {
                         .checked_mul(slot)
                         .ok_or(MonitorPreparationError::Storage {
                             limit: self.limits.storage,
-                            consumed: self.storage,
+                            consumed: self.storage(),
                             next: u64::MAX,
                         })?;
                 self.reserve_storage(extra)?;
@@ -97,62 +107,70 @@ impl<'a> Budget<'a> {
     }
 
     pub(super) fn remaining(&self) -> u64 {
-        self.limits.callers - self.callers
+        self.limits.value_occurrences
     }
-    pub(super) fn callers(&self) -> u64 {
-        self.callers
+    pub(super) fn value_occurrences(&self) -> u64 {
+        self.limits.value_occurrences
     }
 
     /// Reserve additional live allocation capacity before allocating.
     pub(super) fn reserve_storage(&mut self, bytes: usize) -> Result<(), MonitorPreparationError> {
         self.visit(0)?;
         let next = u64::try_from(bytes).unwrap_or(u64::MAX);
-        if next > self.remaining_storage() {
-            return Err(MonitorPreparationError::Storage {
-                limit: self.limits.storage,
-                consumed: self.storage,
-                next,
-            });
-        }
-        self.storage += next;
+        let lease = self
+            .native_storage
+            .reserve(next)
+            .map_err(MonitorPreparationError::BoundedStop)?;
+        self.leases.push(lease);
         Ok(())
     }
 
     /// Release actual freed capacity. Cleanup never polls cancellation.
     pub(super) fn release_storage(&mut self, bytes: usize) -> Result<(), MonitorPreparationError> {
         let released = u64::try_from(bytes).unwrap_or(u64::MAX);
-        let Some(remaining) = self.storage.checked_sub(released) else {
-            return Err(MonitorPreparationError::StorageAccounting {
-                reserved: self.storage,
-                released,
-            });
-        };
-        self.storage = remaining;
+        let reserved = self.storage();
+        if released > reserved {
+            return Err(MonitorPreparationError::StorageAccounting { reserved, released });
+        }
+        let mut remaining = released;
+        while remaining > 0 {
+            let Some(mut lease) = self.leases.pop() else {
+                return Err(MonitorPreparationError::StorageAccounting { reserved, released });
+            };
+            let bytes = lease.bytes();
+            if bytes <= remaining {
+                remaining -= bytes;
+            } else {
+                lease
+                    .resize(bytes - remaining)
+                    .map_err(MonitorPreparationError::BoundedStop)?;
+                remaining = 0;
+                self.leases.push(lease);
+            }
+        }
         Ok(())
     }
 
     /// Remaining live storage allowance shared by scratch and retained arenas.
     pub(super) fn remaining_storage(&self) -> u64 {
-        self.limits.storage - self.storage
+        self.native_storage.bound() - self.native_storage.live()
     }
     /// Actual current live logical allocation reservations.
     pub(super) fn storage(&self) -> u64 {
-        self.storage
+        self.native_storage.live()
     }
 
     /// Release this walk's scratch after its vector has actually been dropped.
     pub(super) fn release_scratch(&mut self, before: u64) -> Result<(), MonitorPreparationError> {
-        let Some(released) = self.storage.checked_sub(before) else {
+        let reserved = self.storage();
+        let Some(released) = reserved.checked_sub(before) else {
             return Err(MonitorPreparationError::StorageAccounting {
-                reserved: self.storage,
+                reserved,
                 released: before,
             });
         };
-        let bytes =
-            usize::try_from(released).map_err(|_| MonitorPreparationError::StorageAccounting {
-                reserved: self.storage,
-                released,
-            })?;
+        let bytes = usize::try_from(released)
+            .map_err(|_| MonitorPreparationError::StorageAccounting { reserved, released })?;
         self.release_storage(bytes)
     }
 }

@@ -2,7 +2,7 @@
 //! The actual bounded initializer type read, without an environment substitute.
 
 use filament_contract_model::{
-    CheckedTerm, ExactTypeProjection, NativeJoinBudget, SelectedExactIdentities,
+    CheckedTerm, ExactTypeProjection, ExactTypeProjectionBoundedError, SelectedExactIdentities,
 };
 use filament_exact::Cancel;
 
@@ -12,7 +12,7 @@ use super::{AdmittedMonitorSelection, MonitorPreparationError as Error};
 /// Read the initializer expression's native type using identities admitted before this read.
 ///
 /// The caller supplies an existing native identity set from the same acquisition.
-/// Constructing/joining that set is outside this operation's caller-count allowance; this
+/// Constructing/joining that set is outside this operation's value-size limit; this
 /// function does not call the unbounded `from_stage_rows` constructor. It is not
 /// an authenticated complete-closure entry. Native projection has no cancellation
 /// argument: cancellation is polled before it and before a successful result is exposed.
@@ -53,9 +53,12 @@ pub fn project_monitor_initializer(
         return Err(invalid());
     };
     budget.inspect(target)?;
-    let mut native_budget = NativeJoinBudget::new(budget.remaining(), budget.remaining_storage());
     let projected = request
         .package
-        .project_exact_type(target, identities, &mut native_budget)?;
+        .project_exact_type_bounded(target, identities, budget.bounds(), budget.native_storage())
+        .map_err(|error| match error {
+            ExactTypeProjectionBoundedError::Refused(error) => Error::Projection(error),
+            ExactTypeProjectionBoundedError::Stopped(stop) => Error::BoundedStop(stop),
+        })?;
     Ok(projected)
 }
