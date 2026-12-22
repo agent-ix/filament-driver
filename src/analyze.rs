@@ -13,7 +13,7 @@
 use filament_checked::model::capability::Capability;
 use filament_contract_codegen as cg;
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_analyze::analyze::document::Negotiate;
+use fsl_analyze::analyze::document::{EvalContext, Negotiate};
 use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, ItemForm, Payload};
 use fsl_foundation::BackendId;
 use fsl_route::routing::RouteDisposition;
@@ -120,8 +120,9 @@ impl Negotiate for AnalyzeNegotiation {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
+        owner: &EvalContext<'_>,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-        settle(&self.manifest, item, candidates)
+        settle(&self.manifest, item, candidates, owner)
     }
 }
 
@@ -146,7 +147,11 @@ fn cg_reduction(kind: fsl_foundation::ReductionKind) -> cg::Reduction {
 }
 
 /// The request item CG settles for `item` over the candidates FSL computed.
-fn request_item(item: &ClaimItem, candidates: &CandidateOutcome) -> cg::RequestItem {
+fn request_item(
+    item: &ClaimItem,
+    candidates: &CandidateOutcome,
+    owner: &EvalContext<'_>,
+) -> Result<cg::RequestItem, filament_exact::Stop> {
     let (extent, finite_bound_available) = match item.extent {
         fsl_route::request::ExtentClassification::Bounded => (cg::Mode::Bounded, false),
         fsl_route::request::ExtentClassification::Unbounded {
@@ -157,7 +162,13 @@ fn request_item(item: &ClaimItem, candidates: &CandidateOutcome) -> cg::RequestI
     let mut bounds = Vec::new();
     match &item.form {
         Some(ItemForm::Temporal(temporal)) => {
-            bounds.clone_from(&temporal.proof_bounds);
+            bounds.extend(
+                temporal
+                    .proof_bounds
+                    .iter()
+                    .map(|bound| bound.checked_copy(owner.bounds(), owner.builder()))
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
             requirements.fairness = temporal
                 .fairness
                 .iter()
@@ -171,7 +182,13 @@ fn request_item(item: &ClaimItem, candidates: &CandidateOutcome) -> cg::RequestI
                 .collect();
         }
         Some(ItemForm::Hybrid(hybrid)) => {
-            bounds.clone_from(&hybrid.proof_bounds);
+            bounds.extend(
+                hybrid
+                    .proof_bounds
+                    .iter()
+                    .map(|bound| bound.checked_copy(owner.bounds(), owner.builder()))
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
             requirements.hybrid_dynamics = true;
         }
         Some(ItemForm::Composition(_)) => {
@@ -199,7 +216,7 @@ fn request_item(item: &ClaimItem, candidates: &CandidateOutcome) -> cg::RequestI
             cg::Candidates::UnknownBackend(id.as_str().to_owned()),
         ),
     };
-    cg::RequestItem {
+    Ok(cg::RequestItem {
         kind: cg::CapabilityKind::from_label(fsl_semantics_check::check::capability_wire(
             item.kind,
         ))
@@ -221,7 +238,7 @@ fn request_item(item: &ClaimItem, candidates: &CandidateOutcome) -> cg::RequestI
         candidates,
         kani_input: None,
         requirements,
-    }
+    })
 }
 
 /// The settlement of `item` over `candidates` through CG's item entry.
@@ -229,9 +246,17 @@ fn settle(
     manifest: &[cg::NegotiationDescriptor],
     item: &ClaimItem,
     candidates: &CandidateOutcome,
+    owner: &EvalContext<'_>,
 ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-    let request = request_item(item, candidates);
-    match cg::negotiate_item(manifest, &request) {
+    let request = match request_item(item, candidates, owner) {
+        Ok(request) => request,
+        Err(_) => return (RouteDisposition::InvalidRequest, None),
+    };
+    let mut generation = cg::kani::generate::context::GenerationContext::new(
+        owner.bounds().clone(),
+        owner.builder().clone(),
+    );
+    match cg::negotiate_item(&mut generation, manifest, &request) {
         Ok(disposition) => read_back(manifest, item, &request, disposition),
         Err(_) => (
             RouteDisposition::InvalidRequest,
@@ -445,13 +470,29 @@ mod tests {
         }
     }
 
+    fn with_eval_context<R>(run: impl FnOnce(&EvalContext<'_>) -> R) -> R {
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        );
+        let context = EvalContext::route_root(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        run(&context)
+    }
+
     fn settle_over(
         registry: &Registry,
         negotiation: &AnalyzeNegotiation,
         item: &ClaimItem,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         let outcome = registry.candidates(KIND, item.backend.as_ref());
-        negotiation.negotiate(item, &outcome)
+        with_eval_context(|context| negotiation.negotiate(item, &outcome, context))
     }
 
     fn code(diagnostic: Option<&DispositionDiagnostic>) -> (&str, &str) {
@@ -651,21 +692,31 @@ mod tests {
         for kind in kinds {
             for extent in extents {
                 for named in [None, Some("en-1"), Some("no-such-backend")] {
+                    let bounds = Bounds::new(
+                        fsl_foundation::setting::default_value_limits(),
+                        Cancel::new(),
+                    );
+                    let context = EvalContext::route_root(
+                        &bounds,
+                        filament_eval::StorageLimits::default(),
+                        fsl_eval::context::StorageSettings {
+                            builder: "storage.builder_bytes",
+                            pending: "storage.pending_bytes",
+                        },
+                    );
                     let mut claim = item(extent, named);
                     claim.kind = kind;
                     let outcome = registry.candidates(kind, claim.backend.as_ref());
-                    let (disposition, _) = negotiation.negotiate(&claim, &outcome);
-                    let mut context = cg::kani::generate::context::GenerationContext::new(
-                        Bounds::new(
-                            fsl_foundation::setting::default_value_limits(),
-                            Cancel::new(),
-                        ),
-                        StorageBudget::new(StorageClass::Workspace, 4096),
+                    let (disposition, _) = negotiation.negotiate(&claim, &outcome, &context);
+                    let mut generation = cg::kani::generate::context::GenerationContext::new(
+                        context.bounds().clone(),
+                        context.builder().clone(),
                     );
                     let entry = cg::negotiate_item(
-                        &mut context,
+                        &mut generation,
                         negotiation.manifest(),
-                        &request_item(&claim, &outcome),
+                        &request_item(&claim, &outcome, &context)
+                            .expect("the test owner admits the proof bounds"),
                     )
                     .expect("no Kani form is read");
                     let expected: RouteDisposition = entry.into();
@@ -708,7 +759,8 @@ mod tests {
             form: None,
         };
         let candidates = registry.candidates(kind, None);
-        let (disposition, diagnostic) = negotiation.negotiate(&item, &candidates);
+        let (disposition, diagnostic) =
+            with_eval_context(|context| negotiation.negotiate(&item, &candidates, context));
         (
             disposition,
             diagnostic.expect("the extent refusal retains its actual diagnostic"),
