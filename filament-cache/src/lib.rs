@@ -687,7 +687,7 @@ mod tests {
         let backend = BackendId::from_wire("agent-ix/provider/test").expect("backend is valid");
         let request = serde_json::json!({
             "items": [{"occurrence_key": "item-1", "kind": "integer"}],
-            "work_limit": 20,
+            "item_limit": 20,
         });
         key_for(
             CacheOperation::Prove,
@@ -800,7 +800,7 @@ mod tests {
     #[test]
     fn target_and_meaning_members_match_the_operation_contract() {
         let backend = BackendId::from_wire("agent-ix/provider/test").expect("backend is valid");
-        let request = serde_json::json!({"items": [], "work_limit": 20});
+        let request = serde_json::json!({"items": [], "item_limit": 20});
         let target_a = serde_json::json!({"name": "wasm32-wasi", "options": {"opt": 1}});
         let target_b = serde_json::json!({"name": "wasm32-wasi", "options": {"opt": 2}});
         let prove = key_for(CacheOperation::Prove, "package-1", &request, &backend, None);
@@ -846,7 +846,7 @@ mod tests {
             key_for(
                 CacheOperation::Prove,
                 "package-2",
-                &serde_json::json!({"items": [], "work_limit": 20}),
+                &serde_json::json!({"items": [], "item_limit": 20}),
                 &backend,
                 None,
             )
@@ -856,7 +856,7 @@ mod tests {
             key_for(
                 CacheOperation::Prove,
                 "package-1",
-                &serde_json::json!({"items": [], "work_limit": 21}),
+                &serde_json::json!({"items": [], "item_limit": 21}),
                 &backend,
                 None,
             )
@@ -935,7 +935,7 @@ mod tests {
             wire: None,
         }])
         .expect("manifest is admitted");
-        let request_bytes = br#"{"items":[],"work_limit":20}"#;
+        let request_bytes = br#"{"items":[],"item_limit":20}"#;
         let cache_request = admitted_request(&registry, &backend, request_bytes);
         let codec = CanonicalJsonCodec;
         assert_eq!(
@@ -944,7 +944,7 @@ mod tests {
         );
         let result = serde_json::json!({
             "terminal": "incomplete",
-            "kind": "work_limit",
+            "kind": "item_limit",
             "configured": 20,
             "consumed": 20,
         });
@@ -972,7 +972,7 @@ mod tests {
             CacheExclusion::ContainsWallTime,
         ];
         for (index, reason) in exclusions.into_iter().enumerate() {
-            let excluded_bytes = format!(r#"{{"items":[],"work_limit":{}}}"#, 21 + index);
+            let excluded_bytes = format!(r#"{{"items":[],"item_limit":{}}}"#, 21 + index);
             let excluded_registry =
                 filament_driver::build_registry(&[filament_driver::ProviderManifest {
                     identity: backend.as_str().to_owned(),
