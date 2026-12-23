@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
-    fn fixed_packet_members_keep_model_full_ordinals_profiles_and_zero_limits() {
+    fn fixed_packet_members_keep_model_full_ordinals_profiles_and_limits() {
         let bytes = filament_specification::published_file(
             "proposals/conformance-corpus-v1/fixtures/frame-replay-structural/packet.json",
         )

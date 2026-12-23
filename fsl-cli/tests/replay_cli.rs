@@ -100,6 +100,17 @@ fn write(directory: &Path, name: &str, value: &Value) -> PathBuf {
     path
 }
 
+/// The request's evaluation bounds: the eight value-limit counters as
+/// canonical decimal strings.
+fn evaluation_bounds() -> Value {
+    json!({
+        "value.integer_bits": "4096", "value.decimal_digits": "4096",
+        "value.scale_expansion": "4096", "value.text_input_bytes": "1048576",
+        "value.text_scalars": "1048576", "value.normalized_scalars": "1048576",
+        "value.unit_edges": "256", "value.value_occurrences": "1048576",
+    })
+}
+
 /// A replay request in FSpec FR-336's mapping, well formed in shape, with
 /// `extra` merged into it; the refusals below are decided before its package
 /// is admitted.
@@ -113,7 +124,7 @@ fn shaped_request(extra: &Value) -> Value {
         "obligation_identity": {"node_id": {}, "model": null, "ordinal": "0"},
         "backend": "fsl",
         "state_environment": [],
-        "accounting_limits": {},
+        "evaluation_bounds": evaluation_bounds(),
         "stage_limits": {},
         "supplied_limits": null,
         "object_environment": null,
@@ -332,7 +343,7 @@ fn claim_free_request(package: &Value) -> Value {
             "ordinal": obligation.ordinal()},
         "backend": "fsl-replay-cli",
         "state_environment": [],
-        "accounting_limits": {},
+        "evaluation_bounds": evaluation_bounds(),
         "stage_limits": {},
         "supplied_limits": null,
         "object_environment": null,
@@ -1066,6 +1077,7 @@ fn retained_frame_validates_configuration_without_starting_a_provider_session() 
             "format": "native-replay/1", "request": {}
         }),
     );
+    let config = starting_provider_config(directory.path(), &started);
     let output = replay_configured(&generic, &config);
     assert_eq!(output.status.code(), Some(refusal_code()), "{output:?}");
     assert_eq!(
