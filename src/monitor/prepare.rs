@@ -20,6 +20,9 @@ mod tests;
 #[cfg(test)]
 #[path = "prepare/lease_lifetime_tests.rs"]
 mod lease_lifetime_tests;
+#[cfg(test)]
+#[path = "prepare/scratch_release_tests.rs"]
+mod scratch_release_tests;
 
 /// A complete program plus the driver's retained storage leases for all
 /// preparation allocations that became part of its type, body and layout.
@@ -105,7 +108,7 @@ fn prepare_monitor_with_phase_observer(
     expected_time_dimension: &CheckedNodeId,
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
-    observer: &mut dyn FnMut(&'static str, &[u64], u64),
+    observer: &mut dyn FnMut(&'static str, &[u64], u64, u64),
 ) -> Result<PreparedMonitorProgram, Error> {
     prepare_monitor_inner(
         plan_root,
@@ -127,14 +130,14 @@ fn prepare_monitor_inner(
     expected_time_dimension: &CheckedNodeId,
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
-    mut phase_observer: Option<&mut dyn FnMut(&'static str, &[u64], u64)>,
+    mut phase_observer: Option<&mut dyn FnMut(&'static str, &[u64], u64, u64)>,
 ) -> Result<PreparedMonitorProgram, Error> {
     let mut rows =
         collect_monitor_closure_rows(plan_root, selection, progress, caps, limits, cancel)?;
     let bounds = rows.bounds().clone();
     let storage = rows.storage().clone();
     let lease_owner = rows.lease_owner();
-    observe_phase(&mut phase_observer, "closure", &lease_owner, &storage);
+    observe_phase(&mut phase_observer, "closure", &lease_owner, &storage, 0);
     rows.read_closure(cancel, |authority, closure, facts| {
         let package = authority.admitted_package();
         let types = build_type_environment_with_lease_owner(
@@ -147,7 +150,7 @@ fn prepare_monitor_inner(
             &storage,
             lease_owner.clone(),
         )?;
-        observe_phase(&mut phase_observer, "types", &lease_owner, &storage);
+        observe_phase(&mut phase_observer, "types", &lease_owner, &storage, 0);
         let bodies = lower_entries_with_lease_owner(
             package,
             closure,
@@ -158,7 +161,17 @@ fn prepare_monitor_inner(
             &storage,
             lease_owner.clone(),
         )?;
-        observe_phase(&mut phase_observer, "lowering", &lease_owner, &storage);
+        #[cfg(test)]
+        let lowering_scratch = bodies.scratch_storage_after_cleanup;
+        #[cfg(not(test))]
+        let lowering_scratch = 0;
+        observe_phase(
+            &mut phase_observer,
+            "lowering",
+            &lease_owner,
+            &storage,
+            lowering_scratch,
+        );
         let layout = derive_layout_with_lease_owner(
             package,
             authority,
@@ -171,7 +184,7 @@ fn prepare_monitor_inner(
             &storage,
             lease_owner.clone(),
         )?;
-        observe_phase(&mut phase_observer, "layout", &lease_owner, &storage);
+        observe_phase(&mut phase_observer, "layout", &lease_owner, &storage, 0);
         let program = Program::try_new(
             ProgramParts {
                 layout,
@@ -191,10 +204,11 @@ fn prepare_monitor_inner(
 }
 
 fn observe_phase(
-    observer: &mut Option<&mut dyn FnMut(&'static str, &[u64], u64)>,
+    observer: &mut Option<&mut dyn FnMut(&'static str, &[u64], u64, u64)>,
     phase: &'static str,
     lease_owner: &super::budget::LeaseOwner,
     storage: &StorageBudget,
+    scratch_storage: u64,
 ) {
     if let Some(observer) = observer.as_deref_mut() {
         let leases = lease_owner
@@ -202,6 +216,6 @@ fn observe_phase(
             .iter()
             .map(StorageLease::bytes)
             .collect::<Vec<_>>();
-        observer(phase, &leases, storage.live());
+        observer(phase, &leases, storage.live(), scratch_storage);
     }
 }

@@ -12,7 +12,7 @@ use super::tests::prepare_real_monitor;
 #[test]
 fn complete_preparation_retains_cross_phase_leases_until_monitor_drop() {
     let mut phases = Vec::new();
-    let prepared = prepare_real_monitor(64 * 1024 * 1024, &mut |phase, leases, live| {
+    let prepared = prepare_real_monitor(64 * 1024 * 1024, &mut |phase, leases, live, _scratch| {
         phases.push((phase, leases.to_vec(), live));
     })
     .expect("complete bounded monitor preparation");

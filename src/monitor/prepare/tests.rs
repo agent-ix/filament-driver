@@ -314,7 +314,7 @@ fn progress_row(
 
 pub(super) fn prepare_real_monitor(
     storage_limit: u64,
-    observer: &mut dyn FnMut(&'static str, &[u64], u64),
+    observer: &mut dyn FnMut(&'static str, &[u64], u64, u64),
 ) -> Result<PreparedMonitorProgram, Error> {
     let root = real_plan_root();
     let test_cancel = Cancel::new();

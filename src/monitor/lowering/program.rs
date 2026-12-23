@@ -54,6 +54,9 @@ pub struct LoweredBodies {
     pub functions: Vec<Function>,
     /// The retained expression closure.
     pub expressions: Vec<Expression>,
+    /// Scratch budget remaining after lowering has discarded its temporary arenas.
+    #[cfg(test)]
+    pub(in crate::monitor) scratch_storage_after_cleanup: u64,
 }
 
 struct Pending<'a> {
@@ -175,6 +178,8 @@ pub(in crate::monitor) fn lower_entries_with_lease_owner<'a>(
     lowerer.shared = BTreeMap::new();
     lowerer.shared_inline = BTreeMap::new();
     lowerer.budget.release_scratch(0)?;
+    #[cfg(test)]
+    let scratch_storage_after_cleanup = lowerer.budget.scratch_storage();
     Ok(LoweredBodies {
         entries: Entries {
             init: FunctionId(0),
@@ -184,6 +189,8 @@ pub(in crate::monitor) fn lower_entries_with_lease_owner<'a>(
         },
         functions,
         expressions,
+        #[cfg(test)]
+        scratch_storage_after_cleanup,
     })
 }
 
