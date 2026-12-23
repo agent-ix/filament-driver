@@ -125,11 +125,11 @@ pub fn with_provider_request_items<T: Send + 'static>(
         Box::new(capture),
     )
     .expect("the capture engine registers");
-    let negotiation = filament_driver::AnalyzeNegotiation::with_providers([&descriptor])
+    let mut negotiation = filament_driver::AnalyzeNegotiation::with_providers([&descriptor])
         .expect("the engines register");
     fsl_command::command::analyze_with_providers(
         &request_path,
-        &negotiation,
+        &mut negotiation,
         filament_driver::run_engines(vec![engine]).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
