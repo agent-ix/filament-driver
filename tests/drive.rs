@@ -13,7 +13,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::thread;
 use std::time::Duration;
@@ -46,8 +45,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::spine_stage::SpineStage;
 use fsl_replay_spine::spine::{
-    check, package, parse, select, Call as FslCall, CallArgument, CheckedUnit, CompileRefusal,
-    DependencyInput, EmittedUnit, PackageEmissionLimits, ParseRequest,
+    Call as FslCall, CallArgument, CheckedUnit, CompileRefusal, EmittedUnit,
 };
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{
@@ -408,6 +406,9 @@ struct Recorder {
     >,
     generation_records: RefCell<Option<RequirementRecords>>,
     generation_unwind: RefCell<Option<filament_contract_codegen::kani::abi::KaniUnwind>>,
+    /// When set, a second thread cancels the compile handle with this cause as the named
+    /// lifecycle stage is entered, before that stage runs (TC-019 step 3).
+    cancel_at_stage_entry: Option<(SpineStage, CancelCause)>,
 }
 
 impl Recorder {
@@ -536,7 +537,7 @@ impl Upstream for Recorder {
     > {
         self.calls.borrow_mut().push(Call::Compile);
         self.record_owner(bounds, storage);
-        FslCg.compile(
+        FslCg.compile_observed(
             source,
             path,
             bytes,
@@ -544,8 +545,17 @@ impl Upstream for Recorder {
             packages,
             limits,
             cancel,
-            bounds,
-            storage,
+            (bounds, storage),
+            &mut |entered| {
+                if let Some((stage, cause)) = self.cancel_at_stage_entry {
+                    if entered == stage {
+                        let handle = cancel.clone();
+                        thread::spawn(move || handle.cancel(cause))
+                            .join()
+                            .expect("the cancelling thread completes");
+                    }
+                }
+            },
         )
     }
 
@@ -779,108 +789,6 @@ fn cancellation_source_and_packages() -> (String, fsl_model_intake::ModelPackage
     (source, packages)
 }
 
-/// Baseline FSL charge counts after parse, select, check and package. The
-/// cancellation fixture includes a model so every stage has a charged path.
-fn cancellation_boundaries(
-    source_text: &str,
-    packages: &fsl_model_intake::ModelPackageInput,
-) -> [usize; 4] {
-    let observations = Arc::new(AtomicUsize::new(0));
-    let seen = Arc::clone(&observations);
-    let cancel = Cancel::observing(move || {
-        seen.fetch_add(1, Ordering::SeqCst);
-    });
-    let source = SourceIdentity::new("agent-ix", "driver-cancellation");
-    let request = ParseRequest {
-        source: &source,
-        path: "cancellation-model.native",
-        bytes: source_text.as_bytes(),
-    };
-    let limits = SpineLimits::default();
-    let parsed = parse(&request, limits.source, &cancel)
-        .expect("cancellation fixture parses")
-        .into_value();
-    let after_parse = observations.load(Ordering::SeqCst);
-    let (bounds, storage) = limits.imports.execution_resources(&cancel);
-    let models = select(&parsed, packages, limits.model, &bounds, &storage)
-        .expect("cancellation model selects")
-        .into_value();
-    let after_select = observations.load(Ordering::SeqCst);
-    let checked = check::<fsl_package_write::UseEmissionBudget>(
-        &parsed,
-        fsl_replay_spine::spine::UnitCheckOptions::new(
-            "driver-cancellation".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &bounds,
-            &storage,
-        ),
-    )
-    .expect("cancellation fixture checks")
-    .into_value();
-    let after_check = observations.load(Ordering::SeqCst);
-    package::<fsl_package_write::UseEmissionBudget>(
-        &checked,
-        PackageEmissionLimits::default(),
-        &cancel,
-    )
-    .expect("cancellation fixture packages");
-    let after_package = observations.load(Ordering::SeqCst);
-    assert!(0 < after_parse && after_parse < after_select);
-    assert!(after_select < after_check && after_check < after_package);
-    [after_parse, after_select, after_check, after_package]
-}
-
-/// Cancel from a second thread on exactly the target FSL charge, waiting for
-/// that thread to record the cause before the bounded owner polls the handle.
-fn cancel_on_charge(
-    target: usize,
-    cause: CancelCause,
-) -> (Cancel, thread::JoinHandle<()>, Arc<AtomicBool>) {
-    let observations = Arc::new(AtomicUsize::new(0));
-    let timed_out = Arc::new(AtomicBool::new(false));
-    let (request_cancel, request_cancel_rx) = std::sync::mpsc::channel();
-    let (cancelled, cancelled_rx) = std::sync::mpsc::channel();
-    let cancelled_rx = Arc::new(std::sync::Mutex::new(cancelled_rx));
-    let seen = Arc::clone(&observations);
-    let ack = Arc::clone(&cancelled_rx);
-    let observer_timed_out = Arc::clone(&timed_out);
-    let cancel = Cancel::observing(move || {
-        let charge = seen.fetch_add(1, Ordering::SeqCst) + 1;
-        if charge == target {
-            if request_cancel.send(()).is_err() {
-                observer_timed_out.store(true, Ordering::SeqCst);
-                return;
-            }
-            let acknowledged = ack.lock().ok().is_some_and(|receiver| {
-                receiver
-                    .recv_timeout(std::time::Duration::from_secs(10))
-                    .is_ok()
-            });
-            if !acknowledged {
-                observer_timed_out.store(true, Ordering::SeqCst);
-            }
-        }
-    });
-    let worker_cancel = cancel.clone();
-    let worker_timed_out = Arc::clone(&timed_out);
-    let worker = thread::spawn(move || {
-        if request_cancel_rx
-            .recv_timeout(std::time::Duration::from_secs(120))
-            .is_err()
-        {
-            worker_timed_out.store(true, Ordering::SeqCst);
-            return;
-        }
-        worker_cancel.cancel(cause);
-        if cancelled.send(()).is_err() {
-            worker_timed_out.store(true, Ordering::SeqCst);
-        }
-    });
-    (cancel, worker, timed_out)
-}
-
 fn int_input(packages: &fsl_model_intake::ModelPackageInput) -> CompileInput<'_> {
     CompileInput {
         bytes: INT_UNIT.as_bytes(),
@@ -955,7 +863,6 @@ fn int_package() -> Driven<'static> {
 #[test]
 fn tc_019_cancellation_preserves_every_stage_and_cause() {
     let (source_text, packages) = cancellation_source_and_packages();
-    let boundaries = cancellation_boundaries(&source_text, &packages);
     let registry = build_registry(&[]).expect("an empty registry builds");
     let stages = [
         SpineStage::Source,
@@ -963,19 +870,12 @@ fn tc_019_cancellation_preserves_every_stage_and_cause() {
         SpineStage::Check,
         SpineStage::Emit,
     ];
-
-    for (index, stage) in stages.into_iter().enumerate() {
-        // Check and package charge counts vary by a few dozen between runs, so
-        // the exact first charge after a boundary can land in the previous
-        // stage; aim at the middle of the Emit span instead.
-        let target = match index {
-            0 => 1,
-            3 => (boundaries[2] + boundaries[3]) / 2,
-            _ => boundaries[index - 1] + 1,
-        };
+    for stage in stages {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let (cancel, worker, timed_out) = cancel_on_charge(target, cause);
-            let recorder = Recorder::default();
+            let recorder = Recorder {
+                cancel_at_stage_entry: Some((stage, cause)),
+                ..Recorder::default()
+            };
             let outcome = drive(
                 &recorder,
                 CompileInput {
@@ -985,16 +885,11 @@ fn tc_019_cancellation_preserves_every_stage_and_cause() {
                     bytes: source_text.as_bytes(),
                     packages: &packages,
                     limits: SpineLimits::default(),
-                    cancel,
+                    cancel: Cancel::new(),
                 },
                 &registry,
                 None,
                 GenerationInput::default(),
-            );
-            worker.join().expect("cancellation worker completes");
-            assert!(
-                !timed_out.load(Ordering::SeqCst),
-                "second-thread cancellation worker timed out at {stage:?}/{cause:?}"
             );
             let refusal = outcome.expect_err("a cancelled lifecycle stage returns no Driven value");
 

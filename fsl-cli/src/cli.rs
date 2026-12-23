@@ -2598,7 +2598,6 @@ fn emit_result_with_hook(
     category
 }
 
-#[implements("FR-026-AC-7")]
 /// FSL's document for a refused replay. FSL's replay projection writes a
 /// cancel stop with cause `cancelled`, so the retained source (`requested` or
 /// `deadline`) is restored with FSL's own cancel diagnostic.
@@ -2616,6 +2615,7 @@ fn replay_refusal_document(
     }
 }
 
+#[implements("FR-026-AC-7")]
 fn publication_expiration(result: &CommandResult, format: OutputFormat) -> Option<CommandResult> {
     let deadline = result.publication_deadline.as_ref()?;
     let cause = deadline.guard.poll()?;

@@ -163,6 +163,59 @@ pub trait Upstream {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FslCg;
 
+impl FslCg {
+    /// E4 with a stage-entry observer: `on_stage_entry` runs immediately before each lifecycle
+    /// function (parse, select, check, package) with the stage it is about to run, so a caller
+    /// can act, for example cancel, exactly at a stage boundary.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compile_observed(
+        &self,
+        source: SourceIdentity,
+        path: &str,
+        bytes: &[u8],
+        package_name: &str,
+        packages: &ModelPackageInput,
+        limits: SpineLimits,
+        cancel: &Cancel,
+        owner: (&Bounds, &StorageBudget),
+        on_stage_entry: &mut dyn FnMut(SpineStage),
+    ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
+        let (bounds, storage) = owner;
+        let request = ParseRequest {
+            source: &source,
+            path,
+            bytes,
+        };
+        on_stage_entry(SpineStage::Source);
+        let parsed = parse(&request, limits.source, cancel)
+            .map_err(|failure| driver_refusal(failure, LifecycleOperation::Parse))?
+            .into_value();
+        on_stage_entry(SpineStage::Intake);
+        let models = select(&parsed, packages, limits.model, bounds, storage)
+            .map_err(|failure| driver_refusal(failure, LifecycleOperation::Select))?
+            .into_value();
+        on_stage_entry(SpineStage::Check);
+        let checked = check(
+            &parsed,
+            fsl_replay_spine::spine::UnitCheckOptions::new(
+                package_name.to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                bounds,
+                storage,
+            ),
+        )
+        .map_err(|failure| driver_refusal(failure, LifecycleOperation::Check))?
+        .into_value();
+        on_stage_entry(SpineStage::Emit);
+        let emitted = package(&checked, limits.package, cancel)
+            .map_err(|failure| driver_refusal(failure, LifecycleOperation::Package))?
+            .into_value();
+        Ok((checked, models, emitted))
+    }
+}
+
 impl Upstream for FslCg {
     fn has_abstraction_relation(&self, package: &CheckedPackage) -> bool {
         package.abstraction().is_some()
@@ -188,34 +241,17 @@ impl Upstream for FslCg {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
-        let request = ParseRequest {
-            source: &source,
+        self.compile_observed(
+            source,
             path,
             bytes,
-        };
-        let parsed = parse(&request, limits.source, cancel)
-            .map_err(|failure| driver_refusal(failure, LifecycleOperation::Parse))?
-            .into_value();
-        let models = select(&parsed, packages, limits.model, bounds, storage)
-            .map_err(|failure| driver_refusal(failure, LifecycleOperation::Select))?
-            .into_value();
-        let checked = check(
-            &parsed,
-            fsl_replay_spine::spine::UnitCheckOptions::new(
-                package_name.to_owned(),
-                &models,
-                &DependencyInput::default(),
-                limits,
-                bounds,
-                storage,
-            ),
+            package_name,
+            packages,
+            limits,
+            cancel,
+            (bounds, storage),
+            &mut |_| {},
         )
-        .map_err(|failure| driver_refusal(failure, LifecycleOperation::Check))?
-        .into_value();
-        let emitted = package(&checked, limits.package, cancel)
-            .map_err(|failure| driver_refusal(failure, LifecycleOperation::Package))?
-            .into_value();
-        Ok((checked, models, emitted))
     }
 
     fn read_package(

@@ -13,11 +13,6 @@ publish = false
 name = "fsl"
 path = "src/main.rs"
 
-[[bin]]
-name = "fsl-cli-process-fixture"
-path = "tests/fixtures/process_plugin.rs"
-bench = false
-
 [features]
 # Opt-in TC-018 seam; it is absent from default features and only active in
 # builds with debug assertions. Other builds reject explicit feature selection.

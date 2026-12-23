@@ -14,6 +14,7 @@ autobins = false
 members = [
     "filament-cache",
     "fsl-test-provider",
+    "fsl-cli-process-fixture",
     "fsl-cli",
     "fsl-lsp",
     "filament-plugin-host",
@@ -23,6 +24,7 @@ default-members = [
     ".",
     "filament-cache",
     "fsl-test-provider",
+    "fsl-cli-process-fixture",
     "fsl-cli",
     "fsl-lsp",
     "filament-plugin-host",

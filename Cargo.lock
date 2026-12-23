@@ -1554,6 +1554,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fsl-cli-process-fixture"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "fsl-command"
 version = "0.1.0"
 source = "git+https://github.com/agent-ix/filament-spec-language?branch=track%2Fbounded-exec#80f37c3ddd929eb5e70e9a56789f4e94ecb35e0d"
