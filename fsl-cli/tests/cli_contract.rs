@@ -2051,10 +2051,9 @@ fn implemented_verb_argument_refusals_use_the_selected_operation() {
             "{verb} text stderr: {:?}",
             text.stderr
         );
-        let header = if verb == "compile" { "package" } else { verb };
         assert_eq!(
             String::from_utf8_lossy(&text.stdout),
-            format!("{header}: refusal (exit 20)\n<no-source>: invalid-request: {message}\n"),
+            format!("{verb}: refusal (exit 20)\n<no-source>: invalid-request: {message}\n"),
             "{verb} text stdout"
         );
     }
@@ -2249,13 +2248,14 @@ fn compile_accepts_limit_settings() {
 
     let mut command = Command::new(FSL);
     command.arg("compile").arg(&request);
-    // FSL FR-255 Behavior 16: a compile run reads no progress bound, so FSL
-    // refuses that family's override rather than ignore it.
+    // FSL FR-255 Behavior 16: a compile run reads no progress, identity or
+    // evidence bound, so FSL refuses those families' overrides rather than ignore them.
     for (setting, _) in SpineLimits::default()
         .bounds()
         .into_iter()
         .filter(|(setting, _)| {
             !setting.name().starts_with("progress.")
+                && !setting.name().starts_with("identity.")
                 && !setting.name().starts_with("export_evidence.")
         })
     {
@@ -2291,7 +2291,7 @@ fn compile_accepts_limit_settings() {
         .expect("limit refusal has a message");
     assert!(message.contains("unknown.limit"), "{message}");
     assert!(
-        message.contains("s1 (input_bytes, tokens, nodes, diagnostics)"),
+        message.contains("s1 (input_bytes, tokens, nodes, steps, diagnostics)"),
         "{message}"
     );
     assert!(message.contains("s3 (nodes, "), "{message}");
@@ -2337,7 +2337,7 @@ fn compile_refuses_recognized_unavailable_limit_setting() {
         .map(|(_, accepted)| accepted)
         .expect("refusal lists the command's accepted settings");
     assert!(
-        accepted.contains("s1 (input_bytes, tokens, nodes, diagnostics)"),
+        accepted.contains("s1 (input_bytes, tokens, nodes, steps, diagnostics)"),
         "{accepted}"
     );
     assert!(accepted.contains("s3 (nodes, "), "{accepted}");
@@ -2369,7 +2369,7 @@ fn frontend_limit_unknown_setting_names_accepted_settings() {
         .expect("limit refusal has a message");
     assert!(message.contains("unknown.limit"), "{message}");
     assert!(
-        message.contains("s1 (input_bytes, tokens, nodes, diagnostics)"),
+        message.contains("s1 (input_bytes, tokens, nodes, steps, diagnostics)"),
         "{message}"
     );
 }
@@ -2912,7 +2912,7 @@ fn unknown_limit_setting_lists_accepted_settings() {
     let document = String::from_utf8_lossy(&output.stdout);
     assert!(document.contains("not.a.setting"), "{document}");
     assert!(
-        document.contains("s1 (input_bytes, tokens, nodes, diagnostics)"),
+        document.contains("s1 (input_bytes, tokens, nodes, steps, diagnostics)"),
         "{document}"
     );
 }

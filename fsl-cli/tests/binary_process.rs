@@ -1256,7 +1256,6 @@ fn lifecycle_stage_limit_uses_incomplete_exit_code() {
 fn fsl_rejects_unknown_malformed_and_duplicate_limits_before_source_read() {
     for operand in [
         "nodes=0", // A bare cardinality is not a setting (FSL FR-255 Behavior 8).
-        "model.declaration_records=1",
         "s1.input_bytes=invalid",
         "s1.input_bytes=1", // duplicated below using the same option twice
     ] {
@@ -1326,14 +1325,14 @@ fn invalid_operand_precedes_recognized_but_unavailable_setting() {
             "--limit",
             "explore.states=2",
             "--limit",
-            "model.declaration_records=1",
+            "s1.input_bytes=invalid",
         ])
         .output()
         .expect("run with an unknown operand and unavailable setting");
     assert_eq!(output.status.code(), Some(20));
     assert!(output.stderr.is_empty(), "{:?}", output.stderr);
     let stderr = String::from_utf8_lossy(&output.stdout);
-    assert!(stderr.contains("model.declaration_records"), "{stderr}");
+    assert!(stderr.contains("s1.input_bytes=invalid"), "{stderr}");
     assert!(
         !stderr.contains("unavailable for the `run` operation"),
         "{stderr}"

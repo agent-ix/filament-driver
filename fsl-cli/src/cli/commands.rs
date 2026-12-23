@@ -32,6 +32,16 @@ fn run_in_session(
 ) -> CommandResult {
     use fsl_replay::ExecutionBackendChoice;
 
+    let accepted = run_setting_names(options.engine);
+    for (name, _) in options.limits.values() {
+        if !accepted.contains(&name.name()) {
+            let error = filament_driver::LimitError::OperationUnavailable {
+                setting: *name,
+                operation: "run",
+            };
+            return CommandResult::input_refusal(Operation::Execute, error.message_for("run"));
+        }
+    }
     let backend = match options.engine {
         ExecutionEngine::Interpreter => ExecutionBackendChoice::Interpreter,
         ExecutionEngine::Aot => ExecutionBackendChoice::Aot,
@@ -62,16 +72,6 @@ fn run_in_session(
         Ok(clocks) => clocks,
         Err(refusal) => return clocks_refusal(Operation::Execute, refusal),
     };
-    let accepted = run_setting_names(options.engine);
-    for (name, _) in options.limits.values() {
-        if !accepted.contains(&name.name()) {
-            let error = filament_driver::LimitError::OperationUnavailable {
-                setting: *name,
-                operation: "run",
-            };
-            return CommandResult::input_refusal(Operation::Execute, error.message_for("run"));
-        }
-    }
     if options.providers.given() {
         return run_with_providers(options, config, clocks, &selected, signals, cancel);
     }
