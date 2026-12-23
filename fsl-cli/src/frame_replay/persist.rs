@@ -423,6 +423,23 @@ impl Serialize for Limits<'_> {
     }
 }
 
+/// The request's value limits under FSL's canonical `value.*` setting names.
+struct EvaluationBounds<'a>(&'a ValueLimits);
+impl Serialize for EvaluationBounds<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut limits = *self.0;
+        let mut object = serializer.serialize_map(Some(fsl_foundation::VALUE_SETTINGS.len()))?;
+        for setting in fsl_foundation::VALUE_SETTINGS {
+            let bound = fsl_foundation::value_limit_field(&mut limits, setting)
+                .map(|bound| *bound)
+                .ok_or_else(|| S::Error::custom("a value setting has no value limit"))?;
+            object.serialize_entry(setting.name(), &Decimal(&bound))?;
+        }
+        object.end()
+    }
+}
+
 struct Profiles<'a>(&'a [ProfileSelection]);
 impl Serialize for Profiles<'_> {
     #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
@@ -573,7 +590,7 @@ impl Serialize for RequestView<'_> {
         )?;
         object.serialize_field("backend", &wire.backend)?;
         object.serialize_field("state_environment", wire.state_environment.entries())?;
-        object.serialize_field("value_limits", &Limits(&wire.value_limits))?;
+        object.serialize_field("evaluation_bounds", &EvaluationBounds(&wire.value_limits))?;
         object.serialize_field("stage_limits", &DecimalMap(&wire.stage_limits))?;
         object.serialize_field(
             "supplied_limits",
@@ -1188,3 +1205,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "persist_request_tests.rs"]
+mod request_tests;

@@ -702,7 +702,7 @@ mod tests {
     fn admitted_transport_keeps_original_package_and_request_lexemes() {
         let bytes = br#"{
           "format": "native-frame-replay/1",
-          "request": { "package" : { "node" : 123 }, "value_limits": {} },
+          "request": { "package" : { "node" : 123 }, "evaluation_bounds": {} },
           "envelope": {}
         }"#;
         let admitted = read_from(Cursor::new(bytes), bytes.len(), &Cancel::new())
@@ -710,7 +710,7 @@ mod tests {
         let transport: FrameTransport<'_> = admitted.decode().expect("borrow original members");
         assert_eq!(
             transport.request.get(),
-            r#"{ "package" : { "node" : 123 }, "value_limits": {} }"#
+            r#"{ "package" : { "node" : 123 }, "evaluation_bounds": {} }"#
         );
         assert_eq!(transport.envelope.get(), "{}");
     }
