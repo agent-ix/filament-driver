@@ -10,7 +10,6 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use filament_exact::Cancel;
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_replay::OutcomeDocument;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
@@ -19,6 +18,9 @@ use fsl_replay_spine::spine::{
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+
+#[path = "../../tests/common/units.rs"]
+mod units;
 
 #[path = "common/test_provider_path.rs"]
 mod test_provider_path;
@@ -230,16 +232,14 @@ fn run_text_mode_renders_items() {
          profile v = \"filament.value.complete/v1\";\n\
          function IdInt using v(a: Integer): Integer pure { a }\n",
     );
-    let call = |function: &str, arguments: Value| {
-        json!({"call": {"function": function, "arguments": arguments}})
-    };
+    let call = |function: &str, arguments: Value| json!({"call": {"function": function, "arguments": arguments}});
     let request = json!({"format": "native-run/1", "request": {"models": [],
-        "program": {"source": source("calls.fsl")},
-        "items": {"selections": [
-            call("IdInt", json!([{"parameter": "a",
-                "value": {"type": "integer", "value": "3"}}])),
-            call("Nope", json!([])),
-        ]}}});
+    "program": {"source": source("calls.fsl")},
+    "items": {"selections": [
+        call("IdInt", json!([{"parameter": "a",
+            "value": {"type": "integer", "value": "3"}}])),
+        call("Nope", json!([])),
+    ]}}});
     let (code, text) = run_text(directory.path(), &request);
     assert_eq!(code, Some(20), "{text}");
     assert_eq!(
@@ -454,7 +454,10 @@ fn analyze_text_renders_not_markov_cause() {
     );
     assert_eq!(text.status.code(), machine.status.code(), "{text:?}");
     let document: Value = serde_json::from_slice(&machine.stdout).expect("analyze document");
-    assert_eq!(document["items"][0]["record"]["cause"]["kind"], "not-markov");
+    assert_eq!(
+        document["items"][0]["record"]["cause"]["kind"],
+        "not-markov"
+    );
     let rendered = stdout(&text);
     let line = rendered.lines().next().expect("item line");
     assert!(
@@ -502,10 +505,16 @@ fn check_markdown_limit_message_carries_no_debug() {
         extensions: None,
         integer_division: None,
     };
+    let owner = units::RequestOwner::generous();
+    let mut context = fsl_replay_spine::route::route_ctx_with_owner(
+        &owner.bounds,
+        owner.storage.clone(),
+        &owner.cancel,
+    );
     let Err(failure) = check_native_fences::<fsl_package_write::UseEmissionBudget>(
         &request,
         CheckLimits::default(),
-        &Cancel::new(),
+        &mut context,
     ) else {
         panic!("the extraction line limit refuses the document");
     };
@@ -600,7 +609,7 @@ fn counter_claim_occurrence(directory: &Path, claim: &str) -> String {
         &json!({"format": "native-compile/1", "request": {"models": counter_model(),
             "program": {"source": source("unit.fsl")},
             "handoff": {"directory": handoff, "package_name": "test:unit.fsl",
-                "native_join": {"work_units": 1_099_511_627_776_u64, "storage": 16_777_216_u64}}}}),
+                "native_join": {"storage": 16_777_216_u64}}}}),
     );
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
         &directory.join("compile.json"),
@@ -608,11 +617,17 @@ fn counter_claim_occurrence(directory: &Path, claim: &str) -> String {
     .expect("the counter compiles to a checked package");
     let admitted = fsl_command::checked_handoff::compile(&directory.join(&handoff))
         .expect("the emitted handoff strictly reads back");
-    fsl_command::command::GeneratePackageRequirementRows::new(admitted.admitted())
-        .claim_context(claim)
+    let owner = units::RequestOwner::generous();
+    let rows = fsl_command::command::GeneratePackageRequirementRows::new(
+        admitted.admitted(),
+        &owner.bounds,
+        &owner.storage,
+    );
+    rows.claim_context(claim)
         .expect("the claim resolves in the package")
         .occurrence()
-        .to_string()
+        .render(&owner.bounds, &owner.storage)
+        .expect("the owner renders the exact occurrence")
 }
 
 /// Every string a JSON document holds, one per line.

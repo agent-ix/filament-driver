@@ -97,7 +97,10 @@ from the JSON, and a change to the result's text is made once, in FSL.
   document, with the refusal's category code.
 - The driver SHALL refuse a request file whose `format` is neither
   `native-replay/1` nor `native-frame-replay/1` before FSL runs, with an outcome
-  document written the same way.
+  document written the same way. The refusal is category `refusal`, exit 20,
+  diagnostic code `invalid-request` with cause `unknown-format`, and names the
+  found format and the two accepted ones. It starts no provider session and no
+  backend.
 - For `native-replay/1`, the driver SHALL apply each accepted `--limit` override to the matching
   exposed replay bound before calling FSL. A caller value overrides the
   request value for that bound; other request values remain unchanged.
@@ -144,6 +147,7 @@ its input arm.
 | FR-026-AC-6 | Duplicate members at any retained-frame transport depth, including both lexical orders of duplicate `format`, unknown members, malformed scalars and unavailable independently selected inputs refuse before frame dispatch; machine/text outcomes retain the existing stream and exit discipline. | Test (TC-042) |
 | FR-026-AC-7 | Unequal raw request/envelope accounting values refuse correspondence before a stage replacement can hide the mismatch; equal raw values with an above-grant effective replacement refuse bounds. Both perform zero frame dispatches. Cancellation observed at the final pre-dispatch poll likewise performs zero dispatches. | Test (TC-042) |
 | FR-026-AC-8 | The codec persists the actual typed producer wire/packet before replay consumes it, retaining original sources/documents and complete ordered identities. A fresh reader recovers the same native selection and packet semantics. Exact configured output admission succeeds; one-short admission, cancellation or I/O failure leaves no completed partial artifact. The capture records actual output size and grant without substituting a backend stream bound. | Test (TC-042) |
+| FR-026-AC-9 | A request file whose `format` is neither `native-replay/1` nor `native-frame-replay/1`, including `native-frame-replay/2` and a frame format with another family's version, refuses before provider configuration starts any session: category `refusal`, exit 20, `last_stage` and `result` null, one diagnostic with code `invalid-request` and cause `unknown-format` whose message names the found and the accepted formats. | Test (TC-042) |
 
 ## Dependencies
 

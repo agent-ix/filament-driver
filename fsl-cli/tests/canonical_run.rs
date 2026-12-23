@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use fsl_command::command::{self, RequestOverrides, RunLimits};
-use fsl_foundation::{AccountingSetting, Setting};
+use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -31,15 +31,15 @@ fn document(output: &Output) -> Value {
 }
 
 fn assert_owner_parity(path: &Path, overrides: &RequestOverrides<'_>, actual: &Output) {
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("FSL negotiation");
-    let mut request = command::RunRequest::new(path, &negotiation);
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("FSL negotiation");
+    let mut request = command::RunRequest::new(path, &mut negotiation);
     request.limits = RunLimits::default();
     request.overrides = *overrides;
     request.providers = filament_driver::run_engines(Vec::new()).expect("driver engines");
     request.options = fsl_analyze::provider::ProviderOptions::default();
     let cancel = filament_exact::Cancel::new();
     request.cancel = Some(&cancel);
-    let (expected, exit) = match command::run(&request) {
+    let (expected, exit) = match command::run(&mut request) {
         Ok(result) => {
             let value = match result.outcome {
                 Some(outcome) => serde_json::from_slice(
@@ -69,73 +69,34 @@ fn source(file: &str) -> Value {
         "document":"CanonicalRun","formal_revision":1})
 }
 
-/// The effective caller budget replaces request accounting for calls and ordered items.
-#[trace("FR-002-AC-27", "FR-003-AC-1", "FR-003-AC-12")]
+/// A plain run of a minimal function route returns its result: preflight, providers and the
+/// request share one cancellation handle, so FSL accepts the run.
+#[trace("FR-004-AC-11", "FR-004-AC-13")]
 #[test]
-fn canonical_run_overrides_reach_calls_and_ordered_items() {
+fn plain_run_of_a_function_route_exits_zero() {
     let directory = tempfile::tempdir().expect("fixture directory");
-    std::fs::write(directory.path().join("unit.fsl"),
-        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Remaining using v(total: Integer, held: Integer): Integer pure { total - held }\n")
-        .expect("source fixture");
-    let call = json!({"function":"Remaining","arguments":[
-        {"parameter":"total","value":{"type":"integer","value":"17"}},
-        {"parameter":"held","value":{"type":"integer","value":"5"}}],
-        "accounting":{"work_units":u64::MAX}});
-    let mut job = json!({"format":"native-run/1","request":{
-        "models":[],"program":{"source":source("unit.fsl")},"call":call}});
+    std::fs::write(
+        directory.path().join("unit.fsl"),
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Remaining using v(total: Integer, held: Integer): Integer pure { total - held }\n",
+    )
+    .expect("source fixture");
+    let job = json!({"format":"native-run/1","request":{
+        "models":[],"program":{"source":source("unit.fsl")},"call":{"function":"Remaining","arguments":[
+            {"parameter":"total","value":{"type":"integer","value":"17"}},
+            {"parameter":"held","value":{"type":"integer","value":"5"}}]}}});
     let path = directory.path().join("run.json");
-    let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    let overrides = RequestOverrides {
-        accounting: Some(&accounting),
-        ..Default::default()
-    };
-    // An explicit provider context must carry the same overrides as a plain run.
-    let config = directory.path().join("providers.json");
-    write(
-        &config,
-        &json!({"format":"filament.provider-config/v1","providers":[]}),
+    write(&path, &job);
+    let output = cli(&path, &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        document(&output)["result"]["value"],
+        json!({"type":"integer","value":"12"})
     );
-    for items in [false, true] {
-        if items {
-            job["request"]
-                .as_object_mut()
-                .expect("request")
-                .remove("call");
-            job["request"]["items"] = json!({"selections":[{"call":call},{"call":call}]});
-        }
-        write(&path, &job);
-        let control = cli(&path, &[]);
-        assert_eq!(control.status.code(), Some(0), "{control:?}");
-        let limited = cli(&path, &["--limit", "accounting.work_units=0"]);
-        assert_eq!(limited.status.code(), Some(22), "{limited:?}");
-        assert_owner_parity(&path, &overrides, &limited);
-        let configured = cli(
-            &path,
-            &[
-                "--limit",
-                "accounting.work_units=0",
-                "--provider-config",
-                config.to_str().expect("config path"),
-            ],
-        );
-        assert_eq!(configured.status.code(), limited.status.code());
-        assert_eq!(configured.stdout, limited.stdout);
-        let outcome = document(&limited);
-        if items {
-            let rows = outcome["items"].as_array().expect("ordered items");
-            assert_eq!(rows.len(), 2, "{outcome}");
-            for (index, row) in rows.iter().enumerate() {
-                assert_eq!(row["selection"], index, "{row}");
-                assert!(row["result"].to_string().contains("work_units"), "{row}");
-            }
-        } else {
-            assert!(outcome.to_string().contains("work_units"), "{outcome}");
-        }
-    }
+    assert_owner_parity(&path, &RequestOverrides::default(), &output);
 }
 
-/// Plan compilation, initial-state admission, execution and duplicate clocks use owner overrides.
-#[trace("FR-002-AC-27", "FR-003-AC-1", "FR-003-AC-12", "FR-023-AC-5")]
+/// Plan compilation, initial-state admission and duplicate clocks use owner overrides.
+#[trace("FR-002-AC-27", "FR-003-AC-1", "FR-023-AC-5")]
 #[test]
 fn canonical_run_overrides_reach_plan_stages_observations_accounting_and_clocks() {
     let directory = tempfile::tempdir().expect("fixture directory");
@@ -198,21 +159,6 @@ fn canonical_run_overrides_reach_plan_stages_observations_accounting_and_clocks(
     job["request"]["verification_plan"]["execute"] = json!(true);
     job["request"]["requirements"] = json!({"backend":"en-1"});
     write(&path, &job);
-    let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    let limited = cli(&path, &["--limit", "accounting.work_units=0"]);
-    assert_eq!(limited.status.code(), Some(22), "{limited:?}");
-    assert!(
-        document(&limited).to_string().contains("work_units"),
-        "{limited:?}"
-    );
-    assert_owner_parity(
-        &path,
-        &RequestOverrides {
-            accounting: Some(&accounting),
-            ..Default::default()
-        },
-        &limited,
-    );
     job["request"]["clocks"] = json!({});
     write(&path, &job);
     let clocks_path = directory.path().join("clocks.json");
@@ -299,4 +245,38 @@ fn canonical_run_scalar_wire_forms_match_the_owner() {
         );
         assert_owner_parity(&path, &RequestOverrides::default(), &actual);
     }
+}
+
+/// `--stop-at-step 1` stops the function call before its first dispatch with FSL's incomplete
+/// outcome, repeats identically, and leaves a run without the flag unchanged.
+#[trace("FR-002-AC-45")]
+#[test]
+fn stop_at_step_stops_a_function_route_and_repeats() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    std::fs::write(
+        directory.path().join("unit.fsl"),
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Remaining using v(total: Integer, held: Integer): Integer pure { total - held }\n",
+    )
+    .expect("source fixture");
+    let job = json!({"format":"native-run/1","request":{
+        "models":[],"program":{"source":source("unit.fsl")},"call":{"function":"Remaining","arguments":[
+            {"parameter":"total","value":{"type":"integer","value":"17"}},
+            {"parameter":"held","value":{"type":"integer","value":"5"}}]}}});
+    let path = directory.path().join("run.json");
+    write(&path, &job);
+
+    let stopped = cli(&path, &["--stop-at-step", "1"]);
+    assert_eq!(stopped.status.code(), Some(22), "{stopped:?}");
+    assert_eq!(document(&stopped)["result"]["kind"], "incomplete");
+    assert_eq!(document(&stopped)["result"]["limit"]["kind"], "cancelled");
+    let again = cli(&path, &["--stop-at-step", "1"]);
+    assert_eq!(again.status.code(), Some(22), "{again:?}");
+    assert_eq!(document(&again), document(&stopped));
+
+    let plain = cli(&path, &[]);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    assert_eq!(
+        document(&plain)["result"]["value"],
+        json!({"type":"integer","value":"12"})
+    );
 }

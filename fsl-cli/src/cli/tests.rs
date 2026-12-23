@@ -5,7 +5,7 @@ use super::{
     ExportOptions, Invocation, LimitOverrides, OptionRefusal, OutputFormat, RunOptions, Scan,
     SpineLimits, Verb,
 };
-use fsl_foundation::{Setting, SettingName};
+use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -71,14 +71,14 @@ fn cancellation_during_receive_preserves_the_original_monitor_prefix() {
                     .expect("one result arrives after cancellation"))
             })
         });
-        let negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
+        let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
         let mut events = Vec::new();
         let summary = command::monitor(
             &path,
             input,
             &mut |event| events.push(event.as_value().clone()),
             command::MonitorProviders {
-                negotiate: &negotiation,
+                negotiate: &mut negotiation,
                 providers: filament_driver::run_engines(Vec::new()).unwrap(),
                 options: &fsl_analyze::provider::ProviderOptions::default(),
             },
@@ -119,9 +119,8 @@ fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
             "export_evidence.max_output",
             "export_evidence.max_artifact",
             "s1.nodes",
-            "admission.work_units",
+            "admission.population_members",
             "observation.input_bytes",
-            "accounting.work_units",
             "monitor.max_window_values",
             "replay.input_bytes",
         ] {
@@ -129,7 +128,7 @@ fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
         }
     }
     assert_eq!(super::run_setting_names(ExecutionEngine::Aot), interpreter,);
-    for setting in [Setting::PrepareCompileWorkUnits, Setting::PrepareCodeBytes] {
+    for setting in [Setting::PrepareCompileSteps, Setting::PrepareCodeBytes] {
         assert!(!interpreter.contains(&setting.name()));
         assert!(jit.contains(&setting.name()));
     }
@@ -153,10 +152,151 @@ fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
             OsString::from(format!("{}=17", setting.name())),
         ])
         .expect("a run accepts an evidence setting");
-        let (limits, accounting) = super::request_override_maps(&options.limits);
+        let limits = super::request_override_maps(&options.limits);
         assert_eq!(limits, std::collections::BTreeMap::from([(setting, 17)]));
-        assert!(accounting.is_empty());
     }
+}
+
+#[test]
+#[trace("FR-026-AC-2")]
+fn retained_replay_inherits_the_shorter_request_deadline() {
+    assert_eq!(super::commands::replay_deadline_ms(5_000, Some(800)), 800);
+    assert_eq!(super::commands::replay_deadline_ms(800, Some(5_000)), 800);
+    assert_eq!(super::commands::replay_deadline_ms(800, None), 800);
+}
+
+#[test]
+#[trace("FR-026-AC-7")]
+fn retained_replay_request_deadline_stops_before_publication() {
+    use filament_exact::{Cancel, CancelCause};
+
+    let cancel = Cancel::new();
+    let inherited =
+        crate::signals::DeadlineGuard::new(cancel.clone(), std::time::Duration::from_secs(5))
+            .unwrap();
+    let shorter = super::commands::shorter_replay_deadline(&inherited, 0, 5_000)
+        .expect("request deadline is representable");
+    assert_eq!(
+        super::commands::poll_replay_deadline(shorter.as_ref(), &inherited),
+        Some(CancelCause::Deadline),
+        "the final pre-publication poll observes the shorter request deadline"
+    );
+}
+
+#[test]
+#[trace("FR-026-AC-7")]
+fn retained_replay_final_poll_keeps_an_inherited_cancellation() {
+    use filament_exact::{Cancel, CancelCause};
+
+    let cancel = Cancel::new();
+    let inherited =
+        crate::signals::DeadlineGuard::new(cancel.clone(), std::time::Duration::from_secs(5))
+            .unwrap();
+    cancel.cancel(CancelCause::Requested);
+    assert_eq!(
+        super::commands::poll_replay_deadline(None, &inherited),
+        Some(CancelCause::Requested),
+        "the final pre-publication poll preserves the request cancellation"
+    );
+}
+
+#[test]
+#[trace("FR-026-AC-7")]
+fn retained_replay_cancellation_is_checked_after_result_serialization() {
+    let cancel = super::Cancel::new();
+    let signals = crate::signals::SignalContext::default();
+    let session = signals.activate_reporting(cancel.clone());
+    let guard =
+        crate::signals::DeadlineGuard::new(cancel, std::time::Duration::from_secs(5)).unwrap();
+    let mut result = super::CommandResult::document(super::OutcomeDocument::new(
+        super::Operation::Replay,
+        None,
+        super::Category::Success,
+    ));
+    result.publication_deadline = Some(super::PublicationDeadline {
+        guard,
+        path: PathBuf::from("request.json"),
+        _session: session,
+    });
+    let mut published = Vec::new();
+    let category = super::emit_result_with_hook(
+        &result,
+        OutputFormat::Json,
+        |bytes| {
+            published.extend_from_slice(bytes);
+            Ok(())
+        },
+        || signals.request_active_for_test(),
+    );
+    assert_eq!(category, super::Category::Incomplete);
+    let document: serde_json::Value =
+        serde_json::from_slice(&published).expect("typed refusal is published as JSON");
+    assert_eq!(document["category"], "incomplete");
+    assert_eq!(document["diagnostics"][0]["cause"], "requested");
+}
+
+#[test]
+#[trace("FR-026-AC-7")]
+fn retained_replay_deadline_is_checked_after_result_serialization() {
+    let cancel = super::Cancel::new();
+    let guard =
+        crate::signals::DeadlineGuard::new(cancel.clone(), std::time::Duration::ZERO).unwrap();
+    let mut result = super::CommandResult::document(super::OutcomeDocument::new(
+        super::Operation::Replay,
+        None,
+        super::Category::Success,
+    ));
+    result.publication_deadline = Some(super::PublicationDeadline {
+        guard,
+        path: PathBuf::from("request.json"),
+        _session: crate::signals::SignalContext::default().activate_reporting(cancel),
+    });
+    let mut published = Vec::new();
+    let category = super::emit_result_with(&result, OutputFormat::Json, |bytes| {
+        published.extend_from_slice(bytes);
+        Ok(())
+    });
+    assert_eq!(category, super::Category::Incomplete);
+    let document: serde_json::Value =
+        serde_json::from_slice(&published).expect("typed refusal is published as JSON");
+    assert_eq!(document["category"], "incomplete");
+    assert_eq!(document["diagnostics"][0]["cause"], "deadline");
+}
+
+#[test]
+#[trace("FR-026-AC-6", "FR-026-AC-7")]
+fn bounded_frame_stop_keeps_fsl_replay_step_diagnostic() {
+    let error = crate::frame_replay::IntakeError::BoundedStop(filament_exact::Stop::Cancelled {
+        cause: filament_exact::CancelCause::Deadline,
+    });
+    assert!(error.to_string().contains("Cancelled"));
+    let refusal =
+        super::commands::frame_intake_refusal(error, Path::new("request.json"), OutputFormat::Json);
+    let document = refusal.document.expect("typed stop becomes FSL document");
+    assert_eq!(document.category(), super::Category::Incomplete);
+    assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S8));
+    assert_eq!(document.diagnostics()[0].cause(), Some("deadline"));
+}
+
+#[test]
+#[trace("FR-026-AC-6", "FR-026-AC-7")]
+fn bounded_frame_leaf_stop_keeps_typed_fsl_replay_diagnostic() {
+    let error = crate::frame_replay::IntakeError::Leaf(
+        fsl_command::replay_request::ReplayLeafReadError::Stopped {
+            pointer: "/request/value".to_owned(),
+            stop: filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested,
+            },
+        },
+    );
+    let refusal =
+        super::commands::frame_intake_refusal(error, Path::new("request.json"), OutputFormat::Json);
+    let document = refusal
+        .document
+        .expect("typed leaf stop becomes FSL document");
+    assert_eq!(document.category(), super::Category::Incomplete);
+    assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S8));
+    assert_eq!(document.diagnostics()[0].cause(), Some("requested"));
 }
 
 #[test]
@@ -332,7 +472,7 @@ fn parse_check(arguments: &[OsString]) -> Result<CheckOptions, OptionRefusal> {
     CheckOptions::from_scanned(&scanned)
 }
 
-fn parse_run(arguments: &[OsString]) -> Result<RunOptions, OptionRefusal> {
+pub(super) fn parse_run(arguments: &[OsString]) -> Result<RunOptions, OptionRefusal> {
     let scanned = scanned("run", arguments)?;
     RunOptions::from_scanned(&scanned)
 }
@@ -356,7 +496,7 @@ fn relabel_header_replaces_only_the_operation_header() {
 #[test]
 fn unavailable_limit_error_is_generic_and_cli_message_names_operation() {
     let error = filament_driver::LimitError::OperationUnavailable {
-        setting: SettingName::Stage(Setting::ExploreStates),
+        setting: Setting::ExploreStates,
         operation: "run",
     };
     assert_eq!(
@@ -703,10 +843,7 @@ fn run_options_keep_the_requested_engine_and_limits() {
     assert_eq!(options.engine, ExecutionEngine::Interpreter);
     assert_eq!(
         options.limits.values(),
-        &[(
-            fsl_foundation::SettingName::Stage(fsl_foundation::Setting::S1InputBytes),
-            1024,
-        )]
+        &[(fsl_foundation::Setting::S1InputBytes, 1024,)]
     );
     assert!(!options.providers.given());
 }
@@ -768,6 +905,29 @@ fn run_options_refuse_a_malformed_provider_limit() {
         Some(OptionRefusal::Quiet(message))
             if message.contains("--provider-limit `deadline_ms=010`")
     ));
+}
+
+/// Trace: FR-002-AC-45, the step is a positive integer and absent by default.
+#[test]
+fn run_options_take_a_positive_stop_at_step() {
+    let parse = |step: &str| {
+        parse_run(&[
+            OsString::from("unit.fsl"),
+            OsString::from("--stop-at-step"),
+            OsString::from(step),
+        ])
+    };
+    assert_eq!(
+        parse("3")
+            .expect("a positive step")
+            .stop_at_step
+            .map(|stop| stop.step.get()),
+        Some(3)
+    );
+    assert!(parse("0").is_err());
+    assert!(parse("two").is_err());
+    let unset = parse_run(&[OsString::from("unit.fsl")]).expect("no flag");
+    assert!(unset.stop_at_step.is_none());
 }
 
 /// Trace: FR-004-AC-2, an unknown engine fails before any source stage.
@@ -956,4 +1116,40 @@ fn every_route_registry_is_part_of_the_one_linked_set() {
         .collect();
     assert_eq!(union, all);
     assert!(all.contains("kani") && all.contains("fsl-hybrid-reference"));
+}
+
+#[test]
+#[trace("FR-002-AC-44")]
+fn pre_cancelled_export_returns_cancelled_and_publishes_no_output() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::{ExportSelection, RequestOverrides, RunCause, RunLimits};
+
+    let directory = tempfile::tempdir().unwrap();
+    let request_path = directory.path().join("not-read.json");
+    let output_path = directory.path().join("exported.rs");
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
+    let overrides = RequestOverrides {
+        output: Some(&output_path),
+        ..RequestOverrides::default()
+    };
+
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let error = super::commands::run_export_request(
+        &request_path,
+        &mut negotiation,
+        RunLimits::default(),
+        overrides,
+        ExportSelection::Ordinary,
+        &cancel,
+    )
+    .expect_err("a pre-cancelled export stops before reading or publishing");
+    assert!(matches!(
+        error.cause,
+        RunCause::InputCancelled {
+            cause: CancelCause::Requested,
+            ..
+        }
+    ));
+    assert!(!output_path.exists());
 }

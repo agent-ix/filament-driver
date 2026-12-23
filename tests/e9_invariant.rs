@@ -12,17 +12,24 @@ use filament_driver::{
     build_registry, drive, replay_invariant_e9, CompileInput, FslCg, GenerationInput,
     ReplayE9Result,
 };
-use filament_exact::Cancel;
+use filament_exact::CancelCause;
+use fsl_foundation::exec::{Exec, StorageOwner};
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_spine::spine::call_site::{CallSiteContext, CallSiteUnit};
-use fsl_replay_spine::spine::{default_accounting, DependencyInput};
+use fsl_replay_spine::spine::DependencyInput;
 use fsl_semantics_model::model::observation::{AnchorKind, SelectedAnchor};
 use ix_trace_rs::trace;
 use serde_json::json;
 
-fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
+#[path = "common/units.rs"]
+mod units;
+
+fn invariant_fixture() -> (
+    cg::replay::e9::StateClauseReplayRequest,
+    units::RequestOwner,
+) {
     let source = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel M = \"driver/model\";\ninvariant Positive using v on M::Base at current { self.balance >= 1 }\n";
     let domain = json!({
         "contractVersion": "2.0.0",
@@ -46,7 +53,10 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
     })
     .to_string()
     .into_bytes();
-    let packages = fsl_model_intake::package_input([domain.as_slice()]).unwrap();
+    let owner = units::RequestOwner::generous();
+    let bounds = std::sync::Arc::new(owner.bounds.clone());
+    let storage = std::sync::Arc::new(owner.storage.clone());
+    let packages = fsl_model_intake::package_input([domain.as_slice()], &bounds, &storage).unwrap();
     let driven = drive(
         &FslCg,
         CompileInput {
@@ -56,7 +66,7 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
             package_name: "invariant",
             packages: &packages,
             limits: SpineLimits::default(),
-            cancel: Cancel::new(),
+            cancel: owner.cancel.clone(),
         },
         &build_registry(&[]).unwrap(),
         None,
@@ -64,16 +74,24 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
     )
     .unwrap();
     let clause_name = fsl_replay_base::outcome::call_site_refusal::ClauseName(
-        filament_exact::Identifier::new("Positive").unwrap(),
+        filament_exact::Identifier::construct("Positive".to_owned(), &bounds, &storage).unwrap(),
     );
+    let exec = Exec::route_root(
+        &bounds,
+        StorageOwner::new((*storage).clone(), "storage.work"),
+    );
+    let clocks = fsl_replay_spine::spine::RequestClocks::default();
     let located = CallSiteContext::new()
         .call_site::<fsl_package_write::UseEmissionBudget, _>(
             SourceIdentity::new("driver", "invariant"),
             CallSiteUnit::new("invariant", "invariant", source),
-            &packages,
-            &DependencyInput::default(),
-            &Default::default(),
+            fsl_replay_spine::spine::call_site::CallSiteInputs {
+                packages: &packages,
+                dependencies: &DependencyInput::default(),
+                clocks: &clocks,
+            },
             &clause_name,
+            &exec,
         )
         .unwrap();
     let checked = driven.checked();
@@ -85,7 +103,7 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
         .enumerate()
         .find(|(index, _)| {
             let id = checked.structural_key_at(*index).unwrap();
-            keys.key(id).unwrap() == located.site.node
+            keys.key(id, &bounds, &storage).unwrap() == located.site.node
         })
         .map(|(_, node)| node.node_id.clone())
         .unwrap();
@@ -107,6 +125,8 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
         u32::try_from(located.site.occurrence.origin().ordinal()).unwrap(),
     );
     let replay = StateClauseReplay::new_invariant(cg::InvariantReplayInputs {
+        bounds: &bounds,
+        storage: &storage,
         run: cg::ReplayInputs {
             decode_limits: cg::WitnessDecodeLimits {
                 bytes: 100_000,
@@ -126,7 +146,8 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
             },
             function_observation: None,
             dependencies: Vec::new(),
-            accounting_limits: default_accounting(1_000_000),
+            bounds: bounds.clone(),
+            storage: storage.clone(),
             stage_limits: BTreeMap::new(),
             supplied_limits: None,
             declared_domains: Vec::new(),
@@ -157,17 +178,33 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
         obligation_identity,
     })
     .unwrap();
-    replay
+    let request = replay
         .prepare_e9()
         .unwrap()
         .with_derived_witness(Ok(None))
-        .unwrap()
+        .unwrap();
+    (request, owner)
 }
 
 #[trace("FR-009-AC-31", "TC-016")]
 #[test]
 fn driver_invariant_dispatch_calls_fsl_and_returns_the_clause_result_family() {
-    let request = invariant_fixture();
+    let (request, _owner) = invariant_fixture();
     let result = replay_invariant_e9(request).expect("FSL receives the invariant request");
     assert!(matches!(result, ReplayE9Result::StateClause(_)));
+}
+
+#[trace("FR-009-AC-31", "TC-016")]
+#[test]
+fn driver_invariant_dispatch_stops_on_the_callers_cancel_owner() {
+    let (request, owner) = invariant_fixture();
+    owner.cancel.cancel(CancelCause::Requested);
+    assert!(matches!(
+        replay_invariant_e9(request),
+        Err(fsl_replay::ReplayRefusal::Request(
+            fsl_replay::ReplayRequestRefusal::Stopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ))
+    ));
 }

@@ -24,14 +24,12 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::diagnostic::Staged;
 use fsl_foundation::source::{SourceReadCause, SourceReadError, SourceReadRefusal};
 use fsl_foundation::wire_format::WireFormat;
-use fsl_foundation::{
-    AccountingSetting, Setting, SettingLimits, SettingName, Source, SourceIdentity, UsageCause,
-    UsageRefusal,
-};
+use fsl_foundation::{Setting, SettingLimits, Source, SourceIdentity, UsageCause, UsageRefusal};
 use fsl_replay::OutcomeDocument;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_replay_base::outcome::label::Operation;
+use fsl_replay_spine::spine::front_end_report::cancelled_diagnostic;
 use fsl_replay_spine::spine::{
     check_native_fences, parse, parse_selecting_extensions, CheckLimits, CompileRefusal,
     DependencyInput, NativeFenceRequest, ParseRequest, ProfileCatalogInput,
@@ -260,7 +258,9 @@ impl Verb {
                 "Executes a native-monitor/1 request over a record stream; --format json or text."
             }
             Self::Export => "Executes an export request; --output names its target file.",
-            Self::Replay => "Executes a native-replay/1 or retained native-frame-replay/1 request; --format json or text.",
+            Self::Replay => {
+                "Executes a native-replay/1 or retained native-frame-replay/1 request; --format json or text."
+            }
             Self::Generate => {
                 "Executes a native-generate/1 request and returns typed per-item generation results; --output names the artifact directory."
             }
@@ -548,6 +548,8 @@ struct RunOptions {
     limits: LimitOverrides,
     engine: ExecutionEngine,
     clocks: Option<PathBuf>,
+    /// `--stop-at-step` (FR-002-AC-45): the diagnostic stop FSL injects before this dispatch.
+    stop_at_step: Option<filament_eval::StopAtStep>,
     /// `--provider-config` and `--provider-limit` (FSL FR-287; FR-006).
     providers: crate::provider_config::ProviderArguments,
 }
@@ -958,16 +960,24 @@ fn run_setting_names(engine: ExecutionEngine) -> Vec<&'static str> {
     if engine == ExecutionEngine::Jit {
         names.extend(command::accepted_settings(RunRoute::Call));
     }
-    names.into_iter().map(SettingName::name).collect()
+    names.into_iter().map(Setting::name).collect()
 }
 
 /// The settings an `analyze`, `prove`, `monitor` or `replay` run takes from a caller:
 /// the stage settings FSL's `CommandLimits` exposes for the operation
-/// (FSL FR-255 "Lifecycle caller-limit coverage") and the accounting
+/// (FSL FR-255 "Lifecycle caller-limit coverage") and the value-limit
 /// settings every operation exposes.
 fn command_setting_names(base: &CommandLimits) -> Vec<&'static str> {
-    let mut names = setting_names(base);
-    names.extend(AccountingSetting::ALL.iter().map(|setting| setting.name()));
+    let mut names = setting_names(base)
+        .into_iter()
+        .filter(|name| *name != Setting::MonitorPreparationSteps.name())
+        .collect::<Vec<_>>();
+    names.extend(
+        Setting::ALL
+            .iter()
+            .map(|setting| setting.name())
+            .filter(|name| name.starts_with("value.")),
+    );
     names
 }
 
@@ -986,8 +996,8 @@ fn base_command_limits(verb: Verb) -> CommandLimits {
 
 /// The monitor plan preparation allowances `fsl monitor` starts from
 /// (FR-003-AC-13). FSL carries these bounds and the driver enforces them;
-/// the work bound keeps the preparation's existing, uncapped value until a
-/// caller sets `monitor.preparation_work_units`.
+/// work bound stays unlimited because work counting is outside the request
+/// stop contract.
 const MONITOR_PREPARATION_DEFAULTS: MonitorPreparationLimits = MonitorPreparationLimits {
     work: u64::MAX,
     storage: 268_435_456,
@@ -995,14 +1005,14 @@ const MONITOR_PREPARATION_DEFAULTS: MonitorPreparationLimits = MonitorPreparatio
 
 /// Apply each `--limit` setting to `base` through FSL's `CommandLimits::set`
 /// (FR-003-AC-12), refusing a recognized setting the operation does not
-/// expose before any work.
+/// expose before preparation begins.
 fn apply_command_limits(
     overrides: &LimitOverrides,
     mut base: CommandLimits,
 ) -> Result<CommandLimits, UsageError> {
     let operation = base.operation().name();
     for (name, value) in overrides.values() {
-        if base.set(*name, *value).is_err() {
+        if *name == Setting::MonitorPreparationSteps || base.set(*name, *value).is_err() {
             let accepted = grouped_settings(&command_setting_names(&base));
             return Err(format!(
                 "{}; settings this command accepts, by stage: {accepted}",
@@ -1049,27 +1059,14 @@ fn apply_export_limits(
 
 /// Carry only the caller-named settings into FSL's request override maps.
 #[implements("FR-003-AC-12")]
-fn request_override_maps(
-    overrides: &LimitOverrides,
-) -> (BTreeMap<Setting, u64>, BTreeMap<AccountingSetting, u64>) {
-    let mut limits = BTreeMap::new();
-    let mut accounting = BTreeMap::new();
-    for (name, value) in overrides.values() {
-        match name {
-            SettingName::Stage(setting) => {
-                limits.insert(*setting, *value);
-            }
-            SettingName::Accounting(setting) => {
-                accounting.insert(*setting, *value);
-            }
-        }
-    }
-    (limits, accounting)
+fn request_override_maps(overrides: &LimitOverrides) -> BTreeMap<Setting, u64> {
+    overrides.values().iter().copied().collect()
 }
 
 impl RunOptions {
     #[implements("FR-004-AC-1", "FR-004-AC-2", "FR-004-AC-12")]
     #[implements("FR-002-AC-31")]
+    #[implements("FR-002-AC-45")]
     fn from_scanned(scanned: &Scanned) -> Result<Self, OptionRefusal> {
         let mut intake_limits = RunLimits::default();
         for (name, slot) in [
@@ -1094,6 +1091,21 @@ impl RunOptions {
             None => ExecutionEngine::default(),
         };
         let clocks = scanned.value(options::CLOCKS).map(PathBuf::from);
+        let stop_at_step = scanned
+            .value(options::STOP_AT_STEP)
+            .map(|value| {
+                value
+                    .to_str()
+                    .and_then(|value| value.parse::<std::num::NonZeroU64>().ok())
+                    .map(|step| filament_eval::StopAtStep {
+                        step,
+                        cause: filament_exact::CancelCause::Requested,
+                    })
+                    .ok_or_else(|| {
+                        format!("{} requires a positive step number", options::STOP_AT_STEP)
+                    })
+            })
+            .transpose()?;
         let mut providers = crate::provider_config::ProviderArguments::default();
         providers.take_all(scanned)?;
         let [path] = scanned.positionals.as_slice() else {
@@ -1106,6 +1118,7 @@ impl RunOptions {
                 .map_err(|error| limit_usage_message(&error, "run", &run_setting_names(engine)))?,
             engine,
             clocks,
+            stop_at_step,
             providers,
         })
     }
@@ -1136,6 +1149,17 @@ struct CommandResult {
     /// The command wrote its result as a stream already (monitor), so a
     /// non-success category with no document is its verdict, not a lost result.
     streamed: bool,
+    /// A retained-frame deadline kept alive through final serialization and
+    /// the last cancellation check immediately before publication.
+    publication_deadline: Option<PublicationDeadline>,
+}
+
+struct PublicationDeadline {
+    guard: crate::signals::DeadlineGuard,
+    path: PathBuf,
+    // Keep the reporting registration active until the result is serialized
+    // and its last pre-publication cancellation poll has completed.
+    _session: crate::signals::ActiveSession,
 }
 
 impl CommandResult {
@@ -1151,6 +1175,7 @@ impl CommandResult {
             analyze_document: None,
             render_sources: None,
             streamed: false,
+            publication_deadline: None,
         }
     }
 
@@ -1166,6 +1191,7 @@ impl CommandResult {
             analyze_document: None,
             render_sources: None,
             streamed: false,
+            publication_deadline: None,
         }
     }
 
@@ -1183,6 +1209,7 @@ impl CommandResult {
             analyze_document: None,
             render_sources: None,
             streamed: false,
+            publication_deadline: None,
         }
     }
 
@@ -1198,12 +1225,32 @@ impl CommandResult {
             analyze_document: None,
             render_sources: None,
             streamed: false,
+            publication_deadline: None,
         }
     }
 
     /// An input refusal raised before FSL runs, recorded with FSL's native code.
     fn input_refusal(operation: Operation, message: impl Into<String>) -> Self {
         let mut result = Self::catalog_failure_for(operation, Code::InvalidRequest, message);
+        result.diagnostic_on_stderr = true;
+        result
+    }
+
+    /// An input refusal that names the format of a request no verb route reads:
+    /// `invalid-request` with cause `unknown-format`, raised before any
+    /// provider or backend starts.
+    fn unknown_format_refusal(operation: Operation, message: impl Into<String>) -> Self {
+        let message = message.into();
+        let mut result = Self::document(
+            OutcomeDocument::new(operation, None, Code::InvalidRequest.category())
+                .with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some("unknown-format"),
+                    Code::InvalidRequest.as_str(),
+                    None,
+                    message.clone(),
+                )]),
+        )
+        .with_diagnostic(message);
         result.diagnostic_on_stderr = true;
         result
     }
@@ -1259,14 +1306,26 @@ impl CommandResult {
             analyze_document: None,
             render_sources: None,
             streamed: false,
+            publication_deadline: None,
         };
         if format == OutputFormat::Text {
+            let cancel = Cancel::new();
+            let bounds = filament_exact::Bounds::new(
+                fsl_foundation::setting::default_value_limits(),
+                cancel,
+            );
+            let storage = filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Workspace,
+                u64::try_from(fsl_replay_base::limits::RenderLimits::default().output_bytes)
+                    .unwrap_or(u64::MAX),
+            );
             let rendered = fsl_inspect::render_outcome(
                 document,
                 fsl_inspect::RenderForm::Text,
                 &sources,
                 fsl_replay_base::limits::RenderLimits::default(),
-                &Cancel::new(),
+                &bounds,
+                &storage,
             );
             let Ok(rendered) = rendered else {
                 return Self::failure(
@@ -1395,6 +1454,7 @@ fn native_result_with_category(document: serde_json::Value, category: Category) 
         analyze_document: Some(document),
         render_sources: None,
         streamed: false,
+        publication_deadline: None,
     }
 }
 
@@ -1452,6 +1512,7 @@ fn lifecycle_result_with(
         analyze_document: Some(document),
         render_sources: None,
         streamed: false,
+        publication_deadline: None,
     }
 }
 
@@ -1875,6 +1936,7 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
         analyze_document: None,
         render_sources: None,
         streamed: true,
+        publication_deadline: None,
     }
 }
 
@@ -2191,12 +2253,21 @@ fn with_format_as(
         .render_sources
         .take()
         .unwrap_or_else(|| fsl_inspect::RenderSources::from_sources([]));
+    let cancel = Cancel::new();
+    let bounds =
+        filament_exact::Bounds::new(fsl_foundation::setting::default_value_limits(), cancel);
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Workspace,
+        u64::try_from(fsl_replay_base::limits::RenderLimits::default().output_bytes)
+            .unwrap_or(u64::MAX),
+    );
     match fsl_inspect::render_outcome(
         document,
         fsl_inspect::RenderForm::Text,
         &sources,
         fsl_replay_base::limits::RenderLimits::default(),
-        &Cancel::new(),
+        &bounds,
+        &storage,
     ) {
         Ok(staged) => {
             let mut rendered = staged.into_value().as_str().to_owned();
@@ -2432,6 +2503,24 @@ fn message_document(operation: Operation, category: Category, message: String) -
 /// Emit one result document with the kit's canonical JSON and stream APIs.
 #[implements("FSpec-FR-561-AC-2")]
 fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
+    emit_result_with(result, format, streams::write_primary_stdout)
+}
+
+#[implements("FR-026-AC-7")]
+fn emit_result_with(
+    result: &CommandResult,
+    format: OutputFormat,
+    write_primary: impl FnMut(&[u8]) -> io::Result<()>,
+) -> Category {
+    emit_result_with_hook(result, format, write_primary, || {})
+}
+
+fn emit_result_with_hook(
+    result: &CommandResult,
+    format: OutputFormat,
+    mut write_primary: impl FnMut(&[u8]) -> io::Result<()>,
+    mut before_publication_poll: impl FnMut(),
+) -> Category {
     if result.output == CommandOutput::ConfigurationPreflight {
         let mut stderr = io::stderr().lock();
         let _ = write_result_diagnostics(result, format, &mut stderr);
@@ -2482,8 +2571,12 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
             .map(|text| text.as_bytes().to_vec())
     };
     let mut category = result.category;
+    before_publication_poll();
+    if let Some(expired) = publication_expiration(result, format) {
+        return emit_result_with(&expired, format, write_primary);
+    }
     if let Some(primary) = primary {
-        match streams::write_primary_stdout(&primary) {
+        match write_primary(&primary) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return result.category,
             Err(error) => {
@@ -2503,6 +2596,35 @@ fn emit_result(result: &CommandResult, format: OutputFormat) -> Category {
         }
     }
     category
+}
+
+/// FSL's document for a refused replay. FSL's replay projection writes a
+/// cancel stop with cause `cancelled`, so the retained source (`requested` or
+/// `deadline`) is restored with FSL's own cancel diagnostic.
+#[implements("FR-026-AC-7")]
+fn replay_refusal_document(
+    refusal: &fsl_replay::ReplayRefusal,
+    path: Option<&str>,
+) -> OutcomeDocument {
+    let document = OutcomeDocument::from_replay_refusal_at(refusal, path);
+    match refusal {
+        fsl_replay::ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled {
+            cause,
+        }) => document.with_diagnostics(vec![cancelled_diagnostic(*cause)]),
+        _ => document,
+    }
+}
+
+#[implements("FR-026-AC-7")]
+fn publication_expiration(result: &CommandResult, format: OutputFormat) -> Option<CommandResult> {
+    let deadline = result.publication_deadline.as_ref()?;
+    let cause = deadline.guard.poll()?;
+    let refusal =
+        fsl_replay::ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled { cause });
+    Some(with_format(
+        CommandResult::document(replay_refusal_document(&refusal, deadline.path.to_str())),
+        format,
+    ))
 }
 
 pub(super) fn entrypoint() -> ExitCode {
@@ -2745,7 +2867,7 @@ mod outcome_tests {
     }
 
     /// FR-003-AC-13: with no override `fsl monitor` passes 268435456 bytes as
-    /// the storage allowance and the existing uncapped work allowance.
+    /// the storage and caller-count allowances.
     #[trace("TC-010", "FR-003-AC-13")]
     #[test]
     fn monitor_starts_at_the_published_preparation_defaults() {
@@ -2776,30 +2898,18 @@ mod outcome_tests {
                 storage: 125_611_543
             }
         );
-        let work = apply_command_limits(
-            &parsed(&["monitor.preparation_work_units=9"]),
-            base_command_limits(LimitVerb::Monitor),
-        )
-        .expect("monitor exposes the work bound");
-        assert_eq!(
-            work.preparation(),
-            MonitorPreparationLimits {
-                work: 9,
-                storage: 268_435_456
-            }
-        );
     }
 
     /// FR-003-AC-12: a stage setting reaches the operation's own bound, and an
     /// operation never receives another operation's setting.
     #[trace("TC-010", "FR-003-AC-12")]
     #[test]
-    fn a_setting_outside_the_operation_set_is_refused_without_work() {
+    fn a_setting_outside_the_operation_set_is_refused_before_preparation() {
         let analyze = apply_command_limits(
-            &parsed(&["replay.input_bytes=7", "accounting.work_units=3"]),
+            &parsed(&["replay.input_bytes=7"]),
             base_command_limits(LimitVerb::Analyze),
         )
-        .expect("analyze exposes the reader bound and every accounting counter");
+        .expect("analyze exposes the reader bound");
         assert_eq!(analyze.replay_input_bytes(), 7);
         let refusal = apply_command_limits(
             &parsed(&["monitor.preparation_storage=7"]),
@@ -2813,7 +2923,7 @@ mod outcome_tests {
             "{refusal}"
         );
         assert!(CommandLimits::replay().exposes(Setting::ReplayInputBytes));
-        assert!(!CommandLimits::analyze().exposes(Setting::MonitorPreparationWorkUnits));
+        assert!(!CommandLimits::analyze().exposes(Setting::MonitorPreparationSteps));
     }
 
     /// FR-022-AC-13: FSL's typed diagnostic prints one line with the fixed
@@ -2880,3 +2990,10 @@ mod outcome_tests {
 )]
 #[path = "cli/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cli/request_override_route_tests.rs"]
+mod request_override_route_tests;
+#[cfg(test)]
+#[path = "cli/request_override_tests.rs"]
+mod request_override_tests;

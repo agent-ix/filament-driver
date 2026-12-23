@@ -10,6 +10,7 @@ use std::{
     process::Command,
 };
 
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_command::command::{self, CheckInputs};
 use fsl_cst::format::{format_with_limits, FormatLimits, FormatRefusal};
@@ -17,11 +18,10 @@ use fsl_foundation::{
     diagnostic::{Code, Staged},
     Setting, SettingLimits, Source, SourceIdentity,
 };
-use filament_exact::Cancel;
 use fsl_replay::OutcomeDocument;
-use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_spine::spine::{
     check, package, parse, select, DependencyInput, PackageEmissionLimits, ParseRequest,
 };
@@ -30,6 +30,8 @@ use ix_trace_rs::trace;
 
 #[path = "common/requests.rs"]
 mod requests;
+#[path = "../../tests/common/units.rs"]
+mod units;
 
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
 const SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ir608-run.fsl");
@@ -235,12 +237,7 @@ fn write_parent_order_model(directory: &Path, filename: &str) {
     .expect("write the test-local ParentOrder model");
 }
 
-fn write_counter_clause_request(
-    directory: &Path,
-    expression: &str,
-    current_value: u64,
-    accounting_work_units: Option<u64>,
-) -> PathBuf {
+fn write_counter_clause_request(directory: &Path, expression: &str, current_value: u64) -> PathBuf {
     std::fs::copy(COUNTER_MODEL, directory.join("counter-model.json"))
         .expect("write the driver-owned Counter model");
     std::fs::write(
@@ -284,9 +281,6 @@ fn write_counter_clause_request(
         }},
         "observations": {"current": "current.json"}
     });
-    if let Some(work_units) = accounting_work_units {
-        clause["accounting"] = serde_json::json!({"work_units": work_units});
-    }
     let request = serde_json::json!({
         "format": "native-run/1",
         "request": {
@@ -336,7 +330,7 @@ fn check_outcome_bytes(path: &'static str) -> Vec<u8> {
     fsl_command::outcome_format::outcome_document_bytes(
         command::check_outcome(Path::new(path), &CheckInputs::default()).document(),
     )
-        .expect("FSL serializes its check outcome")
+    .expect("FSL serializes its check outcome")
 }
 
 fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
@@ -345,7 +339,7 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
     let limits = SpineLimits::default();
     let dependencies = DependencyInput::default();
     let packages = fsl_model_intake::ModelPackageInput::new();
-    let cancel = Cancel::new();
+    let owner = units::RequestOwner::generous();
     let document = match parse(
         &ParseRequest {
             source: &source,
@@ -353,10 +347,16 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
             bytes: &bytes,
         },
         limits.source,
-        &cancel,
+        &owner.cancel,
     ) {
         Err(failure) => OutcomeDocument::from_package(&Err(failure)),
-        Ok(parsed) => match select(parsed.value(), &packages, limits.model, &cancel) {
+        Ok(parsed) => match select(
+            parsed.value(),
+            &packages,
+            limits.model,
+            &owner.bounds,
+            &owner.storage,
+        ) {
             Err(failure) => OutcomeDocument::from_package(&Err(failure)),
             Ok(models) => match check::<fsl_package_write::UseEmissionBudget>(
                 parsed.value(),
@@ -365,7 +365,8 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
                     models.value(),
                     &dependencies,
                     limits,
-                    &cancel,
+                    &owner.bounds,
+                    &owner.storage,
                 ),
             ) {
                 Err(failure) => OutcomeDocument::from_package(&Err(failure)),
@@ -373,7 +374,7 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
                     let packaged = package::<fsl_package_write::UseEmissionBudget>(
                         checked.value(),
                         PackageEmissionLimits::default(),
-                        &cancel,
+                        &owner.cancel,
                     );
                     let document = OutcomeDocument::from_package(&packaged);
                     // FSL FR-286 "Compile results": a compile success carries
@@ -415,15 +416,16 @@ fn format_outcome_bytes(path: &'static str) -> Vec<u8> {
 
 fn argument_refusal_bytes(operation: Operation, message: &str) -> Vec<u8> {
     fsl_command::outcome_format::outcome_document_bytes(
-        &OutcomeDocument::new(operation, None, Code::InvalidRequest.category())
-        .with_diagnostics(vec![OutcomeDiagnostic::new(
-            None,
-            Code::InvalidRequest.as_str(),
-            None,
-            message,
-        )]),
+        &OutcomeDocument::new(operation, None, Code::InvalidRequest.category()).with_diagnostics(
+            vec![OutcomeDiagnostic::new(
+                None,
+                Code::InvalidRequest.as_str(),
+                None,
+                message,
+            )],
+        ),
     )
-        .expect("FSL serializes the argument refusal")
+    .expect("FSL serializes the argument refusal")
 }
 
 fn assert_fsl_document(cli_stdout: &[u8], fsl_bytes: &[u8]) {
@@ -821,12 +823,11 @@ fn check_markdown_source_read_refusal_keeps_requested_identity() {
     .expect_err("invalid UTF-8 must be refused at source admission");
     let diagnostic = fsl_cst::diagnostic::source_refusal(*refusal, limits.source.source_bytes);
     let expected = fsl_command::outcome_format::outcome_document_bytes(
-        &OutcomeDocument::new(Operation::Check, None, diagnostic.code.category())
-            .with_diagnostics(vec![fsl_replay_spine::spine::from_source_diagnostic(
-                &diagnostic,
-            )]),
+        &OutcomeDocument::new(Operation::Check, None, diagnostic.code.category()).with_diagnostics(
+            vec![fsl_replay_spine::spine::from_source_diagnostic(&diagnostic)],
+        ),
     )
-        .expect("serialize typed source refusal");
+    .expect("serialize typed source refusal");
     assert_fsl_document(&output.stdout, &expected);
 
     let outcome: serde_json::Value =
@@ -1627,15 +1628,16 @@ fn check_missing_source_emits_fsl_io_error_document() {
     assert!(message.starts_with(&format!("could not read source {missing}:")));
 
     let expected = fsl_command::outcome_format::outcome_document_bytes(
-        &OutcomeDocument::new(Operation::Check, None, Code::IoError.category())
-        .with_diagnostics(vec![OutcomeDiagnostic::new(
-            None,
-            Code::IoError.as_str(),
-            None,
-            message,
-        )]),
+        &OutcomeDocument::new(Operation::Check, None, Code::IoError.category()).with_diagnostics(
+            vec![OutcomeDiagnostic::new(
+                None,
+                Code::IoError.as_str(),
+                None,
+                message,
+            )],
+        ),
     )
-        .expect("FSL serializes the check I/O outcome");
+    .expect("FSL serializes the check I/O outcome");
     assert_fsl_document(&output.stdout, &expected);
 }
 
@@ -1691,11 +1693,62 @@ fn compile_empty_program_is_invalid_package() {
     assert_eq!(document["diagnostics"][0]["cause"], "invalid-value");
 }
 
+/// Trace: FR-002-AC-27, FR-003-AC-1; a supplied `value.*` setting changes the clause run's value
+/// bound, with identical bytes under `--provider-config`, and a retired accounting name is
+/// refused, exit 20, naming the setting.
+#[test]
+fn run_value_setting_reaches_the_clause_route_and_retired_accounting_is_refused() {
+    let directory = TemporaryDirectory::new("value-setting-clause");
+    let request = write_counter_clause_request(&directory.0, "self.value = 3", 3);
+    let config = directory.0.join("providers.json");
+    std::fs::write(
+        &config,
+        serde_json::json!({"format":"filament.provider-config/v1","providers":[]}).to_string(),
+    )
+    .expect("write empty provider config");
+    let run = |extra: &[&str]| {
+        Command::new(FSL)
+            .arg("run")
+            .arg(&request)
+            .args(["--format", "json"])
+            .args(extra)
+            .output()
+            .expect("run the clause request")
+    };
+    let control = run(&[]);
+    assert_eq!(control.status.code(), Some(0), "{control:?}");
+    let limited = run(&["--limit", "value.value_occurrences=0"]);
+    assert_eq!(limited.status.code(), Some(22), "{limited:?}");
+    let document: serde_json::Value =
+        serde_json::from_slice(&limited.stdout).expect("CLI emits one JSON outcome");
+    assert_eq!(document["category"], "incomplete", "{document}");
+    assert_eq!(
+        document["items"][0]["cause"]["code"], "stage_limit_exceeded",
+        "{document}"
+    );
+    let configured = run(&[
+        "--limit",
+        "value.value_occurrences=0",
+        "--provider-config",
+        config.to_str().expect("config path"),
+    ]);
+    assert_eq!(configured.status.code(), limited.status.code());
+    assert_eq!(configured.stdout, limited.stdout);
+    let retired = run(&["--limit", "accounting.work_units=0"]);
+    assert_eq!(retired.status.code(), Some(20), "{retired:?}");
+    let refusal: serde_json::Value =
+        serde_json::from_slice(&retired.stdout).expect("CLI emits one JSON refusal");
+    assert!(
+        refusal.to_string().contains("accounting.work_units"),
+        "{refusal}"
+    );
+}
+
 /// Trace: QSL-1994; `fsl run` preserves the FSL state-rule witness in JSON.
 #[test]
 fn run_paid_short_json_contains_the_state_rule_witness() {
     let directory = TemporaryDirectory::new("state-rule-witness");
-    let request = write_counter_clause_request(&directory.0, "self.value = 3", 2, None);
+    let request = write_counter_clause_request(&directory.0, "self.value = 3", 2);
     let output = Command::new(FSL)
         .arg("run")
         .arg(&request)
@@ -1998,10 +2051,9 @@ fn implemented_verb_argument_refusals_use_the_selected_operation() {
             "{verb} text stderr: {:?}",
             text.stderr
         );
-        let header = if verb == "compile" { "package" } else { verb };
         assert_eq!(
             String::from_utf8_lossy(&text.stdout),
-            format!("{header}: refusal (exit 20)\n<no-source>: invalid-request: {message}\n"),
+            format!("{verb}: refusal (exit 20)\n<no-source>: invalid-request: {message}\n"),
             "{verb} text stdout"
         );
     }
@@ -2196,13 +2248,14 @@ fn compile_accepts_limit_settings() {
 
     let mut command = Command::new(FSL);
     command.arg("compile").arg(&request);
-    // FSL FR-255 Behavior 16: a compile run reads no progress bound, so FSL
-    // refuses that family's override rather than ignore it.
+    // FSL FR-255 Behavior 16: a compile run reads no progress, identity or
+    // evidence bound, so FSL refuses those families' overrides rather than ignore them.
     for (setting, _) in SpineLimits::default()
         .bounds()
         .into_iter()
         .filter(|(setting, _)| {
             !setting.name().starts_with("progress.")
+                && !setting.name().starts_with("identity.")
                 && !setting.name().starts_with("export_evidence.")
         })
     {
@@ -2238,7 +2291,7 @@ fn compile_accepts_limit_settings() {
         .expect("limit refusal has a message");
     assert!(message.contains("unknown.limit"), "{message}");
     assert!(
-        message.contains("s1 (input_bytes, tokens, nodes, work_units, diagnostics)"),
+        message.contains("s1 (input_bytes, tokens, nodes, steps, diagnostics)"),
         "{message}"
     );
     assert!(message.contains("s3 (nodes, "), "{message}");
@@ -2254,7 +2307,12 @@ fn compile_refuses_recognized_unavailable_limit_setting() {
     let output = Command::new(FSL)
         .arg("compile")
         .arg(&missing_request)
-        .args(["--limit", "admission.work_units=5", "--format", "json"])
+        .args([
+            "--limit",
+            "admission.population_members=5",
+            "--format",
+            "json",
+        ])
         .output()
         .expect("compile with a recognized but unavailable limit");
 
@@ -2266,7 +2324,10 @@ fn compile_refuses_recognized_unavailable_limit_setting() {
     let message = refusal["diagnostics"][0]["message"]
         .as_str()
         .expect("limit refusal has a message");
-    assert!(message.contains("admission.work_units"), "{message}");
+    assert!(
+        message.contains("admission.population_members"),
+        "{message}"
+    );
     assert!(
         message.contains("unavailable for the `compile` operation"),
         "{message}"
@@ -2276,7 +2337,7 @@ fn compile_refuses_recognized_unavailable_limit_setting() {
         .map(|(_, accepted)| accepted)
         .expect("refusal lists the command's accepted settings");
     assert!(
-        accepted.contains("s1 (input_bytes, tokens, nodes, work_units, diagnostics)"),
+        accepted.contains("s1 (input_bytes, tokens, nodes, steps, diagnostics)"),
         "{accepted}"
     );
     assert!(accepted.contains("s3 (nodes, "), "{accepted}");
@@ -2308,7 +2369,7 @@ fn frontend_limit_unknown_setting_names_accepted_settings() {
         .expect("limit refusal has a message");
     assert!(message.contains("unknown.limit"), "{message}");
     assert!(
-        message.contains("s1 (input_bytes, tokens, nodes, work_units, diagnostics)"),
+        message.contains("s1 (input_bytes, tokens, nodes, steps, diagnostics)"),
         "{message}"
     );
 }
@@ -2851,7 +2912,7 @@ fn unknown_limit_setting_lists_accepted_settings() {
     let document = String::from_utf8_lossy(&output.stdout);
     assert!(document.contains("not.a.setting"), "{document}");
     assert!(
-        document.contains("s1 (input_bytes, tokens, nodes, work_units, diagnostics)"),
+        document.contains("s1 (input_bytes, tokens, nodes, steps, diagnostics)"),
         "{document}"
     );
 }
@@ -2881,55 +2942,6 @@ fn run_limit_message_names_the_cli_setting_only() {
     assert!(!document.contains("stage_limits"), "{document}");
 }
 
-#[test]
-fn accounting_work_units_item_setting_can_be_raised_to_finish_the_run() {
-    let directory = TemporaryDirectory::new("accounting-work-units");
-    let request = write_counter_clause_request(&directory.0, "self.value = 0", 0, Some(0));
-    let limited = Command::new(FSL)
-        .arg("run")
-        .arg(&request)
-        .args(["--format", "json"])
-        .output()
-        .expect("run with the request's accounting.work_units bound");
-    assert_eq!(limited.status.code(), Some(22));
-    assert!(limited.stderr.is_empty());
-
-    let limited_document: serde_json::Value =
-        serde_json::from_slice(&limited.stdout).expect("limited run outcome JSON");
-    assert_eq!(
-        limited_document["category"], "incomplete",
-        "{limited_document}"
-    );
-    let cause = &limited_document["items"][0]["cause"];
-    assert_eq!(cause["code"], "resource_exhausted", "{cause}");
-    let setting = cause["setting"]
-        .as_str()
-        .expect("the stopped state-rule item names its setting");
-    assert_eq!(setting, "accounting.work_units");
-
-    let raised_limit = format!("{setting}=100000");
-    let completed = Command::new(FSL)
-        .args([
-            "run",
-            request.to_str().expect("request path is valid UTF-8"),
-            "--limit",
-            &raised_limit,
-            "--format",
-            "json",
-        ])
-        .output()
-        .expect("run with the item's named accounting limit raised");
-    assert_eq!(completed.status.code(), Some(0));
-    assert!(completed.stderr.is_empty());
-
-    let completed_document: serde_json::Value =
-        serde_json::from_slice(&completed.stdout).expect("completed run outcome JSON");
-    assert_eq!(
-        completed_document["category"], "success",
-        "{completed_document}"
-    );
-}
-
 fn run_fsl(arguments: &[&std::ffi::OsStr]) -> std::process::Output {
     Command::new(FSL).args(arguments).output().expect("run fsl")
 }
@@ -2944,12 +2956,14 @@ fn canonical_line(document: &OutcomeDocument) -> Vec<u8> {
 
 /// The FSL FR-865 text form of `document`, as `fsl` writes it by default.
 fn text_form(document: &OutcomeDocument) -> Vec<u8> {
+    let owner = units::RequestOwner::generous();
     fsl_inspect::render_outcome(
         document,
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
         fsl_replay_base::limits::RenderLimits::default(),
-        &Cancel::new(),
+        &owner.bounds,
+        &owner.storage,
     )
     .expect("text form")
     .into_value()
@@ -2993,7 +3007,7 @@ fn inspect_handoff_verifies_the_package_and_sidecar() {
         "program": {"source": {"file": "program.native", "authority": "agent-ix",
             "identity": "test:spine", "document": "Spine", "formal_revision": 1}},
         "handoff": {"directory": "handoff", "package_name": "spine",
-            "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}
+            "native_join": {"storage": 1_000_000}}
     }});
     std::fs::write(root.join("compile.json"), request.to_string()).expect("write request");
     let compiled = run_fsl(&[
@@ -3403,20 +3417,6 @@ fn run_routes_requirement_items_with_caller_spine_limits() {
         "the diagnostic names the authored source locus: {text}"
     );
 
-    let accounting = Command::new(FSL)
-        .arg("run")
-        .arg(&request_path)
-        .args([
-            "--limit",
-            "accounting.work_units=1000000",
-            "--format",
-            "json",
-        ])
-        .output()
-        .expect("run requirement request with an accounting limit");
-    assert_eq!(accounting.status.code(), Some(0), "{accounting:?}");
-    assert_eq!(accounting.stdout, without_limit.stdout);
-
     let observation = Command::new(FSL)
         .arg("run")
         .arg(&request_path)
@@ -3433,9 +3433,9 @@ fn run_routes_requirement_items_with_caller_spine_limits() {
 }
 
 fn assert_requirement_reference_oracle(path: &Path, actual: &std::process::Output) {
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("default negotiation");
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("default negotiation");
     let limits = std::collections::BTreeMap::new();
-    let mut request = command::RunRequest::new(path, &negotiation);
+    let mut request = command::RunRequest::new(path, &mut negotiation);
     request.overrides = command::RequestOverrides {
         limits: Some(&limits),
         ..Default::default()
@@ -3445,7 +3445,7 @@ fn assert_requirement_reference_oracle(path: &Path, actual: &std::process::Outpu
     request.options = fsl_analyze::provider::ProviderOptions::default();
     let cancel = Cancel::new();
     request.cancel = Some(&cancel);
-    let result = command::run(&request).expect("FSL requirement oracle");
+    let result = command::run(&mut request).expect("FSL requirement oracle");
     assert_eq!(result.exit_code, 0);
     let requirements = result.requirements.as_ref().expect("settled requirements");
     assert_eq!(requirements.records.len(), 3);

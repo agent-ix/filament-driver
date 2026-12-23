@@ -12,12 +12,58 @@ use filament_contract_model::{
     CheckedNodeId, CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageRefusalCause,
     CheckedPackageRefusalCode, CheckedPackageRefusalLocation, JsonPointer,
 };
-use filament_exact::NodeKey;
+use filament_exact::{
+    Bounds, Cancel, CancelCause, Needed, NodeKey, Origin, PathSegment, PhysicalStop, Role, Stop,
+    StorageBudget, StorageClass,
+};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::EmptyBackendIdentity;
 use ix_trace_rs::trace;
 
 use super::{DriverFault, DriverRefusal, DriverStage, OutcomeKind};
+
+fn test_owners() -> (Bounds, StorageBudget) {
+    (
+        Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        ),
+        StorageBudget::new(StorageClass::Workspace, 4096),
+    )
+}
+
+fn test_node(package: &str, name: &str) -> NodeKey {
+    let (bounds, storage) = test_owners();
+    NodeKey::construct(
+        package.to_owned(),
+        vec![PathSegment::Text(name.to_owned())],
+        0,
+        &bounds,
+        &storage,
+    )
+    .expect("the bounded fixture node is admitted")
+}
+
+fn test_occurrence(
+    name: &str,
+    role_name: &str,
+) -> filament_semantic_value::provenance::OccurrenceKey {
+    let (bounds, storage) = test_owners();
+    let role = Role::construct(role_name.to_owned(), &bounds, &storage)
+        .expect("the bounded fixture role is admitted");
+    filament_semantic_value::provenance::OccurrenceKey::new(
+        NodeKey::construct(
+            "pkg".to_owned(),
+            vec![PathSegment::Text(name.to_owned())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .expect("the bounded fixture node is admitted"),
+        Origin::construct(role, 0, &bounds, &storage)
+            .expect("the bounded fixture origin is admitted"),
+    )
+}
 
 #[trace("FR-001-AC-5", "FR-001-AC-22")]
 #[test]
@@ -39,13 +85,11 @@ fn current_owner_boundary_catalog_failure_retains_operational_payload() {
 
 #[trace("TC-004", "FR-001-AC-22")]
 #[test]
-fn cg_host_allocation_failure_retains_the_complete_operational_payload() {
-    let original = EnvelopeRefusal::ContractPackageHostAllocationFailed {
-        stage: "checked_term_data",
-        locus: "package_read:checked_term_data:7".to_owned(),
-        form: "tuple_row".to_owned(),
-        requested: 192,
-        consumed: 8192,
+fn cg_reader_stop_retains_the_owner_stop_record() {
+    let original = EnvelopeRefusal::ContractPackageReadStopped {
+        stop: Stop::Cancelled {
+            cause: CancelCause::Requested,
+        },
     };
     let refusal = DriverRefusal::from(original.clone());
     assert_eq!(refusal.envelope_refusal(), Some(&original));
@@ -53,25 +97,62 @@ fn cg_host_allocation_failure_retains_the_complete_operational_payload() {
         panic!("the CG outcome must remain its original typed envelope");
     };
     assert_eq!(retained.as_ref(), &original);
-    assert_eq!(refusal.code(), "runtime_invariant");
+    assert_eq!(refusal.code(), "cancelled");
     assert_eq!(refusal.stage(), DriverStage::PackageRead);
-    assert_eq!(refusal.kind(), OutcomeKind::Fault);
-    assert_eq!(refusal.fsl_category(), Some(Category::InternalFailure));
-    assert_eq!(
-        refusal
-            .fsl_category()
-            .expect("the category is retained")
-            .exit_code(),
-        30
-    );
+    assert_eq!(refusal.kind(), OutcomeKind::Cancelled);
+    assert_eq!(refusal.fsl_category(), Some(Category::Incomplete));
     assert!(refusal.package_read_diagnostic().is_none());
     assert!(refusal.package_read_cause().is_none());
     assert!(refusal.package_read_refusal_projection().is_none());
     assert!(refusal.package_read_limit().is_none());
+    assert!(refusal.to_string().contains("stopped"));
+}
+
+#[trace("FR-001-AC-22", "FR-009-AC-26")]
+#[test]
+fn codegen_graph_refusal_and_generation_stop_keep_explicit_boundary_mappings() {
+    let graph = DriverRefusal::from(EnvelopeRefusal::ScalarGraphRefused);
+    assert_eq!(graph.code(), "invalid_package");
+    assert_eq!(graph.stage(), DriverStage::PackageRead);
+    assert_eq!(graph.kind(), OutcomeKind::Refused);
+    assert_eq!(graph.fsl_category(), Some(Category::Refusal));
+
+    let stopped = DriverRefusal::Generation(RoutedGenerationError::Stopped(Stop::Cancelled {
+        cause: CancelCause::Requested,
+    }));
+    assert_eq!(stopped.code(), "cancelled");
+    assert_eq!(stopped.stage(), DriverStage::Generation);
+    assert_eq!(stopped.kind(), OutcomeKind::Cancelled);
+    assert_eq!(stopped.fsl_category(), Some(Category::Incomplete));
+    assert!(stopped.to_string().contains("Stopped"));
+}
+
+#[trace("FR-001-AC-22", "FR-009-AC-26")]
+#[test]
+fn fsl_lifecycle_and_binding_stops_keep_their_stage_and_native_cause() {
+    let compile = DriverRefusal::CompileStopped {
+        stage: fsl_replay_spine::spine::SpineStage::Check,
+        stop: Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::AtLeast(19),
+        }),
+    };
     assert_eq!(
-        refusal.to_string(),
-        "CG ContractPackage reader host allocation failed during checked_term_data at `package_read:checked_term_data:7` (tuple_row): requested 192 bytes after 8192 bytes were admitted"
+        compile.stage(),
+        DriverStage::Compile(fsl_replay_spine::spine::SpineStage::Check)
     );
+    assert_eq!(compile.code(), "resource_exhausted");
+    assert_eq!(compile.kind(), OutcomeKind::Limit);
+    assert_eq!(compile.fsl_category(), Some(Category::Incomplete));
+
+    let bindings = DriverRefusal::BindingsStopped(Stop::ValueLimit {
+        limit: filament_exact::LimitKind::TextInputBytes,
+        bound: 8,
+        needed: Needed::Exact(9),
+    });
+    assert_eq!(bindings.stage(), DriverStage::BindingsExport);
+    assert_eq!(bindings.code(), "stage_limit_exceeded");
+    assert_eq!(bindings.kind(), OutcomeKind::Limit);
+    assert!(bindings.to_string().contains("needed: Exact(9)"));
 }
 
 #[trace("FR-001-AC-5")]
@@ -108,9 +189,9 @@ fn loci(path: Option<&str>) -> Vec<CheckedPackageRefusalLocation> {
 #[trace("TC-004", "FR-001-AC-5")]
 #[test]
 fn new_oracle_failures_preserve_code_kind_stage_and_exact_payload() {
+    use filament_exact::{Needed, PhysicalStop, Stop};
     use filament_semantic_value::declaration::{
-        DeclarationCause, EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind,
-        InvalidDeclaration, StorageRequest, StorageUnit,
+        DeclarationCause, EnvironmentFailure, InvalidDeclaration,
     };
     use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
 
@@ -141,23 +222,16 @@ fn new_oracle_failures_preserve_code_kind_stage_and_exact_payload() {
             OutcomeKind::Refused,
         ),
         (
-            OracleGenerationError::EnvironmentAdmission(EnvironmentFailure::Limit(
-                EnvironmentLimit::new(EnvironmentLimitKind::WorkUnits, 17, 18),
-            )),
+            OracleGenerationError::Stopped(Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: 23,
+            })),
             "resource_exhausted",
             OutcomeKind::Limit,
         ),
         (
-            OracleGenerationError::EnvironmentAdmission(EnvironmentFailure::Allocation(
-                StorageRequest::new(23, StorageUnit::Bytes),
-            )),
-            "resource_exhausted",
-            OutcomeKind::Limit,
-        ),
-        (
-            OracleGenerationError::EnvironmentAdmission(EnvironmentFailure::Capacity(
-                StorageRequest::new(31, StorageUnit::AdditionalElements),
-            )),
+            OracleGenerationError::Stopped(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::AtLeast(31),
+            })),
             "resource_exhausted",
             OutcomeKind::Limit,
         ),
@@ -176,9 +250,9 @@ fn new_oracle_failures_preserve_code_kind_stage_and_exact_payload() {
         );
         if matches!(
             &error,
-            OracleGenerationError::EnvironmentAdmission(
-                EnvironmentFailure::Allocation(_) | EnvironmentFailure::Capacity(_)
-            )
+            OracleGenerationError::Stopped(Stop::Physical(
+                PhysicalStop::Allocation { .. } | PhysicalStop::Capacity { .. }
+            ))
         ) {
             assert!(!refusal.to_string().contains("configured_bound"));
         }
@@ -524,7 +598,7 @@ fn cg_package_read_refusal_preserves_projection_and_maps_its_typed_code_and_caus
 
 #[trace("TC-004", "FR-001-AC-22")]
 #[test]
-fn cg_package_read_incomplete_maps_each_permitted_limit_and_faults_diagnostics() {
+fn cg_package_read_incomplete_maps_each_size_limit_and_faults_diagnostics() {
     let cases = [
         (
             CheckedPackageLimit::Bytes,
@@ -545,11 +619,6 @@ fn cg_package_read_incomplete_maps_each_permitted_limit_and_faults_diagnostics()
             CheckedPackageLimit::Occurrences,
             "occurrence-count-exceeded",
             "CheckedPackageReadLimits.occurrences",
-        ),
-        (
-            CheckedPackageLimit::Work,
-            "work-budget-exceeded",
-            "CheckedPackageReadLimits.work",
         ),
     ];
     for (limit_kind, cause, setting) in cases {
@@ -735,12 +804,7 @@ fn tc_004_a_fault_is_an_internal_fault_with_runtime_invariant() {
     // broken invariant between emission and admission reaches this.
     let fault = DriverRefusal::Fault(DriverFault::UnknownNode {
         request_index: 1,
-        node: NodeKey::new(
-            "pkg".to_owned(),
-            vec![filament_exact::PathSegment::Text("n".to_owned())],
-            0,
-        )
-        .expect("a fixture key is admissible"),
+        node: test_node("pkg", "n"),
     });
     assert_eq!(fault.kind(), OutcomeKind::Fault);
     assert_eq!(fault.code(), "runtime_invariant");
@@ -1110,17 +1174,7 @@ fn every_requirement_record_mismatch_is_a_distinct_generation_fault() {
 #[trace("TC-034", "FR-020-AC-4", "FR-020-AC-14")]
 #[test]
 fn requirement_record_faults_are_generation_runtime_invariants() {
-    let key = |name: &str| {
-        filament_semantic_value::provenance::OccurrenceKey::new(
-            NodeKey::new(
-                "pkg".to_owned(),
-                vec![filament_exact::PathSegment::Text(name.to_owned())],
-                0,
-            )
-            .expect("a fixture key is admissible"),
-            filament_exact::Origin::new(filament_exact::Role::new("expression"), 0),
-        )
-    };
+    let key = |name: &str| test_occurrence(name, "expression");
     let faults = [
         DriverFault::RequirementRecordAbsent {
             request_index: 2,

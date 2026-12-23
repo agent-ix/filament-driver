@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The driver's selected FSL execution engine (FR-004).
 
+use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
+use fsl_command::outcome_format::outcome_document_bytes;
+use fsl_foundation::exec::{Exec, StorageOwner};
 use fsl_foundation::Code;
 use fsl_foundation::SourceIdentity;
-use filament_exact::Cancel;
 use fsl_replay::OutcomeDocument;
-use fsl_command::outcome_format::outcome_document_bytes;
-use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
-use fsl_replay_spine::spine::{Call, CallOutcome, DependencyInput, RunRefusal};
-use fsl_replay_engine::spine::run;
+use fsl_replay_base::result::CauseCodecError;
+use fsl_package_write::UseEmissionBudget;
+use fsl_replay_spine::spine::{Call, CallExecution, CallOutcome, DependencyInput, RunRefusal};
 use fsl_semantics_model::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
+
+/// The setting a stop at the request-owned storage budget names.
+const BUILDER_BYTES: &str = "storage.builder_bytes";
 
 /// The engine selected for one execution request.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -96,7 +100,9 @@ pub struct ExecutionResult {
 impl ExecutionResult {
     /// Serialize FSL's canonical `filament-outcome/1` document for this call.
     /// The driver does not define or translate the document shape.
-    pub fn outcome_bytes(&self) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
+    pub fn outcome_bytes(
+        &self,
+    ) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
         outcome_document_bytes(&self.document)
     }
 }
@@ -133,15 +139,17 @@ impl ExecutionFailure {
     /// Consume the failure into FSL's native execute document.
     pub fn into_document(self) -> OutcomeDocument {
         match self {
-            Self::UnsupportedEngine(engine) => {
-                OutcomeDocument::new(fsl_replay_base::outcome::label::Operation::Execute, None, Category::Unsupported)
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        None,
-                        Code::UnimplementedCapability.as_str(),
-                        None,
-                        format!("execution engine {engine} is not linked into this binary"),
-                    )])
-            }
+            Self::UnsupportedEngine(engine) => OutcomeDocument::new(
+                fsl_replay_base::outcome::label::Operation::Execute,
+                None,
+                Category::Unsupported,
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                None,
+                Code::UnimplementedCapability.as_str(),
+                None,
+                format!("execution engine {engine} is not linked into this binary"),
+            )]),
             Self::Run { document, .. } => *document,
             Self::OutcomeProjection(error) => OutcomeDocument::new(
                 fsl_replay_base::outcome::label::Operation::Execute,
@@ -163,45 +171,56 @@ impl ExecutionFailure {
 /// command entry for linked JIT execution.
 #[implements("FR-004-AC-5", "FR-004-AC-10")]
 pub fn execute(request: ExecutionRequest<'_>) -> Result<ExecutionResult, ExecutionFailure> {
-    execute_using(request, |request, object_environment| {
-        run(fsl_replay_spine::spine::RunRequest {
-            unit: fsl_replay_spine::spine::compile::CompileUnit {
-                source: request.source.clone(),
-                package_name: request.package_name.to_owned(),
-                path: request.path,
-                bytes: request.bytes,
-            },
-            packages: request.packages,
-            dependencies: request.dependencies,
-            limits: request.limits,
-            call: &request.call,
-            objects: object_environment,
-            cancel: &request.cancel,
-            integer_division: request.integer_division,
-            profile_catalog: None,
-            execution: None,
-        })
-        .map(|execution| execution.outcome)
+    execute_using(request, |run_request, exec| {
+        fsl_replay_spine::spine::run_with_exec::<UseEmissionBudget>(run_request, exec)
     })
 }
 
+/// One request-owned `Bounds`, `StorageBudget` and `Cancel` serve the run and
+/// the outcome projection, so a stop the run raised and a stop the projection
+/// raises draw on the same ledger.
 #[implements("FR-004-AC-1")]
 fn execute_using(
     request: ExecutionRequest<'_>,
-    run: impl FnOnce(&ExecutionRequest<'_>, &ObjectEnvironment) -> Result<CallOutcome, Box<RunRefusal>>,
+    run: impl FnOnce(
+        fsl_replay_spine::spine::RunRequest<'_>,
+        &Exec<'_>,
+    ) -> Result<CallExecution, Box<RunRefusal>>,
 ) -> Result<ExecutionResult, ExecutionFailure> {
     if request.engine != ExecutionEngine::Interpreter {
         return Err(ExecutionFailure::UnsupportedEngine(request.engine));
     }
-    let mut outcome = run(&request, request.object_environment);
+    let bounds = filament_exact::Bounds::new(request.call.accounting, request.cancel.clone());
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Workspace,
+        request.call.storage.builder_bytes,
+    );
+    let exec = Exec::route_root(&bounds, StorageOwner::new(storage.clone(), BUILDER_BYTES));
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
+    let mut run_request = fsl_replay_spine::spine::RunRequest::new(
+        fsl_replay_spine::spine::compile::CompileUnit {
+            source: request.source.clone(),
+            package_name: request.package_name.to_owned(),
+            path: request.path,
+            bytes: request.bytes,
+        },
+        request.packages,
+        request.dependencies,
+        request.limits,
+        &request.call,
+        request.object_environment,
+        &request.cancel,
+    );
+    run_request.integer_division = request.integer_division;
+    let mut outcome = run(run_request, &exec).map(|execution| execution.outcome);
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.call.accounting.work_units,
-            output_bytes: request.limits.package.output_bytes,
+            projected_nodes: request.limits.package.projected_nodes,
         },
     );
-    let document = OutcomeDocument::from_run(&mut outcome, Some(&mut output_admission))
-        .map_err(ExecutionFailure::OutcomeProjection)?;
+    let document =
+        OutcomeDocument::from_run(&mut outcome, Some((&mut output_admission, &wire_limits)))
+            .map_err(ExecutionFailure::OutcomeProjection)?;
     match outcome {
         Ok(outcome) => Ok(ExecutionResult { outcome, document }),
         Err(refusal) => Err(ExecutionFailure::Run {
@@ -221,6 +240,7 @@ mod tests {
     use std::sync::LazyLock;
 
     use filament_exact::Value;
+    use filament_exact::{Cancel, CancelCause};
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::object_closure::ObjectClosure;
     use fsl_command::outcome_format::outcome_document_bytes;
@@ -228,25 +248,35 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use fsl_model_intake::package_input;
     use fsl_replay::OutcomeDocument;
-    use filament_exact::{Cancel, CancelCause};
     use fsl_replay_base::limits::spine_limits::SpineLimits;
-    use fsl_replay_spine::spine::{
-        Call, CallArgument, CallOutcome, CallValue, DependencyInput, default_accounting,
-    };
+    use fsl_replay_spine::spine::{Call, CallArgument, CallOutcome, CallValue, DependencyInput};
     use fsl_replay_spine::spine::{CompileRefusal, RunRefusal};
     use fsl_semantics_model::model::dispatch::GeneralizationClosure;
     use fsl_semantics_model::model::domain_package::DomainPackageRecord;
     use fsl_semantics_model::model::object_environment::ObjectEnvironment;
     use fsl_semantics_model::model::population::{
-        AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
-        PopulationMember, admit_binding,
+        admit_binding_bounded, BoundedAdmissionOutcome, PopulationAdmissionLimits,
+        PopulationDocument, PopulationMember,
     };
 
-    use super::{ExecutionEngine, ExecutionFailure, ExecutionRequest, execute};
+    use super::{execute, ExecutionEngine, ExecutionFailure, ExecutionRequest};
 
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
         function yes using v(): Boolean pure { true }\n";
+
+    fn value_limits() -> filament_exact::ValueLimits {
+        filament_exact::ValueLimits {
+            integer_bits: 4096,
+            decimal_digits: 4096,
+            scale_expansion: 4096,
+            text_input_bytes: 1_048_576,
+            text_scalars: 1_048_576,
+            normalized_scalars: 1_048_576,
+            unit_edges: 65_536,
+            value_occurrences: 1_048_576,
+        }
+    }
 
     fn request(engine: ExecutionEngine, limits: SpineLimits) -> ExecutionRequest<'static> {
         ExecutionRequest {
@@ -263,7 +293,8 @@ mod tests {
                 wire_arguments: Vec::new(),
                 canonical_values: false,
                 snapshot: None,
-                accounting: default_accounting(10),
+                accounting: value_limits(),
+                storage: Default::default(),
                 supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
                 backend: Default::default(),
                 clocks: Default::default(),
@@ -309,15 +340,23 @@ mod tests {
     }
 
     fn object_context_fixture() -> ObjectContextFixture {
-        let packages =
-            package_input([OBJECT_MODEL_DOCUMENT.as_bytes()]).expect("the fixture is a package");
+        let cancel = Cancel::new();
+        let bounds = filament_exact::Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace,
+            16 * 1024 * 1024,
+        );
+        let packages = package_input([OBJECT_MODEL_DOCUMENT.as_bytes()], &bounds, &storage)
+            .expect("the fixture is a package");
         let source = "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.model.complete/v1\";\n\
              model M = \"driver/ir608-model\";\n\
              function query_present using v(p: Population<M::Thing>[1], r: M::Thing): M::Thing pure { lookup<M::Thing>(p, r) absent refused }\n\
              function query_absent using v(p: Population<M::Thing>[1], r: M::Thing): M::Thing pure { lookup<M::Thing>(p, r) absent undefined }\n";
         let source_identity = SourceIdentity::new("filament-driver-test", "object-context");
-        let cancel = Cancel::new();
         let parsed = fsl_replay_spine::spine::parse(
             &fsl_replay_spine::spine::ParseRequest {
                 source: &source_identity,
@@ -333,7 +372,8 @@ mod tests {
             &parsed,
             &packages,
             SpineLimits::default().model,
-            &cancel,
+            &bounds,
+            &storage,
         )
         .expect("model-call package selects")
         .into_value();
@@ -344,7 +384,8 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 SpineLimits::default(),
-                &cancel,
+                &bounds,
+                &storage,
             ),
         )
         .expect("model-call source checks")
@@ -374,15 +415,17 @@ mod tests {
                 model_identity: view.model_selection().identity.clone(),
                 members,
             };
-            let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
-            let AdmissionOutcome::Admitted(binding) = admit_binding(
+            let BoundedAdmissionOutcome::Admitted(binding) = admit_binding_bounded(
                 view,
                 &document,
                 &population_key,
                 GeneralizationClosure::Closed,
                 Some(1),
-                &mut meter,
-            ) else {
+                &PopulationAdmissionLimits::default(),
+                &bounds,
+                &storage,
+            )
+            .expect("bounded population admission does not stop") else {
                 panic!("the fixture population admits");
             };
             binding
@@ -394,18 +437,24 @@ mod tests {
         };
         let populated_binding = admit(vec![member]);
         let population = populated_binding.population_id();
-        let reference = filament_exact::ObjectReference::new(
+        let reference = filament_exact::ObjectReference::construct(
             view.object_universe_of(&type_key)
                 .expect("Thing has an object universe")
-                .identity()
+                .identity(&bounds, &storage)
                 .expect("the universe has an identity"),
             type_identity,
-            filament_exact::ObjectId::new("g1").expect("fixture object id is valid"),
-        );
+            filament_exact::ObjectId::construct("g1".to_owned(), &bounds, &storage)
+                .expect("fixture object id is valid"),
+            &bounds,
+            &storage,
+        )
+        .expect("the fixture reference is admitted");
         let world = ObjectClosure::new(
             checked.package().checked().scope().types(),
             [(reference.clone(), Vec::new())],
             &[],
+            &bounds,
+            &storage,
         )
         .expect("the fixture object world closes");
         let populated = ObjectEnvironment::new(world)
@@ -421,6 +470,8 @@ mod tests {
                 checked.package().checked().scope().types(),
                 [(reference.clone(), Vec::new())],
                 &[],
+                &bounds,
+                &storage,
             )
             .expect("the lookup object is admitted independently of the empty population"),
         )
@@ -468,7 +519,8 @@ mod tests {
                 wire_arguments: Vec::new(),
                 canonical_values: false,
                 snapshot: None,
-                accounting: default_accounting(10),
+                accounting: value_limits(),
+                storage: Default::default(),
                 supplied: Default::default(),
                 backend: Default::default(),
                 clocks: Default::default(),
@@ -508,12 +560,44 @@ mod tests {
     ) -> OutcomeDocument {
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request.call.accounting.work_units,
-                output_bytes: request.limits.package.output_bytes,
+                projected_nodes: request.limits.package.projected_nodes,
             },
         );
-        OutcomeDocument::from_run(outcome, Some(&mut output_admission))
+        let bounds = filament_exact::Bounds::new(request.call.accounting, request.cancel.clone());
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace,
+            request.call.storage.builder_bytes,
+        );
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
+        OutcomeDocument::from_run(outcome, Some((&mut output_admission, &wire_limits)))
             .expect("FSL projects the direct test run within its caller-owned output budget")
+    }
+
+    /// Trace: FR-004-AC-1, the run and the projection share the request's one
+    /// cancellation handle and storage grant through the route root.
+    #[test]
+    fn run_and_projection_share_the_request_owner() {
+        let mut request = request(ExecutionEngine::default(), SpineLimits::default());
+        request.call.storage.builder_bytes = 123_456;
+        let cancel = request.cancel.clone();
+        let result = super::execute_using(request, |run_request, exec| {
+            assert_eq!(exec.storage().budget().bound(), 123_456);
+            assert_eq!(exec.storage().setting(), "storage.builder_bytes");
+            assert!(!exec.bounds().cancel().poll());
+            cancel.cancel(CancelCause::Requested);
+            assert!(
+                exec.bounds().cancel().poll(),
+                "the route root carries the request's own handle"
+            );
+            fsl_replay_spine::spine::run_with_exec::<fsl_package_write::UseEmissionBudget>(
+                run_request,
+                exec,
+            )
+        });
+        assert!(
+            matches!(result, Err(ExecutionFailure::Run { .. })),
+            "a cancelled request is a typed run refusal with its document"
+        );
     }
 
     /// Trace: FR-004-AC-1, default interpreter result is returned unchanged.
@@ -551,8 +635,7 @@ mod tests {
         let result = execute(request).expect("interpreter runs");
         assert_eq!(
             result.outcome_bytes().expect("FSL encodes outcome"),
-            outcome_document_bytes(&expected_document)
-                .expect("FSL encodes direct run document")
+            outcome_document_bytes(&expected_document).expect("FSL encodes direct run document")
         );
         assert_eq!(result.document.category(), Category::Success);
     }
@@ -682,8 +765,7 @@ mod tests {
             actual
                 .outcome_bytes()
                 .expect("driver encodes FSL's undefined outcome"),
-            outcome_document_bytes(&expected)
-                .expect("direct FSL encodes its undefined outcome")
+            outcome_document_bytes(&expected).expect("direct FSL encodes its undefined outcome")
         );
     }
 
@@ -711,10 +793,8 @@ mod tests {
             RunRefusal::WrongValueKind { position: 0 }
         ));
         assert_eq!(
-            outcome_document_bytes(&document)
-                .expect("driver encodes FSL's population refusal"),
-            outcome_document_bytes(&expected)
-                .expect("direct FSL encodes its population refusal")
+            outcome_document_bytes(&document).expect("driver encodes FSL's population refusal"),
+            outcome_document_bytes(&expected).expect("direct FSL encodes its population refusal")
         );
     }
 
@@ -733,12 +813,10 @@ mod tests {
             )
             .expect("valid JSON document");
             assert_eq!(json["diagnostics"][0]["code"], "unimplemented_capability");
-            assert!(
-                json["diagnostics"][0]["message"]
-                    .as_str()
-                    .expect("diagnostic message")
-                    .contains(engine.as_str())
-            );
+            assert!(json["diagnostics"][0]["message"]
+                .as_str()
+                .expect("diagnostic message")
+                .contains(engine.as_str()));
         }
     }
 
@@ -826,8 +904,8 @@ mod tests {
             RunRefusal::Cancelled(CancelCause::Requested)
         ));
         assert_eq!(format!("{refusal:?}"), format!("{expected_refusal:?}"));
-        let expected_bytes = outcome_document_bytes(&expected_document)
-            .expect("FSL encodes cancellation");
+        let expected_bytes =
+            outcome_document_bytes(&expected_document).expect("FSL encodes cancellation");
         assert_eq!(
             outcome_document_bytes(&document).expect("driver returns FSL document"),
             expected_bytes
@@ -835,8 +913,7 @@ mod tests {
 
         let failure = ExecutionFailure::Run { refusal, document };
         assert_eq!(
-            outcome_document_bytes(&failure.into_document())
-                .expect("failure returns FSL document"),
+            outcome_document_bytes(&failure.into_document()).expect("failure returns FSL document"),
             expected_bytes
         );
     }

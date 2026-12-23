@@ -30,9 +30,9 @@ Scope: FR-001-AC-9 through FR-001-AC-10, FR-011-AC-1 through FR-011-AC-5.
    with cause `Requested`, no E4 output, and no completed `Driven` value. Require that the
    caller's cancellation is observed by that stage and that no later stage
    is called.
-3. For each lifecycle stage (`parse`, `select`, `check`, `package`), use its
-   test work-meter observer to cancel a clone from a second thread after that
-   stage begins charging. Run each stage once with `Requested` and once with
+3. For each lifecycle stage (`parse`, `select`, `check`, `package`), use a
+   test-only stage-entry observer to cancel a clone from a second thread after
+   that stage begins. Run each stage once with `Requested` and once with
    `Deadline`. Require the driver's public cancellation variant to name the
    stage under test and preserve the supplied cause. Require no E4 package,
    no completed `Driven` value, and no later stage call. This is an eight-row

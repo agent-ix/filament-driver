@@ -242,7 +242,7 @@ fn composition_fixture(
         "output".to_owned(),
         json!({"package":"composition-package.json"}),
     );
-    compile.insert("handoff".to_owned(), json!({"directory":"composition-handoff", "package_name":"analyze-unit", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}));
+    compile.insert("handoff".to_owned(), json!({"directory":"composition-handoff", "package_name":"analyze-unit", "native_join":{"storage":16777216_u64}}));
     let compile_path = path.with_file_name("compile-composition.json");
     std::fs::write(
         &compile_path,
@@ -356,11 +356,12 @@ fn hosted_composition_preserves_public_vector_and_refusal_oracles_for_source_and
                         json!({"code":refusal.code(),"cause":refusal.cause(),"pointer":refusal.pointer()}),
                         oracle
                     );
+                    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
                     let original = fsl_command::command::with_analyze_execution(
                         &path,
                         RunLimits::default(),
                         &CommandLimits::analyze(),
-                        &filament_driver::AnalyzeNegotiation::fsl().unwrap(),
+                        &mut negotiation,
                         filament_driver::run_engines(Vec::new()).unwrap(),
                         &ProviderOptions::default(),
                         &Cancel::new(),
@@ -473,7 +474,7 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
                 request_index: 0,
                 settlement: &bounded_bytes,
                 read_limits: &read_limits,
-                budget: fsl_replay_planner::planner::Budget { max_work: 0 },
+                budget: fsl_replay_planner::planner::Budget { max_steps: 0 },
             })
             .unwrap();
         assert_eq!(result.value.as_str(), "incomplete");
@@ -488,25 +489,5 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
         )
         .unwrap_err();
         assert_eq!(error.cause.code().as_str(), "cancelled");
-        let mut bounded = CommandLimits::analyze();
-        bounded
-            .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::I2WorkUnits),
-                1,
-            )
-            .unwrap();
-        let error = call(
-            0,
-            fsl_replay_planner::planner::ReadLimits::default(),
-            fsl_replay_planner::planner::Budget::default(),
-            &bounded,
-            &Cancel::new(),
-        )
-        .unwrap_err();
-        assert_eq!(
-            error.cause.code().as_str(),
-            "stage_limit_exceeded",
-            "{error:?}"
-        );
     }
 }

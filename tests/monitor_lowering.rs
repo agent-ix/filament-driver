@@ -3,19 +3,21 @@
 
 use filament_contract_model::{
     read_checked_package, CheckedCallableIdentity, CheckedNodeId, CheckedPackageDispatchResult,
-    CheckedPackageReadLimits, NativeJoinBudget, SelectedExactIdentities,
+    CheckedPackageReadLimits, SelectedExactIdentities,
 };
 use filament_contract_runtime::monitor::{FunctionId, Operation};
 use filament_driver::monitor::{
     lowering::lower_scalar_functions, MonitorPreparationError, MonitorPreparationLimits,
 };
-use filament_exact::{OrderingOperator, ValueType};
+use filament_exact::{Cancel, CancelCause, OrderingOperator, StorageClass, ValueType};
 use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
 use fsl_model_intake::package_input;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
-use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
+
+#[path = "common/units.rs"]
+mod units;
 
 /// These native views are acquired in explicit setup, outside any assembly
 /// allowance. No successful callable work receipt or full preparation is claimed.
@@ -36,14 +38,15 @@ function combineTwo using v(a: Integer, b: Integer): Integer pure { a + b }
         "agent-ix/lowering-alias-preflight",
         &["combineOne", "combineTwo"],
     );
+    let owner = units::RequestOwner::generous();
     let first = package
-        .source_callable(&originals[0], 10_000)
+        .source_callable_bounded(&originals[0], &owner.bounds, &owner.storage)
         .unwrap()
         .callable()
         .cloned()
         .expect("first original source callable");
     let second = package
-        .source_callable(&originals[1], 10_000)
+        .source_callable_bounded(&originals[1], &owner.bounds, &owner.storage)
         .unwrap()
         .callable()
         .cloned()
@@ -75,16 +78,12 @@ function combineTwo using v(a: Integer, b: Integer): Integer pure { a + b }
         .iter()
         .chain([&first.body, &originals[0], &originals[1]])
     {
-        let mut budget = NativeJoinBudget::new(10_000, u64::MAX);
+        let owner = owners(10_000, u64::MAX);
         let projected = package
-            .project_exact_type(node, &identities, &mut budget)
+            .project_exact_type_bounded(node, &identities, &owner.bounds, &owner.storage)
             .expect("native projection of each actual primitive semantic type");
         assert_eq!(projected.node(), node);
         assert_eq!(projected.value_type(), &ValueType::Integer);
-        assert!(
-            projected.work() > 0,
-            "native type read carries its own work receipt"
-        );
     }
 }
 
@@ -96,7 +95,7 @@ struct Fixture {
 
 fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
+    let owner = units::RequestOwner::generous();
     let parsed = parse(
         &ParseRequest {
             source: &SourceIdentity::new("agent-ix", "lowering-alias-preflight"),
@@ -104,14 +103,21 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
             bytes: source.as_bytes(),
         },
         limits.source,
-        &cancel,
+        &owner.cancel,
     )
     .expect("the original ordinary source parses")
     .into_value();
-    let packages = package_input(std::iter::empty::<&[u8]>()).unwrap();
-    let selected = select(&parsed, &packages, limits.model, &cancel)
-        .unwrap()
-        .into_value();
+    let packages =
+        package_input(std::iter::empty::<&[u8]>(), &owner.bounds, &owner.storage).unwrap();
+    let selected = select(
+        &parsed,
+        &packages,
+        limits.model,
+        &owner.bounds,
+        &owner.storage,
+    )
+    .unwrap()
+    .into_value();
     let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
@@ -119,7 +125,8 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
             &selected,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &owner.bounds,
+            &owner.storage,
         ),
     )
     .expect("the real checker admits both functions")
@@ -132,11 +139,13 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
                 .checker_record()
                 .function_identity(name)
                 .expect("a named original function identity");
-            let wire = node_key_to_json(&identity).expect("the owner encodes its genuine key");
+            let owner = units::RequestOwner::generous();
+            let wire = node_key_to_json(&identity, &owner.bounds, &owner.storage)
+                .expect("the owner encodes its genuine key");
             serde_json::from_value::<CheckedNodeId>(wire).expect("IR reads that original key shape")
         })
         .collect::<Vec<_>>();
-    let emission = fsl_replay_engine::spine::package(&checked, limits.package, &cancel)
+    let emission = fsl_replay_engine::spine::package(&checked, limits.package, &owner.cancel)
         .expect("the real FSL producer emits")
         .into_value();
     let package = match read_checked_package(
@@ -148,8 +157,8 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
         other => panic!("strict IR admission of the original emission: {other:?}"),
     };
     let limits = allowances();
-    let mut budget = NativeJoinBudget::new(limits.work, limits.storage);
-    let identities = SelectedExactIdentities::from_stage_rows(
+    let owner = owners(10_000_000, limits.storage);
+    let identities = SelectedExactIdentities::from_stage_rows_bounded(
         &package,
         emission
             .emission()
@@ -161,7 +170,8 @@ fn source_fixture(source: &str, package_name: &str, names: &[&str]) -> Fixture {
             .selected_exact_field_rows()
             .iter()
             .cloned(),
-        &mut budget,
+        &owner.bounds,
+        &owner.storage,
     )
     .expect("the native owner joins the actual producer's primitive setup rows");
     Fixture {
@@ -208,9 +218,15 @@ const SCALAR_NAMES: &[&str] = &[
 
 fn allowances() -> MonitorPreparationLimits {
     MonitorPreparationLimits {
-        work: 10_000_000,
+        value_occurrences: u64::MAX,
         storage: 10_000_000,
     }
+}
+
+fn owners(value_occurrences: u64, storage: u64) -> units::RequestOwner {
+    let mut values = fsl_foundation::setting::default_value_limits();
+    values.value_occurrences = value_occurrences;
+    units::RequestOwner::new(values, StorageClass::Workspace, storage)
 }
 
 fn original_key(
@@ -220,7 +236,8 @@ fn original_key(
     // This small trusted fixture's expected key uses the existing owner codec;
     // production conversion never serializes a recursive JSON tree.
     let wire = serde_json::to_value(package.structural_key(id).unwrap()).unwrap();
-    fsl_foundation::node_wire::node_key_from_json(&wire).unwrap()
+    let owner = units::RequestOwner::generous();
+    fsl_foundation::node_wire::node_key_from_json(&wire, &owner.bounds, &owner.storage).unwrap()
 }
 
 #[trace("FR-017-AC-5", "FR-017-AC-6")]
@@ -231,6 +248,7 @@ fn public_scalar_helper_retains_exact_operations_root_order_and_function_owners(
         identities,
         originals,
     } = source_fixture(SCALAR_SOURCE, "agent-ix/scalar-lowering", SCALAR_NAMES);
+    let owner = owners(100_000, u64::MAX);
     let cancel = Cancel::new();
     let mut requested = originals.iter().rev().cloned().collect::<Vec<_>>();
     requested.push(originals[0].clone());
@@ -259,7 +277,11 @@ fn public_scalar_helper_retains_exact_operations_root_order_and_function_owners(
         } else {
             2
         };
-        assert_eq!(native.parameters, vec![parameter_type; parameter_count]);
+        assert_eq!(native.parameters.len(), parameter_count);
+        assert!(native
+            .parameters
+            .iter()
+            .all(|actual| actual == &parameter_type));
         let expected_result = if matches!(
             *name,
             "lessValue"
@@ -277,7 +299,9 @@ fn public_scalar_helper_retains_exact_operations_root_order_and_function_owners(
         assert_eq!(native.result, expected_result);
         let expression = &expressions[native.body.0];
         assert_eq!(expression.value_type, expected_result);
-        let read = package.source_callable(&originals[at], 100_000).unwrap();
+        let read = package
+            .source_callable_bounded(&originals[at], &owner.bounds, &owner.storage)
+            .unwrap();
         let callable = read.callable().unwrap();
         assert_eq!(expression.key, original_key(&package, &callable.body));
         assert!(expression.body_path.is_empty());
@@ -344,8 +368,12 @@ fn public_scalar_helper_retains_exact_operations_root_order_and_function_owners(
             }
         }
     }
-    let sum_read = package.source_callable(&originals[0], 100_000).unwrap();
-    let same_read = package.source_callable(&originals[11], 100_000).unwrap();
+    let sum_read = package
+        .source_callable_bounded(&originals[0], &owner.bounds, &owner.storage)
+        .unwrap();
+    let same_read = package
+        .source_callable_bounded(&originals[11], &owner.bounds, &owner.storage)
+        .unwrap();
     let sum = sum_read.callable().unwrap();
     let same = same_read.callable().unwrap();
     assert_eq!(sum.parameters, same.parameters);
@@ -363,7 +391,7 @@ fn public_scalar_helper_retains_exact_operations_root_order_and_function_owners(
     let identity_at = SCALAR_NAMES.len() - 1;
     let identity_owner = id_for(identity_at);
     let identity_read = package
-        .source_callable(&originals[identity_at], 100_000)
+        .source_callable_bounded(&originals[identity_at], &owner.bounds, &owner.storage)
         .unwrap();
     let identity_body_key = original_key(&package, &identity_read.callable().unwrap().body);
     let identity_body = functions[identity_owner.0].body;
@@ -428,10 +456,14 @@ function letValue using v(a: Integer): Integer pure { let x = a in x + a }
             "letValue",
         ],
     );
+    let owner = units::RequestOwner::generous();
     for (index, root) in fixture.originals.iter().enumerate() {
-        let read = fixture.package.source_callable(root, 100_000).expect(
-            "all excluded ordinary bodies are available through the native callable reader",
-        );
+        let read = fixture
+            .package
+            .source_callable_bounded(root, &owner.bounds, &owner.storage)
+            .expect(
+                "all excluded ordinary bodies are available through the native callable reader",
+            );
         let callable = read.callable().unwrap();
         if index == 1 {
             assert!(
@@ -490,7 +522,7 @@ function letValue using v(a: Integer): Integer pure { let x = a in x + a }
     .is_ok());
 }
 
-#[trace("FR-017-AC-5")]
+#[trace("FR-017-AC-3", "FR-017-AC-5")]
 #[test]
 fn independent_component_stops_and_package_scoping_remain_native() {
     let fixture = source_fixture(SCALAR_SOURCE, "agent-ix/scalar-budgets", SCALAR_NAMES);
@@ -501,16 +533,17 @@ fn independent_component_stops_and_package_scoping_remain_native() {
     assert!(matches!(
         call(
             MonitorPreparationLimits {
-                work: 0,
-                ..allowances()
+                value_occurrences: u64::MAX,
+                storage: 0,
             },
             &Cancel::new()
         ),
-        Err(MonitorPreparationError::Work { limit: 0, .. })
+        Err(MonitorPreparationError::Storage { limit: 0, .. })
     ));
     assert!(matches!(
         call(
             MonitorPreparationLimits {
+                value_occurrences: u64::MAX,
                 storage: 0,
                 ..allowances()
             },
@@ -582,13 +615,24 @@ fn independent_component_stops_and_package_scoping_remain_native() {
 fn foreign_package_callable_refusal_retains_its_original_payload() {
     let fixture = source_fixture(SCALAR_SOURCE, "agent-ix/scalar-local", &["identityValue"]);
     let foreign = source_fixture(SCALAR_SOURCE, "agent-ix/scalar-foreign", &["identityValue"]);
+    let owner = units::RequestOwner::generous();
     let root = &foreign.originals[0];
-    let authentic = foreign.package.source_callable(root, 100_000).unwrap();
+    let authentic = foreign
+        .package
+        .source_callable_bounded(root, &owner.bounds, &owner.storage)
+        .unwrap();
     assert!(
         authentic.callable().is_some(),
         "the foreign selector belongs to its actual strictly admitted source package"
     );
-    let native = fixture.package.source_callable(root, 100_000).unwrap_err();
+    let native = fixture
+        .package
+        .source_callable_bounded(root, &owner.bounds, &owner.storage)
+        .err()
+        .expect("foreign source node is refused");
+    let filament_contract_model::CheckedCallableBoundedError::Refused(native) = native else {
+        panic!("foreign callable lookup should be a semantic refusal");
+    };
     assert_eq!(
         native.code,
         filament_contract_model::CheckedCallableReadErrorCode::UnknownNode
@@ -615,15 +659,21 @@ profile v = "filament.value.complete/v1";
 function boundedValue using v(a: Int[0, 9], b: Int[0, 9]): Integer pure { a + b }
 "#;
     let fixture = source_fixture(SOURCE, "agent-ix/scalar-bounded", &["boundedValue"]);
+    let owner = units::RequestOwner::generous();
     let read = fixture
         .package
-        .source_callable(&fixture.originals[0], 100_000)
+        .source_callable_bounded(&fixture.originals[0], &owner.bounds, &owner.storage)
         .unwrap();
     let parameter = &read.callable().unwrap().parameters[0];
-    let mut budget = NativeJoinBudget::new(100_000, u64::MAX);
+    let owner = owners(100_000, u64::MAX);
     let projection = fixture
         .package
-        .project_exact_type(parameter, &fixture.identities, &mut budget)
+        .project_exact_type_bounded(
+            parameter,
+            &fixture.identities,
+            &owner.bounds,
+            &owner.storage,
+        )
         .unwrap();
     assert!(matches!(projection.value_type(), ValueType::Int(_)));
     let result = lower_scalar_functions(
@@ -711,18 +761,23 @@ profile v = "filament.value.complete/v1";
 function mixedValue using v(unused: Integer, flag: Boolean, retainedNumber: Integer): Boolean pure { not flag }
 "#;
     let fixture = source_fixture(SOURCE, "agent-ix/scalar-heterogeneous", &["mixedValue"]);
+    let owner = owners(100_000, u64::MAX);
     let read = fixture
         .package
-        .source_callable(&fixture.originals[0], 100_000)
+        .source_callable_bounded(&fixture.originals[0], &owner.bounds, &owner.storage)
         .unwrap();
     let callable = read.callable().unwrap();
     let expected = vec![ValueType::Integer, ValueType::Boolean, ValueType::Integer];
     assert_eq!(callable.parameters.len(), expected.len());
     for (parameter, expected) in callable.parameters.iter().zip(&expected) {
-        let mut budget = NativeJoinBudget::new(100_000, u64::MAX);
         let native = fixture
             .package
-            .project_exact_type(parameter, &fixture.identities, &mut budget)
+            .project_exact_type_bounded(
+                parameter,
+                &fixture.identities,
+                &owner.bounds,
+                &owner.storage,
+            )
             .unwrap();
         assert_eq!(native.value_type(), expected);
     }
@@ -757,4 +812,62 @@ function mixedValue using v(unused: Integer, flag: Boolean, retainedNumber: Inte
             ..
         }
     )));
+}
+
+/// The least bound in `1..=ceiling` for which `succeeds` holds, for a monotone predicate.
+fn least_sufficient(ceiling: u64, succeeds: impl Fn(u64) -> bool) -> u64 {
+    assert!(succeeds(ceiling), "the ceiling must succeed");
+    let (mut low, mut high) = (0, ceiling);
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if succeeds(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    high
+}
+
+/// Trace: FR-017-AC-3 (TC-031), the value-size and storage bounds are exact: the least
+/// sufficient bound lowers, one under returns its own typed cause and no partial output.
+#[trace("FR-017-AC-3")]
+#[test]
+fn lowering_succeeds_at_the_exact_value_and_storage_bounds_and_stops_one_under() {
+    let fixture = source_fixture(SCALAR_SOURCE, "agent-ix/scalar-bounds", SCALAR_NAMES);
+    let roots = &fixture.originals[..1];
+    let lowers = |limits| {
+        lower_scalar_functions(
+            &fixture.package,
+            roots,
+            &fixture.identities,
+            limits,
+            &Cancel::new(),
+        )
+    };
+    let values = |value_occurrences| MonitorPreparationLimits {
+        value_occurrences,
+        ..allowances()
+    };
+    let exact_values = least_sufficient(1_000_000, |bound| lowers(values(bound)).is_ok());
+    assert!(lowers(values(exact_values)).is_ok());
+    assert!(matches!(
+        lowers(values(exact_values - 1)),
+        Err(MonitorPreparationError::BoundedStop(
+            filament_exact::Stop::ValueLimit { .. }
+        ))
+    ));
+
+    let storage = |storage| MonitorPreparationLimits {
+        storage,
+        ..allowances()
+    };
+    let exact_storage = least_sufficient(10_000_000, |bound| lowers(storage(bound)).is_ok());
+    assert!(lowers(storage(exact_storage)).is_ok());
+    assert!(matches!(
+        lowers(storage(exact_storage - 1)),
+        Err(MonitorPreparationError::BoundedStop(
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. })
+        ))
+    ));
 }

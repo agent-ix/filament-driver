@@ -3,8 +3,8 @@
 
 use filament_semantic_value::catalog::Category;
 use fsl_replay::OutcomeDocument;
-use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+use fsl_replay_base::outcome::label::Operation;
 use ix_trace_rs::implements;
 
 /// The operation-owner code for an accepted but unrouted command.
@@ -93,14 +93,14 @@ pub fn unrouted_outcome(operation: Operation, verb: &str) -> OutcomeDocument {
 mod tests {
     use super::expected_is_wholly_unsupported;
     use filament_semantic_value::catalog::Category;
-    use fsl_qualification::qualify::{Expected, Subject};
     use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_qualification::qualify::{Expected, Subject};
     use fsl_replay::{OutcomeDocument, OutcomeItem};
     use fsl_replay_base::outcome::label::Operation;
     use fsl_replay_base::proof_result::UnavailabilityCause;
     use fsl_replay_settle::TerminalRecord;
     use ix_trace_rs::trace;
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
 
     fn subject(consumer: &str, operation: &str) -> Subject {
         serde_json::from_value(json!({"consumer_type": consumer, "operation": operation})).unwrap()

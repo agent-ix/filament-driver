@@ -43,8 +43,7 @@ fn is_normal_fsl_test_support_dependency(dependency: &Value) -> bool {
     matches!(
         dependency["name"].as_str(),
         Some("fsl-semantics" | "fsl-semantics-check")
-    )
-        && dependency["kind"].is_null()
+    ) && dependency["kind"].is_null()
         && dependency["features"]
             .as_array()
             .is_some_and(|features| features.iter().any(|feature| feature == "test-support"))
@@ -470,8 +469,7 @@ fn tc_005_driver_edges_match_the_adr_011_allow_list() {
     .into_iter()
     .collect();
     assert_eq!(
-        cg_fsl_names,
-        expected_cg_fsl_names,
+        cg_fsl_names, expected_cg_fsl_names,
         "codegen direct FSL edges match the owner inventory"
     );
     assert_eq!(
@@ -546,7 +544,10 @@ fn tc_005_codegen_direct_fsl_edges_match_authorized_inventory() {
     .into_iter()
     .collect();
 
-    assert_eq!(actual, expected, "codegen's direct FSL owners are authorized");
+    assert_eq!(
+        actual, expected,
+        "codegen's direct FSL owners are authorized"
+    );
     assert_eq!(
         direct_fsl.len(),
         expected.len(),
@@ -592,7 +593,10 @@ fn tc_005_driver_direct_fsl_edges_match_authorized_inventory() {
     .into_iter()
     .collect();
 
-    assert_eq!(actual, expected, "driver's direct FSL owners are authorized");
+    assert_eq!(
+        actual, expected,
+        "driver's direct FSL owners are authorized"
+    );
     assert_eq!(
         direct_fsl.len(),
         expected.len(),

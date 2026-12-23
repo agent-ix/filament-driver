@@ -57,7 +57,7 @@ same-artifact producer; IR-631 consumes its receipt for replay conversion, and
 IR-610 owns later E9 integration. The producer does not perform replay
 conversion, settlement, or terminal creation. Its later qualification must
 retain the exact generated artifact/package, scalar identity/occurrence,
-ordered operands, original `ScalarLimits` and `ReplayLimits`, and original FSL
+ordered operands, original native execution limits and `ReplayLimits`, and original FSL
 claim/replay context as one execution context. No positional zip of FSL and CG
 vectors, inferred occurrence, caller-authored operand list, or limits from a
 different call is a valid positive case. Missing, ambiguous, or mismatched
@@ -79,7 +79,7 @@ the successful `KaniExecutionEvidence` harness path, ceilings, contract kind,
 symbolic argument bounds, solver and unwind with the selected generated harness
 and identity; do not read occurrence, package or full identity from the provider
 result, which carries none of them. Verify CG `ReplayInputs`
-carry the original source, dependency lock, accounting and stage limits, declared
+carry the original source, dependency lock, value limits and stage limits, declared
 domains and replay limits; check playback intake uses the smaller caller/proving-run
 byte and value decode limits, and playback/replay receives the same item’s package and
 identity. Swap the two retained occurrences or identities while leaving the
@@ -132,10 +132,10 @@ generation-only `drive()` path performs replay.
 
 When IR-773 adds the native producer after the production mapping exists,
 send the retained `ReplayLimits` unchanged in the FSL replay request and execute
-the artifact with the retained scalar inputs and `ScalarLimits`.
+the artifact with the retained scalar inputs and native execution limits.
 Preserve
 upstream typed completion refusals according to the merged IR-847 refusal
-classification contract. Request/meter/returned `ScalarLimits` attestation is
+classification contract. Request/meter/returned native execution limits attestation is
 owned by the CG API tracked in IR-857; until it is available, this comparison
 and AC-7 remain planned.
 Check driver-owned staged entries against retained originals; the opaque CG

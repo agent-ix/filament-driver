@@ -28,38 +28,28 @@ or runtime build.
 
 ## Inputs
 
-The agreed full lowering handoff is:
+Full lowering is the lowering phase of
+[FR-019](FR-019-prepare-the-complete-monitor-program-under-one-budget.md)'s
+`prepare_monitor`; it has no separate public entry. It reads the admitted
+package and the selected type closure with its facts, and uses the request's
+`Bounds`, `StorageBudget`, `Cancel` and lease owner. It SHALL NOT accept a
+second request/plan DTO, a caller `ProgramParts`, a replacement environment or
+an executable callback.
 
-```rust
-pub fn lower_monitor(
-    selection: AdmittedMonitorSelection<'_>,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    cancel: &filament_exact::Cancel,
-) -> Result<std::rc::Rc<filament_contract_runtime::monitor::Program>, MonitorPreparationError>;
-```
-
-The lowerer SHALL consume the existing opaque selection by value. It SHALL
-obtain the original package, four-entry plan view, independent premises,
-canonical witness borrows through the selection's read-only interface, and
-charge the caller's `budget`, the one preparation budget of FR-019. It SHALL NOT accept a second request/plan DTO, a caller
-`ProgramParts`, a replacement environment or an executable callback.
-
-The selection establishes only the identity/premise matches that admission
-actually checked. It SHALL NOT substitute for authentic source record/member,
-union, native type, clock/order/progress or complete closure authority that an
-owning interface has not supplied. Native owner input types and their actual
-public read APIs govern that handoff; this requirement invents no missing
-carrier or speculative getter name.
+The lowerer SHALL NOT substitute for authentic source record/member, union,
+native type, clock/order/progress or complete closure authority that an owning
+interface has not supplied. Native owner input types and their actual public
+read APIs govern that handoff.
 
 ## Outputs
 
-Full success SHALL be the original runtime-owned `Rc<monitor::Program>` created
-by moving canonical `TypeEnvironment`, `Layout`, functions and expressions into
-`ProgramParts` and `Program::try_new`. No partial owner SHALL escape a failure.
-After success, the program SHALL retain no source/package/request/witness or
-temporary preparation borrow.
+Full lowering returns the four entry addresses and the retained function and
+expression arenas. `prepare_monitor` moves them, with the canonical
+`TypeEnvironment` and `Layout`, into `ProgramParts` and `Program::try_new`. No
+partial owner SHALL escape a failure. After success, the program SHALL retain no
+source/package/request/witness or temporary preparation borrow.
 
-The agreed preparer-independent public helper is
+The preparer-independent public helper is
 `filament_driver::monitor::lowering::lower_scalar_functions`:
 
 ```rust
@@ -67,7 +57,7 @@ pub fn lower_scalar_functions(
     package: &CheckedPackageV2,
     roots: &[CheckedNodeId],
     identities: &SelectedExactIdentities,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    limits: MonitorPreparationLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<
     (Vec<filament_contract_runtime::monitor::FunctionId>,
@@ -85,13 +75,8 @@ function. Empty roots SHALL return empty native arrays, subject to cancellation
 and operating checks. Failure SHALL return no partial tuple. This helper is
 not a complete Program or a monitor preparation entry.
 
-The public helper SHALL charge the caller's `NativeJoinBudget` from its current consumption, under FR-019's charging rules.
-The full by-value `lower_monitor` SHALL reuse the same private worklist under
-admission's inherited budget; it SHALL NOT invoke the public helper with a
-fresh allowance that discards admission work. P8 owns shared module registration,
-exports, budget/error/request interfaces, manifest and lock changes.
-The full entry SHALL NOT be published as a constant-unavailable placeholder
-while its required authority-bearing inputs remain absent.
+The public helper creates one `Bounds` from the caller's value-occurrence bound
+and one `StorageBudget` from the caller's storage bound for its call.
 
 ## Behavior
 
@@ -185,7 +170,7 @@ expansion, evaluator or nominal environment supplies missing support.
 
 The helper SHALL discover only requested functions and their reached supported
 expression dependencies iteratively, in requested-root and source-operand
-order, bounded by actual caller work/storage and cancellation. Ordinary calls
+order, bounded by the caller's value-size and storage bounds and cancellation. Ordinary calls
 are initially unsupported: no callee graph is traversed or recursive callable
 body expanded; a reached Call produces Unsupported at that original locus.
 Repeated acyclic expression references SHALL share within their correct owner
@@ -212,52 +197,37 @@ the original clause, subject, occurrence and identity-bearing root/buffer
 associations; a numeric subformula index SHALL NOT alias another subject.
 Scalar arena tests alone SHALL NOT claim that full temporal association check.
 
-### Continue one operating allowance
+### Stay within the caller's bounds
 
-The operating allowance is the caller's one preparation `NativeJoinBudget`
-of [FR-019](FR-019-prepare-the-complete-monitor-program-under-one-budget.md);
-storage is charged in its logical units and never released.
+The value-occurrence bound applies to the size of each materialized value, and
+the storage bound to live logical allocation bytes, under FR-019's rules.
+Scratch bytes become available again after the scratch allocation is dropped;
+retained bytes stay charged while their owner lives. No work is counted.
 
-Full lowering SHALL resume admission's consumed work under the same total
-caller limit and original cancellation handle. It SHALL NOT reset a fresh full
-allowance after admission. It SHALL charge actual reached identity/value
-material, native owner-reported projection work and retained arena storage.
-Native reader success work SHALL come from its owning result, not a guessed
-formula, a returned-row count or charging all remaining allowance as a receipt.
+Full lowering SHALL use the request's `StorageBudget` and cancellation handle
+with the leases that earlier phases retain. It SHALL NOT start a fresh allowance.
 
-Work, storage and cancellation stops SHALL return no partial published owner.
-Driver-owned vector, text and worklist storage reservations SHALL be checked
-before exposing owned arenas; allocation failure SHALL retain its native cause.
-The scoped implementation accounts for measurable driver-owned capacity and
-native key-constructor internal reservations through the owner's
-`NodeKey::try_new_with` callback. Constructor Policy failures SHALL retain the
-original budget/cancellation error unchanged; Construction failures SHALL retain
-native InvalidNodeKey. Caller-owned input acquisition/allocation and native
-diagnostic payload cloning do not receive complete retained-storage
-qualification from these constructor cells. Exact whole-preparation storage
-controls remain Planned; native constructor coverage SHALL NOT upgrade them.
-The locus-copy component of
-[FR-016](FR-016-retain-monitor-refusal-loci.md) covers only its explicit native
-locus fields and charges the same budget. The driver owns outer failure
-assembly on that budget; IR/model owns bounded native operation and projection/callable-error
-copy APIs. Existing unsupported/selection/projection failure clones and caller
-input acquisition remain outside this component's evidence. Its receipt
-SHALL NOT reset the budget or certify a complete Program.
-Operating limits SHALL NOT change target
-premises, semantic capacities, source types or evaluation meaning.
+Value-size, storage and cancellation stops SHALL return no partial published
+owner. Driver-owned vector, text and worklist reservations SHALL be charged
+before the capacity is used; allocation failure SHALL retain its native cause.
+Native keys are built with `NodeKey::construct` under the same owners; a key
+construction error retains native InvalidNodeKey, and a stop retains its
+original payload. Caller-owned input acquisition and native diagnostic payload
+cloning are outside this allowance. The locus-copy component of
+[FR-016](FR-016-retain-monitor-refusal-loci.md) has its own storage allowance.
+Operating limits SHALL NOT change target premises, semantic capacities, source
+types or evaluation meaning.
 
 Source-fixture preflight may obtain genuine native callable/type/node views
-in explicit setup without claiming lowering accounting. The public scalar
-helper SHALL account for its own selective native reads and assembly on the
-caller's budget, using actual owner-reported read work. Pre-acquired
-setup views SHALL NOT substitute for those production reads or their receipts.
-Neither source preflight nor standalone helper success satisfies the inherited
-whole-preparation budget criterion.
+in explicit setup. The public scalar helper SHALL make its own selective native
+reads under its own owners. Pre-acquired setup views SHALL NOT substitute for
+those production reads. Neither source preflight nor standalone helper success
+satisfies the whole-preparation bound criterion.
 
 ### Preserve native dispositions and authority
 
 The lowerer SHALL retain original IR read/projection failures, located
-`UnsupportedOperation`, operating work/storage stops, original cancellation
+`UnsupportedOperation`, value-size and storage stops, original cancellation
 cause and native RT `ProgramRefusal` as distinct outer failure shapes. A broken
 lowering invariant SHALL remain a driver fault rather than refusing an already
 admitted semantic input. New native outer error payloads remain owned by
@@ -273,11 +243,11 @@ complete-program obligations.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-017-AC-1 | Full lowering consumes the actual opaque admitted selection and produces the existing RT Program from the complete four-entry native closure and authentic type/association inputs. No replacement request, callback, fake environment or constant-refusal preparation stub supplies the handoff. | Test |
+| FR-017-AC-1 | Full lowering consumes the admitted package and selected type closure and produces the function and expression arenas of the existing RT Program from the complete four-entry closure. No replacement request, callback, fake environment or constant-refusal preparation stub supplies the handoff. | Test |
 | FR-017-AC-2 | After complete success, dropping all source, package, witness, request and preparation objects leaves the RT-owned program usable. Two actual runtime builds retain independent initialized state without rebinding or a borrowed compiler owner. | Test |
-| FR-017-AC-3 | Full lowering preserves admission's already consumed work under the same total limit, native read success work, charged storage and original cancellation. An exact/one-under operating stop returns its original typed cause and no partial owner; no guessed reader receipt or semantic-capacity change supplies success. | Test |
+| FR-017-AC-3 | Full lowering uses the request's storage owner, retained leases and cancellation. A storage or value-size bound that is too small returns its original typed cause and no partial owner; scratch storage is released when lowering ends. | Test |
 | FR-017-AC-4 | Native IR refusal, unsupported source operation, operating stop, cancellation, runtime ProgramRefusal and driver invariant failure remain distinct, with original source node/path and native payload. No failure becomes a temporal outcome or a partial successful program. | Test |
-| FR-017-AC-5 | The public lower_scalar_functions helper accepts the closed initial scalar set and returns owned native RT root addresses/functions/expressions charging the caller's one `NativeJoinBudget` from its current consumption. Requested order and repeated-root FunctionId sharing, exact supported operation metadata/arity/types, parameter ownership and unsupported/native-reader dispositions match the declared contract. No source parse or evaluator supplies meaning; this is component evidence only. | Test |
+| FR-017-AC-5 | The public lower_scalar_functions helper accepts the closed initial scalar set and returns owned native RT root addresses/functions/expressions under the caller's value-occurrence and storage bounds and cancellation. Requested order and repeated-root FunctionId sharing, exact supported operation metadata/arity/types, parameter ownership and unsupported/native-reader dispositions match the declared contract. No source parse or evaluator supplies meaning; this is component evidence only. | Test |
 | FR-017-AC-6 | Within one genuine checked package, two functions sharing actual parameter handles retain distinct native Argument FunctionId owners and positions. Context-qualified memoization retains the identical original source keys without merging the owning invocations or rewriting keys. Native scalar outputs remain inspectable after setup destruction; separately lowered packages also retain their own qualified keys and scoped addresses. This supplies no temporal subformula-association credit. | Test |
 | FR-017-AC-7 | The complete monitor program retains original clause/subject/occurrence/root/buffer ownership. Equal numeric subformula indices under different genuine subjects do not alias in selection or retained Layout; no scalar-only sample substitutes for this control. | Test |
 | FR-017-AC-8 | Lowering consumes native typed owner facts and emits only RT-native executable types, with no copied evaluator, transition implementation, second IR reader/plan vocabulary, hidden identity mint, whole-package index, repeated unrelated callable scan or semantic depth cap. | Inspection |
@@ -288,12 +258,12 @@ Qualification is partial. Executed scalar-component evidence covers the eleven
 plain operations, exact parameter/result types, root order/repetition, native
 source keys, per-function shared-handle ownership, nested sharing, retained
 arenas after setup drop, different package keys, declared unsupported operation
-loci, bounded-type refusal and operating stops on the caller's budget. Genuine source
+loci, bounded-type refusal and operating stops under the caller's bounds. Genuine source
 parameter-only and literal-only ordinary callable bodies now have native
 Value-root reads. Executed refreshed controls now retain parameter-only native
 Argument ownership, scalar type and original body key after setup destruction;
 read a literal before driver Unsupported at its original Value node with no
-operation; and preserve the complete native UnknownNode payload/work/locus for
+operation; and preserve the complete native UnknownNode payload and locus for
 an actual selector from another strictly admitted package. Complete
 monitor-entry qualification remains Planned; its Expression-only rule is unchanged. Full criteria remain Planned until
 all their exact controls execute. The first
@@ -301,17 +271,17 @@ intended public-helper checks cover the closed ordinary source scalar
 capability and native arena retention only. The existing original-source
 preflight establishes genuine shared parameter/body handles, not helper success. They invoke no `emit_plan_root`, fabricated monitor
 selection, complete `Layout`, replacement `TypeEnvironment` or RT build.
-Complete Program ownership, resumed whole-preparer accounting, authenticated
+Complete Program ownership, shared-owner whole preparation, authenticated
 anonymous-entry/type closure and subject/subformula association evidence remain
 separate Planned controls. No component observation closes IR-721 AC2.
 
 ## Dependencies
 
 - [FR-015](FR-015-prepare-an-admitted-monitor-program.md) owns admission, token
-  getters, shared budget/error API, manifest dependencies and orchestration.
+  getters, shared bound/error API, manifest dependencies and orchestration.
 - [FR-016](FR-016-retain-monitor-refusal-loci.md) owns native diagnostic payloads.
 - [IR FR-354](ix://agent-ix/filament-contract-ir/FR-354) owns authentic callable and
-  runtime-context reads; selective success-work and authenticated anonymous
+  runtime-context reads; selective reads and authenticated anonymous
   entry reads must be delivered by that owner rather than inferred here.
 - [IR FR-357](ix://agent-ix/filament-contract-ir/FR-357) owns complete generated-source
   closure authority. Existing selected facts alone establish no complete

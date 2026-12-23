@@ -3,33 +3,24 @@
 //!
 //! This component constructs native arenas, not a monitor Program or Layout.
 
-mod key;
+pub(super) mod key;
 mod operation;
 mod program;
 mod storage;
 
-pub use program::{lower_entries, LoweredBodies, LOWER_FRAME_BYTES};
+pub(in crate::monitor) use program::lower_entries_with_lease_owner;
+pub use program::{LoweredBodies, LOWER_FRAME_BYTES};
 
 use filament_contract_model::{
     CheckedCallable, CheckedCallableIdentity, CheckedNodeId, CheckedPackageV2, CheckedTerm,
-    NativeJoinBudget, SelectedExactIdentities,
+    ExactTypeProjectionBoundedError, SelectedExactIdentities,
 };
 use filament_contract_runtime::monitor::{Expression, ExpressionId, Function, FunctionId};
-use filament_exact::ValueType;
 use filament_exact::Cancel;
+use filament_exact::ValueType;
 
 use super::{budget::Budget, MonitorPreparationError as Error, MonitorPreparationLimits};
 use crate::monitor_refusal::unsupported_at;
-
-/// Convert one admitted structural identity to its native key under the
-/// preparation limits, through the owner's key constructor.
-pub(super) fn node_key(
-    source: &CheckedNodeId,
-    limits: MonitorPreparationLimits,
-    cancel: &Cancel,
-) -> Result<filament_exact::NodeKey, Error> {
-    key::own_key(source, &mut Budget::new(limits, cancel))
-}
 
 type NativeArenas = (Vec<FunctionId>, Vec<Function>, Vec<Expression>);
 
@@ -66,7 +57,7 @@ fn assemble(
     let mut selected: Vec<&CheckedNodeId> = Vec::new();
     let mut scratch = 0;
     let mut retained = 0;
-    budget.charge(0)?;
+    budget.visit(0)?;
     for root in roots {
         budget.inspect(root)?;
         let mut existing = None;
@@ -80,14 +71,22 @@ fn assemble(
         let function = if let Some(existing) = existing {
             existing
         } else {
-            let read = package.source_callable(root, budget.remaining())?;
-            budget.charge(read.work())?;
+            let read = package
+                .source_callable_bounded(root, budget.bounds(), budget.native_storage())
+                .map_err(|error| match error {
+                    filament_contract_model::CheckedCallableBoundedError::Refused(error) => {
+                        Error::CallableRead(Box::new(error))
+                    }
+                    filament_contract_model::CheckedCallableBoundedError::Stopped(stop) => {
+                        Error::BoundedStop(stop)
+                    }
+                })?;
             let Some(callable) = read.callable() else {
                 return Err(unsupported(package, root)?);
             };
             if callable.context.is_some()
                 || callable.frame.is_some()
-                || !matches!(&callable.identity, CheckedCallableIdentity::Function(id) if id == root)
+                || !matches!(&callable.identity, CheckedCallableIdentity::Function(id) if *id == *root)
             {
                 return Err(unsupported(package, root)?);
             }
@@ -137,7 +136,7 @@ fn assemble(
     }
     drop(selected);
     budget.release_storage(scratch)?;
-    budget.charge(0)?;
+    budget.visit(0)?;
     Ok((requested, functions, expressions))
 }
 
@@ -148,9 +147,12 @@ fn scalar_type(
     budget: &mut Budget<'_>,
 ) -> Result<ValueType, Error> {
     budget.inspect(node)?;
-    let mut native_budget = NativeJoinBudget::new(budget.remaining(), budget.remaining_storage());
-    let projection = package.project_exact_type(node, identities, &mut native_budget)?;
-    budget.charge(projection.work())?;
+    let projection = package
+        .project_exact_type_bounded(node, identities, budget.bounds(), budget.native_storage())
+        .map_err(|error| match error {
+            ExactTypeProjectionBoundedError::Refused(error) => Error::Projection(error),
+            ExactTypeProjectionBoundedError::Stopped(stop) => Error::BoundedStop(stop),
+        })?;
     match projection.value_type() {
         ValueType::Integer => Ok(ValueType::Integer),
         ValueType::Boolean => Ok(ValueType::Boolean),
@@ -230,7 +232,7 @@ fn lower_body(
         &mut scratch,
     )?;
     while let Some(visit) = pending.pop() {
-        budget.charge(1)?;
+        budget.visit(1)?;
         match visit {
             Visit::Enter(node) => {
                 if let Some(index) = find(&memo, node, budget)? {
@@ -304,7 +306,7 @@ fn lower_body(
                     }) => {
                         let record = operation.read().map_err(Error::OperationRead)?;
                         budget.inspect(record.identity)?;
-                        budget.charge(7)?;
+                        budget.visit(u64::try_from(arguments.len()).unwrap_or(u64::MAX))?;
                         if !operation::accepts_header(operator, record, arguments.len()) {
                             return Err(unsupported(package, node)?);
                         }
@@ -315,7 +317,7 @@ fn lower_body(
                         }
                         storage::push(&mut pending, Visit::Finish(index), budget, &mut scratch)?;
                         for argument in arguments.iter().rev() {
-                            budget.charge(1)?;
+                            budget.visit(1)?;
                             let CheckedTerm::Reference { target } = argument else {
                                 return Err(unsupported(package, node)?);
                             };
@@ -331,7 +333,7 @@ fn lower_body(
                     None => {
                         return Err(Error::InvalidAdmittedScalar {
                             node: Box::new(node.clone()),
-                        })
+                        });
                     }
                 }
             }
@@ -393,14 +395,17 @@ fn lower_body(
                         return Err(unsupported(package, node)?);
                     };
                     ids[position] = resolved(&memo, target, budget)?;
-                    types[position] = expressions[ids[position].0].value_type.clone();
+                    types[position] = expressions[ids[position].0]
+                        .value_type
+                        .checked_copy(budget.bounds(), budget.native_storage())
+                        .map_err(Error::BoundedStop)?;
                 }
                 let value_type = scalar_type(package, node, identities, budget)?;
                 let record = operation.read().map_err(Error::OperationRead)?;
                 // Charge the actual retained metadata inspected by the closed
                 // mapper; nonplain payloads are not silently discarded.
                 budget.inspect(record.identity)?;
-                budget.charge(7)?;
+                budget.visit(u64::try_from(arguments.len()).unwrap_or(u64::MAX))?;
                 let operation = operation::map_application(
                     operator,
                     record,

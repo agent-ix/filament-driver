@@ -26,7 +26,7 @@ This case covers FR-004-AC-1 through FR-004-AC-13.
 3. Run with a recognized engine that is not linked into the binary.
 4. Run the linked interpreter with a source-byte bound that causes a typed
    preparation refusal. Compare the driver's exact typed refusal with a direct
-   `fsl_replay::spine::run` using the same source, call and limits.
+   `fsl_replay_spine::spine::run_with_exec` using the same source, call and limits.
 5. Exercise the current private callback through the same selection and
    dispatch function called by public `execute` with two designated failures:
    FSL `RunRefusal::UnsupportedResult` and a typed preparation refusal. For
@@ -49,7 +49,7 @@ This case covers FR-004-AC-1 through FR-004-AC-13.
    Partial.
 8. Inspect `src/execute.rs` and `fsl-cli/src/cli.rs`: confirm public
    `execute` calls the same private dispatch function with FSL
-   `spine::run`, and neither the public API nor CLI, configuration, or
+   `spine::run_with_exec`, and neither the public API nor CLI, configuration, or
    environment can select the test callback.
 9. Inspect `fsl-cli/src/cli/commands.rs` and confirm the CLI passes the
    run document to FSL with no separate object environment. Confirm the
@@ -69,14 +69,9 @@ This case covers FR-004-AC-1 through FR-004-AC-13.
     output bytes with the interpreter's. Run a JIT-unsupported entry that the
     interpreter can evaluate. Check an unlinked AOT selection against missing
     inputs and a linked JIT non-call against a provider startup marker.
-14. On each path, lower one of `prepare.compile_work_units` and
-    `prepare.code_bytes` while funding the other. Retry with the low bound
-    raised. Repeat the overrides with the interpreter.
-15. On Linux or macOS, use the debug-only meter observer to signal a running
-    recursive call on each engine and path. Check that the same source at
-    depth zero completes without reaching the observer threshold. Repeat
-    with an execution deadline set before SIGTERM.
-16. Send SIGINT and SIGTERM in separate runs while a process provider is
+14. On each JIT path, lower `prepare.code_bytes` and retry with the bound
+    raised. Repeat the override with the interpreter and verify it is refused.
+15. Send SIGINT and SIGTERM in separate runs while a process provider is
     settling an open requirement after the function completed (TC-028).
 
 The tests live in `src/execute.rs` and `fsl-cli/tests/binary_process.rs`,
@@ -113,7 +108,7 @@ including the `common/jit_execution.rs` and `common/jit_signals.rs` modules.
   oracle checks exact failure, one selected invocation, and zero alternative
   invocations, and fails if any invocation bypasses it.
 - Inspection confirms the callback is private, public `execute` supplies FSL
-  `spine::run`, and no API/CLI/configuration/environment/default surface
+  `spine::run_with_exec`, and no API/CLI/configuration/environment/default surface
   selects a callback.
 - The nonempty caller environment reaches FSL unchanged: the driver's result
   matches the direct FSL result for that environment and differs from the

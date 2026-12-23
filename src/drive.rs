@@ -19,7 +19,7 @@ use filament_contract_codegen::{
     BackendKind, ContractItemSettlement, KaniInstallation, KaniScalarNativeRequest,
     RoutedGeneration,
 };
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2, NativeJoinBudget};
+use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_command::command::{
@@ -71,12 +71,16 @@ fn generic_unsupported_diagnostic(
     item: &GenerateRequestItem,
     claim: Option<&GenerateClaimContext>,
     message: &str,
-) -> OutcomeDiagnostic {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<OutcomeDiagnostic, filament_exact::Stop> {
     unsupported_diagnostic_at(
         index,
         item,
         claim.map(GenerateClaimContext::occurrence),
         message,
+        bounds,
+        storage,
     )
 }
 
@@ -90,13 +94,17 @@ fn selected_unsupported_diagnostic(
     claim: &GenerateClaimContext,
     backend: &str,
     message: &str,
-) -> OutcomeDiagnostic {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<OutcomeDiagnostic, filament_exact::Stop> {
     unsupported_diagnostic_naming(
         index,
         item,
         Some(claim.occurrence()),
         Some(backend),
         message,
+        bounds,
+        storage,
     )
 }
 
@@ -109,8 +117,18 @@ fn unsupported_diagnostic_at(
     item: &GenerateRequestItem,
     occurrence: Option<&OccurrenceKey>,
     message: &str,
-) -> OutcomeDiagnostic {
-    unsupported_diagnostic_naming(index, item, occurrence, item.backend.as_deref(), message)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<OutcomeDiagnostic, filament_exact::Stop> {
+    unsupported_diagnostic_naming(
+        index,
+        item,
+        occurrence,
+        item.backend.as_deref(),
+        message,
+        bounds,
+        storage,
+    )
 }
 
 /// The located `unsupported-requested-capability` diagnostic naming `backend`.
@@ -120,16 +138,25 @@ fn unsupported_diagnostic_naming(
     occurrence: Option<&OccurrenceKey>,
     backend: Option<&str>,
     message: &str,
-) -> OutcomeDiagnostic {
-    let mut detail = item_detail(index, item, occurrence);
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<OutcomeDiagnostic, filament_exact::Stop> {
+    let mut detail = item_detail(index, item, occurrence, bounds, storage)?;
     detail.insert("backend".to_owned(), serde_json::json!(backend));
-    OutcomeDiagnostic::new(
+    let (locus, occurrence_value) = detail
+        .remove("claim_occurrence")
+        .map(|value| (claim_locus(value.to_string()), value))
+        .map_or((None, None), |(locus, value)| (Some(locus), Some(value)));
+    if let Some(occurrence_value) = occurrence_value {
+        detail.insert("claim_occurrence".to_owned(), occurrence_value);
+    }
+    Ok(OutcomeDiagnostic::new(
         Some("unsupported-requested-capability"),
         "unsupported_projection",
-        occurrence.map(claim_locus),
+        locus,
         message,
     )
-    .with_details(Some(detail))
+    .with_details(Some(detail)))
 }
 
 /// The request index, claim, kind, target, requested backend and claim
@@ -138,7 +165,9 @@ fn item_detail(
     index: usize,
     item: &GenerateRequestItem,
     occurrence: Option<&OccurrenceKey>,
-) -> serde_json::Map<String, Value> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Map<String, Value>, filament_exact::Stop> {
     let mut detail = serde_json::Map::from_iter([
         ("request_index".to_owned(), serde_json::json!(index)),
         ("claim".to_owned(), serde_json::json!(item.claim)),
@@ -150,9 +179,12 @@ fn item_detail(
         ),
     ]);
     if let Some(occurrence) = occurrence {
-        detail.insert("claim_occurrence".to_owned(), occurrence_detail(occurrence));
+        detail.insert(
+            "claim_occurrence".to_owned(),
+            occurrence_detail(occurrence, bounds, storage)?,
+        );
     }
-    detail
+    Ok(detail)
 }
 
 #[implements("FR-002-AC-37")]
@@ -163,40 +195,55 @@ fn outcome_diagnostic(
     claim_name: &str,
     target: &str,
     backend: Option<String>,
-) -> OutcomeDiagnostic {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<OutcomeDiagnostic, filament_exact::Stop> {
     let mut detail = diagnostic.payload.detail();
     detail.insert("target".to_owned(), serde_json::json!(target));
     detail.insert(
         "backend".to_owned(),
         backend.map_or(Value::Null, Value::String),
     );
-    if let Some(occurrence) = claim {
-        detail.insert("claim_occurrence".to_owned(), occurrence_detail(occurrence));
+    let (locus, occurrence) = claim
+        .map(|occurrence| {
+            let detail = occurrence_detail(occurrence, bounds, storage)?;
+            let locus = claim_locus(detail.to_string());
+            Ok::<_, filament_exact::Stop>((Some(locus), Some(detail)))
+        })
+        .transpose()?
+        .unwrap_or((None, None));
+    if let Some(occurrence) = occurrence {
+        detail.insert("claim_occurrence".to_owned(), occurrence);
     }
     let cause = diagnostic.code.cause();
-    OutcomeDiagnostic::new(
+    Ok(OutcomeDiagnostic::new(
         Some(cause),
         diagnostic.code.code(),
-        claim.map(claim_locus),
+        locus,
         format!("the code generator settled claim `{claim_name}` for target `{target}` as {cause}"),
     )
-    .with_details(Some(detail))
+    .with_details(Some(detail)))
 }
 
 /// The outcome locus of a generate item's claim: its checked-node occurrence,
 /// spelled as the item's source map names it.
-fn claim_locus(occurrence: &OccurrenceKey) -> OutcomeLocus {
-    OutcomeLocus::Occurrence {
-        occurrence: occurrence.to_string(),
-    }
+#[implements("FSpec-FR-834-AC-6")]
+fn claim_locus(occurrence: String) -> OutcomeLocus {
+    OutcomeLocus::Occurrence { occurrence }
 }
 
-fn occurrence_detail(occurrence: &OccurrenceKey) -> Value {
-    serde_json::json!({
-        "node": occurrence.node().to_string(),
+#[implements("FSpec-FR-834-AC-6")]
+fn occurrence_detail(
+    occurrence: &OccurrenceKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Value, filament_exact::Stop> {
+    let node = fsl_foundation::node_wire::node_key_to_json(occurrence.node(), bounds, storage)?;
+    Ok(serde_json::json!({
+        "node": node.to_string(),
         "role": occurrence.origin().role().as_str(),
         "ordinal": occurrence.origin().ordinal(),
-    })
+    }))
 }
 
 fn incomplete_settlement(cause: filament_exact::CancelCause) -> GenerateSettlement {
@@ -285,8 +332,6 @@ macro_rules! native_limit_fields_match {
             && left.normalized_scalars == right.normalized_scalars
             && left.unit_edges == right.unit_edges
             && left.value_occurrences == right.value_occurrences
-            && left.work_units == right.work_units
-            && left.result_units == right.result_units
     }};
 }
 
@@ -308,6 +353,59 @@ pub struct CompileInput<'a> {
     /// The caller-owned FSL cancellation handle. Pass a clone when the caller
     /// must retain the ability to cancel this operation from another thread.
     pub cancel: Cancel,
+}
+
+/// Owners retained by one driver request. Import and scalar calls may have
+/// distinct value dimensions, while both phases share one cancellation handle
+/// and one live storage ledger.
+struct RequestOwner {
+    cancel: Cancel,
+    bounds: filament_exact::Bounds,
+    scalar_bounds: Option<filament_exact::Bounds>,
+    storage: filament_exact::StorageBudget,
+}
+
+fn request_storage_bound(import: u64, scalar: Option<u64>) -> u64 {
+    scalar.map_or(import, |scalar| import.min(scalar))
+}
+
+#[cfg(test)]
+mod request_owner_tests {
+    use super::request_storage_bound;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-020-AC-2")]
+    fn scalar_and_import_storage_limits_share_the_stricter_request_ceiling() {
+        assert_eq!(request_storage_bound(100, Some(80)), 80);
+        assert_eq!(request_storage_bound(80, Some(100)), 80);
+        assert_eq!(request_storage_bound(100, None), 100);
+    }
+}
+
+impl RequestOwner {
+    #[implements("FR-020-AC-2")]
+    fn new(input: &CompileInput<'_>, scalar: Option<ScalarExecutionInput<'_>>) -> Self {
+        let (bounds, import_storage) = input.limits.imports.execution_resources(&input.cancel);
+        let scalar_bounds = scalar.map(|scalar| {
+            filament_exact::Bounds::new(scalar.call.accounting, input.cancel.clone())
+        });
+        let storage = scalar.map_or(import_storage.clone(), |scalar| {
+            filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Workspace,
+                request_storage_bound(
+                    import_storage.bound(),
+                    Some(scalar.call.storage.builder_bytes),
+                ),
+            )
+        });
+        Self {
+            cancel: input.cancel.clone(),
+            bounds,
+            scalar_bounds,
+            storage,
+        }
+    }
 }
 
 /// One item settled `supported` and routed: the input CG generation takes.
@@ -377,7 +475,7 @@ pub struct KaniInput<'a> {
 
 /// A completed run.
 #[derive(Debug)]
-pub struct Driven {
+pub struct Driven<'a> {
     /// Only FSL export-refused items, keyed by their original driver index.
     pub item_refusals: Vec<ItemRefusal>,
     /// The S4 in-process package.
@@ -391,8 +489,9 @@ pub struct Driven {
     /// All FSL-produced request items, including export-refused items. Only
     /// bound entries construct the CG envelope or FR-331 process request.
     pub request_items: Vec<RequirementItem>,
-    /// Immutable original request inventory for replay association.
-    replay_items: Vec<RequirementItem>,
+    /// Immutable original request index and occurrence of each item, for replay
+    /// association: the public inventory above is the caller's to edit.
+    replay_items: Vec<(usize, OccurrenceKey)>,
     /// Every item settled `supported`, with its routed backend, in request
     /// order.
     pub routed: Vec<Routed>,
@@ -402,11 +501,11 @@ pub struct Driven {
     /// ran; a caller writes it as `claim-map.json`.
     generation: RoutedGeneration,
     /// Each native scalar execution, keyed to the exact routed request item.
-    scalar_executions: Vec<ScalarExecution>,
+    scalar_executions: Vec<ScalarExecution<'a>>,
 }
 
-impl Driven {
-    pub(crate) fn replay_item(&self, index: usize) -> Option<&RequirementItem> {
+impl Driven<'_> {
+    pub(crate) fn replay_item(&self, index: usize) -> Option<&(usize, OccurrenceKey)> {
         self.replay_items.get(index)
     }
 
@@ -434,7 +533,7 @@ impl Driven {
     ///
     /// The collection is read-only so callers cannot detach or replace a
     /// verified execution context after the driver has authenticated it.
-    pub fn scalar_executions(&self) -> &[ScalarExecution] {
+    pub fn scalar_executions(&self) -> &[ScalarExecution<'_>] {
         &self.scalar_executions
     }
 }
@@ -442,17 +541,19 @@ impl Driven {
 /// The call, occurrence binding, and CG's same-artifact native receipt for a
 /// routed scalar item. This is retained for a later replay consumer; it does
 /// not settle or replay the outcome.
-pub struct ScalarExecution {
+pub struct ScalarExecution<'a> {
     /// The driver's original request index.
     request_index: usize,
-    /// The exact FSL call cloned from the caller's input.
-    call: Call,
+    /// The caller-owned FSL call retained for later replay composition.
+    call: &'a Call,
     /// The object environment used by the same FSL binding call.
     environment: ObjectEnvironment,
     /// The caller's original cancellation handle, shared with FSL and CG.
     cancel: Cancel,
     /// Exact FSL replay limits retained alongside the native observation.
     replay_limits: fsl_replay_base::bounds::ReplayLimits,
+    /// Effective shared request storage ceiling used by the receipt.
+    storage_bytes: u64,
     /// The FSL requirement occurrence selected for this routed item.
     occurrence: ScalarOccurrence,
     /// Concrete FSL-bound operands in the generated harness argument order.
@@ -461,7 +562,7 @@ pub struct ScalarExecution {
     receipt: Option<cg::KaniScalarNativeReceipt>,
 }
 
-impl ScalarExecution {
+impl ScalarExecution<'_> {
     /// Original request index associated with this execution.
     pub fn request_index(&self) -> usize {
         self.request_index
@@ -487,6 +588,11 @@ impl ScalarExecution {
         self.replay_limits
     }
 
+    /// Effective storage ceiling shared by import and scalar phases.
+    pub fn storage_bytes(&self) -> u64 {
+        self.storage_bytes
+    }
+
     /// Exact occurrence selected for this request item.
     pub fn occurrence(&self) -> &ScalarOccurrence {
         &self.occurrence
@@ -503,7 +609,7 @@ impl ScalarExecution {
     }
 }
 
-impl std::fmt::Debug for ScalarExecution {
+impl std::fmt::Debug for ScalarExecution<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ScalarExecution")
@@ -552,13 +658,16 @@ impl ExportPartition {
 /// request names one; `generation` holds the context of each CG backend
 /// kind an item may be routed to.
 #[implements("FR-020-AC-2")]
-pub fn drive(
+pub fn drive<'a>(
     upstream: &impl Upstream,
     input: CompileInput<'_>,
     registry: &AdmittedRegistry,
     named: Option<&BackendId>,
-    generation_input: GenerationInput<'_>,
-) -> Result<Driven, DriverRefusal> {
+    generation_input: GenerationInput<'a>,
+) -> Result<Driven<'a>, DriverRefusal> {
+    let owners = RequestOwner::new(&input, generation_input.scalar_execution);
+    let bounds = &owners.bounds;
+    let storage = &owners.storage;
     // Steps 1 and 2: S1 to S4, then the E4 emitter.
     let (checked_unit, models, emitted_unit) = upstream.compile(
         input.source.clone(),
@@ -567,7 +676,9 @@ pub fn drive(
         input.package_name,
         input.packages,
         input.limits,
-        &input.cancel,
+        &owners.cancel,
+        bounds,
+        storage,
     )?;
     let emitted = emitted_unit.package().clone();
     // E5: IR admits the emitted bytes.
@@ -578,6 +689,8 @@ pub fn drive(
         &emitted_unit,
         input.limits.imports,
         input.limits.package.emit(),
+        bounds,
+        storage,
     )?);
     // E4's source provision is needed through E5 for diagnostics, then the
     // returned CheckedUnit remains the driver's bounded source owner.
@@ -595,16 +708,8 @@ pub fn drive(
             .map(|item| item.occurrence().clone())
             .collect::<Vec<_>>();
         let results = upstream
-            .export_bindings(checked_unit.package(), &keys)
-            .map_err(|refusal| match refusal {
-                ExportRefusal::UnknownItem { item } => {
-                    DriverRefusal::Fault(DriverFault::ExportUnknownItem { item })
-                }
-                refusal @ (ExportRefusal::Unbound { .. }
-                | ExportRefusal::ForeignOperation { .. }
-                | ExportRefusal::MissingOperationFrame { .. }
-                | ExportRefusal::Fault(_)) => DriverRefusal::BindingsExport(refusal),
-            })?;
+            .export_bindings(checked_unit.package(), &keys, bounds, storage)
+            .map_err(DriverRefusal::BindingsStopped)?;
         if results.len() != items.len() {
             return Err(DriverRefusal::Fault(DriverFault::ExportCount {
                 requested: items.len(),
@@ -681,6 +786,8 @@ pub fn drive(
         &items,
         &partition,
         &upstream.requirement_records(checked_unit.package()),
+        bounds,
+        storage,
     )?;
 
     // T-13 order: the `route` candidate step, then every registered
@@ -703,6 +810,8 @@ pub fn drive(
             &lowered.contract_package,
             &lowered.positions,
             &prepared.envelope,
+            bounds,
+            storage,
         )
         .map_err(|error| DriverRefusal::from(*error))?;
     let in_order = settlements.len() == partition.bound_indices.len()
@@ -729,9 +838,8 @@ pub fn drive(
         &routed,
         generation_input,
         &lowered,
-        input.limits.imports.work,
-        input.limits.imports.storage,
-        &input.cancel,
+        &bounds,
+        &storage,
     )?;
 
     let scalar_executions = if let Some(scalar_input) = generation_input.scalar_execution {
@@ -740,7 +848,9 @@ pub fn drive(
             &checked_unit,
             &models,
             &checked,
-            &input.cancel,
+            &owners.cancel,
+            storage,
+            owners.scalar_bounds.as_ref(),
             &items,
             scalar_input,
         )?
@@ -754,7 +864,10 @@ pub fn drive(
         checked,
         item_refusals: partition.item_refusals,
         settlements,
-        replay_items: items.clone(),
+        replay_items: items
+            .iter()
+            .map(|item| (item.index().get(), item.occurrence().clone()))
+            .collect(),
         request_items: items,
         routed,
         generation,
@@ -763,16 +876,23 @@ pub fn drive(
 }
 
 #[implements("FR-009-AC-26")]
-fn execute_scalar_items(
+fn execute_scalar_items<'a>(
     generation: &RoutedGeneration,
     checked_unit: &CheckedUnit,
     models: &AdmittedModels,
     admitted: &CheckedPackageV2,
     cancel: &Cancel,
+    storage: &filament_exact::StorageBudget,
+    bounds: Option<&filament_exact::Bounds>,
     items: &[RequirementItem],
-    scalar: ScalarExecutionInput<'_>,
-) -> Result<Vec<ScalarExecution>, DriverRefusal> {
+    scalar: ScalarExecutionInput<'a>,
+) -> Result<Vec<ScalarExecution<'a>>, DriverRefusal> {
     let mut executions = Vec::new();
+    let scalar_bounds = bounds.expect("a scalar execution has request-owned scalar bounds");
+    let exec = fsl_foundation::exec::Exec::route_root(
+        scalar_bounds,
+        fsl_foundation::exec::StorageOwner::new(storage.clone(), "storage.builder_bytes"),
+    );
     for generated in &generation.items {
         let cg::KindOutput::Kani {
             harness: Some(harness),
@@ -797,7 +917,7 @@ fn execute_scalar_items(
             scalar.call,
             &occurrence,
             scalar.environment,
-            cancel,
+            &exec,
         )
         .map_err(DriverRefusal::ScalarCall)?
         {
@@ -822,12 +942,12 @@ fn execute_scalar_items(
             })?;
             refuse_scalar_if_not_tractable(&cg::KaniExecutableHarness::Scalar(harness), &table)?;
             let receipt = cg::execute_kani_scalar_native(&KaniScalarNativeRequest {
-                cancel,
+                bounds: scalar_bounds,
+                storage,
                 installation: native.installation,
                 harness,
                 oracle_artifacts: artifacts,
                 operands: &operand_values,
-                scalar_limits: native_scalar_limits(scalar.call.accounting),
                 target_directory: native.target_directory,
             })
             .map_err(DriverRefusal::ScalarNative)?;
@@ -837,6 +957,7 @@ fn execute_scalar_items(
                 harness,
                 &operand_values,
                 scalar.call.accounting,
+                storage.bound(),
             )?;
             Some(receipt)
         } else {
@@ -844,10 +965,11 @@ fn execute_scalar_items(
         };
         executions.push(ScalarExecution {
             request_index: generated.request_index,
-            call: scalar.call.clone(),
+            call: scalar.call,
             environment: scalar.environment.clone(),
             cancel: cancel.clone(),
             replay_limits: scalar.replay_limits,
+            storage_bytes: storage.bound(),
             occurrence,
             operands: bound.clone(),
             receipt,
@@ -875,9 +997,10 @@ fn verify_native_receipt(
     artifacts: &[cg::Artifact],
     harness: &cg::KaniScalarObligationHarness,
     operands: &[i64],
-    retained_limits: filament_exact::ScalarLimits,
+    retained_limits: filament_exact::ValueLimits,
+    retained_storage_bytes: u64,
 ) -> Result<(), DriverRefusal> {
-    if !native_limits_match(receipt, &retained_limits) {
+    if !native_limits_match(receipt, &retained_limits, retained_storage_bytes) {
         return Err(DriverRefusal::Fault(
             DriverFault::NativeExecutionLimitsMismatch,
         ));
@@ -893,31 +1016,19 @@ fn verify_native_receipt(
 
 fn native_limits_match(
     receipt: &cg::KaniScalarNativeReceipt,
-    retained: &filament_exact::ScalarLimits,
+    retained: &filament_exact::ValueLimits,
+    retained_storage_bytes: u64,
 ) -> bool {
-    let returned = receipt.scalar_limits();
-    let meter = receipt.meter_observation().limits();
-    native_limit_fields_match!(returned, retained) && native_limit_fields_match!(meter, retained)
+    native_limit_fields_match!(receipt.bounds_observation().limits(), retained)
+        && native_storage_matches(
+            receipt.bounds_observation().storage_bytes(),
+            retained_storage_bytes,
+        )
 }
 
-/// Project the caller's FSL limits into CG's public request type while retaining
-/// every named counter. CG is adding this type's root re-export on main.
-fn native_scalar_limits(
-    limits: filament_exact::ScalarLimits,
-) -> filament_contract_codegen::ScalarLimits {
-    filament_contract_codegen::ScalarLimits {
-        integer_bits: limits.integer_bits,
-        decimal_digits: limits.decimal_digits,
-        scale_expansion: limits.scale_expansion,
-        text_input_bytes: limits.text_input_bytes,
-        text_scalars: limits.text_scalars,
-        normalized_scalars: limits.normalized_scalars,
-        unit_edges: limits.unit_edges,
-        value_occurrences: limits.value_occurrences,
-        work_units: limits.work_units,
-        result_units: limits.result_units,
-        projection_bytes: limits.projection_bytes,
-    }
+#[implements("FR-009-AC-12")]
+fn native_storage_matches(receipt_storage_bytes: u64, request_storage_bytes: u64) -> bool {
+    receipt_storage_bytes == request_storage_bytes
 }
 
 #[implements("FR-009-AC-26")]
@@ -952,8 +1063,8 @@ fn refuse_scalar_if_not_tractable(
 
 #[cfg(test)]
 fn fsl_limit_fields_match(
-    left: &filament_exact::ScalarLimits,
-    right: &filament_exact::ScalarLimits,
+    left: &filament_exact::ValueLimits,
+    right: &filament_exact::ValueLimits,
 ) -> bool {
     native_limit_fields_match!(left, right)
 }
@@ -1011,9 +1122,8 @@ fn generate(
     routed: &[Routed],
     generation: GenerationInput<'_>,
     lowered: &LoweredDriverRequest,
-    work_limit: u64,
-    storage_limit: u64,
-    cancel: &Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<RoutedGeneration, DriverRefusal> {
     if routed.is_empty() {
         return Ok(RoutedGeneration::default());
@@ -1070,8 +1180,7 @@ fn generate(
             requirement_records: &lowered.records,
         }),
     };
-    let mut budget = NativeJoinBudget::new(work_limit, storage_limit);
-    let mut context = cg::GenerationContext::new(&mut budget, cancel);
+    let mut context = cg::GenerationContext::new(bounds.clone(), storage.clone());
     upstream
         .generate(
             &mut context,
@@ -1351,7 +1460,10 @@ fn project_package_requirements(
 
     let mut records = BTreeMap::new();
     for row in rows.value_validity_records() {
-        let Some(key) = row.record_occurrence() else {
+        let Some(key) = row
+            .record_occurrence()
+            .map_err(DriverRefusal::LoweringStopped)?
+        else {
             return Err(DriverRefusal::Fault(
                 DriverFault::ContractLoweringIncomplete,
             ));
@@ -1359,6 +1471,7 @@ fn project_package_requirements(
         let occurrence = record_occurrence(checked, &key, &key)?;
         let conversion = row
             .conversion_occurrence()
+            .map_err(DriverRefusal::LoweringStopped)?
             .flatten()
             .map(|conversion| record_occurrence(checked, &key, &conversion))
             .transpose()?;
@@ -1379,7 +1492,10 @@ fn project_package_requirements(
                 })
             })
             .collect::<Result<Vec<_>, DriverRefusal>>()?;
-        let Some(result_bound) = row.result_bound_key() else {
+        let Some(result_bound) = row
+            .result_bound_key()
+            .map_err(DriverRefusal::LoweringStopped)?
+        else {
             return Err(DriverRefusal::Fault(
                 DriverFault::RequirementRecordUnresolved {
                     occurrence: key.clone(),
@@ -1411,8 +1527,10 @@ fn lower_driver_request(
     items: &[RequirementItem],
     partition: &ExportPartition,
     map: &RequirementMap,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<LoweredDriverRequest, DriverRefusal> {
-    lower_driver_request_with(checked, items, partition, || {
+    lower_driver_request_with(checked, items, partition, bounds, storage, || {
         project_requirements(checked, items, partition, map)
     })
 }
@@ -1427,6 +1545,8 @@ fn lower_driver_request_with(
     checked: &CheckedPackageV2,
     items: &[RequirementItem],
     partition: &ExportPartition,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     project: impl FnOnce() -> Result<RequirementProjection, DriverRefusal>,
 ) -> Result<LoweredDriverRequest, DriverRefusal> {
     // FR-001 first: every item's own application, occurrence and conversion
@@ -1487,7 +1607,14 @@ fn lower_driver_request_with(
             }
         }
     }
-    let lowered = checked.lower(&roots, &cg::routed_contract_lowering_profile());
+    let lowered = checked
+        .lower(
+            &roots,
+            &cg::routed_contract_lowering_profile(),
+            bounds,
+            storage,
+        )
+        .map_err(DriverRefusal::LoweringStopped)?;
     let Some(contract_package) = lowered.package.wire().cloned() else {
         if let Some(filament_contract_model::CompleteLoweringRecordV2::Failed {
             limit_kind,
@@ -1540,11 +1667,12 @@ fn contract_occurrence(
 
 #[cfg(test)]
 mod scalar_receipt_tests {
-    use super::{driver_entries_match, fsl_limit_fields_match};
+    use super::{driver_entries_match, fsl_limit_fields_match, native_storage_matches};
     use filament_contract_codegen::Artifact;
+    use ix_trace_rs::trace;
 
     #[test]
-    fn every_named_limit_is_checked_against_the_retained_fsl_value() {
+    fn every_value_limit_is_checked_against_the_retained_fsl_value() {
         fn different_in_range(value: u64) -> u64 {
             if value == u64::MAX {
                 value - 1
@@ -1553,9 +1681,9 @@ mod scalar_receipt_tests {
             }
         }
 
-        let retained = fsl_replay_spine::spine::default_accounting(1_000_000);
+        let retained = fsl_foundation::setting::default_value_limits();
         assert!(fsl_limit_fields_match(&retained, &retained));
-        for field in 0..10 {
+        for field in 0..8 {
             let mut changed = retained;
             match field {
                 0 => changed.integer_bits = different_in_range(changed.integer_bits),
@@ -1566,12 +1694,24 @@ mod scalar_receipt_tests {
                 5 => changed.normalized_scalars = different_in_range(changed.normalized_scalars),
                 6 => changed.unit_edges = different_in_range(changed.unit_edges),
                 7 => changed.value_occurrences = different_in_range(changed.value_occurrences),
-                8 => changed.work_units = different_in_range(changed.work_units),
-                9 => changed.result_units = different_in_range(changed.result_units),
-                _ => unreachable!("loop ranges over the ten named limits"),
+                _ => unreachable!("loop ranges over the eight value limits"),
             }
             assert!(!fsl_limit_fields_match(&changed, &retained));
         }
+    }
+
+    #[test]
+    #[trace("FR-009-AC-12")]
+    fn native_receipt_storage_uses_the_effective_request_ceiling() {
+        assert!(native_storage_matches(64, 64));
+        assert!(
+            !native_storage_matches(64, 32),
+            "a receipt measured against the scalar ceiling must be refused when import is stricter"
+        );
+        assert!(
+            !native_storage_matches(32, 64),
+            "the receipt must retain the actual shared request ceiling"
+        );
     }
 
     #[test]
@@ -1626,7 +1766,12 @@ mod lowering_order_tests {
     use std::cell::Cell;
     use std::num::NonZeroU64;
 
-    fn driven_unit() -> Driven {
+    fn owners() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        let cancel = Cancel::new();
+        SpineLimits::default().imports.execution_resources(&cancel)
+    }
+
+    fn driven_unit() -> Driven<'static> {
         let source = "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
              function inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n";
@@ -1689,20 +1834,33 @@ mod lowering_order_tests {
             ))
         };
 
-        let mut parts = item.parts();
+        let (fixture_bounds, fixture_storage) = owners();
+        let mut parts = item
+            .parts(&fixture_bounds, &fixture_storage)
+            .expect("the real request item copies within fixture owners");
         parts.occurrence = OccurrenceKey::new(
-            filament_exact::NodeKey::new(
+            filament_exact::NodeKey::construct(
                 "missing".to_owned(),
                 vec![filament_exact::PathSegment::Text("n".to_owned())],
                 0,
+                &fixture_bounds,
+                &fixture_storage,
             )
             .expect("a fixture key"),
             parts.occurrence.origin().clone(),
         );
         let bad = RequirementItem::from_parts(parts, item.candidates().clone());
-        let refusal = lower_driver_request_with(&driven.checked, &[bad], &partition, project)
-            .err()
-            .expect("the item's own node is unknown");
+        let (bounds, storage) = owners();
+        let refusal = lower_driver_request_with(
+            &driven.checked,
+            &[bad],
+            &partition,
+            &bounds,
+            &storage,
+            project,
+        )
+        .err()
+        .expect("the item's own node is unknown");
         assert!(
             matches!(
                 refusal,
@@ -1719,10 +1877,13 @@ mod lowering_order_tests {
             "the projection ran before the item check"
         );
 
+        let (bounds, storage) = owners();
         let refusal = lower_driver_request_with(
             &driven.checked,
             std::slice::from_ref(item),
             &partition,
+            &bounds,
+            &storage,
             project,
         )
         .err()
@@ -1745,88 +1906,105 @@ mod scalar_native_tractability_tests {
     use super::*;
     use filament_contract_codegen::ProofCeilings;
     use filament_exact::{Integer, Value};
-    use fsl_replay_spine::spine::{default_accounting, CallArgument};
+    use fsl_replay_spine::spine::CallArgument;
     use ix_trace_rs::trace;
     use std::num::NonZeroU64;
 
-    fn drive_scalar(
-        upstream: &impl crate::Upstream,
-        execute_native: bool,
-    ) -> Result<Driven, DriverRefusal> {
-        let source = format!(
-            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"{}\";\n\
-             function inc using v(x: Int[0, 9]): Int[0, 10] pure {{ x + 1 }}\n",
-            "filament.value.complete/v1"
-        );
-        let packages = fsl_model_intake::ModelPackageInput::new();
-        let call = Call {
-            function: "inc".to_owned(),
-            arguments: vec![CallArgument {
-                parameter: "x".to_owned(),
-                value: Value::Integer(Integer::from(4_i64)),
-            }],
-            wire_arguments: Vec::new(),
-            canonical_values: false,
-            snapshot: None,
-            accounting: default_accounting(1_000_000),
-            supplied: Default::default(),
-            backend: Default::default(),
-            clocks: Default::default(),
-            live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
-        };
-        let environment = ObjectEnvironment::default();
-        let installation = KaniInstallation::new("/nonexistent/cargo-kani");
-        let target = Path::new("/nonexistent/target");
-        let registry = crate::build_registry(&[crate::ProviderManifest {
-            identity: "kani".to_owned(),
-            advertises: vec![(
-                Some("value-validity".to_owned()),
-                Some("bounded".to_owned()),
-            )],
-            domains: Some(vec!["integer".to_owned()]),
-            bounds: None,
-            fairness_kinds: None,
-            wire: None,
-        }])
-        .expect("the Kani provider registers");
-        let scalar_execution = ScalarExecutionInput {
-            call: &call,
-            replay_limits: fsl_replay_base::bounds::ReplayLimits::default(),
-            environment: &environment,
-            native: Some(ScalarNativeInput {
-                installation: &installation,
-                target_directory: target,
-            }),
-        };
-        drive(
-            upstream,
-            CompileInput {
-                source: SourceIdentity::new("agent-ix", "ir-1530"),
-                package_name: "native-tractability",
-                path: "native-tractability.native",
-                bytes: source.as_bytes(),
-                packages: &packages,
-                limits: SpineLimits::default(),
-                cancel: Cancel::new(),
-            },
-            &registry,
-            None,
-            GenerationInput {
-                kani: Some(KaniInput {
-                    ceilings: ProofCeilings {
-                        memory_bytes: NonZeroU64::new(1 << 30).expect("positive limit"),
-                        wall_clock: std::time::Duration::from_secs(60),
-                    },
-                    subject_path: "crate::subject",
-                    unwind: 3,
-                }),
-                scalar_execution: execute_native.then_some(scalar_execution),
-            },
-        )
+    struct ScalarFixture {
+        source: String,
+        packages: fsl_model_intake::ModelPackageInput,
+        call: Call,
+        environment: ObjectEnvironment,
+        installation: KaniInstallation,
     }
 
-    fn run(upstream: &impl crate::Upstream) -> Result<Driven, DriverRefusal> {
-        drive_scalar(upstream, true)
+    impl ScalarFixture {
+        fn new() -> Self {
+            let source = format!(
+                "language \"ix:native\" edition \"1-draft\";\nprofile v = \"{}\";\n\
+             function inc using v(x: Int[0, 9]): Int[0, 10] pure {{ x + 1 }}\n",
+                "filament.value.complete/v1"
+            );
+            Self {
+                source,
+                packages: fsl_model_intake::ModelPackageInput::new(),
+                call: Call {
+                    function: "inc".to_owned(),
+                    arguments: vec![CallArgument {
+                        parameter: "x".to_owned(),
+                        value: Value::Integer(Integer::from(4_i64)),
+                    }],
+                    wire_arguments: Vec::new(),
+                    canonical_values: false,
+                    snapshot: None,
+                    accounting: fsl_foundation::setting::default_value_limits(),
+                    storage: Default::default(),
+                    supplied: Default::default(),
+                    backend: Default::default(),
+                    clocks: Default::default(),
+                    live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
+                },
+                environment: ObjectEnvironment::default(),
+                installation: KaniInstallation::new("/nonexistent/cargo-kani"),
+            }
+        }
+
+        fn drive(
+            &self,
+            upstream: &impl crate::Upstream,
+            execute_native: bool,
+        ) -> Result<Driven<'_>, DriverRefusal> {
+            let registry = crate::build_registry(&[crate::ProviderManifest {
+                identity: "kani".to_owned(),
+                advertises: vec![(
+                    Some("value-validity".to_owned()),
+                    Some("bounded".to_owned()),
+                )],
+                domains: Some(vec!["integer".to_owned()]),
+                bounds: None,
+                fairness_kinds: None,
+                wire: None,
+            }])
+            .expect("the Kani provider registers");
+            let scalar_execution = ScalarExecutionInput {
+                call: &self.call,
+                replay_limits: fsl_replay_base::bounds::ReplayLimits::default(),
+                environment: &self.environment,
+                native: Some(ScalarNativeInput {
+                    installation: &self.installation,
+                    target_directory: Path::new("/nonexistent/target"),
+                }),
+            };
+            drive(
+                upstream,
+                CompileInput {
+                    source: SourceIdentity::new("agent-ix", "ir-1530"),
+                    package_name: "native-tractability",
+                    path: "native-tractability.native",
+                    bytes: self.source.as_bytes(),
+                    packages: &self.packages,
+                    limits: SpineLimits::default(),
+                    cancel: Cancel::new(),
+                },
+                &registry,
+                None,
+                GenerationInput {
+                    kani: Some(KaniInput {
+                        ceilings: ProofCeilings {
+                            memory_bytes: NonZeroU64::new(1 << 30).expect("positive limit"),
+                            wall_clock: std::time::Duration::from_secs(60),
+                        },
+                        subject_path: "crate::subject",
+                        unwind: 3,
+                    }),
+                    scalar_execution: execute_native.then_some(scalar_execution),
+                },
+            )
+        }
+    }
+
+    fn run(upstream: &impl crate::Upstream) -> Result<(), DriverRefusal> {
+        ScalarFixture::new().drive(upstream, true).map(|_| ())
     }
 
     /// A general-route scalar harness is refused with CG's typed row before the paired runner
@@ -1861,7 +2039,10 @@ mod scalar_native_tractability_tests {
     #[trace("TC-016", "FR-009-AC-26")]
     #[test]
     fn general_route_scalar_with_current_evidence_is_refused_before_the_paired_native_run() {
-        let driven = drive_scalar(&crate::FslCg, false).expect("generation succeeds");
+        let fixture = ScalarFixture::new();
+        let driven = fixture
+            .drive(&crate::FslCg, false)
+            .expect("generation succeeds");
         let generated = driven
             .generation
             .items
@@ -1920,7 +2101,8 @@ mod native_receipt_integration_tests {
     use super::*;
     use filament_contract_codegen::{KaniInstallation, ProofCeilings};
     use filament_exact::{Integer, Value};
-    use fsl_replay_spine::spine::{default_accounting, CallArgument};
+    use fsl_replay_spine::spine::CallArgument;
+    use ix_trace_rs::trace;
     use std::io::Write as _;
     use std::num::NonZeroU64;
     use std::path::PathBuf;
@@ -1968,6 +2150,7 @@ mod native_receipt_integration_tests {
     /// a distinct retained context.
     /// Trace: FR-009-AC-12, TC-016.
     #[test]
+    #[trace("FR-009-AC-12")]
     #[ignore = "kani lane: paired proof/native execution uses the installed Kani backend"]
     fn successful_native_receipt_is_authenticated_against_retained_limits() {
         let source = format!(
@@ -1986,7 +2169,8 @@ mod native_receipt_integration_tests {
             wire_arguments: Vec::new(),
             canonical_values: false,
             snapshot: None,
-            accounting: default_accounting(1_000_000),
+            accounting: fsl_foundation::setting::default_value_limits(),
+            storage: Default::default(),
             supplied: Default::default(),
             backend: Default::default(),
             clocks: Default::default(),
@@ -2036,7 +2220,11 @@ mod native_receipt_integration_tests {
                 path: "native-receipt.native",
                 bytes: source.as_bytes(),
                 packages: &packages,
-                limits: SpineLimits::default(),
+                limits: {
+                    let mut limits = SpineLimits::default();
+                    limits.imports.storage = 8 << 20;
+                    limits
+                },
                 cancel: cancel.clone(),
             },
             &registry,
@@ -2051,13 +2239,22 @@ mod native_receipt_integration_tests {
             .expect("the routed scalar was executed");
         let receipt = execution.receipt().expect("the native receipt is retained");
         assert_eq!(receipt.operands(), [4, 1]);
-        assert!(native_limits_match(receipt, &call.accounting));
-        let native_value = receipt
-            .native_outcome()
-            .clone()
-            .completed()
-            .expect("the native outcome is completed");
-        assert_eq!(native_value.to_string(), "5");
+        assert!(
+            execution.storage_bytes() < call.storage.builder_bytes,
+            "the request owner uses the stricter import storage ceiling"
+        );
+        assert!(native_limits_match(
+            receipt,
+            &call.accounting,
+            execution.storage_bytes(),
+        ));
+        let native_value = match receipt.native_outcome() {
+            filament_exact::Outcome::Completed(value) => value,
+            filament_exact::Outcome::Stopped(stop) => {
+                panic!("the native outcome stopped: {stop:?}")
+            }
+        };
+        assert_eq!(native_value, &Integer::from(5_i64));
         let mut changed_artifacts = driven
             .generation()
             .oracle_artifacts
@@ -2081,7 +2278,7 @@ mod native_receipt_integration_tests {
         ));
 
         let mut different_original_limits = call.accounting;
-        different_original_limits.result_units -= 1;
+        different_original_limits.integer_bits -= 1;
         let harness = match &driven.generation().items[0].output {
             cg::KindOutput::Kani {
                 harness: Some(harness),
@@ -2100,6 +2297,7 @@ mod native_receipt_integration_tests {
             harness,
             execution.operands().values().as_slice(),
             different_original_limits,
+            execution.storage_bytes(),
         )
         .expect_err("a successful L1 receipt cannot be accepted against retained L0");
         assert_eq!(refusal.stage(), crate::DriverStage::Replay);
@@ -2405,25 +2603,39 @@ fn cg_evidence(evidence: &fsl_route::ItemEvidence) -> Option<cg::RequestedEviden
 #[cfg(test)]
 mod kani_form_projection_tests {
     use filament_contract_model::CheckedNodeId;
-    use filament_exact::NodeKey;
-    use filament_exact::PathSegment;
+    use filament_exact::{Bounds, Cancel, NodeKey, PathSegment, StorageBudget, StorageClass};
     use ix_trace_rs::trace;
 
     use super::resolve_checked_node;
     use crate::{DriverFault, DriverRefusal, DriverStage, OutcomeKind};
 
+    fn owners() -> (Bounds, StorageBudget) {
+        (
+            Bounds::new(
+                fsl_foundation::setting::default_value_limits(),
+                Cancel::new(),
+            ),
+            StorageBudget::new(StorageClass::Workspace, 4096),
+        )
+    }
+
     fn key(name: &str, ordinal: u64) -> NodeKey {
-        NodeKey::new(
+        let (bounds, storage) = owners();
+        NodeKey::construct(
             "pkg".to_owned(),
             vec![PathSegment::Text(name.to_owned())],
             ordinal,
+            &bounds,
+            &storage,
         )
         .expect("a fixture key is admissible")
     }
 
     fn checked(key: &NodeKey) -> CheckedNodeId {
+        let (bounds, storage) = owners();
         serde_json::from_value(
-            fsl_foundation::node_wire::node_key_to_json(key).expect("the key encodes"),
+            fsl_foundation::node_wire::node_key_to_json(key, &bounds, &storage)
+                .expect("the key encodes"),
         )
         .expect("the wire form is a checked node identity")
     }
@@ -2448,8 +2660,15 @@ mod kani_form_projection_tests {
 
         let child = key("operand", 0);
         let other_child = key("operand", 1);
-        let wanted = NodeKey::new("pkg".to_owned(), vec![PathSegment::Node(child.clone())], 0)
-            .expect("a nested source key is valid");
+        let (bounds, storage) = owners();
+        let wanted = NodeKey::construct(
+            "pkg".to_owned(),
+            vec![PathSegment::Node(child.clone())],
+            0,
+            &bounds,
+            &storage,
+        )
+        .expect("a nested source key is valid");
         let resolved = |child: &NodeKey| CheckedNodeId {
             package: "pkg".into(),
             path: vec![CheckedNodePathSegment::Node(Arc::new(checked(child)))],
@@ -2524,11 +2743,10 @@ fn route_supported(
     let mut indexes = Vec::new();
     let mut dispositions = Vec::new();
     for settlement in settlements {
-        let Some(cg::ItemSettlement {
-            disposition: cg_disposition @ cg::SettlementDisposition::Supported { backend },
-            ..
-        }) = &settlement.backend
-        else {
+        let Some(cg::ItemSettlement { disposition, .. }) = settlement.backend.as_ref() else {
+            continue;
+        };
+        let cg::SettlementDisposition::Supported { backend } = &disposition else {
             continue;
         };
         let index = settlement.request_index;
@@ -2544,8 +2762,9 @@ fn route_supported(
             ));
         }
         indexes.push(index);
-        let disposition: RouteDisposition = cg_disposition.clone().into();
-        dispositions.push(disposition);
+        dispositions.push(RouteDisposition::Supported(Candidate::new(BackendId::new(
+            backend.clone(),
+        ))));
     }
     if dispositions.is_empty() {
         return Ok(Vec::new());

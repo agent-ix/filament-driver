@@ -49,6 +49,8 @@ pub const CLOCKS: &str = "--clocks";
 pub const OUTPUT: &str = "--output";
 /// `export --evidence <request-file>`.
 pub const EVIDENCE: &str = "--evidence";
+/// `run --stop-at-step <N>` (FR-002-AC-45).
+pub const STOP_AT_STEP: &str = "--stop-at-step";
 /// `run --engine interpreter|aot|jit`.
 pub const ENGINE: &str = "--engine";
 /// `--provider-config <path>`.
@@ -318,11 +320,12 @@ fn build() -> Vec<VerbEntry> {
                 bytes(DEPENDENT_BYTES),
                 OptionSpec::valued(
                     LIMIT,
-                    "name=value (JIT also accepts prepare.compile_work_units and prepare.code_bytes)",
+                    "name=value (JIT also accepts prepare.code_bytes)",
                     "name=value",
                 )
                 .repeated(),
                 OptionSpec::valued(ENGINE, "interpreter|aot|jit", "interpreter, aot, or jit"),
+                OptionSpec::valued(STOP_AT_STEP, "<N>", "a positive step number"),
                 provider_config(),
                 provider_limit(),
                 OptionSpec::valued(CLOCKS, "<json-file>", PATH),

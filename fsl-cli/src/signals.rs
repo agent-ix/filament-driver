@@ -21,17 +21,97 @@ use std::collections::BTreeMap;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
-use filament_exact::Cancel;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use filament_exact::CancelCause;
+use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::implements;
 
 /// Shared cancellation state used by the CLI operation and process adapter.
 #[derive(Clone, Default)]
 pub(crate) struct SignalContext {
     shared: Arc<Shared>,
+}
+
+/// Cancels one request when its route deadline expires. Dropping the guard
+/// wakes and joins the timer, so completed requests leave no sleeping worker.
+pub(crate) struct DeadlineGuard {
+    cancel: Cancel,
+    started: Instant,
+    deadline: Instant,
+    stop: Option<Sender<()>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl DeadlineGuard {
+    #[implements("FR-026-AC-2")]
+    pub(crate) fn new(cancel: Cancel, duration: Duration) -> std::io::Result<Self> {
+        let started = Instant::now();
+        let deadline = started.checked_add(duration).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "request deadline cannot be represented by the host clock",
+            )
+        })?;
+        Self::until(cancel, started, deadline)
+    }
+
+    #[implements("FR-026-AC-2")]
+    pub(crate) fn shorter(&self, duration: Duration) -> std::io::Result<Self> {
+        let deadline = self
+            .started
+            .checked_add(duration)
+            .unwrap_or(self.deadline)
+            .min(self.deadline);
+        Self::until(self.cancel.clone(), self.started, deadline)
+    }
+
+    #[implements("FR-026-AC-2")]
+    fn until(cancel: Cancel, started: Instant, deadline: Instant) -> std::io::Result<Self> {
+        let duration = deadline.saturating_duration_since(Instant::now());
+        let (stop, receiver) = mpsc::channel();
+        let worker_cancel = cancel.clone();
+        let worker = std::thread::Builder::new()
+            .name("fsl-request-deadline".to_owned())
+            .spawn(move || {
+                if receiver.recv_timeout(duration).is_err() {
+                    worker_cancel.cancel(CancelCause::Deadline);
+                }
+            })?;
+        Ok(Self {
+            cancel,
+            started,
+            deadline,
+            stop: Some(stop),
+            worker: Some(worker),
+        })
+    }
+
+    #[implements("FR-026-AC-2")]
+    pub(crate) fn poll(&self) -> Option<CancelCause> {
+        self.poll_at(Instant::now())
+    }
+
+    fn poll_at(&self, now: Instant) -> Option<CancelCause> {
+        if now >= self.deadline {
+            self.cancel.cancel(CancelCause::Deadline);
+        }
+        self.cancel.poll();
+        self.cancel.cause()
+    }
+}
+
+impl Drop for DeadlineGuard {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -79,16 +159,11 @@ impl SignalContext {
         self.register(cancel, true)
     }
 
-    /// An earlier signal may already have stopped provider startup or
-    /// negotiation. Catch it here without copying an item-only cancellation.
-    #[implements("FR-004-AC-13")]
-    pub(crate) fn activate_execution(&self, cancel: Cancel) -> ActiveSession {
-        let session = self.activate_reporting(cancel.clone());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if self.shared.received.load(Ordering::Acquire) != 0 {
+    #[cfg(test)]
+    pub(crate) fn request_active_for_test(&self) {
+        for cancel in lock_active(&self.shared).values() {
             cancel.cancel(CancelCause::Requested);
         }
-        session
     }
 
     fn register(&self, cancel: Cancel, reports: bool) -> ActiveSession {
@@ -131,20 +206,30 @@ impl SignalContext {
     }
 }
 
-/// Give the function its own handle even when no providers are configured.
+/// Create the one run handle before provider startup so intake, execution,
+/// settlement, and publication all observe the same cancellation owner.
 #[implements("FR-004-AC-13")]
-pub(crate) fn execution_cancel(_settlement: &Cancel) -> Arc<Cancel> {
-    #[cfg(all(feature = "tc018-test-adapter", debug_assertions))]
+pub(crate) fn execution_cancel(signals: &SignalContext) -> Arc<Cancel> {
+    #[cfg(all(
+        feature = "tc018-test-adapter",
+        debug_assertions,
+        any(target_os = "linux", target_os = "macos")
+    ))]
     if let Some(marker) = std::env::var_os("TC018_RUN_ACTIVE") {
-        return observed_execution(_settlement.clone(), marker);
+        return observed_execution(signals.shared.clone(), marker);
     }
+    let _ = signals;
     Arc::new(Cancel::new())
 }
 
-/// The opt-in process fixture pauses at a meter charge in the long-running
+/// The opt-in process fixture pauses at a cancellation poll in the long-running
 /// call. The same source with a short call never reaches this threshold.
-#[cfg(all(feature = "tc018-test-adapter", debug_assertions))]
-fn observed_execution(settlement: Cancel, marker: std::ffi::OsString) -> Arc<Cancel> {
+#[cfg(all(
+    feature = "tc018-test-adapter",
+    debug_assertions,
+    any(target_os = "linux", target_os = "macos")
+))]
+fn observed_execution(shared: Arc<Shared>, marker: std::ffi::OsString) -> Arc<Cancel> {
     use filament_exact::CancelCause;
     use std::time::{Duration, Instant};
 
@@ -165,10 +250,10 @@ fn observed_execution(settlement: Cancel, marker: std::ffi::OsString) -> Arc<Can
                 return;
             }
             let start = Instant::now();
-            while settlement.cause() != Some(CancelCause::Requested) {
+            while shared.received.load(Ordering::Acquire) == 0 {
                 assert!(
                     start.elapsed() < Duration::from_secs(10),
-                    "no signal at the registered settlement handle"
+                    "no signal reached the registered request handle"
                 );
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -304,6 +389,22 @@ mod tests {
 
     use super::{lock_active, SignalContext};
     use filament_exact::Cancel;
+    use ix_trace_rs::trace;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    #[trace("FR-026-AC-2")]
+    fn deadline_guard_poll_stops_at_the_deadline_even_before_timer_wakes() {
+        let cancel = Cancel::new();
+        let guard = super::DeadlineGuard::new(cancel.clone(), Duration::from_secs(60))
+            .expect("the test can start the short-lived deadline worker");
+        let future = Instant::now() + Duration::from_secs(61);
+        assert_eq!(
+            guard.poll_at(future),
+            Some(filament_exact::CancelCause::Deadline)
+        );
+        assert_eq!(cancel.cause(), Some(filament_exact::CancelCause::Deadline));
+    }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn read_child_output(child: &mut std::process::Child) -> (Vec<u8>, Vec<u8>) {

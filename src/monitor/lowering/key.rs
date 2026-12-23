@@ -2,7 +2,8 @@
 //! Iterative conversion of original structural fields through the native key constructor.
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
-use filament_exact::{NodeKey, NodeKeyConstructionError, PathSegment};
+use filament_exact::{NodeKey, PathSegment, SemanticStop, Stop};
+use ix_trace_rs::implements;
 
 use super::{storage, Budget, Error};
 
@@ -16,10 +17,15 @@ struct Frame<'a> {
 /// Driver-owned scratch, text and path storage is charged before allocation.
 /// The native owner reports its own internal reservation requests through the
 /// canonical constructor hook; its policy refusal is returned unchanged.
-pub(super) fn own_key(source: &CheckedNodeId, budget: &mut Budget<'_>) -> Result<NodeKey, Error> {
+#[implements("FR-019-AC-2")]
+pub(in crate::monitor) fn own_key(
+    source: &CheckedNodeId,
+    budget: &mut Budget<'_>,
+) -> Result<NodeKey, Error> {
+    let mut key_budget = budget.scratch_scope();
     let mut frames = Vec::new();
     let mut frame_storage = 0;
-    storage::push(
+    storage::push_scratch(
         &mut frames,
         Frame {
             source,
@@ -27,26 +33,26 @@ pub(super) fn own_key(source: &CheckedNodeId, budget: &mut Budget<'_>) -> Result
             path: Vec::new(),
             path_storage: 0,
         },
-        budget,
+        &mut key_budget,
         &mut frame_storage,
     )?;
     while let Some(frame) = frames.last_mut() {
-        budget.charge(1)?;
+        key_budget.visit(1)?;
         if let Some(segment) = frame.source.path.get(frame.next) {
             frame.next += 1;
             match segment {
                 CheckedNodePathSegment::Name(name) => {
-                    let name = storage::text(name, budget)?;
-                    storage::push(
+                    let name = storage::text(name, &mut key_budget)?;
+                    storage::push_scratch(
                         &mut frame.path,
                         PathSegment::Text(name),
-                        budget,
+                        &mut key_budget,
                         &mut frame.path_storage,
                     )?;
                 }
                 CheckedNodePathSegment::Node(child) => {
                     let child = child.as_ref();
-                    storage::push(
+                    storage::push_scratch(
                         &mut frames,
                         Frame {
                             source: child,
@@ -54,7 +60,7 @@ pub(super) fn own_key(source: &CheckedNodeId, budget: &mut Budget<'_>) -> Result
                             path: Vec::new(),
                             path_storage: 0,
                         },
-                        budget,
+                        &mut key_budget,
                         &mut frame_storage,
                     )?;
                 }
@@ -63,7 +69,7 @@ pub(super) fn own_key(source: &CheckedNodeId, budget: &mut Budget<'_>) -> Result
                 | CheckedNodePathSegment::Dependency { .. } => {
                     return Err(Error::InvalidAdmittedScalar {
                         node: Box::new(source.clone()),
-                    })
+                    });
                 }
             }
         } else {
@@ -72,29 +78,29 @@ pub(super) fn own_key(source: &CheckedNodeId, budget: &mut Budget<'_>) -> Result
                     node: Box::new(source.clone()),
                 });
             };
-            let package = storage::text(&frame.source.package, budget)?;
-            budget.charge(8)?;
-            let key =
-                NodeKey::try_new_with(package, frame.path, frame.source.ordinal, &mut |bytes| {
-                    budget.reserve_storage(bytes)
-                })
-                .map_err(|error| match error {
-                    NodeKeyConstructionError::Policy(error) => error,
-                    NodeKeyConstructionError::Construction(error) => Error::Key(error),
-                })?;
-            // Native construction consumed and freed the input path vector;
-            // its text and nested keys now belong to the returned native owner.
-            budget.release_storage(frame.path_storage)?;
+            let package = storage::text(&frame.source.package, &mut key_budget)?;
+            let key = NodeKey::construct(
+                package,
+                frame.path,
+                frame.source.ordinal,
+                key_budget.bounds(),
+                key_budget.native_storage(),
+            )
+            .map_err(|stop| match stop {
+                Stop::Semantic(SemanticStop::NodeKey(error)) => Error::Key(error),
+                stop => Error::BoundedStop(stop),
+            })?;
+            // Scratch leases remain local to this conversion and drop with
+            // its worklists; owned text and nested keys retain request leases.
             if let Some(parent) = frames.last_mut() {
-                storage::push(
+                storage::push_scratch(
                     &mut parent.path,
                     PathSegment::Node(key),
-                    budget,
+                    &mut key_budget,
                     &mut parent.path_storage,
                 )?;
             } else {
                 drop(frames);
-                budget.release_storage(frame_storage)?;
                 return Ok(key);
             }
         }
@@ -125,7 +131,7 @@ mod tests {
             };
             let mut budget = Budget::new(
                 MonitorPreparationLimits {
-                    work: u64::MAX,
+                    value_occurrences: u64::MAX,
                     storage: u64::MAX,
                 },
                 &cancel,

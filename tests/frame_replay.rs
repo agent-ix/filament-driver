@@ -13,37 +13,42 @@ use filament_driver::{
     build_registry, drive, replay_frame_e9, CompileInput, Driven, FrameReplayFailure, FslCg,
     GenerationInput, KaniInput, ProviderManifest,
 };
-use filament_exact::Cancel;
-use filament_exact::Identifier;
-use filament_exact::{Origin, Role};
+use filament_exact::{Bounds, Cancel, CancelCause, Identifier, StorageBudget, StorageClass};
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::call_site_refusal::ClauseName;
 use fsl_replay_base::shared_wire::request_clocks::RequestClocks;
 use fsl_replay_base::witness::ClaimedChange;
+use fsl_replay_spine::spine::DependencyInput;
 use fsl_replay_spine::spine::{call_site::CallSiteContext, OperationName};
-use fsl_replay_spine::spine::{default_accounting, DependencyInput};
 use fsl_semantics_model::model::observation::{DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
 use serde_json::json;
+
+#[path = "common/units.rs"]
+mod units;
 
 fn source() -> SourceIdentity {
     SourceIdentity::new("driver", "frame")
 }
 
 fn operation(name: &str) -> OperationName {
+    let owner = units::RequestOwner::generous();
     OperationName {
-        model: Identifier::new("M").unwrap(),
-        object: Identifier::new("Child").unwrap(),
-        operation: Identifier::new(name).unwrap(),
+        model: Identifier::construct("M".to_owned(), &owner.bounds, &owner.storage)
+            .expect("model identifier fits the test owner"),
+        object: Identifier::construct("Child".to_owned(), &owner.bounds, &owner.storage)
+            .expect("object identifier fits the test owner"),
+        operation: Identifier::construct(name.to_owned(), &owner.bounds, &owner.storage)
+            .expect("operation identifier fits the test owner"),
     }
 }
 
 struct Fixture {
     unit: String,
     domain: Vec<u8>,
-    driven: Driven,
+    driven: Driven<'static>,
     harness: cg::StateFrameIdentity,
     site: fsl_replay_spine::spine::call_site::OperationSite,
     clause_node: filament_contract_model::CheckedNodeId,
@@ -54,6 +59,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(redefined: bool) -> Self {
+        let owner = units::RequestOwner::generous();
         let origin = |identity: &str| {
             json!({"generated": {"generatorIdentity": "ix://driver/model",
             "generatorVersion": "1.0.0", "inputIdentities": [identity]}})
@@ -103,8 +109,8 @@ impl Fixture {
              model M = \"driver/model\";\n\
              post Holds using v on M::Child::touch {{ self.balance >= pre(self.balance) }}\n\
              abstraction Bindings using link {{\n\
-                 type M::Base to \"Base\" {{ balance to \"balance\"; }};\n\
-                 type M::Child to \"Child\" {{ balance to \"balance\"; }};\n\
+                 type M::Base to \"Base\" {{ balance to \"balance\" means Int[0, 10]; }};\n\
+                 type M::Child to \"Child\" {{ balance to \"balance\" means Int[0, 10]; }};\n\
                  operation M::Base::touch to \"Base::touch\" receiver \"self\" ();\n\
              {child_binding}}}\n"
         );
@@ -113,7 +119,9 @@ impl Fixture {
         } else {
             unit.replace("on M::Child::touch", "on M::Base::touch")
         };
-        let packages = fsl_model_intake::package_input([domain.as_slice()]).unwrap();
+        let packages =
+            fsl_model_intake::package_input([domain.as_slice()], &owner.bounds, &owner.storage)
+                .unwrap();
         let driven = drive(
             &FslCg,
             CompileInput {
@@ -123,7 +131,7 @@ impl Fixture {
                 package_name: "frame",
                 packages: &packages,
                 limits: SpineLimits::default(),
-                cancel: Cancel::new(),
+                cancel: owner.cancel.clone(),
             },
             &build_registry(&[ProviderManifest {
                 identity: "kani".to_owned(),
@@ -163,6 +171,17 @@ impl Fixture {
             "pub struct Base { pub balance: i64 }\nimpl Base { pub fn touch(&mut self) {} }\npub struct Child { pub balance: i64 }\nimpl Child { pub fn touch(&mut self) {} }\n",
         )
         .expect("write the bound Rust operations");
+        let dependencies = DependencyInput::default();
+        let clocks = RequestClocks::default();
+        let exec = fsl_foundation::exec::Exec::route_root(
+            &owner.bounds,
+            fsl_foundation::exec::StorageOwner::new(owner.storage.clone(), "storage.builder_bytes"),
+        );
+        let call_site_inputs = fsl_replay_spine::spine::call_site::CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        };
         let located = CallSiteContext::new()
             .call_site::<fsl_package_write::UseEmissionBudget, _>(
                 source(),
@@ -171,10 +190,9 @@ impl Fixture {
                     "frame",
                     unit.as_bytes(),
                 ),
-                &packages,
-                &DependencyInput::default(),
-                &RequestClocks::default(),
+                call_site_inputs,
                 &operation("touch"),
+                &exec,
             )
             .unwrap();
         let clause = CallSiteContext::new()
@@ -185,17 +203,22 @@ impl Fixture {
                     "frame",
                     unit.as_bytes(),
                 ),
-                &packages,
-                &DependencyInput::default(),
-                &RequestClocks::default(),
-                &ClauseName(Identifier::new("Holds").unwrap()),
+                call_site_inputs,
+                &ClauseName(
+                    Identifier::construct("Holds".to_owned(), &owner.bounds, &owner.storage)
+                        .expect("clause identifier fits the test owner"),
+                ),
+                &exec,
             )
             .unwrap();
         let package = driven.checked();
         let binding = fsl_package_read::export::export_bindings(
             driven.package().package(),
             std::slice::from_ref(&clause.site.occurrence),
+            &owner.bounds,
+            &owner.storage,
         )
+        .expect("the selected source binding is admitted")
         .pop()
         .expect("the selected clause has an export row")
         .expect("the model operation is bound to Rust");
@@ -209,7 +232,9 @@ impl Fixture {
                 let original = package
                     .structural_key_at(*index)
                     .expect("each admitted row retains its structural key");
-                keys.key(original).expect("native structural key converts") == clause.site.node
+                keys.key(original, &owner.bounds, &owner.storage)
+                    .expect("native structural key converts")
+                    == clause.site.node
             })
             .map(|(_, node)| node.node_id.clone())
             .expect("the original FSL clause selects its admitted document-held node");
@@ -222,13 +247,19 @@ impl Fixture {
                 let original = package
                     .structural_key_at(*index)
                     .expect("each admitted row retains its structural key");
-                keys.key(original).expect("native structural key converts") == clause.site.node
+                keys.key(original, &owner.bounds, &owner.storage)
+                    .expect("native structural key converts")
+                    == clause.site.node
             })
             .map(|(_, node)| &node.node_id)
             .expect("the original FSL clause selects its admitted document-held node");
-        let mut budget = filament_contract_model::NativeJoinBudget::new(16_000_000, 1_000_000);
         let cancel = Cancel::new();
-        let mut generation = cg::GenerationContext::new(&mut budget, &cancel);
+        let mut value_limits = fsl_foundation::setting::default_value_limits();
+        value_limits.value_occurrences = 16_000_000;
+        let mut generation = cg::GenerationContext::new(
+            Bounds::new(value_limits, cancel.clone()),
+            StorageBudget::new(StorageClass::Workspace, 1_000_000),
+        );
         let harness = cg::generate_state_frame_obligations(
             &mut generation,
             &cg::StateFrameRequest {
@@ -255,6 +286,7 @@ impl Fixture {
             .unwrap(),
         )
         .unwrap()
+        .expect("state-frame obligations generate")
         .frame
         .identity;
         let index = driven
@@ -264,7 +296,10 @@ impl Fixture {
             .unwrap()
             .index()
             .get();
-        let transcript = format!("/// Test generated for harness `{}`\n/// Check for `assertion`: \"frame\"\n#[test]\nfn kani_concrete_playback_check_1() {{\n    let concrete_vals: Vec<Vec<u8>> = vec![\n        // 0\n        vec![0, 0, 0, 0, 0, 0, 0, 0],\n    ];\n    kani::concrete_playback_run(concrete_vals, check);\n}}\n", harness.harness_path());
+        let transcript = format!(
+            "/// Test generated for harness `{}`\n/// Check for `assertion`: \"frame\"\n#[test]\nfn kani_concrete_playback_check_1() {{\n    let concrete_vals: Vec<Vec<u8>> = vec![\n        // 0\n        vec![0, 0, 0, 0, 0, 0, 0, 0],\n    ];\n    kani::concrete_playback_run(concrete_vals, check);\n}}\n",
+            harness.harness_path()
+        );
         let clause_identity = located.site.obligation_identity().clone();
         Self {
             unit,
@@ -280,6 +315,10 @@ impl Fixture {
     }
 
     fn inputs(&self) -> FrameReplayInputs<'_> {
+        self.inputs_for(&units::RequestOwner::generous())
+    }
+
+    fn inputs_for(&self, owner: &units::RequestOwner) -> FrameReplayInputs<'_> {
         let limits = WitnessDecodeLimits {
             bytes: 100_000,
             values: 100,
@@ -304,7 +343,8 @@ impl Fixture {
                 },
                 function_observation: None,
                 dependencies: vec![],
-                accounting_limits: default_accounting(1_000_000),
+                bounds: std::sync::Arc::new(owner.bounds.clone()),
+                storage: std::sync::Arc::new(owner.storage.clone()),
                 stage_limits: BTreeMap::new(),
                 supplied_limits: None,
                 declared_domains: vec![],
@@ -357,7 +397,7 @@ impl Fixture {
         }
     }
 
-    fn state_clause_inputs(&self) -> cg::StateClauseReplayInputs<'_> {
+    fn state_clause_inputs(&self, owner: &units::RequestOwner) -> cg::StateClauseReplayInputs<'_> {
         cg::StateClauseReplayInputs {
             run: cg::ReplayInputs {
                 decode_limits: cg::WitnessDecodeLimits {
@@ -378,7 +418,11 @@ impl Fixture {
                 },
                 function_observation: None,
                 dependencies: Vec::new(),
-                accounting_limits: default_accounting(1_000_000),
+                bounds: std::sync::Arc::new(filament_exact::Bounds::new(
+                    owner.bounds.limits().clone(),
+                    owner.cancel.clone(),
+                )),
+                storage: std::sync::Arc::new(owner.storage.clone()),
                 stage_limits: BTreeMap::new(),
                 supplied_limits: None,
                 declared_domains: Vec::new(),
@@ -392,7 +436,10 @@ impl Fixture {
             clause_node: &self.clause_node,
             state_fields: vec!["balance".into()],
             operation: operation("touch"),
-            clause: ClauseName(Identifier::new("Holds").unwrap()),
+            clause: ClauseName(
+                Identifier::construct("Holds".to_owned(), &owner.bounds, &owner.storage)
+                    .expect("clause identifier fits the request owner"),
+            ),
             object: cg::replay::state_clause::StateObjectAddress {
                 population: "objects".into(),
                 key: "one".into(),
@@ -430,7 +477,7 @@ fn frame_projection_preserves_inherited_and_redefined_declaring_owner() {
             .driven
             .prepare_frame_replay(fixture.inputs())
             .unwrap();
-        let (wire, _, envelope, _, _) = prepared.into_parts();
+        let (wire, _, envelope, _, _, _, _) = prepared.into_parts();
         assert_eq!(fixture.site.frame_operation.object.render_dotted(), owner);
         assert!(matches!(
             envelope.replay_target(),
@@ -472,10 +519,53 @@ fn driver_frame_dispatch_calls_fsl_and_returns_the_frame_result_family() {
 
 #[trace("FR-009-AC-31", "FR-009-AC-32", "TC-016")]
 #[test]
+fn frame_dispatch_forwards_the_callers_cancel_owner() {
+    let fixture = Fixture::new(false);
+    let owner = units::RequestOwner::generous();
+    let frame = fixture
+        .driven
+        .prepare_frame_replay(fixture.inputs_for(&owner))
+        .unwrap();
+    owner.cancel.cancel(CancelCause::Requested);
+    assert!(matches!(
+        replay_frame_e9(frame),
+        Err(fsl_replay::ReplayRefusal::Request(
+            fsl_replay::ReplayRequestRefusal::Stopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ))
+    ));
+}
+
+#[trace("FR-009-AC-31", "TC-016")]
+#[test]
+fn state_clause_derivation_stops_on_the_callers_cancel_owner() {
+    let fixture = Fixture::new(false);
+    let owner = units::RequestOwner::generous();
+    let preparation =
+        cg::replay::state_clause::StateClauseReplay::new(fixture.state_clause_inputs(&owner))
+            .expect("Codegen prepares the state-clause source context")
+            .prepare_e9()
+            .expect("Codegen validates the state-clause preparation");
+    owner.cancel.cancel(CancelCause::Requested);
+    let derived = filament_driver::derive_state_clause_e9_request(preparation);
+    assert!(matches!(
+        derived,
+        Err(cg::replay::state_clause::StateClauseReplayError::Stopped(
+            filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            }
+        ))
+    ));
+}
+
+#[trace("FR-009-AC-31", "FR-009-AC-32", "TC-016")]
+#[test]
 fn driver_state_clause_derivation_preserves_fsl_refusal() {
     let fixture = Fixture::new(false);
+    let owner = units::RequestOwner::generous();
     let preparation =
-        cg::replay::state_clause::StateClauseReplay::new(fixture.state_clause_inputs())
+        cg::replay::state_clause::StateClauseReplay::new(fixture.state_clause_inputs(&owner))
             .expect("Codegen prepares the state-clause source context")
             .prepare_e9()
             .expect("Codegen validates the state-clause preparation");
@@ -490,12 +580,14 @@ fn driver_state_clause_derivation_preserves_fsl_refusal() {
 #[test]
 fn driver_state_clause_dispatch_calls_fsl_and_preserves_typed_refusal() {
     let fixture = Fixture::new(false);
-    let request = cg::replay::state_clause::StateClauseReplay::new(fixture.state_clause_inputs())
-        .expect("Codegen prepares the selected state-clause request")
-        .prepare_e9()
-        .expect("Codegen validates the prepared state-clause request")
-        .with_derived_witness(Ok(None))
-        .expect("Codegen finalizes the request with no separating witness");
+    let owner = units::RequestOwner::generous();
+    let request =
+        cg::replay::state_clause::StateClauseReplay::new(fixture.state_clause_inputs(&owner))
+            .expect("Codegen prepares the selected state-clause request")
+            .prepare_e9()
+            .expect("Codegen validates the prepared state-clause request")
+            .with_derived_witness(Ok(None))
+            .expect("Codegen finalizes the request with no separating witness");
 
     let result = filament_driver::replay_state_clause_e9(request);
     assert!(matches!(
@@ -553,9 +645,17 @@ fn frame_projection_rejects_missing_changed_and_caller_populated_associations() 
         assert_join_fault(fixture.driven.prepare_frame_replay(inputs));
     }
     for (role, ordinal) in [("claim", 0), ("generated", 1)] {
+        let owner = units::RequestOwner::generous();
         let changed = filament_semantic_value::provenance::OccurrenceKey::new(
             fixture.site.frame_occurrence.node().clone(),
-            Origin::new(Role::new(role), ordinal),
+            filament_exact::Origin::construct(
+                filament_exact::Role::construct(role.to_owned(), &owner.bounds, &owner.storage)
+                    .expect("test occurrence role fits its owner"),
+                ordinal,
+                &owner.bounds,
+                &owner.storage,
+            )
+            .expect("test occurrence fits its owner"),
         );
         let mut inputs = fixture.inputs();
         inputs.selected_item.occurrence = &changed;
@@ -570,7 +670,16 @@ fn frame_projection_rejects_missing_changed_and_caller_populated_associations() 
 #[test]
 fn frame_projection_preserves_fsl_refusal_before_any_join_or_codegen_check() {
     let fixture = Fixture::new(false);
-    let packages = fsl_model_intake::package_input([fixture.domain.as_slice()]).unwrap();
+    let owner = units::RequestOwner::generous();
+    let packages =
+        fsl_model_intake::package_input([fixture.domain.as_slice()], &owner.bounds, &owner.storage)
+            .unwrap();
+    let dependencies = DependencyInput::default();
+    let clocks = RequestClocks::default();
+    let exec = fsl_foundation::exec::Exec::route_root(
+        &owner.bounds,
+        fsl_foundation::exec::StorageOwner::new(owner.storage.clone(), "storage.builder_bytes"),
+    );
     let expected = CallSiteContext::new()
         .call_site::<fsl_package_write::UseEmissionBudget, _>(
             source(),
@@ -579,10 +688,13 @@ fn frame_projection_preserves_fsl_refusal_before_any_join_or_codegen_check() {
                 "frame",
                 fixture.unit.as_bytes(),
             ),
-            &packages,
-            &DependencyInput::default(),
-            &RequestClocks::default(),
+            fsl_replay_spine::spine::call_site::CallSiteInputs {
+                packages: &packages,
+                dependencies: &dependencies,
+                clocks: &clocks,
+            },
             &operation("missing"),
+            &exec,
         )
         .unwrap_err();
     let mut inputs = fixture.inputs();

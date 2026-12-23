@@ -179,7 +179,7 @@ fn generate_reports_kani_unavailable_under_the_path_version_lists_it() {
         serde_json::json!({"format": "native-compile/1", "request": {
             "models": [], "program": {"source": source},
             "handoff": {"directory": "handoff", "package_name": "test:claims",
-                "native_join": {"work_units": 1_099_511_627_776_u64, "storage": 16_777_216_u64}}
+                "native_join": {"storage": 16_777_216_u64}}
         }})
         .to_string(),
     )
