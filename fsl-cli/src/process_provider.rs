@@ -1013,7 +1013,7 @@ mod tests {
         let cause = response["results"][0]["cause"].clone();
         assert!(matches!(
             fsl_replay::read_plugin_inconclusive_cause(&cause),
-            Err(fsl_replay::PluginResultRefusal::Unsupported { .. })
+            Ok(Err(fsl_replay::PluginResultRefusal::Unsupported { .. }))
         ));
         let backend = BackendId::new("agent-ix/provider/unmapped");
         let retained = super::convert_fr331_response(response.clone(), &backend).unwrap();

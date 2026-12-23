@@ -169,6 +169,8 @@ pub(super) fn retain_fr331_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
+    use fsl_foundation::{setting, Setting};
     use fsl_replay::planner::{read_result_entry, ProviderParty};
     use fsl_replay::{DeclineCode, TerminalValue};
     use ix_trace_rs::trace;
@@ -291,8 +293,25 @@ mod tests {
             let items = [json!({"request_index":7,"kind":"value-validity"})];
             let mut response = fsl_test_provider::outcome::outcome("fsl.test", &items, result);
             response["results"][0]["backend"] = json!("agent-ix/provider/refusal");
-            let owner = read_result_entry(&response["results"][0], 7, ProviderParty::ThirdParty)
-                .expect("the refusal fixture is valid at the owning FSL boundary");
+            let cancel = Cancel::new();
+            let bounds = Bounds::new(setting::default_value_limits(), cancel);
+            let storage = StorageBudget::new(
+                StorageClass::Workspace,
+                Setting::StorageBuilderBytes
+                    .default_bound()
+                    .expect("FSL publishes a default builder-storage bound"),
+            );
+            let mut context = fsl_analyze::analyze::document::EvalContext::route_root_with_owner(
+                &bounds, storage,
+            );
+            let owner = read_result_entry(
+                &response["results"][0],
+                7,
+                ProviderParty::ThirdParty,
+                context.exec_mut(),
+            )
+            .expect("the refusal fixture did not stop at its bound")
+            .expect("the refusal fixture is valid at the owning FSL boundary");
             assert_eq!(owner.diagnostic, Some(diagnostic));
             let retained = retain_fr331_response(response.clone(), &BackendId::new("fsl.test"))
                 .expect("valid owner result is retained");
