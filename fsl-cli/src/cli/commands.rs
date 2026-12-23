@@ -1335,16 +1335,32 @@ pub(super) fn plain_run_request<'a>(
     limits: &'a BTreeMap<fsl_foundation::Setting, u64>,
     providers: Vec<fsl_analyze::analyze::Engine>,
 ) -> command::RunRequest<'a> {
-    let mut request = command::RunRequest::new(&options.path, negotiation);
-    request.limits = options.intake_limits;
-    request.overrides = run_request_overrides(clocks, limits);
-    request.providers = providers;
-    request.options = fsl_analyze::provider::ProviderOptions::default();
-    request
+    run_request_with_route_options(
+        options,
+        negotiation,
+        clocks,
+        limits,
+        providers,
+        fsl_analyze::provider::ProviderOptions::default(),
+    )
 }
 
 #[implements("FR-003-AC-10")]
 pub(super) fn provider_run_request<'a>(
+    options: &'a RunOptions,
+    negotiation: &'a mut filament_driver::AnalyzeNegotiation,
+    clocks: Option<&'a serde_json::value::RawValue>,
+    limits: &'a BTreeMap<fsl_foundation::Setting, u64>,
+    providers: Vec<fsl_analyze::analyze::Engine>,
+    provider_options: fsl_analyze::provider::ProviderOptions,
+) -> command::RunRequest<'a> {
+    run_request_with_route_options(options, negotiation, clocks, limits, providers, provider_options)
+}
+
+/// Build a run request for either route from the same canonical setting map.
+/// The provider route changes only its provider options; request limits and
+/// caller overrides must stay identical to the plain route.
+fn run_request_with_route_options<'a>(
     options: &'a RunOptions,
     negotiation: &'a mut filament_driver::AnalyzeNegotiation,
     clocks: Option<&'a serde_json::value::RawValue>,

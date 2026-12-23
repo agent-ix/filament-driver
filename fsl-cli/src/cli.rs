@@ -2962,3 +2962,6 @@ mod tests;
 #[cfg(test)]
 #[path = "cli/request_override_tests.rs"]
 mod request_override_tests;
+#[cfg(test)]
+#[path = "cli/request_override_route_tests.rs"]
+mod request_override_route_tests;
