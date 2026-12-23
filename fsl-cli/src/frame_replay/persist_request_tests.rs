@@ -36,7 +36,7 @@ fn the_fsl_decoder_reads_the_request_persist_writes_with_its_value_limits() {
         "package": {"semantic_graph": {"nodes": [{"node_id": node_id}]}},
         "dependencies": [],
         "replay_target": {
-            "members": {"frame_operation": {"object": "Bank::Account", "operation": "deposit"}},
+            "members": {"frame_operation": {"object": "Bank.Account", "operation": "deposit"}},
             "arguments": false,
             "occurrence_key": null,
             "over": null,
@@ -89,15 +89,6 @@ fn the_fsl_decoder_reads_the_request_persist_writes_with_its_value_limits() {
         context: &context,
     })
     .expect("persist encodes the request");
-
-    for definition in ["ReplayRequest", "FrameReplayRequest"] {
-        let schema = super::super::schema_for(definition).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&written).unwrap();
-        let value = if definition == "ReplayRequest" { value } else { json!({"format":"native-frame-replay/1","request":value,"envelope":{}}) };
-        for error in schema.iter_errors(&value) {
-            eprintln!("SCHEMA-PROBE {definition} at {} schema {}: {}", error.instance_path(), error.schema_path(), error.to_string().chars().take(200).collect::<String>());
-        }
-    }
 
     let read = decode(&written);
     assert_eq!(read.value_limits, wire.value_limits);
