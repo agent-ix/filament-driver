@@ -6,13 +6,14 @@ use std::sync::Arc;
 use filament_exact::Stop;
 use filament_spec_language::complete::{
     complete_document, navigate_document, AuthoringDocument, CheckedSourceSpan, CompleteParser,
-    DocumentFailure, NavigationAnswer, PositionProfile, PositionResult,
+    DocumentFailure, NavigationAnswer, PositionResult,
 };
 use fsl_command::command::prepare_check_position;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_replay::spine::{CompileRefusal, FrontEndFailure};
 use fsl_replay::OutcomeDiagnostic;
+use fsl_semantics_check::check::PositionProfile;
 use ix_trace_rs::implements;
 use lsp_types::{CompletionItem, CompletionTextEdit, Location, Position, TextEdit};
 
