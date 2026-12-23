@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 use filament_checked::model::capability::Capability;
 use filament_driver::{ProcessProviderRequest, ProcessProviderSession as _, ProviderManifest};
 use filament_exact::Cancel;
-use filament_exact::{Integer, NodeKey, Value};
+use filament_exact::{Bounds, Integer, NodeKey, StorageBudget, Value};
 use fsl_analyze::provider::{
     ExternalProvider, ProviderAnswer, ProviderRequest, ProviderTarget, ProviderVerdict,
     UnusableCounterexample,
@@ -32,6 +32,10 @@ use crate::process_provider::{
 
 #[cfg(test)]
 mod response_tests;
+
+#[cfg(test)]
+#[path = "analyze_provider/owner_stop_tests.rs"]
+mod owner_stop_tests;
 
 /// One started session, shared between FSL's engine and the driver, which
 /// shuts it down once the run ends.
@@ -71,9 +75,8 @@ impl ExternalProvider for SessionProvider {
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
         let answered = self.exchange(request, cancel);
-        output_admission.admit_projected_nodes(
-            u64::try_from(answered.len()).unwrap_or(u64::MAX),
-        )?;
+        output_admission
+            .admit_projected_nodes(u64::try_from(answered.len()).unwrap_or(u64::MAX))?;
         for answer in &answered {
             if let ProviderVerdict::Refuted { counterexample } = &answer.verdict {
                 output_admission.admit_projected_nodes(
@@ -137,7 +140,8 @@ fn answered_results(
     results: &filament_driver::ProviderResults<ProcessProviderOutcome, String>,
 ) -> Vec<Answered> {
     let backend = request.backend();
-    let package = &PackageGraph::new(request.package().bytes());
+    let exec = request.exec();
+    let package = PackageGraph::new(request.package().bytes(), exec.bounds(), exec.builder());
     let mut answered: Vec<Answered> = request
         .items()
         .iter()
@@ -147,12 +151,17 @@ fn answered_results(
                 .items
                 .iter()
                 .find(|result| result.request_index == item.index().get());
-            let (kind, verdict) = match found {
-                Some(result) => result_answer(item.kind(), result, target, backend, package),
-                None => (item.kind(), tool_failed(ToolFailure::MissingTerminalRecord)),
+            let (kind, verdict, stopped_input) = match found {
+                Some(result) => result_answer(item.kind(), result, target, backend, &package),
+                None => (
+                    item.kind(),
+                    tool_failed(ToolFailure::MissingTerminalRecord),
+                    None,
+                ),
             };
-            let plugin_input =
-                found.and_then(|_| owner_input(&results.items, item.index(), backend));
+            let plugin_input = stopped_input.or_else(|| {
+                found.and_then(|_| owner_input(request, &results.items, item.index(), backend))
+            });
             Answered {
                 index: item.index(),
                 kind,
@@ -228,6 +237,7 @@ fn every_item(
     "FR-006-AC-15"
 )]
 fn owner_input(
+    request: &ProviderRequest<'_>,
     results: &[filament_driver::ProviderItemResult<ProcessProviderOutcome, String>],
     index: RequestIndex,
     backend: &BackendId,
@@ -292,9 +302,13 @@ fn owner_input(
         entry,
         index.get(),
         fsl_replay::planner::ProviderParty::ThirdParty,
+        request.exec(),
     ) {
-        Ok(entry) => entry,
-        Err(refusal) => return Some(ProviderPluginInput::EntryRefusal { refusal, received }),
+        Ok(Ok(entry)) => entry,
+        Ok(Err(refusal)) => {
+            return Some(ProviderPluginInput::EntryRefusal { refusal, received });
+        }
+        Err(stop) => return Some(stopped_input(stop)),
     };
 
     let diagnostic = owner_entry.diagnostic.as_ref().and_then(fr272_diagnostic);
@@ -337,8 +351,12 @@ fn result_answer(
     target: &ProviderTarget<'_>,
     backend: &BackendId,
     package: &PackageGraph<'_>,
-) -> (Capability, ProviderVerdict) {
-    let malformed = || (item_kind, tool_failed(ToolFailure::MalformedBody));
+) -> (
+    Capability,
+    ProviderVerdict,
+    Option<fsl_analyze::provider::ProviderPluginInput>,
+) {
+    let malformed = || (item_kind, tool_failed(ToolFailure::MalformedBody), None);
     let Ok(outcome) = &result.result else {
         return malformed();
     };
@@ -348,16 +366,22 @@ fn result_answer(
             kind,
         } => (capability_kind, *kind),
         // A disposition settles no claim.
-        ProcessProviderItemOutcome::Disposition => return (item_kind, ProviderVerdict::Unknown),
+        ProcessProviderItemOutcome::Disposition => {
+            return (item_kind, ProviderVerdict::Unknown, None);
+        }
         ProcessProviderItemOutcome::SupportedWithoutResult => {
-            return (item_kind, tool_failed(ToolFailure::MissingTerminalRecord));
+            return (
+                item_kind,
+                tool_failed(ToolFailure::MissingTerminalRecord),
+                None,
+            );
         }
     };
     let Ok(answered) = capability_from_wire(capability_kind) else {
         return malformed();
     };
     if answered != item_kind {
-        return (answered, ProviderVerdict::Unknown);
+        return (answered, ProviderVerdict::Unknown, None);
     }
     if kind == Fr331ResultKind::Proved {
         let entry = outcome.response["results"].as_array().and_then(|entries| {
@@ -387,7 +411,16 @@ fn result_answer(
     let verdict = match (target, kind) {
         (ProviderTarget::Value(_), Fr331ResultKind::Proved) => Some(ProviderVerdict::Proved),
         (ProviderTarget::Value(target), Fr331ResultKind::Refuted) => {
-            counterexample(index, backend, target, &outcome.response, package)
+            match counterexample(index, backend, target, &outcome.response, package) {
+                Ok(verdict) => verdict,
+                Err(stop) => {
+                    return (
+                        answered,
+                        ProviderVerdict::Unknown,
+                        Some(stopped_input(stop)),
+                    );
+                }
+            }
         }
         (ProviderTarget::Composition(_), Fr331ResultKind::Proved) => Some(ProviderVerdict::Proved),
         // FSL owns the explicit no-replay settlement for composition.
@@ -398,11 +431,20 @@ fn result_answer(
         }
         // This adapter reads no assignment for a contract target, and a
         // result of another kind decides nothing.
-        _ => return (answered, ProviderVerdict::Unknown),
+        _ => return (answered, ProviderVerdict::Unknown, None),
     };
     match verdict {
-        Some(verdict) => (answered, verdict),
+        Some(verdict) => (answered, verdict, None),
         None => malformed(),
+    }
+}
+
+fn stopped_input(stop: filament_exact::Stop) -> fsl_analyze::provider::ProviderPluginInput {
+    fsl_analyze::provider::ProviderPluginInput::Terminal {
+        value: Box::new(fsl_replay::TerminalValue::Incomplete(
+            fsl_replay::IncompleteCause::KernelStopped(stop),
+        )),
+        diagnostic: None,
     }
 }
 
@@ -410,22 +452,45 @@ fn result_answer(
 /// refuted item of the exchange.
 struct PackageGraph<'a> {
     bytes: &'a [u8],
-    graph: std::cell::OnceCell<Result<WireGraph, ()>>,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    graph: std::cell::OnceCell<Result<WireGraph, GraphReadError>>,
+}
+
+enum GraphReadError {
+    Stop(filament_exact::Stop),
+    Invalid,
 }
 
 impl<'a> PackageGraph<'a> {
-    const fn new(bytes: &'a [u8]) -> Self {
+    const fn new(bytes: &'a [u8], bounds: &'a Bounds, storage: &'a StorageBudget) -> Self {
         Self {
             bytes,
+            bounds,
+            storage,
             graph: std::cell::OnceCell::new(),
         }
     }
 
     fn get(&self) -> Result<&WireGraph, Unreadable> {
-        self.graph
-            .get_or_init(|| WireGraph::read_package_bytes(self.bytes).map_err(|_| ()))
-            .as_ref()
-            .map_err(|()| Unreadable::Unusable(UnusableCounterexample::PackageGraphUnreadable))
+        match self.graph.get_or_init(|| {
+            WireGraph::read_package_bytes_bounded(self.bytes, self.bounds, self.storage).map_err(
+                |error| match error {
+                    fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                        GraphReadError::Stop(stop)
+                    }
+                    fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => {
+                        GraphReadError::Invalid
+                    }
+                },
+            )
+        }) {
+            Ok(graph) => Ok(graph),
+            Err(GraphReadError::Stop(stop)) => Err(Unreadable::Stopped(stop.clone())),
+            Err(GraphReadError::Invalid) => Err(Unreadable::Unusable(
+                UnusableCounterexample::PackageGraphUnreadable,
+            )),
+        }
     }
 }
 
@@ -444,20 +509,26 @@ fn counterexample(
     target: &ValueTarget<'_>,
     response: &serde_json::Value,
     package: &PackageGraph<'_>,
-) -> Option<ProviderVerdict> {
-    let wanted = u64::try_from(index.get()).ok()?;
-    let entry = response
-        .get("counterexamples")?
-        .as_array()?
-        .iter()
-        .find(|entry| {
-            entry
-                .get("request_index")
-                .and_then(serde_json::Value::as_u64)
-                == Some(wanted)
-                && entry.get("backend").and_then(serde_json::Value::as_str)
-                    == Some(backend.as_str())
-        })?;
+) -> Result<Option<ProviderVerdict>, filament_exact::Stop> {
+    let Some(wanted) = u64::try_from(index.get()).ok() else {
+        return Ok(None);
+    };
+    let Some(entry) = response
+        .get("counterexamples")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|entries| {
+            entries.iter().find(|entry| {
+                entry
+                    .get("request_index")
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(wanted)
+                    && entry.get("backend").and_then(serde_json::Value::as_str)
+                        == Some(backend.as_str())
+            })
+        })
+    else {
+        return Ok(None);
+    };
     let parameters: Vec<ClaimParameter> = target
         .parameters()
         .iter()
@@ -467,13 +538,14 @@ fn counterexample(
         })
         .collect();
     match assignment_values(entry, package, &parameters) {
-        Ok(values) => Some(ProviderVerdict::Refuted {
+        Ok(values) => Ok(Some(ProviderVerdict::Refuted {
             counterexample: values,
-        }),
-        Err(Unreadable::Malformed) => None,
+        })),
+        Err(Unreadable::Malformed) => Ok(None),
         // FSL settles the item `inconclusive`/`replay-parity` without replay
         // and writes the typed reason as the item's diagnostic (FSL FR-290).
-        Err(Unreadable::Unusable(reason)) => Some(ProviderVerdict::RefutedUnusable { reason }),
+        Err(Unreadable::Unusable(reason)) => Ok(Some(ProviderVerdict::RefutedUnusable { reason })),
+        Err(Unreadable::Stopped(stop)) => Err(stop),
     }
 }
 
@@ -519,6 +591,8 @@ enum Unreadable {
     /// Well-formed data the driver cannot map to the claim. The reason is
     /// FSL's closed FR-290 set; it never carries text the provider supplied.
     Unusable(UnusableCounterexample),
+    /// Owner-bounded package/result decoding stopped; keep the original stop.
+    Stopped(filament_exact::Stop),
 }
 
 /// The runtime values of the provider's assignments, one per claim
@@ -543,8 +617,15 @@ fn assignment_values(
 ) -> Result<Vec<Value>, Unreadable> {
     let entry = structural_entry(entry, package)?;
     let assignments =
-        fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_assignments(&entry)
-            .map_err(|_| Unreadable::Malformed)?;
+        match fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_assignments(
+            &entry,
+            package.bounds,
+            package.storage,
+        ) {
+            Ok(Ok(assignments)) => assignments,
+            Ok(Err(_)) => return Err(Unreadable::Malformed),
+            Err(stop) => return Err(Unreadable::Stopped(stop)),
+        };
     if assignments.iter().any(|assignment| {
         !parameters
             .iter()
@@ -581,7 +662,7 @@ fn assignment_values(
 fn value(value: &WitnessValue) -> Option<Value> {
     match value {
         WitnessValue::Integer(integer) => Some(Value::Integer(Integer::from(*integer))),
-        WitnessValue::ExactInteger(integer) => integer.to_string().parse().ok().map(Value::Integer),
+        WitnessValue::ExactInteger(integer) => Some(Value::Integer(integer.clone())),
         WitnessValue::Boolean(boolean) => Some(Value::Boolean(*boolean)),
         _ => None,
     }
@@ -634,8 +715,15 @@ fn structural_entry(
             if let Some(parameter) = assignment.get_mut("parameter").filter(|p| p.is_object()) {
                 *parameter = package
                     .get()?
-                    .structural_value(parameter)
-                    .map_err(|_| Unreadable::Unusable(UnusableCounterexample::NodeIdUnresolved))?;
+                    .structural_value_bounded(parameter, package.bounds, package.storage)
+                    .map_err(|error| match error {
+                        fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                            Unreadable::Stopped(stop)
+                        }
+                        fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => {
+                            Unreadable::Unusable(UnusableCounterexample::NodeIdUnresolved)
+                        }
+                    })?;
             }
         }
     }
@@ -668,8 +756,10 @@ fn admitted_answers(request: &ProviderRequest<'_>, answered: Vec<Answered>) -> V
         Err(_) => {
             // Reject every received answer. If even the owner's routed indices
             // cannot account failure records, FSL fails the whole missing batch.
-            answers(every_item(request, || tool_failed(ToolFailure::MalformedBody)))
-                .unwrap_or_default()
+            answers(every_item(request, || {
+                tool_failed(ToolFailure::MalformedBody)
+            }))
+            .unwrap_or_default()
         }
     }
 }
@@ -700,7 +790,10 @@ mod tests {
             function odd using v(n: Integer, m: Integer): Boolean pure { n = m }\n";
         let limits = SpineLimits::default();
         let cancel = Cancel::new();
-        let bounds = Bounds::new(fsl_foundation::setting::default_value_limits(), cancel.clone());
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
         let storage = StorageBudget::new(
             StorageClass::Workspace,
             fsl_foundation::Setting::StorageBuilderBytes
@@ -764,23 +857,34 @@ mod tests {
             "type": "assignments", "values": values}})
     }
 
-    fn key_of(bytes: &[u8], id: &serde_json::Value) -> NodeKey {
-        let cancel = Cancel::new();
-        let bounds = Bounds::new(fsl_foundation::setting::default_value_limits(), cancel);
+    fn owner() -> (Bounds, StorageBudget) {
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        );
         let storage = StorageBudget::new(
             StorageClass::Workspace,
             fsl_foundation::Setting::StorageBuilderBytes
                 .default_bound()
                 .expect("FSL publishes a default builder-storage bound"),
         );
+        (bounds, storage)
+    }
+
+    fn key_of(
+        bytes: &[u8],
+        id: &serde_json::Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> NodeKey {
         let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
-            bytes, &bounds, &storage,
+            bytes, bounds, storage,
         )
         .expect("package graph");
         let structural = graph
-            .structural_value_bounded(id, &bounds, &storage)
+            .structural_value_bounded(id, bounds, storage)
             .expect("structural id");
-        fsl_foundation::node_wire::node_key_from_json(&structural, &bounds, &storage)
+        fsl_foundation::node_wire::node_key_from_json(&structural, bounds, storage)
             .expect("node key")
     }
 
@@ -806,8 +910,9 @@ mod tests {
     #[test]
     fn a_held_form_parameter_is_read_as_a_refutation() {
         let (bytes, parameters) = package();
-        let graph = PackageGraph::new(&bytes);
-        let claim = claim(&[key_of(&bytes, &parameters[0])]);
+        let (bounds, storage) = owner();
+        let graph = PackageGraph::new(&bytes, &bounds, &storage);
+        let claim = claim(&[key_of(&bytes, &parameters[0], &bounds, &storage)]);
         let values = assignment_values(&entry(&[&parameters[0]]), &graph, &claim)
             .expect("the assignment is read");
         assert!(
@@ -823,8 +928,9 @@ mod tests {
     #[test]
     fn an_assignment_naming_another_node_is_unusable_with_a_reason() {
         let (bytes, parameters) = package();
-        let graph = PackageGraph::new(&bytes);
-        let claim = claim(&[key_of(&bytes, &parameters[0])]);
+        let (bounds, storage) = owner();
+        let graph = PackageGraph::new(&bytes, &bounds, &storage);
+        let claim = claim(&[key_of(&bytes, &parameters[0], &bounds, &storage)]);
         let reason = unusable(assignment_values(&entry(&[&parameters[1]]), &graph, &claim));
         assert_eq!(reason, UnusableCounterexample::AssignmentNotClaimParameter);
         let outside = serde_json::json!({"ordinal": 0, "package": "held", "path": ["value", {"node": 999_999}]});
@@ -838,10 +944,11 @@ mod tests {
     #[test]
     fn a_claim_parameter_without_an_assignment_is_unusable_with_its_own_reason() {
         let (bytes, parameters) = package();
-        let graph = PackageGraph::new(&bytes);
+        let (bounds, storage) = owner();
+        let graph = PackageGraph::new(&bytes, &bounds, &storage);
         let claim = claim(&[
-            key_of(&bytes, &parameters[0]),
-            key_of(&bytes, &parameters[1]),
+            key_of(&bytes, &parameters[0], &bounds, &storage),
+            key_of(&bytes, &parameters[1], &bounds, &storage),
         ]);
         let reason = unusable(assignment_values(&entry(&[&parameters[0]]), &graph, &claim));
         assert_eq!(reason, UnusableCounterexample::ClaimParameterUnassigned);
@@ -854,10 +961,11 @@ mod tests {
     #[test]
     fn a_value_of_the_wrong_kind_is_unusable_with_its_own_reason() {
         let (bytes, parameters) = package();
-        let graph = PackageGraph::new(&bytes);
+        let (bounds, storage) = owner();
+        let graph = PackageGraph::new(&bytes, &bounds, &storage);
         let keys = [
-            key_of(&bytes, &parameters[0]),
-            key_of(&bytes, &parameters[1]),
+            key_of(&bytes, &parameters[0], &bounds, &storage),
+            key_of(&bytes, &parameters[1], &bounds, &storage),
         ];
         let boolean = |parameter: &serde_json::Value| serde_json::json!({"parameter": parameter, "value": {"type": "boolean", "value": true}});
         let entry = serde_json::json!({"request_index": 0, "backend": "p", "counterexample": {
@@ -898,8 +1006,9 @@ mod tests {
     #[test]
     fn provider_text_never_reaches_a_reason() {
         let (bytes, parameters) = package();
-        let graph = PackageGraph::new(&bytes);
-        let claim = claim(&[key_of(&bytes, &parameters[0])]);
+        let (bounds, storage) = owner();
+        let graph = PackageGraph::new(&bytes, &bounds, &storage);
+        let claim = claim(&[key_of(&bytes, &parameters[0], &bounds, &storage)]);
         let hostile = format!("held\u{1b}[31m{}", "A".repeat(10_000));
         let ids = [
             serde_json::json!({"ordinal": 0, "package": hostile, "path": ["value", {"node": 999_999}]}),
