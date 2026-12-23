@@ -551,15 +551,11 @@ fn state_clause_derivation_stops_on_the_callers_cancel_owner() {
     let derived = filament_driver::derive_state_clause_e9_request(preparation);
     assert!(matches!(
         derived,
-        Err(cg::replay::state_clause::StateClauseReplayError::Refused(refusal))
-            if matches!(
-                refusal.as_ref(),
-                fsl_replay::ReplayRefusal::Request(
-                    fsl_replay::ReplayRequestRefusal::Stopped(filament_exact::Stop::Cancelled {
-                        cause: CancelCause::Requested
-                    })
-                )
-            )
+        Err(cg::replay::state_clause::StateClauseReplayError::Stopped(
+            filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            }
+        ))
     ));
 }
 

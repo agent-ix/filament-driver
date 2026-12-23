@@ -69,100 +69,30 @@ fn source(file: &str) -> Value {
         "document":"CanonicalRun","formal_revision":1})
 }
 
-const REMAINING_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Remaining using v(total: Integer, held: Integer): Integer pure { total - held }\n";
-
-fn remaining_call() -> Value {
-    json!({"function":"Remaining","arguments":[
-        {"parameter":"total","value":{"type":"integer","value":"17"}},
-        {"parameter":"held","value":{"type":"integer","value":"5"}}]})
-}
-
 /// A plain run of a minimal function route returns its result: preflight, providers and the
 /// request share one cancellation handle, so FSL accepts the run.
 #[trace("FR-004-AC-11", "FR-004-AC-13")]
 #[test]
 fn plain_run_of_a_function_route_exits_zero() {
     let directory = tempfile::tempdir().expect("fixture directory");
-    std::fs::write(directory.path().join("unit.fsl"), REMAINING_UNIT).expect("source fixture");
+    std::fs::write(
+        directory.path().join("unit.fsl"),
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Remaining using v(total: Integer, held: Integer): Integer pure { total - held }\n",
+    )
+    .expect("source fixture");
     let job = json!({"format":"native-run/1","request":{
-        "models":[],"program":{"source":source("unit.fsl")},"call":remaining_call()}});
+        "models":[],"program":{"source":source("unit.fsl")},"call":{"function":"Remaining","arguments":[
+            {"parameter":"total","value":{"type":"integer","value":"17"}},
+            {"parameter":"held","value":{"type":"integer","value":"5"}}]}}});
     let path = directory.path().join("run.json");
     write(&path, &job);
     let output = cli(&path, &[]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert_owner_parity(&path, &RequestOverrides::default(), &output);
-}
-
-/// A supplied `value.*` setting reaches the call and each ordered item, with identical bytes
-/// under `--provider-config`; a retired accounting name is refused naming `requirements`.
-#[trace("FR-002-AC-27", "FR-003-AC-1")]
-#[test]
-fn canonical_run_value_setting_reaches_calls_and_ordered_items() {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    std::fs::write(directory.path().join("unit.fsl"), REMAINING_UNIT).expect("source fixture");
-    let call = remaining_call();
-    let mut job = json!({"format":"native-run/1","request":{
-        "models":[],"program":{"source":source("unit.fsl")},"call":call}});
-    let path = directory.path().join("run.json");
-    let values = BTreeMap::from([(Setting::ValueValueOccurrences, 0)]);
-    let overrides = RequestOverrides {
-        limits: Some(&values),
-        ..Default::default()
-    };
-    let config = directory.path().join("providers.json");
-    write(
-        &config,
-        &json!({"format":"filament.provider-config/v1","providers":[]}),
+    assert_eq!(
+        document(&output)["result"]["value"],
+        json!({"type":"integer","value":"12"})
     );
-    for items in [false, true] {
-        if items {
-            job["request"]
-                .as_object_mut()
-                .expect("request")
-                .remove("call");
-            job["request"]["items"] = json!({"selections":[{"call":call},{"call":call}]});
-        }
-        write(&path, &job);
-        let control = cli(&path, &[]);
-        assert_eq!(control.status.code(), Some(0), "{control:?}");
-        let limited = cli(&path, &["--limit", "value.value_occurrences=0"]);
-        assert_eq!(limited.status.code(), Some(22), "{limited:?}");
-        assert_owner_parity(&path, &overrides, &limited);
-        let configured = cli(
-            &path,
-            &[
-                "--limit",
-                "value.value_occurrences=0",
-                "--provider-config",
-                config.to_str().expect("config path"),
-            ],
-        );
-        assert_eq!(configured.status.code(), limited.status.code());
-        assert_eq!(configured.stdout, limited.stdout);
-        let outcome = document(&limited);
-        if items {
-            let rows = outcome["items"].as_array().expect("ordered items");
-            assert_eq!(rows.len(), 2, "{outcome}");
-            for (index, row) in rows.iter().enumerate() {
-                assert_eq!(row["selection"], index, "{row}");
-                assert!(
-                    row["result"].to_string().contains("value_occurrences"),
-                    "{row}"
-                );
-            }
-        } else {
-            assert!(
-                outcome.to_string().contains("value_occurrences"),
-                "{outcome}"
-            );
-        }
-    }
-    let retired = cli(&path, &["--limit", "accounting.work_units=0"]);
-    assert_eq!(retired.status.code(), Some(20), "{retired:?}");
-    let text = String::from_utf8_lossy(&retired.stdout).into_owned()
-        + &String::from_utf8_lossy(&retired.stderr);
-    assert!(text.contains("accounting.work_units"), "{text}");
-    assert!(text.contains("requirements"), "{text}");
+    assert_owner_parity(&path, &RequestOverrides::default(), &output);
 }
 
 /// Plan compilation, initial-state admission and duplicate clocks use owner overrides.

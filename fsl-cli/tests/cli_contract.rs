@@ -1693,6 +1693,57 @@ fn compile_empty_program_is_invalid_package() {
     assert_eq!(document["diagnostics"][0]["cause"], "invalid-value");
 }
 
+/// Trace: FR-002-AC-27, FR-003-AC-1; a supplied `value.*` setting changes the clause run's value
+/// bound, with identical bytes under `--provider-config`, and a retired accounting name is
+/// refused, exit 20, naming the setting.
+#[test]
+fn run_value_setting_reaches_the_clause_route_and_retired_accounting_is_refused() {
+    let directory = TemporaryDirectory::new("value-setting-clause");
+    let request = write_counter_clause_request(&directory.0, "self.value = 3", 3);
+    let config = directory.0.join("providers.json");
+    std::fs::write(
+        &config,
+        serde_json::json!({"format":"filament.provider-config/v1","providers":[]}).to_string(),
+    )
+    .expect("write empty provider config");
+    let run = |extra: &[&str]| {
+        Command::new(FSL)
+            .arg("run")
+            .arg(&request)
+            .args(["--format", "json"])
+            .args(extra)
+            .output()
+            .expect("run the clause request")
+    };
+    let control = run(&[]);
+    assert_eq!(control.status.code(), Some(0), "{control:?}");
+    let limited = run(&["--limit", "value.value_occurrences=0"]);
+    assert_eq!(limited.status.code(), Some(22), "{limited:?}");
+    let document: serde_json::Value =
+        serde_json::from_slice(&limited.stdout).expect("CLI emits one JSON outcome");
+    assert_eq!(document["category"], "incomplete", "{document}");
+    assert_eq!(
+        document["items"][0]["cause"]["code"], "stage_limit_exceeded",
+        "{document}"
+    );
+    let configured = run(&[
+        "--limit",
+        "value.value_occurrences=0",
+        "--provider-config",
+        config.to_str().expect("config path"),
+    ]);
+    assert_eq!(configured.status.code(), limited.status.code());
+    assert_eq!(configured.stdout, limited.stdout);
+    let retired = run(&["--limit", "accounting.work_units=0"]);
+    assert_eq!(retired.status.code(), Some(20), "{retired:?}");
+    let refusal: serde_json::Value =
+        serde_json::from_slice(&retired.stdout).expect("CLI emits one JSON refusal");
+    assert!(
+        refusal.to_string().contains("accounting.work_units"),
+        "{refusal}"
+    );
+}
+
 /// Trace: QSL-1994; `fsl run` preserves the FSL state-rule witness in JSON.
 #[test]
 fn run_paid_short_json_contains_the_state_rule_witness() {

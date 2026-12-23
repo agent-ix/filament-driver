@@ -25,26 +25,22 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
 
-/// Locates the Cargo-built process fixture binary. Cargo builds every package binary
-/// beside the profile's `deps` directory for the package's integration tests, so a
-/// unit-test run that includes one has it; `cargo build --bin fsl-cli-process-fixture` also builds it.
+/// Locates the Cargo-built process fixture binary. Cargo places every package binary in the
+/// profile directory, an ancestor of the unit-test executable under both the classic `deps` and
+/// the per-package `build/<package>/<hash>/out` layouts. A test run that builds an integration
+/// test target builds the binary too; `cargo build --bin fsl-cli-process-fixture` also does.
 #[cfg(test)]
 pub(crate) fn fixture_executable() -> std::path::PathBuf {
     let executable = std::env::current_exe().expect("test executable");
-    let profile_dir = executable
-        .parent()
-        .and_then(Path::parent)
-        .expect("test executable sits in the profile deps directory");
-    let fixture = profile_dir.join(format!(
-        "fsl-cli-process-fixture{}",
-        std::env::consts::EXE_SUFFIX
-    ));
-    assert!(
-        fixture.is_file(),
-        "process fixture binary is built beside the profile deps directory: {}",
-        fixture.display()
-    );
-    fixture
+    let name = format!("fsl-cli-process-fixture{}", std::env::consts::EXE_SUFFIX);
+    executable
+        .ancestors()
+        .skip(1)
+        .map(|directory| directory.join(&name))
+        .find(|candidate| candidate.is_file())
+        .expect(
+            "Cargo built the fsl-cli-process-fixture binary in an ancestor of the test executable",
+        )
 }
 
 /// Closed FR-331 result values retained before a FSL mapping is available.
