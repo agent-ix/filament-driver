@@ -918,7 +918,10 @@ fn run_options_take_a_positive_stop_at_step() {
         ])
     };
     assert_eq!(
-        parse("3").expect("a positive step").stop_at_step.map(|stop| stop.step.get()),
+        parse("3")
+            .expect("a positive step")
+            .stop_at_step
+            .map(|stop| stop.step.get()),
         Some(3)
     );
     assert!(parse("0").is_err());
