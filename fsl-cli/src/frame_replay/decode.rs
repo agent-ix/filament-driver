@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
-    fn fixed_packet_members_keep_model_full_ordinals_profiles_and_zero_limits() {
+    fn fixed_packet_members_keep_model_full_ordinals_profiles_and_limits() {
         let bytes = filament_specification::published_file(
             "proposals/conformance-corpus-v1/fixtures/frame-replay-structural/packet.json",
         )
@@ -489,14 +489,14 @@ mod tests {
         assert_eq!(
             limits,
             ValueLimits {
-                integer_bits: 0,
-                decimal_digits: 0,
-                scale_expansion: 0,
-                text_input_bytes: 0,
-                text_scalars: 0,
-                normalized_scalars: 0,
-                unit_edges: 0,
-                value_occurrences: 0
+                integer_bits: 4096,
+                decimal_digits: 4096,
+                scale_expansion: 4096,
+                text_input_bytes: 1_048_576,
+                text_scalars: 1_048_576,
+                normalized_scalars: 1_048_576,
+                unit_edges: 256,
+                value_occurrences: 1_048_576
             }
         );
         let payload = read
