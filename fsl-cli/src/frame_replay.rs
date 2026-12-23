@@ -150,6 +150,8 @@ impl FrameTransport<'_> {
         &self,
         graph: &fsl_package_base::wire_id::WireGraph,
         limits: fsl_replay::ReplayLimits,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         cancel: &Cancel,
     ) -> Result<
         fsl_replay_base::witness::WitnessPacket<fsl_replay_base::witness::FrameCounterexample>,
@@ -161,7 +163,12 @@ impl FrameTransport<'_> {
         fsl_replay::BoundExceeded::check(self.envelope.get().len(), limits)
             .map_err(IntakeError::EnvelopeBound)?;
         let fields = self.packet_fields()?;
-        let context = decode::ReadContext { graph, cancel };
+        let context = decode::ReadContext {
+            graph,
+            cancel,
+            bounds,
+            storage,
+        };
         let value = |raw: &serde_json::value::RawValue, pointer: &str| {
             serde_json::from_str::<serde_json::Value>(raw.get()).map_err(|error| {
                 IntakeError::Shape {
@@ -646,25 +653,36 @@ mod tests {
         )
         .unwrap();
         let transport: FrameTransport<'_> = admitted.decode().unwrap();
-        let node = filament_exact::NodeKey::new(
-            "codec",
+        let cancel = Cancel::new();
+        let bounds = filament_exact::Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace,
+            4096,
+        );
+        let node = filament_exact::NodeKey::construct(
+            "codec".to_owned(),
             vec![filament_exact::PathSegment::Text("node".to_owned())],
             0,
+            &bounds,
+            &storage,
         )
         .unwrap();
         let id = fsl_package_base::wire_id::structural_id(&node);
-        let graph = fsl_package_base::wire_id::WireGraph::new([&id]).unwrap();
+        let graph = fsl_package_base::wire_id::WireGraph::new([&id], &bounds, &storage).unwrap();
         let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1);
-        assert!(matches!(transport.packet(&graph, limits, &Cancel::new()),
+        assert!(matches!(transport.packet(&graph, limits, &bounds, &storage, &cancel),
             Err(IntakeError::EnvelopeBound(bound)) if bound.bound == 1 && bound.actual == 2));
         assert!(
-            matches!(transport.packet(&graph, limits.with_input_bytes(2), &Cancel::new()),
+            matches!(transport.packet(&graph, limits.with_input_bytes(2), &bounds, &storage, &Cancel::new()),
             Err(IntakeError::Shape { pointer, .. }) if pointer == "/envelope")
         );
         let stopped = Cancel::new();
         stopped.cancel(CancelCause::Deadline);
         assert!(matches!(
-            transport.packet(&graph, limits, &stopped),
+            transport.packet(&graph, limits, &bounds, &storage, &stopped),
             Err(IntakeError::Cancelled(CancelCause::Deadline))
         ));
     }

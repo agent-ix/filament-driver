@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixed native packet members. Corpus value/domain leaves remain FSL-owned.
 
-use filament_exact::{Cancel, Identifier, NodeKey, Origin, Role, ValueLimits};
+use filament_exact::{Bounds, Cancel, Identifier, NodeKey, Origin, Role, StorageBudget, ValueLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_base::obligation_identity::{ModelIdentity, ObligationIdentity};
 use fsl_package_base::wire_id::WireGraph;
@@ -18,6 +18,8 @@ use super::{poll, IntakeError};
 pub(crate) struct ReadContext<'a> {
     pub(crate) graph: &'a WireGraph,
     pub(crate) cancel: &'a Cancel,
+    pub(crate) bounds: &'a Bounds,
+    pub(crate) storage: &'a StorageBudget,
 }
 
 impl ReadContext<'_> {
@@ -26,7 +28,7 @@ impl ReadContext<'_> {
         poll(self.cancel)?;
         let key = self
             .graph
-            .key_of_value(value)
+            .key_of_value(value, self.bounds, self.storage)
             .map_err(|source| IntakeError::Node {
                 pointer: pointer.to_owned(),
                 source,
@@ -73,10 +75,11 @@ impl ReadContext<'_> {
             member(value, "ordinal", pointer)?,
             &path(pointer, "ordinal"),
         )?;
-        Ok(OccurrenceKey::new(
-            node,
-            Origin::new(Role::new(role), ordinal),
-        ))
+        let role = Role::construct(role.to_owned(), self.bounds, self.storage)
+            .map_err(IntakeError::BoundedStop)?;
+        let origin = Origin::construct(role, ordinal, self.bounds, self.storage)
+            .map_err(IntakeError::BoundedStop)?;
+        Ok(OccurrenceKey::new(node, origin))
     }
 
     #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
@@ -210,24 +213,29 @@ pub(crate) fn value_limits(value: &Value, pointer: &str) -> Result<ValueLimits, 
 }
 
 #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
-pub(crate) fn target(value: &Value, pointer: &str) -> Result<ReplayTargetMembers, IntakeError> {
+pub(crate) fn target(
+    value: &Value,
+    pointer: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ReplayTargetMembers, IntakeError> {
     let frame = member(value, "frame_operation", pointer)?;
     let at = path(pointer, "frame_operation");
     let object = text(member(frame, "object", &at)?, &path(&at, "object"))?;
     let segments = object
         .split('.')
         .map(|part| {
-            Identifier::new(part)
-                .map_err(|_| invalid(&path(&at, "object"), "invalid qualified name"))
+            Identifier::construct(part.to_owned(), &bounds, &storage)
+                .map_err(IntakeError::BoundedStop)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let object = fsl_foundation::QualifiedName::new(segments)
         .map_err(|_| invalid(&path(&at, "object"), "empty qualified name"))?;
-    let operation = Identifier::new(text(
+    let operation = Identifier::construct(text(
         member(frame, "operation", &at)?,
         &path(&at, "operation"),
-    )?)
-    .map_err(|_| invalid(&path(&at, "operation"), "invalid operation identifier"))?;
+    )?.to_owned(), &bounds, &storage)
+    .map_err(IntakeError::BoundedStop)?;
     Ok(ReplayTargetMembers::frame_operation(FrameOperation {
         object,
         operation,
@@ -416,21 +424,27 @@ mod tests {
         )
         .unwrap();
         let packet = unique_json::read(bytes).unwrap();
-        let node = NodeKey::new(
-            "example",
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(fsl_foundation::setting::default_value_limits(), cancel.clone());
+        let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 4096);
+        let node = NodeKey::construct(
+            "example".to_owned(),
             vec![
                 filament_exact::PathSegment::Text("App".to_owned()),
                 filament_exact::PathSegment::Text("check".to_owned()),
             ],
             0,
+            &bounds,
+            &storage,
         )
         .unwrap();
         let id = fsl_package_base::wire_id::structural_id(&node);
-        let graph = WireGraph::new([&id]).unwrap();
-        let cancel = Cancel::new();
+        let graph = WireGraph::new([&id], &bounds, &storage).unwrap();
         let read = ReadContext {
             graph: &graph,
             cancel: &cancel,
+            bounds: &bounds,
+            storage: &storage,
         };
         let identity = read
             .identity(
@@ -497,7 +511,13 @@ mod tests {
                 field: "audit".to_owned()
             }
         );
-        let decoded_target = target(&packet["replay_target"], "/envelope/replay_target").unwrap();
+        let decoded_target = target(
+            &packet["replay_target"],
+            "/envelope/replay_target",
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         let target = decoded_target.frame_operation.unwrap();
         assert_eq!(target.object.render_double_colon(), "Config::ConfigVersion");
         assert_eq!(target.operation.as_str(), "attemptUpdate");
@@ -553,19 +573,25 @@ mod tests {
     #[test]
     #[trace("FR-026-AC-7", "FSpec-FR-336-AC-27")]
     fn the_original_deadline_cause_stops_before_invalid_node_lookup() {
-        let node = NodeKey::new(
-            "codec",
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(fsl_foundation::setting::default_value_limits(), cancel.clone());
+        let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 4096);
+        let node = NodeKey::construct(
+            "codec".to_owned(),
             vec![filament_exact::PathSegment::Text("node".to_owned())],
             0,
+            &bounds,
+            &storage,
         )
         .unwrap();
         let id = fsl_package_base::wire_id::structural_id(&node);
-        let graph = WireGraph::new([&id]).unwrap();
-        let cancel = Cancel::new();
+        let graph = WireGraph::new([&id], &bounds, &storage).unwrap();
         cancel.cancel(filament_exact::CancelCause::Deadline);
         let read = ReadContext {
             graph: &graph,
             cancel: &cancel,
+            bounds: &bounds,
+            storage: &storage,
         };
         assert!(matches!(
             read.key(&Value::Null, "/envelope/frame"),

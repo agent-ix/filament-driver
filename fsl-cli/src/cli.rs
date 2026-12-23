@@ -965,7 +965,10 @@ fn run_setting_names(engine: ExecutionEngine) -> Vec<&'static str> {
 /// (FSL FR-255 "Lifecycle caller-limit coverage") and the value-limit
 /// settings every operation exposes.
 fn command_setting_names(base: &CommandLimits) -> Vec<&'static str> {
-    let mut names = setting_names(base);
+    let mut names = setting_names(base)
+        .into_iter()
+        .filter(|name| *name != Setting::MonitorPreparationSteps.name())
+        .collect::<Vec<_>>();
     names.extend(
         Setting::ALL
             .iter()
@@ -990,10 +993,10 @@ fn base_command_limits(verb: Verb) -> CommandLimits {
 
 /// The monitor plan preparation allowances `fsl monitor` starts from
 /// (FR-003-AC-13). FSL carries these bounds and the driver enforces them;
-/// caller-count bound keeps the preparation's published value until a
-/// caller sets `monitor.preparation_callers`.
+/// work bound stays unlimited because work counting is outside the request
+/// stop contract.
 const MONITOR_PREPARATION_DEFAULTS: MonitorPreparationLimits = MonitorPreparationLimits {
-    value_occurrences: u64::MAX,
+    work: u64::MAX,
     storage: 268_435_456,
 };
 
@@ -1006,7 +1009,7 @@ fn apply_command_limits(
 ) -> Result<CommandLimits, UsageError> {
     let operation = base.operation().name();
     for (name, value) in overrides.values() {
-        if base.set(*name, *value).is_err() {
+        if *name == Setting::MonitorPreparationSteps || base.set(*name, *value).is_err() {
             let accepted = grouped_settings(&command_setting_names(&base));
             return Err(format!(
                 "{}; settings this command accepts, by stage: {accepted}",
@@ -1202,6 +1205,7 @@ impl CommandResult {
             analyze_document: None,
             render_sources: None,
             streamed: false,
+            publication_deadline: None,
         }
     }
 
@@ -1282,14 +1286,26 @@ impl CommandResult {
             analyze_document: None,
             render_sources: None,
             streamed: false,
+            publication_deadline: None,
         };
         if format == OutputFormat::Text {
+            let cancel = Cancel::new();
+            let bounds = filament_exact::Bounds::new(
+                fsl_foundation::setting::default_value_limits(),
+                cancel,
+            );
+            let storage = filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Workspace,
+                u64::try_from(fsl_replay_base::limits::RenderLimits::default().output_bytes)
+                    .unwrap_or(u64::MAX),
+            );
             let rendered = fsl_inspect::render_outcome(
                 document,
                 fsl_inspect::RenderForm::Text,
                 &sources,
                 fsl_replay_base::limits::RenderLimits::default(),
-                &Cancel::new(),
+                &bounds,
+                &storage,
             );
             let Ok(rendered) = rendered else {
                 return Self::failure(
@@ -2217,12 +2233,23 @@ fn with_format_as(
         .render_sources
         .take()
         .unwrap_or_else(|| fsl_inspect::RenderSources::from_sources([]));
+    let cancel = Cancel::new();
+    let bounds = filament_exact::Bounds::new(
+        fsl_foundation::setting::default_value_limits(),
+        cancel,
+    );
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Workspace,
+        u64::try_from(fsl_replay_base::limits::RenderLimits::default().output_bytes)
+            .unwrap_or(u64::MAX),
+    );
     match fsl_inspect::render_outcome(
         document,
         fsl_inspect::RenderForm::Text,
         &sources,
         fsl_replay_base::limits::RenderLimits::default(),
-        &Cancel::new(),
+        &bounds,
+        &storage,
     ) {
         Ok(staged) => {
             let mut rendered = staged.into_value().as_str().to_owned();
@@ -2817,14 +2844,14 @@ mod outcome_tests {
         assert_eq!(
             limits.preparation(),
             MonitorPreparationLimits {
-                value_occurrences: u64::MAX,
+                work: u64::MAX,
                 storage: 268_435_456
             }
         );
     }
 
     /// FR-003-AC-12: each preparation operand changes only its own bound.
-    #[trace("TC-010", "FR-003-AC-12", "monitor-caller-count")]
+    #[trace("TC-010", "FR-003-AC-12")]
     #[test]
     fn each_preparation_operand_changes_only_its_bound() {
         let storage = apply_command_limits(
@@ -2835,20 +2862,8 @@ mod outcome_tests {
         assert_eq!(
             storage.preparation(),
             MonitorPreparationLimits {
-                value_occurrences: u64::MAX,
+                work: u64::MAX,
                 storage: 125_611_543
-            }
-        );
-        let callers = apply_command_limits(
-            &parsed(&["monitor.preparation_callers=9"]),
-            base_command_limits(LimitVerb::Monitor),
-        )
-        .expect("monitor exposes the caller-count bound");
-        assert_eq!(
-            callers.preparation(),
-            MonitorPreparationLimits {
-                value_occurrences: 9,
-                storage: 268_435_456
             }
         );
     }
@@ -2876,7 +2891,7 @@ mod outcome_tests {
             "{refusal}"
         );
         assert!(CommandLimits::replay().exposes(Setting::ReplayInputBytes));
-        assert!(!CommandLimits::analyze().exposes(Setting::MonitorPreparationCallers));
+        assert!(!CommandLimits::analyze().exposes(Setting::MonitorPreparationSteps));
     }
 
     /// FR-022-AC-13: FSL's typed diagnostic prints one line with the fixed

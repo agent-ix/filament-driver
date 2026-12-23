@@ -2,7 +2,7 @@
 //! The enforcement point for the caller's monitor plan preparation bounds
 //! (FR-003-AC-13, FR-003-AC-17).
 //!
-//! FSL carries `monitor.preparation_callers` and `monitor.preparation_storage`
+//! FSL carries `monitor.preparation_work` and `monitor.preparation_storage`
 //! in `CommandLimits`; the driver's own
 //! `filament_driver::monitor::prepare_monitor` does. This module converts the
 //! caller's bounds into that preparation and a reached bound back into
@@ -15,7 +15,7 @@ use fsl_command::command::{CommandLimits, PreparationBound, PreparationRefusal};
 pub fn driver_limits(caller: &CommandLimits) -> DriverLimits {
     let bounds = caller.preparation();
     DriverLimits {
-        value_occurrences: caller.preparation_callers(),
+        value_occurrences: u64::MAX,
         storage: bounds.storage,
     }
 }
@@ -30,16 +30,8 @@ pub fn refusal(
         match error {
             MonitorPreparationError::BoundedStop(filament_exact::Stop::ValueLimit {
                 limit: filament_exact::LimitKind::ValueOccurrences,
-                needed,
                 ..
-            }) => {
-                let actual = match needed {
-                    filament_exact::Needed::Exact(value)
-                    | filament_exact::Needed::AtLeast(value) => u128::from(*value),
-                    filament_exact::Needed::Unrepresentable => u128::MAX,
-                };
-                (PreparationBound::Callers, actual)
-            }
+            }) => return None,
             MonitorPreparationError::BoundedStop(filament_exact::Stop::Physical(
                 filament_exact::PhysicalStop::WorkspaceLimit { requested, .. },
             )) => {
@@ -69,7 +61,7 @@ mod tests {
 
     fn caller(storage: u64) -> CommandLimits {
         CommandLimits::monitor(MonitorPreparationLimits {
-            value_occurrences: u64::MAX,
+            work: u64::MAX,
             storage,
         })
     }
@@ -83,12 +75,8 @@ mod tests {
             (limits.value_occurrences, limits.storage),
             (u64::MAX, 268_435_456)
         );
-        let mut raised = caller(1);
-        raised
-            .set(Setting::MonitorPreparationCallers, 7)
-            .expect("monitor exposes its caller-count bound");
-        let limits = driver_limits(&raised);
-        assert_eq!((limits.value_occurrences, limits.storage), (7, 1));
+        let limits = driver_limits(&caller(1));
+        assert_eq!((limits.value_occurrences, limits.storage), (u64::MAX, 1));
     }
 
     /// FR-003-AC-17: a reached storage bound is FSL's typed refusal naming
@@ -115,19 +103,15 @@ mod tests {
     }
 
     /// Monitor preparation occurrence size is its own setting; other failures are no bound.
-    #[trace("TC-010", "FR-003-AC-12", "monitor-caller-count")]
+    #[trace("TC-010", "FR-003-AC-12")]
     #[test]
-    fn occurrence_size_is_its_own_setting_and_other_failures_are_no_bound() {
+    fn occurrence_stop_is_not_a_preparation_bound_and_other_failures_are_no_bound() {
         let size = MonitorPreparationError::BoundedStop(filament_exact::Stop::ValueLimit {
             limit: filament_exact::LimitKind::ValueOccurrences,
             bound: 9,
             needed: filament_exact::Needed::Exact(10),
         });
-        let refused = refusal(&size, &caller(1)).expect("value occurrence size is a bound");
-        assert_eq!(
-            refused.exceeded().setting(),
-            Setting::MonitorPreparationCallers
-        );
+        assert!(refusal(&size, &caller(1)).is_none());
         let cancelled = MonitorPreparationError::Cancelled(filament_exact::CancelCause::Requested);
         assert!(refusal(&cancelled, &caller(1)).is_none());
     }

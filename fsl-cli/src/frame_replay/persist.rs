@@ -108,7 +108,7 @@ pub(crate) fn persist_producer_pair(
             return Err(PersistenceError::Missing(field));
         }
     }
-    if !matches!(&wire.source, ReplaySource::Witness(_))
+    if !matches!(&*wire.source, ReplaySource::Witness(_))
         || !matches!(packet.source.as_ref(), Some(EnvelopeSource::Witness(_)))
     {
         return Err(PersistenceError::SourceFamily);
@@ -134,6 +134,8 @@ pub(crate) fn persist_producer_pair(
     let graph = WireGraph::read_package_bytes_bounded(wire.package.bytes(), &bounds, storage)?;
     let context = Context {
         graph: &graph,
+        bounds: &bounds,
+        storage,
         node_failure: RefCell::new(None),
     };
     let view = FrameTransport {
@@ -352,6 +354,8 @@ fn encode_to(
 
 struct Context<'a> {
     graph: &'a WireGraph,
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a StorageBudget,
     node_failure: RefCell<Option<WireIdError>>,
 }
 impl Context<'_> {
@@ -508,7 +512,7 @@ impl Serialize for Domain<'_> {
         let mut object = serializer.serialize_struct("DeclaredDomain", 3)?;
         object.serialize_field("domain", &DomainKeyView(self.0.domain(), self.1))?;
         object.serialize_field("kind", &kind)?;
-        object.serialize_field("bound", &Bound(self.0.bound()))?;
+        object.serialize_field("bound", &Bound(self.0.bound(), self.1))?;
         object.end()
     }
 }
@@ -534,7 +538,7 @@ impl Serialize for RequestView<'_> {
                 "producer frame request has non-frame members",
             ));
         }
-        let ReplaySource::Witness(source) = &wire.source else {
+        let ReplaySource::Witness(source) = &*wire.source else {
             return Err(S::Error::custom(
                 "producer capture requires original Witness source",
             ));
@@ -756,6 +760,18 @@ impl<T: std::fmt::Display> Serialize for Decimal<'_, T> {
     }
 }
 
+struct IntegerDecimal<'a>(&'a filament_exact::Integer, &'a Context<'a>);
+impl Serialize for IntegerDecimal<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let text = self
+            .0
+            .to_decimal_text(self.1.bounds, self.1.storage)
+            .map_err(S::Error::custom)?;
+        serializer.serialize_str(text.as_str())
+    }
+}
+
 struct DomainKeyView<'a>(&'a fsl_replay::DomainKey, &'a Context<'a>);
 impl Serialize for DomainKeyView<'_> {
     #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
@@ -791,7 +807,7 @@ impl Serialize for DomainKeyView<'_> {
     }
 }
 
-struct Bound<'a>(&'a fsl_replay::FiniteBound);
+struct Bound<'a>(&'a fsl_replay::FiniteBound, &'a Context<'a>);
 impl Serialize for Bound<'_> {
     #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -808,8 +824,8 @@ impl Serialize for Bound<'_> {
             }
             FiniteBound::IntegerRange(interval) => {
                 object.serialize_entry("kind", "integer_range")?;
-                object.serialize_entry("lower", &Decimal(interval.lower()))?;
-                object.serialize_entry("upper", &Decimal(interval.upper()))?;
+                object.serialize_entry("lower", &IntegerDecimal(interval.lower(), self.1))?;
+                object.serialize_entry("upper", &IntegerDecimal(interval.upper(), self.1))?;
             }
             FiniteBound::Variants { members } => {
                 object.serialize_entry("kind", "variants")?;
@@ -931,6 +947,16 @@ mod tests {
 
     use super::*;
 
+    fn owner() -> (Cancel, filament_exact::Bounds, StorageBudget) {
+        let cancel = Cancel::new();
+        let bounds = filament_exact::Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
+        let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 20);
+        (cancel, bounds, storage)
+    }
+
     #[test]
     #[trace("FR-026-AC-8")]
     fn bounded_wire_stop_remains_a_typed_capture_stop() {
@@ -954,18 +980,20 @@ mod tests {
         )
         .expect("published packet");
         let schema = super::super::schema_for("FrameWitnessPacket").expect("packet schema");
-        let node = NodeKey::new(
-            "example",
+        let (cancel, bounds, storage) = owner();
+        let node = NodeKey::construct(
+            "example".to_owned(),
             vec![
                 filament_exact::PathSegment::Text("App".to_owned()),
                 filament_exact::PathSegment::Text("check".to_owned()),
             ],
             0,
+            &bounds,
+            &storage,
         )
         .unwrap();
         let id = fsl_package_base::wire_id::structural_id(&node);
-        let graph = WireGraph::new([&id]).unwrap();
-        let cancel = Cancel::new();
+        let graph = WireGraph::new([&id], &bounds, &storage).unwrap();
 
         for (transcript, backend, wire_format) in [
             (
@@ -998,12 +1026,12 @@ mod tests {
             let bound = u64::try_from(transport.envelope.get().len()).unwrap();
             let limits = fsl_replay::ReplayLimits::default();
             assert!(matches!(
-                transport.packet(&graph, limits.with_input_bytes(bound - 1), &cancel),
+                transport.packet(&graph, limits.with_input_bytes(bound - 1), &bounds, &storage, &cancel),
                 Err(super::super::IntakeError::EnvelopeBound(error))
                     if error.actual == u128::from(bound) && error.bound == bound - 1
             ));
             let packet = transport
-                .packet(&graph, limits.with_input_bytes(bound), &cancel)
+                .packet(&graph, limits.with_input_bytes(bound), &bounds, &storage, &cancel)
                 .expect("the original encoded envelope fits at its exact bound");
             assert_eq!(packet.backend.as_deref(), Some(backend));
             let Some(EnvelopeSource::Witness(witness)) = packet.source else {
@@ -1095,16 +1123,21 @@ mod tests {
     #[test]
     #[trace("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn profile_and_domain_projection_preserves_original_order_and_full_keys() {
-        let node = NodeKey::new(
-            "codec",
+        let (cancel, bounds, storage) = owner();
+        let node = NodeKey::construct(
+            "codec".to_owned(),
             vec![filament_exact::PathSegment::Text("parameter".to_owned())],
             0,
+            &bounds,
+            &storage,
         )
         .unwrap();
         let id = fsl_package_base::wire_id::structural_id(&node);
-        let graph = WireGraph::new([&id]).unwrap();
+        let graph = WireGraph::new([&id], &bounds, &storage).unwrap();
         let context = Context {
             graph: &graph,
+            bounds: &bounds,
+            storage: &storage,
             node_failure: RefCell::new(None),
         };
         let profiles = [
@@ -1123,7 +1156,13 @@ mod tests {
                         path: vec![2, 0],
                     },
                     Some(DomainKind::Integer),
-                    FiniteBound::integer_range((-3_i64).into(), 9_i64.into()).unwrap(),
+                    FiniteBound::integer_range(
+                        (-3_i64).into(),
+                        9_i64.into(),
+                        &bounds,
+                        &storage,
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
             ),

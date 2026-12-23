@@ -71,17 +71,13 @@ impl ExternalProvider for SessionProvider {
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
         let answered = self.exchange(request, cancel);
-        output_admission.admit_output_materialization(
-            answered
-                .len()
-                .saturating_mul(std::mem::size_of::<ProviderAnswer>()),
+        output_admission.admit_projected_nodes(
+            u64::try_from(answered.len()).unwrap_or(u64::MAX),
         )?;
         for answer in &answered {
             if let ProviderVerdict::Refuted { counterexample } = &answer.verdict {
-                output_admission.admit_output_materialization(
-                    counterexample
-                        .len()
-                        .saturating_mul(std::mem::size_of::<Value>()),
+                output_admission.admit_projected_nodes(
+                    u64::try_from(counterexample.len()).unwrap_or(u64::MAX),
                 )?;
             }
         }
@@ -104,10 +100,10 @@ impl SessionProvider {
     )]
     fn exchange(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<Answered> {
         let Ok(mut guard) = self.session.lock() else {
-            return every_item(request, tool_failed(ToolFailure::Crash));
+            return every_item(request, || tool_failed(ToolFailure::Crash));
         };
         let Some(session) = guard.as_mut() else {
-            return every_item(request, tool_failed(ToolFailure::Crash));
+            return every_item(request, || tool_failed(ToolFailure::Crash));
         };
         let results = match session.invoke(ProcessProviderRequest {
             request,
@@ -123,8 +119,10 @@ impl SessionProvider {
                         let _ = cancel.poll();
                         Vec::new()
                     }
-                    TransportOutcome::TimedOut => every_item(request, ProviderVerdict::TimedOut),
-                    TransportOutcome::ToolFailure(cause) => every_item(request, tool_failed(cause)),
+                    TransportOutcome::TimedOut => every_item(request, || ProviderVerdict::TimedOut),
+                    TransportOutcome::ToolFailure(cause) => {
+                        every_item(request, || tool_failed(cause))
+                    }
                 };
             }
         };
@@ -180,9 +178,9 @@ fn answered_results(
                 ..
             }) => match capability_from_wire(capability_kind) {
                 Ok(kind) => kind,
-                Err(_) => return every_item(request, tool_failed(ToolFailure::MalformedBody)),
+                Err(_) => return every_item(request, || tool_failed(ToolFailure::MalformedBody)),
             },
-            _ => return every_item(request, tool_failed(ToolFailure::MalformedBody)),
+            _ => return every_item(request, || tool_failed(ToolFailure::MalformedBody)),
         };
         answered.push(Answered {
             index: RequestIndex::new(result.request_index),
@@ -200,14 +198,17 @@ fn tool_failed(cause: ToolFailure) -> ProviderVerdict {
 }
 
 #[implements("FR-006-AC-30", "FR-006-AC-31")]
-fn every_item(request: &ProviderRequest<'_>, verdict: ProviderVerdict) -> Vec<Answered> {
+fn every_item(
+    request: &ProviderRequest<'_>,
+    verdict: impl Fn() -> ProviderVerdict,
+) -> Vec<Answered> {
     request
         .items()
         .iter()
         .map(|item| Answered {
             index: item.index(),
             kind: item.kind(),
-            verdict: verdict.clone(),
+            verdict: verdict(),
             plugin_input: None,
         })
         .collect()
@@ -667,7 +668,7 @@ fn admitted_answers(request: &ProviderRequest<'_>, answered: Vec<Answered>) -> V
         Err(_) => {
             // Reject every received answer. If even the owner's routed indices
             // cannot account failure records, FSL fails the whole missing batch.
-            answers(every_item(request, tool_failed(ToolFailure::MalformedBody)))
+            answers(every_item(request, || tool_failed(ToolFailure::MalformedBody)))
                 .unwrap_or_default()
         }
     }

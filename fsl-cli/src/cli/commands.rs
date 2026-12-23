@@ -18,7 +18,13 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
         ExecutionEngine::Jit => ExecutionBackendChoice::Jit,
     };
     // Resolve the engine and admit its route before provider or clock I/O.
-    let selected = match command::preflight_execution(backend, &options.path, options.intake_limits)
+    let cancel = Cancel::new();
+    let selected = match command::preflight_execution(
+        backend,
+        &options.path,
+        options.intake_limits,
+        &cancel,
+    )
     {
         Ok(selected) => selected,
         Err(error) => return run_result(Err(error)),
@@ -351,6 +357,7 @@ pub(super) fn check_source(options: CheckOptions, format: OutputFormat) -> Comma
         models: options.model,
         libraries: options.libraries,
         limits,
+        deadline_ms: command::CheckInputs::default().deadline_ms,
         dependent_bytes: options.dependent_bytes,
         integer_division,
         extensions,
@@ -429,13 +436,25 @@ fn check_markdown_source(
         }),
         integer_division: integer_division.as_ref(),
     };
+    let bounds = filament_exact::Bounds::new(
+        fsl_foundation::setting::default_value_limits(),
+        cancel.clone(),
+    );
+    let context = fsl_eval::context::EvalContext::route_root(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
     match check_native_fences::<fsl_package_write::UseEmissionBudget>(
         &request,
         CheckLimits {
             spine: limits,
             ..CheckLimits::default()
         },
-        &cancel,
+        &context,
     ) {
         Ok(report) => CommandResult::document(OutcomeDocument::from_native_fences(report.value())),
         Err(failure) => {
@@ -1637,7 +1656,7 @@ fn replay_frame(
             &bounds,
             &storage,
         )?;
-        let packet = transport.packet(&graph, caller.replay, cancel)?;
+        let packet = transport.packet(&graph, caller.replay, &bounds, &storage, cancel)?;
         Ok::<_, crate::frame_replay::IntakeError>((wire, packet, bounds, storage, request_guard))
     };
     let (wire, packet, bounds, storage, shorter_deadline) = match intake() {
@@ -1765,10 +1784,7 @@ fn frame_codegen_refusal(
     }
     let cancelled = match &error {
         filament_driver::RetainedFrameReplayError::Cancelled(cause) => Some(*cause),
-        filament_driver::RetainedFrameReplayError::Preparation(refusal) => match refusal.as_ref() {
-            fsl_replay::FrameReplayPreparationRefusal::Cancelled(cause) => Some(*cause),
-            _ => None,
-        },
+        filament_driver::RetainedFrameReplayError::Preparation(_) => None,
         _ => None,
     };
     if let Some(cause) = cancelled {

@@ -84,7 +84,7 @@ fn cancellation_during_receive_preserves_the_original_monitor_prefix() {
             },
             RunLimits::default(),
             &CommandLimits::monitor(MonitorPreparationLimits {
-                value_occurrences: u64::MAX,
+                work: u64::MAX,
                 storage: 268_435_456,
             }),
             &cancel,
