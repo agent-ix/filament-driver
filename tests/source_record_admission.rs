@@ -10,12 +10,18 @@ use filament_driver::monitor::source_record::{
     SourceRecordAdmissionError, SourceRecordAdmissionErrorCode,
 };
 use filament_driver::monitor::MonitorPreparationLimits;
-use filament_exact::{CancelCause, PhysicalStop, Presence, Stop, StorageClass, ValueType};
+use filament_exact::{
+    Bounds, Cancel, CancelCause, PhysicalStop, Presence, Stop, StorageBudget, StorageClass,
+    ValueType,
+};
 use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
 use fsl_model_intake::package_input;
 use fsl_package_base::Emission;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+
 use ix_trace_rs::trace;
 
 #[path = "common/dependency_fixtures.rs"]
@@ -877,26 +883,44 @@ fn a_read_stop_has_code_stopped_and_a_join_stop_has_code_join() {
         SourceRecordAdmissionError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { .. }))
     ));
 
-    // The strict read's output stays live during the join, so the join is the last
-    // phase to need storage: the bound one under the least sufficient one stops there.
-    let (mut refused, mut enough) = (0_u64, JOIN_LIMITS.storage);
-    assert!(admit_with(&with_storage(enough)).is_ok());
-    while enough - refused > 1 {
-        let middle = refused + (enough - refused) / 2;
-        if admit_with(&with_storage(middle)).is_ok() {
-            enough = middle;
+    // Cancel on the n-th cancellation poll. Early polls belong to the strict read; the
+    // first poll count past it lands in the join, which must say `join`.
+    let at_poll = |poll: usize| {
+        let seen = Arc::new(AtomicUsize::new(0));
+        let holder = Arc::new(OnceLock::<Cancel>::new());
+        let (observer_seen, observer_holder) = (Arc::clone(&seen), Arc::downgrade(&holder));
+        let cancel = Cancel::observing(move || {
+            if observer_seen.fetch_add(1, Ordering::SeqCst) + 1 == poll {
+                if let Some(cancel) = observer_holder.upgrade().and_then(|h| h.get().cloned()) {
+                    cancel.cancel(CancelCause::Requested);
+                }
+            }
+        });
+        holder.set(cancel.clone()).expect("the holder is set once");
+        let owner = units::RequestOwner {
+            bounds: Bounds::new(
+                fsl_foundation::setting::default_value_limits(),
+                cancel.clone(),
+            ),
+            storage: StorageBudget::new(StorageClass::Workspace, JOIN_LIMITS.storage),
+            cancel,
+        };
+        admit_with(&owner).err().map(|error| error.code())
+    };
+    let past_the_read = |poll| at_poll(poll) != Some(SourceRecordAdmissionErrorCode::Stopped);
+    let (mut inside_read, mut past) = (0_usize, 1_000_000_usize);
+    assert!(past_the_read(past));
+    while past - inside_read > 1 {
+        let middle = inside_read + (past - inside_read) / 2;
+        if past_the_read(middle) {
+            past = middle;
         } else {
-            refused = middle;
+            inside_read = middle;
         }
     }
-    let error = admit_with(&with_storage(enough - 1))
-        .err()
-        .expect("one under the least sufficient storage stops");
-    assert_eq!(error.code(), SourceRecordAdmissionErrorCode::Join);
-    assert!(matches!(
-        error,
-        SourceRecordAdmissionError::Join(ExactTypeProjectionBoundedError::Stopped(Stop::Physical(
-            PhysicalStop::WorkspaceLimit { .. }
-        )))
-    ));
+    assert_eq!(
+        at_poll(past),
+        Some(SourceRecordAdmissionErrorCode::Join),
+        "the first cancellation after the strict read stops the join"
+    );
 }

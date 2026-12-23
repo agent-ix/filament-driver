@@ -25,10 +25,12 @@ exact `Layout`, or one typed first refusal.
 2. Observe the retained leases and live storage after each phase. Require every
    later phase to keep the earlier leases, lowering scratch to be released
    before layout, and the leases to live as long as the program or monitor.
-   Prepare at the smallest sufficient value-occurrence bound and one below it
-   (typed `ValueLimit` stop), at the smallest sufficient storage bound and one byte
-   below it (typed storage stop), and with a pre-cancelled `Deadline` and
-   `Requested` handle (the original cause, no program)
+   Exercise the one `Budget` that every phase shares: a value-occurrence bound
+   equal to a value's size admits it and a bound one below stops with a
+   `ValueLimit` cause; live storage reservations, released scratch and the smallest
+   sufficient storage bound behave as above and a bound below it stops with a
+   storage cause (budget unit tests); complete preparation with a pre-cancelled
+   `Deadline` and `Requested` handle returns the original cause and no program
    (FR-019-AC-2).
 3. Stop `admit_authority`, `identity_rows` and an adapter with a bound that is
    too small; omit the progress view; change the claim and observation

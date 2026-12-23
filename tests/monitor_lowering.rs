@@ -866,6 +866,8 @@ fn lowering_succeeds_at_the_exact_value_and_storage_bounds_and_stops_one_under()
     assert!(lowers(storage(exact_storage)).is_ok());
     assert!(matches!(
         lowers(storage(exact_storage - 1)),
-        Err(MonitorPreparationError::Storage { .. })
+        Err(MonitorPreparationError::BoundedStop(
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. })
+        ))
     ));
 }
