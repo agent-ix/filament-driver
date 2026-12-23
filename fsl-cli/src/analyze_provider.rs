@@ -10,6 +10,10 @@ use std::sync::{Arc, Mutex};
 
 use ix_trace_rs::implements;
 
+#[cfg(test)]
+#[path = "analyze_provider/provider_owner_adapter_tests.rs"]
+mod provider_owner_adapter_tests;
+
 use filament_checked::model::capability::Capability;
 use filament_driver::{ProcessProviderRequest, ProcessProviderSession as _, ProviderManifest};
 use filament_exact::Cancel;
@@ -142,6 +146,7 @@ fn answered_results(
     let backend = request.backend();
     let exec = request.exec();
     let package = PackageGraph::new(request.package().bytes(), exec.bounds(), exec.builder());
+    let route_exec = provider_route_exec(exec.bounds(), exec.builder());
     let mut answered: Vec<Answered> = request
         .items()
         .iter()
@@ -160,7 +165,7 @@ fn answered_results(
                 ),
             };
             let plugin_input = stopped_input.or_else(|| {
-                found.and_then(|_| owner_input(request, &results.items, item.index(), backend))
+                found.and_then(|_| owner_input(&route_exec, &results.items, item.index(), backend))
             });
             Answered {
                 index: item.index(),
@@ -201,6 +206,19 @@ fn answered_results(
     answered
 }
 
+/// Adapt the request's shared evaluator owners to FSL's result-entry reader.
+/// The cloned storage handle shares the same ledger, and `bounds` remains the
+/// exact request-owned value and cancellation handle.
+fn provider_route_exec<'a>(
+    bounds: &'a Bounds,
+    storage: &StorageBudget,
+) -> fsl_foundation::exec::Exec<'a> {
+    fsl_foundation::exec::Exec::route_root(
+        bounds,
+        fsl_foundation::exec::StorageOwner::new(storage.clone(), "storage.builder_bytes"),
+    )
+}
+
 #[implements("FR-006-AC-31")]
 fn tool_failed(cause: ToolFailure) -> ProviderVerdict {
     ProviderVerdict::ToolFailed { cause }
@@ -237,7 +255,7 @@ fn every_item(
     "FR-006-AC-15"
 )]
 fn owner_input(
-    request: &ProviderRequest<'_>,
+    route_exec: &fsl_foundation::exec::Exec<'_>,
     results: &[filament_driver::ProviderItemResult<ProcessProviderOutcome, String>],
     index: RequestIndex,
     backend: &BackendId,
@@ -302,7 +320,7 @@ fn owner_input(
         entry,
         index.get(),
         fsl_replay::planner::ProviderParty::ThirdParty,
-        request.exec(),
+        route_exec,
     ) {
         Ok(Ok(entry)) => entry,
         Ok(Err(refusal)) => {
