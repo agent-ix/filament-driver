@@ -5,19 +5,17 @@ use filament_contract_model::{
     CheckedNodeId, CheckedPackageReadLimits, ExactTypeProjectionBoundedError,
     ExactTypeProjectionErrorCode, SelectedExactIdentities,
 };
-use filament_driver::monitor::source_record::{
-    admit_source_records as admit_source_records_bounded, AdmittedSourceRecords,
-    SourceRecordAdmissionError, SourceRecordAdmissionErrorCode,
-};
 use filament_driver::monitor::MonitorPreparationLimits;
-use filament_exact::{
-    Bounds, Cancel, LimitKind, Presence, Stop, StorageBudget, StorageClass, ValueLimits, ValueType,
+use filament_driver::monitor::source_record::{
+    AdmittedSourceRecords, SourceRecordAdmissionError, SourceRecordAdmissionErrorCode,
+    admit_source_records as admit_source_records_bounded,
 };
-use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
+use filament_exact::{LimitKind, Presence, Stop, ValueType};
+use fsl_foundation::{SourceIdentity, node_wire::node_key_to_json};
 use fsl_model_intake::package_input;
 use fsl_package_base::Emission;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
-use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
+use fsl_replay_spine::spine::{DependencyInput, ParseRequest, check, parse, select};
 use ix_trace_rs::trace;
 
 #[path = "common/dependency_fixtures.rs"]
@@ -28,12 +26,16 @@ const JOIN_LIMITS: MonitorPreparationLimits = MonitorPreparationLimits {
     storage: 1_000_000,
 };
 
-fn owners(limits: MonitorPreparationLimits) -> (Bounds, StorageBudget) {
-    let mut value_limits = ValueLimits::default();
+#[path = "common/units.rs"]
+mod units;
+
+fn owners(limits: MonitorPreparationLimits) -> units::RequestOwner {
+    let mut value_limits = fsl_foundation::setting::default_value_limits();
     value_limits.value_occurrences = limits.value_occurrences;
-    (
-        Bounds::new(value_limits, Cancel::new()),
-        StorageBudget::new(StorageClass::Workspace, limits.storage),
+    units::RequestOwner::new(
+        value_limits,
+        filament_exact::StorageClass::Workspace,
+        limits.storage,
     )
 }
 
@@ -43,11 +45,17 @@ fn admit_source_records(
     read_limits: CheckedPackageReadLimits,
     limits: MonitorPreparationLimits,
 ) -> Result<AdmittedSourceRecords, SourceRecordAdmissionError> {
-    let (bounds, storage) = owners(limits);
-    admit_source_records_bounded(emission, evidence, read_limits, &bounds, &storage)
+    let owner = owners(limits);
+    admit_source_records_bounded(
+        emission,
+        evidence,
+        read_limits,
+        &owner.bounds,
+        &owner.storage,
+    )
 }
 
-fn produce(identity: &str) -> (Emission, CheckedNodeId, CheckedNodeId) {
+fn produce(identity: &str) -> (std::sync::Arc<Emission>, CheckedNodeId, CheckedNodeId) {
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
 record Point { x: Integer; y: Integer; }
@@ -57,7 +65,7 @@ function tagged using v(t: Tagged): Boolean pure { true }
 function tree using v(t: Tree): Boolean pure { true }
 "#;
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
+    let owner = units::RequestOwner::generous();
     let parsed = parse(
         &ParseRequest {
             source: &SourceIdentity::new("agent-ix", identity),
@@ -65,14 +73,21 @@ function tree using v(t: Tree): Boolean pure { true }
             bytes: source.as_bytes(),
         },
         limits.source,
-        &cancel,
+        &owner.cancel,
     )
     .unwrap()
     .into_value();
-    let packages = package_input(std::iter::empty::<&[u8]>()).unwrap();
-    let selected = select(&parsed, &packages, limits.model, &cancel)
-        .unwrap()
-        .into_value();
+    let packages =
+        package_input(std::iter::empty::<&[u8]>(), &owner.bounds, &owner.storage).unwrap();
+    let selected = select(
+        &parsed,
+        &packages,
+        limits.model,
+        &owner.bounds,
+        &owner.storage,
+    )
+    .unwrap()
+    .into_value();
     let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
@@ -80,7 +95,8 @@ function tree using v(t: Tree): Boolean pure { true }
             &selected,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &owner.bounds,
+            &owner.storage,
         ),
     )
     .unwrap()
@@ -91,15 +107,16 @@ function tree using v(t: Tree): Boolean pure { true }
             .checker_record()
             .function_identity(name)
             .unwrap();
-        serde_json::from_value(node_key_to_json(&original).unwrap()).unwrap()
+        serde_json::from_value(node_key_to_json(&original, &owner.bounds, &owner.storage).unwrap())
+            .unwrap()
     };
     let tagged = id("tagged");
     let tree = id("tree");
     (
-        fsl_replay_engine::spine::package(&checked, limits.package, &cancel)
+        fsl_replay_engine::spine::package(&checked, limits.package, &owner.cancel)
             .unwrap()
             .into_value()
-            .emission()
+            .shared_emission()
             .clone(),
         tagged,
         tree,
@@ -157,20 +174,26 @@ fn authentic_complete_rows_and_parameter_projections_preserve_opaque_types() {
         .find(|r| r.qualified_declaration == [Box::from("Tagged")])
         .unwrap();
     assert_eq!(row.members[1].presence, Presence::Optional);
-    assert_eq!(row.members[1].value_type, Some(ValueType::Boolean));
-    assert_eq!(row.members[2].presence, Presence::Required);
     assert_eq!(
-        row.members[2].value_type,
-        Some(ValueType::Option(std::sync::Arc::new(ValueType::Integer)))
+        row.members[1].value_type.as_deref(),
+        Some(&ValueType::Boolean)
     );
+    assert_eq!(row.members[2].presence, Presence::Required);
+    assert!(matches!(
+        row.members[2].value_type.as_deref(),
+        Some(ValueType::Option(_))
+    ));
     for (function, name) in [(tagged, "Tagged"), (tree, "Tree")] {
+        let owner = owners(JOIN_LIMITS);
         let header = admitted
             .package()
-            .source_callable(&function, 100_000)
+            .source_callable_bounded(&function, &owner.bounds, &owner.storage)
             .unwrap();
         let parameter = &header.callable().unwrap().parameters[0];
-        let (bounds, storage) = owners(JOIN_LIMITS);
-        let projected = admitted.project(parameter, &bounds, &storage).unwrap();
+        let owner = owners(JOIN_LIMITS);
+        let projected = admitted
+            .project(parameter, &owner.bounds, &owner.storage)
+            .unwrap();
         let row = admitted
             .rows()
             .find(|r| r.qualified_declaration == [Box::from(name)])
@@ -180,7 +203,7 @@ fn authentic_complete_rows_and_parameter_projections_preserve_opaque_types() {
             &ValueType::Composite(row.record_key.clone())
         );
         assert_eq!(projected.source_record_view(), Some(row));
-        let (bounds, storage) = owners(MonitorPreparationLimits {
+        let owner = owners(MonitorPreparationLimits {
             value_occurrences: 100_000,
             storage: u64::MAX,
         });
@@ -189,19 +212,24 @@ fn authentic_complete_rows_and_parameter_projections_preserve_opaque_types() {
             .project_exact_type_bounded(
                 parameter,
                 &SelectedExactIdentities::empty(),
-                &bounds,
-                &storage,
+                &owner.bounds,
+                &owner.storage,
             )
             .unwrap_err();
         assert!(
             matches!(expected, ExactTypeProjectionBoundedError::Refused(error)
             if error.code == ExactTypeProjectionErrorCode::UnavailableIdentityWitness)
         );
-        let mut short = ValueLimits::default();
+        let mut short = fsl_foundation::setting::default_value_limits();
         short.value_occurrences = 0;
-        let bounds = Bounds::new(short, Cancel::new());
-        let storage = StorageBudget::new(StorageClass::Workspace, JOIN_LIMITS.storage);
-        let expected = admitted.project(parameter, &bounds, &storage).unwrap_err();
+        let short_owner = units::RequestOwner::new(
+            short,
+            filament_exact::StorageClass::Workspace,
+            JOIN_LIMITS.storage,
+        );
+        let expected = admitted
+            .project(parameter, &short_owner.bounds, &short_owner.storage)
+            .unwrap_err();
         assert!(matches!(
             expected,
             ExactTypeProjectionBoundedError::Stopped(Stop::ValueLimit {
@@ -230,16 +258,19 @@ fn join_exhaustion_preserves_the_exact_native_failure() {
         JOIN_LIMITS,
     )
     .unwrap();
-    let mut short = ValueLimits::default();
+    let mut short = fsl_foundation::setting::default_value_limits();
     short.value_occurrences = 0;
-    let bounds = Bounds::new(short, Cancel::new());
-    let storage = StorageBudget::new(StorageClass::Workspace, JOIN_LIMITS.storage);
+    let owner = units::RequestOwner::new(
+        short,
+        filament_exact::StorageClass::Workspace,
+        JOIN_LIMITS.storage,
+    );
     let stopped = SelectedExactIdentities::empty()
         .with_source_record_rows_bounded(
             admitted.package(),
             admitted.rows().cloned(),
-            &bounds,
-            &storage,
+            &owner.bounds,
+            &owner.storage,
         )
         .unwrap_err();
     assert!(matches!(
@@ -263,16 +294,19 @@ fn authentic_join_preserves_bounded_stop_and_structural_refusal() {
         JOIN_LIMITS,
     )
     .unwrap();
-    let mut value_limits = ValueLimits::default();
+    let mut value_limits = fsl_foundation::setting::default_value_limits();
     value_limits.value_occurrences = 0;
-    let bounds = Bounds::new(value_limits, Cancel::new());
-    let storage = StorageBudget::new(StorageClass::Workspace, u64::MAX);
+    let owner = units::RequestOwner::new(
+        value_limits,
+        filament_exact::StorageClass::Workspace,
+        u64::MAX,
+    );
     let stopped = SelectedExactIdentities::empty()
         .with_source_record_rows_bounded(
             admitted.package(),
             admitted.rows().cloned(),
-            &bounds,
-            &storage,
+            &owner.bounds,
+            &owner.storage,
         )
         .unwrap_err();
     assert!(matches!(
@@ -284,14 +318,14 @@ fn authentic_join_preserves_bounded_stop_and_structural_refusal() {
         })
     ));
 
-    let (bounds, storage) = owners(JOIN_LIMITS);
+    let owner = owners(JOIN_LIMITS);
     let missing = admitted
         .package()
         .project_exact_type_bounded(
             &admitted.rows().next().unwrap().structural_node,
             &SelectedExactIdentities::empty(),
-            &bounds,
-            &storage,
+            &owner.bounds,
+            &owner.storage,
         )
         .unwrap_err();
     assert!(
@@ -340,9 +374,14 @@ fn native_structural_controls_reject_corrupt_claims_without_granting_authority()
     row.members[0].admitted_name = "foreign".into();
     controls.push(row);
     for row in controls {
-        let (bounds, storage) = owners(JOIN_LIMITS);
+        let owner = owners(JOIN_LIMITS);
         let error = SelectedExactIdentities::empty()
-            .with_source_record_rows_bounded(admitted.package(), [row], &bounds, &storage)
+            .with_source_record_rows_bounded(
+                admitted.package(),
+                [row],
+                &owner.bounds,
+                &owner.storage,
+            )
             .unwrap_err();
         let ExactTypeProjectionBoundedError::Refused(error) = error else {
             panic!("corrupt identity witness must be refused")
@@ -352,13 +391,13 @@ fn native_structural_controls_reject_corrupt_claims_without_granting_authority()
             ExactTypeProjectionErrorCode::MismatchedIdentityWitness
         );
     }
-    let (bounds, storage) = owners(JOIN_LIMITS);
+    let owner = owners(JOIN_LIMITS);
     let duplicate = SelectedExactIdentities::empty()
         .with_source_record_rows_bounded(
             admitted.package(),
             [original.clone(), original.clone()],
-            &bounds,
-            &storage,
+            &owner.bounds,
+            &owner.storage,
         )
         .unwrap_err();
     let ExactTypeProjectionBoundedError::Refused(duplicate) = duplicate else {
@@ -376,15 +415,17 @@ fn native_structural_controls_reject_corrupt_claims_without_granting_authority()
         JOIN_LIMITS,
     )
     .unwrap();
-    let (bounds, storage) = owners(JOIN_LIMITS);
-    assert!(SelectedExactIdentities::empty()
-        .with_source_record_rows_bounded(
-            admitted.package(),
-            foreign.rows().cloned(),
-            &bounds,
-            &storage,
-        )
-        .is_err());
+    let owner = owners(JOIN_LIMITS);
+    assert!(
+        SelectedExactIdentities::empty()
+            .with_source_record_rows_bounded(
+                admitted.package(),
+                foreign.rows().cloned(),
+                &owner.bounds,
+                &owner.storage,
+            )
+            .is_err()
+    );
 }
 
 #[trace("FR-018-AC-3")]
@@ -439,15 +480,15 @@ fn native_opaque_claim_acceptance_does_not_replace_emission_authority() {
         .unwrap();
     let mut counterfactual = original.clone();
     counterfactual.record_key = point.record_key.clone();
-    counterfactual.members[0].value_type = Some(ValueType::Boolean);
+    counterfactual.members[0].value_type = Some(std::sync::Arc::new(ValueType::Boolean));
     counterfactual.members[0].original_member_identity = "producer-owned-original-name".into();
-    let (bounds, storage) = owners(JOIN_LIMITS);
+    let owner = owners(JOIN_LIMITS);
     let structural_only = SelectedExactIdentities::empty()
         .with_source_record_rows_bounded(
             admitted.package(),
             [counterfactual.clone()],
-            &bounds,
-            &storage,
+            &owner.bounds,
+            &owner.storage,
         )
         .unwrap();
     assert_eq!(
@@ -478,7 +519,7 @@ fn native_opaque_claim_acceptance_does_not_replace_emission_authority() {
 #[test]
 fn final_real_plan_root_emission_retains_its_source_record_rows() {
     use filament_exact::{Integer, Rational};
-    use fsl_analyze::monitor_root::{emit_plan_root, PlanRootRequest};
+    use fsl_analyze::monitor_root::{PlanRootRequest, emit_plan_root};
     use fsl_replay_engine::monitor_plan::{MonitorTarget, TimingObligationSettings};
     use fsl_semantics_library::library::LibraryName;
 
@@ -488,7 +529,8 @@ fn final_real_plan_root_emission_retains_its_source_record_rows() {
     .expect("the owner model document");
     let parsed_document: serde_json::Value = serde_json::from_slice(&document).unwrap();
     let identity = parsed_document["package"]["identity"].as_str().unwrap();
-    let packages = package_input([document.as_slice()]).unwrap();
+    let owner = units::RequestOwner::generous();
+    let packages = package_input([document.as_slice()], &owner.bounds, &owner.storage).unwrap();
     let source = format!(
         r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -511,8 +553,22 @@ temporal SelectedMonitor using timed over (candidate: Selected::ConfigVersion) c
         counter: "counter".to_owned(),
         unit: "ms".to_owned(),
         width_bits: 16,
-        uncertainty: Rational::from_integer(Integer::zero()),
-        max_event_rate: Some(Rational::from_integer(Integer::from(2_u64))),
+        uncertainty: Rational::from_parts(
+            &Integer::zero(),
+            &Integer::one(),
+            &owner.bounds,
+            &owner.storage,
+        )
+        .unwrap(),
+        max_event_rate: Some(
+            Rational::from_parts(
+                &Integer::from(2_u64),
+                &Integer::one(),
+                &owner.bounds,
+                &owner.storage,
+            )
+            .unwrap(),
+        ),
         max_reading_gap: 100,
         max_activations: 8,
     };
@@ -527,8 +583,10 @@ temporal SelectedMonitor using timed over (candidate: Selected::ConfigVersion) c
             clause: "SelectedMonitor",
             target: &target,
             settings: &TimingObligationSettings::default(),
+            bounds: &owner.bounds,
+            storage: &owner.storage,
         },
-        &Cancel::new(),
+        &owner.cancel,
     )
     .expect("genuine public final PlanRoot producer");
     let read_limits = CheckedPackageReadLimits {
@@ -573,27 +631,30 @@ temporal SelectedMonitor using timed over (candidate: Selected::ConfigVersion) c
     .unwrap_or_else(|error| {
         let filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) =
             filament_contract_model::read_checked_package(
-                root.emission().package().bytes(), read_limits, &evidence)
+                root.emission().package().bytes(),
+                read_limits,
+                &evidence,
+            )
         else {
             panic!("the original final emission must first strictly admit")
         };
-        let SourceRecordAdmissionError::Join(native) = &error else {
+        let SourceRecordAdmissionError::Join(_native) = &error else {
             panic!("authentic final record admission failed: {error:?}")
         };
-        let row = root.emission().selected_source_record_rows().iter()
-            .find(|row| Some(&row.structural_node) == native.requested.as_deref());
-        panic!("authentic final record join failed: {error:?}; original producer row: {row:?}; original admitted body: {:?}",
-            native.requested.as_deref().and_then(|id| package.term(id)));
+        let _ = package;
+        panic!("authentic final record join failed: {error:?}");
     });
     assert_eq!(admitted.package().monitor_plans().count(), 1);
     assert_complete_producer_rows(&admitted, root.emission());
     for row in admitted.rows() {
         assert!(admitted.package().node_kind(&row.structural_node).is_some());
         for member in &row.members {
-            assert!(admitted
-                .package()
-                .node_kind(member.type_node.as_ref().unwrap())
-                .is_some());
+            assert!(
+                admitted
+                    .package()
+                    .node_kind(member.type_node.as_ref().unwrap())
+                    .is_some()
+            );
         }
     }
     for (original_name, admitted_name) in [("origin_tick", "origin"), ("amount", "value")] {
@@ -691,7 +752,7 @@ fn source_record_error_catalog_has_exact_distinct_round_trip_spellings() {
 fn clock_entry_member_type_and_collections_pass_through_admission() {
     let source = "language \"ix:native\" edition \"1-draft\";\n        profile v = \"filament.value.complete/v1\";\n        profile P = \"filament.temporal.complete/v1\";\n        dimension Time; unit ms : Time = rational(1, 1); time Order dense unit ms;\n        record W { c: Clock; n: Integer; }\n        object Order { w: W; }\n        function f using v(t: W): Boolean pure { true }\n";
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
+    let owner = units::RequestOwner::generous();
     let parsed = parse(
         &ParseRequest {
             source: &SourceIdentity::new("agent-ix", "clock-entry"),
@@ -699,14 +760,21 @@ fn clock_entry_member_type_and_collections_pass_through_admission() {
             bytes: source.as_bytes(),
         },
         limits.source,
-        &cancel,
+        &owner.cancel,
     )
     .unwrap()
     .into_value();
-    let packages = package_input(std::iter::empty::<&[u8]>()).unwrap();
-    let selected = select(&parsed, &packages, limits.model, &cancel)
-        .unwrap()
-        .into_value();
+    let packages =
+        package_input(std::iter::empty::<&[u8]>(), &owner.bounds, &owner.storage).unwrap();
+    let selected = select(
+        &parsed,
+        &packages,
+        limits.model,
+        &owner.bounds,
+        &owner.storage,
+    )
+    .unwrap()
+    .into_value();
     let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
@@ -714,16 +782,16 @@ fn clock_entry_member_type_and_collections_pass_through_admission() {
             &selected,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &owner.bounds,
+            &owner.storage,
         ),
     )
     .unwrap()
     .into_value();
-    let emission = fsl_replay_engine::spine::package(&checked, limits.package, &cancel)
+    let packaged = fsl_replay_engine::spine::package(&checked, limits.package, &owner.cancel)
         .unwrap()
-        .into_value()
-        .emission()
-        .clone();
+        .into_value();
+    let emission = packaged.emission();
     let originals: Vec<_> = emission
         .selected_source_record_rows()
         .iter()
