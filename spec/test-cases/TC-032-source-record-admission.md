@@ -12,8 +12,7 @@ relationships:
 
 Verify the independent [FR-018](../functional/FR-018-admit-source-record-witnesses.md)
 source-record component using authentic ordinary FSL source and native IR joins.
-No monitor Program, clock, complete closure or cumulative preparation allowance
-is inferred from this component.
+No monitor Program, clock or complete closure is inferred from this component.
 
 ## Test Procedure
 
@@ -24,7 +23,9 @@ is inferred from this component.
 2. Call the public driver component with the unmodified immutable Emission.
    Compare every complete native joined row with the original producer row:
    source identity/authority, qualified declaration, structural node, opaque
-   record key and every ordered member identity/name/presence/type node/value.
+   record key and every ordered member identity, name, presence, type node,
+   value type, member type and collection layer. Repeat for a record with a
+   clock entry.
 3. Also emit a genuine final PlanRoot containing ordinary source records via
    public FSL emit_plan_root. Add its original model document through the native
    IR evidence insertion API. Admit its untouched final emission and verify the
@@ -37,42 +38,29 @@ is inferred from this component.
    against the original native reader refusal.
 4. Read actual ordinary callable parameter IDs from the admitted package;
    project those parameter types through the driver owner. Compare native
-   Composite keys and complete source_record_view rows. Require native failure
-   without witnesses and with zero projection allowance. Drop the emission and
-   retain the owned native rows.
-5. Compare zero join allowance and zero reader byte allowance errors to the
-   complete original native owner payloads. Return no partial admitted owner.
+   Composite keys and complete source_record_view rows. Require a native refusal
+   without witnesses and a `WorkspaceLimit` stop with a zero storage budget.
+   Drop the emission and retain the owned native rows.
+5. Join the admitted rows through IR's native join with a zero storage budget,
+   then find the smallest storage bound at which the join completes. Run at that
+   bound and one unit below it, and with a cancelled request. Compare a zero
+   reader byte limit's error with the native reader's incomplete payload.
 6. Separately mutate cloned native rows as counterfactual structural controls:
    foreign source/declaration, missing/reordered members, wrong presence/type,
    empty original field name or wrong admitted name, duplicate rows, and rows from a genuine
    independently emitted foreign package. Exercise IR's native join directly.
    These controls cannot enter the public producer-authority API and confer no
    authentication on caller-created opaque keys or value types.
+7. Round-trip every error code through `as_str` and `from_code`, and reject
+   unknown and differently cased spellings.
 
 ## Expected Results
 
 The immutable producer rows join to their exact strict-reader package and
 project with their original opaque Exact keys and complete native record views.
 Required/optional presence stays independent of Option value type. Structural
-counterfactuals return native mismatch/conflict/unknown dispositions with work;
-reader/join operating stops retain their original native payloads. Complete
-monitor qualification remains Planned; no MemberId is invented for source
-records and no native success-work receipt is inferred for the join.
-
-
-## Qualification Status
-
-All seven production source-record admission tests execute successfully after
-adopting merged QSL-1741. The genuine final PlanRoot joins its complete final
-producer row set, currently 30 rows for this fixture, and compares every
-native row/member field without filtering generated records. Both generated
-binding renames (`origin_tick` to `origin`, `amount` to `value`) retain their
-original member identities and authentic producer type/value fields.
-
-The ordinary-source projections, original reader/join error payloads,
-structural counterfactuals, opaque-authority distinction and error catalog
-remain covered by the same target. This is source-record admission evidence,
-not complete IR-721 AC1 or generated executable-closure qualification.
-Whole-preparation work/storage limits, healthy Timed clock receipt and retained
-Program construction remain Planned; independent native limits are not combined into
-a fabricated success-work receipt.
+counterfactuals return native mismatch or conflict refusals. A storage bound
+that is too small stops with
+`Stop::Physical(PhysicalStop::WorkspaceLimit)` carrying that bound, and
+cancellation stops with its original cause. Neither returns a partial result.
+The join reports no work count, and no MemberId is invented for source records.

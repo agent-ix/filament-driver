@@ -20,7 +20,7 @@ substituting another engine.
 ## Inputs
 
 - The checked package and selected entries produced by the current request.
-- The selected AOT engine, preparation and accounting limits, cancellation
+- The selected AOT engine, preparation and value limits, cancellation
   input and caller-named build toolchain.
 
 ## Outputs
