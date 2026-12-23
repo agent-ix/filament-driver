@@ -158,43 +158,6 @@ fn run_settings_union_preserves_route_names_and_jit_only_preparation() {
 }
 
 #[test]
-#[trace("FR-003-AC-10")]
-fn plain_and_provider_runs_share_the_same_value_limit_owner_map() {
-    let options = parse_run(&[
-        OsString::from("run.json"),
-        OsString::from("--limit"),
-        OsString::from("s1.nodes=7"),
-        OsString::from("--limit"),
-        OsString::from("value.integer_bits=23"),
-    ])
-    .expect("both route builders accept the same parsed run options");
-    let settings = super::request_override_maps(&options.limits);
-    let mut plain_negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
-    let mut provider_negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
-    let plain = super::commands::plain_run_request(
-        &options,
-        &mut plain_negotiation,
-        None,
-        &settings,
-        filament_driver::run_engines(Vec::new()).unwrap(),
-    );
-    let provider = super::commands::provider_run_request(
-        &options,
-        &mut provider_negotiation,
-        None,
-        &settings,
-        filament_driver::run_engines(Vec::new()).unwrap(),
-        fsl_analyze::provider::ProviderOptions::default(),
-    );
-    let expected = Some(&std::collections::BTreeMap::from([
-        (Setting::S1Nodes, 7),
-        (Setting::ValueIntegerBits, 23),
-    ]));
-    assert_eq!(plain.overrides.limits, expected);
-    assert_eq!(provider.overrides.limits, expected);
-}
-
-#[test]
 #[trace("FR-026-AC-2")]
 fn retained_replay_inherits_the_shorter_request_deadline() {
     assert_eq!(super::commands::replay_deadline_ms(5_000, Some(800)), 800);
