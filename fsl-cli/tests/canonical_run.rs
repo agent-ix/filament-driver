@@ -96,7 +96,7 @@ fn plain_run_of_a_function_route_exits_zero() {
 }
 
 /// Plan compilation, initial-state admission and duplicate clocks use owner overrides.
-#[trace("FR-002-AC-27", "FR-003-AC-1", "FR-023-AC-5")]
+#[trace("FR-002-AC-27", "FR-002-AC-45", "FR-003-AC-1", "FR-023-AC-5")]
 #[test]
 fn canonical_run_overrides_reach_plan_stages_observations_accounting_and_clocks() {
     let directory = tempfile::tempdir().expect("fixture directory");
@@ -123,6 +123,10 @@ fn canonical_run_overrides_reach_plan_stages_observations_accounting_and_clocks(
     let control = cli(&path, &[]);
     assert_eq!(control.status.code(), Some(0), "{control:?}");
     assert_owner_parity(&path, &RequestOverrides::default(), &control);
+    // Not a function call, so `--stop-at-step` is ignored and the run is unchanged.
+    let ignored = cli(&path, &["--stop-at-step", "1"]);
+    assert_eq!(ignored.status.code(), Some(0), "{ignored:?}");
+    assert_eq!(document(&ignored), document(&control));
     let stages = BTreeMap::from([(Setting::S1InputBytes, 1)]);
     let observation = BTreeMap::from([(Setting::ObservationInputBytes, 1)]);
     for (setting, overrides) in [

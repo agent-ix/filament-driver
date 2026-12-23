@@ -9,7 +9,9 @@ use filament_contract_runtime::monitor::{FunctionId, Operation};
 use filament_driver::monitor::{
     lowering::lower_scalar_functions, MonitorPreparationError, MonitorPreparationLimits,
 };
-use filament_exact::{Cancel, CancelCause, OrderingOperator, StorageClass, ValueType};
+use filament_exact::{
+    Cancel, CancelCause, Needed, OrderingOperator, PhysicalStop, Stop, StorageClass, ValueType,
+};
 use fsl_foundation::{node_wire::node_key_to_json, SourceIdentity};
 use fsl_model_intake::package_input;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
@@ -538,18 +540,9 @@ fn independent_component_stops_and_package_scoping_remain_native() {
             },
             &Cancel::new()
         ),
-        Err(MonitorPreparationError::Storage { limit: 0, .. })
-    ));
-    assert!(matches!(
-        call(
-            MonitorPreparationLimits {
-                value_occurrences: u64::MAX,
-                storage: 0,
-                ..allowances()
-            },
-            &Cancel::new()
-        ),
-        Err(MonitorPreparationError::Storage { limit: 0, .. })
+        Err(MonitorPreparationError::BoundedStop(Stop::Physical(
+            PhysicalStop::WorkspaceLimit { bound: 0, .. }
+        )))
     ));
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
@@ -722,29 +715,29 @@ fn measured_component_storage_includes_native_constructor_reservations() {
         let middle = lower + (upper - lower) / 2;
         match invoke(middle) {
             Ok(_) => upper = middle,
-            Err(MonitorPreparationError::Storage {
-                limit,
-                consumed,
-                next,
-            }) => {
-                assert_eq!(limit, middle);
-                assert!(next > limit - consumed);
+            Err(MonitorPreparationError::BoundedStop(Stop::Physical(
+                PhysicalStop::WorkspaceLimit {
+                    bound, requested, ..
+                },
+            ))) => {
+                assert_eq!(bound, middle);
+                assert!(matches!(requested, Needed::Exact(bytes) if bytes > bound));
                 lower = middle + 1;
             }
             Err(other) => panic!("unexpected component storage stop: {other:?}"),
         }
     }
     assert!(lower > 0);
-    let Err(MonitorPreparationError::Storage {
-        limit,
-        consumed,
-        next,
-    }) = invoke(lower - 1)
+    let Err(MonitorPreparationError::BoundedStop(Stop::Physical(PhysicalStop::WorkspaceLimit {
+        bound,
+        requested,
+        ..
+    }))) = invoke(lower - 1)
     else {
         panic!("one-under measured component storage must return no tuple");
     };
-    assert_eq!(limit, lower - 1);
-    assert!(next > limit - consumed);
+    assert_eq!(bound, lower - 1);
+    assert!(matches!(requested, Needed::Exact(bytes) if bytes > bound));
     let (roots, functions, expressions) = invoke(lower).unwrap();
     assert_eq!(roots, vec![FunctionId(0)]);
     assert!(matches!(
@@ -854,7 +847,7 @@ fn lowering_succeeds_at_the_exact_value_and_storage_bounds_and_stops_one_under()
     assert!(matches!(
         lowers(values(exact_values - 1)),
         Err(MonitorPreparationError::BoundedStop(
-            filament_exact::Stop::ValueLimit { .. }
+            Stop::ValueLimit { .. }
         ))
     ));
 
@@ -866,8 +859,8 @@ fn lowering_succeeds_at_the_exact_value_and_storage_bounds_and_stops_one_under()
     assert!(lowers(storage(exact_storage)).is_ok());
     assert!(matches!(
         lowers(storage(exact_storage - 1)),
-        Err(MonitorPreparationError::BoundedStop(
-            filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. })
-        ))
+        Err(MonitorPreparationError::BoundedStop(Stop::Physical(
+            PhysicalStop::WorkspaceLimit { .. }
+        )))
     ));
 }
