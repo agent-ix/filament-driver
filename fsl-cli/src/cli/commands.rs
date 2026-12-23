@@ -440,13 +440,14 @@ fn check_markdown_source(
         fsl_foundation::setting::default_value_limits(),
         cancel.clone(),
     );
-    let context = fsl_eval::context::EvalContext::route_root(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-        fsl_eval::context::StorageSettings {
-            builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
-        },
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Workspace,
+        Setting::StorageBuilderBytes
+            .default_bound()
+            .expect("FSL publishes a default builder-storage bound"),
+    );
+    let context = fsl_analyze::analyze::document::EvalContext::route_root_with_owner(
+        &bounds, storage,
     );
     match check_native_fences::<fsl_package_write::UseEmissionBudget>(
         &request,
@@ -1939,6 +1940,14 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
             let error = command::RunError::new(Operation::Generate, *cause, Default::default());
             CommandResult::document(error.outcome_document())
         }
+        command::GenerateRunFailure::Stopped(stop) => generate_stopped(stop),
+        command::GenerateRunFailure::PackageItem(error) => match error {
+            command::GeneratePackageItemError::Stopped(stop) => generate_stopped(stop),
+            error => CommandResult::failure(
+                Category::InternalFailure,
+                format!("the generated package item could not be projected: {error}"),
+            ),
+        },
         command::GenerateRunFailure::OutputExists { path } => CommandResult::input_refusal(
             Operation::Generate,
             format!("the output directory already exists: {}", path.display()),
@@ -1963,9 +1972,20 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
     with_format(result, format)
 }
 
+fn generate_stopped(stop: filament_exact::Stop) -> CommandResult {
+    CommandResult::document(OutcomeDocument::from_stopped(
+        Operation::Generate,
+        fsl_foundation::diagnostic::Stopped::Kernel(stop),
+    ))
+}
+
 #[cfg(test)]
 #[path = "commands/replay_result_tests.rs"]
 mod replay_result_tests;
+
+#[cfg(test)]
+#[path = "commands/generate_stopped_tests.rs"]
+mod generate_stopped_tests;
 
 #[cfg(test)]
 #[allow(
