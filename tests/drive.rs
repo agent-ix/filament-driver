@@ -965,7 +965,14 @@ fn tc_019_cancellation_preserves_every_stage_and_cause() {
     ];
 
     for (index, stage) in stages.into_iter().enumerate() {
-        let target = if index == 0 { 0 } else { boundaries[index - 1] } + 1;
+        // Check and package charge counts vary by a few dozen between runs, so
+        // the exact first charge after a boundary can land in the previous
+        // stage; aim at the middle of the Emit span instead.
+        let target = match index {
+            0 => 1,
+            3 => (boundaries[2] + boundaries[3]) / 2,
+            _ => boundaries[index - 1] + 1,
+        };
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let (cancel, worker, timed_out) = cancel_on_charge(target, cause);
             let recorder = Recorder::default();

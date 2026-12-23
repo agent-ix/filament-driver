@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The driver's selected FSL execution engine (FR-004).
 
+use filament_eval::StopAtStep;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_command::outcome_format::outcome_document_bytes;
+use fsl_foundation::exec::{Exec, StorageOwner};
 use fsl_foundation::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::OutcomeDocument;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_replay_base::result::CauseCodecError;
-use fsl_replay_engine::spine::run;
-use fsl_replay_spine::spine::{Call, CallOutcome, DependencyInput, RunRefusal};
+use fsl_package_write::UseEmissionBudget;
+use fsl_replay_spine::spine::{Call, CallExecution, CallOutcome, DependencyInput, RunRefusal};
 use fsl_semantics_model::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
+
+/// The setting a stop at the request-owned storage budget names.
+const BUILDER_BYTES: &str = "storage.builder_bytes";
 
 /// The engine selected for one execution request.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -167,32 +172,39 @@ impl ExecutionFailure {
 /// command entry for linked JIT execution.
 #[implements("FR-004-AC-5", "FR-004-AC-10")]
 pub fn execute(request: ExecutionRequest<'_>) -> Result<ExecutionResult, ExecutionFailure> {
-    execute_using(request, |request, object_environment| {
-        run(fsl_replay_spine::spine::RunRequest {
-            unit: fsl_replay_spine::spine::compile::CompileUnit {
-                source: request.source.clone(),
-                package_name: request.package_name.to_owned(),
-                path: request.path,
-                bytes: request.bytes,
-            },
-            packages: request.packages,
-            dependencies: request.dependencies,
-            limits: request.limits,
-            call: &request.call,
-            objects: object_environment,
-            cancel: &request.cancel,
-            integer_division: request.integer_division,
-            profile_catalog: None,
-            execution: None,
-        })
-        .map(|execution| execution.outcome)
+    execute_using(request, |run_request, exec| {
+        fsl_replay_spine::spine::run_with_exec::<UseEmissionBudget>(run_request, exec)
     })
 }
 
+/// [`execute`], stopping before the evaluator dispatch `stop_at` names (the
+/// local `--stop-at-step` diagnostic). The injected stop is an incomplete
+/// outcome whose record carries the step count; the caller's cancellation
+/// handle is untouched.
+#[implements("FR-004-AC-10")]
+pub fn execute_stopping_at_step(
+    request: ExecutionRequest<'_>,
+    stop_at: StopAtStep,
+) -> Result<ExecutionResult, ExecutionFailure> {
+    execute_using(request, |run_request, exec| {
+        fsl_replay_spine::spine::run_with_stop_at_step::<UseEmissionBudget>(
+            run_request,
+            exec,
+            stop_at,
+        )
+    })
+}
+
+/// One request-owned `Bounds`, `StorageBudget` and `Cancel` serve the run and
+/// the outcome projection, so a stop the run raised and a stop the projection
+/// raises draw on the same ledger.
 #[implements("FR-004-AC-1")]
 fn execute_using(
     request: ExecutionRequest<'_>,
-    run: impl FnOnce(&ExecutionRequest<'_>, &ObjectEnvironment) -> Result<CallOutcome, Box<RunRefusal>>,
+    run: impl FnOnce(
+        fsl_replay_spine::spine::RunRequest<'_>,
+        &Exec<'_>,
+    ) -> Result<CallExecution, Box<RunRefusal>>,
 ) -> Result<ExecutionResult, ExecutionFailure> {
     if request.engine != ExecutionEngine::Interpreter {
         return Err(ExecutionFailure::UnsupportedEngine(request.engine));
@@ -202,8 +214,24 @@ fn execute_using(
         filament_exact::StorageClass::Workspace,
         request.call.storage.builder_bytes,
     );
+    let exec = Exec::route_root(&bounds, StorageOwner::new(storage.clone(), BUILDER_BYTES));
     let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
-    let mut outcome = run(&request, request.object_environment);
+    let mut run_request = fsl_replay_spine::spine::RunRequest::new(
+        fsl_replay_spine::spine::compile::CompileUnit {
+            source: request.source.clone(),
+            package_name: request.package_name.to_owned(),
+            path: request.path,
+            bytes: request.bytes,
+        },
+        request.packages,
+        request.dependencies,
+        request.limits,
+        &request.call,
+        request.object_environment,
+        &request.cancel,
+    );
+    run_request.integer_division = request.integer_division;
+    let mut outcome = run(run_request, &exec).map(|execution| execution.outcome);
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: request.limits.package.projected_nodes,
@@ -562,6 +590,69 @@ mod tests {
         let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
         OutcomeDocument::from_run(outcome, Some((&mut output_admission, &wire_limits)))
             .expect("FSL projects the direct test run within its caller-owned output budget")
+    }
+
+    /// Trace: FR-004-AC-1, the run and the projection share the request's one
+    /// cancellation handle and storage grant through the route root.
+    #[test]
+    fn run_and_projection_share_the_request_owner() {
+        let mut request = request(ExecutionEngine::default(), SpineLimits::default());
+        request.call.storage.builder_bytes = 123_456;
+        let cancel = request.cancel.clone();
+        let result = super::execute_using(request, |run_request, exec| {
+            assert_eq!(exec.storage().budget().bound(), 123_456);
+            assert_eq!(exec.storage().setting(), "storage.builder_bytes");
+            assert!(!exec.bounds().cancel().poll());
+            cancel.cancel(CancelCause::Requested);
+            assert!(
+                exec.bounds().cancel().poll(),
+                "the route root carries the request's own handle"
+            );
+            fsl_replay_spine::spine::run_with_exec::<fsl_package_write::UseEmissionBudget>(
+                run_request,
+                exec,
+            )
+        });
+        assert!(
+            matches!(result, Err(ExecutionFailure::Run { .. })),
+            "a cancelled request is a typed run refusal with its document"
+        );
+    }
+
+    /// Trace: FR-004-AC-10, the diagnostic stop is an incomplete outcome that
+    /// carries the step, repeats at the same step and never fires past the end.
+    #[test]
+    fn stopping_at_step_reports_a_reproducible_incomplete_record() {
+        use std::num::NonZeroU64;
+
+        let stop = |step: u64| {
+            let request = request(ExecutionEngine::default(), SpineLimits::default());
+            let cancel = request.cancel.clone();
+            let result = super::execute_stopping_at_step(
+                request,
+                filament_eval::StopAtStep {
+                    step: NonZeroU64::new(step).expect("steps are numbered from 1"),
+                    cause: CancelCause::Requested,
+                },
+            )
+            .expect("an injected stop is an incomplete outcome");
+            assert!(!cancel.poll(), "injection leaves the caller's handle alone");
+            result
+        };
+        let first = stop(1);
+        let CallOutcome::Incomplete(incomplete) = &first.outcome else {
+            panic!("step 1 stops the run: {:?}", first.outcome);
+        };
+        assert_eq!(incomplete.stop.steps, Some(1));
+        assert_eq!(incomplete.stop.position, None);
+        let CallOutcome::Incomplete(again) = stop(1).outcome else {
+            panic!("the same step stops again");
+        };
+        assert_eq!(again.stop, incomplete.stop);
+        assert!(matches!(
+            stop(u64::MAX).outcome,
+            CallOutcome::Completed(CallValue::Boolean(true))
+        ));
     }
 
     /// Trace: FR-004-AC-1, default interpreter result is returned unchanged.
