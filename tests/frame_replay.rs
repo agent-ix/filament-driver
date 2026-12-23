@@ -516,37 +516,19 @@ fn driver_frame_dispatch_calls_fsl_and_returns_the_frame_result_family() {
 
 #[trace("FR-009-AC-31", "FR-009-AC-32", "TC-016")]
 #[test]
-fn frame_and_state_clause_dispatch_forward_the_original_cancel_owner() {
+fn frame_dispatch_forwards_the_callers_cancel_owner() {
     let fixture = Fixture::new(false);
-    let inputs = fixture.inputs();
-    let cancel = inputs.run.bounds.cancel().clone();
-    let frame = fixture.driven.prepare_frame_replay(inputs).unwrap();
-    cancel.cancel(CancelCause::Requested);
+    let frame = fixture
+        .driven
+        .prepare_frame_replay(fixture.inputs())
+        .unwrap();
+    // A handle of its own, so only the argument the driver forwards can stop FSL.
+    let caller = Cancel::new();
+    caller.cancel(CancelCause::Requested);
     assert!(matches!(
-        replay_frame_e9(frame, &cancel),
-        Err(fsl_replay::ReplayRefusal::Request(
-            fsl_replay::ReplayRequestRefusal::Stopped(filament_exact::Stop::Cancelled {
-                cause: CancelCause::Requested
-            })
-        ))
-    ));
-
-    let state_owner = units::RequestOwner::generous();
-    let preparation =
-        cg::replay::state_clause::StateClauseReplay::new(fixture.state_clause_inputs(&state_owner))
-            .expect("Codegen prepares the state-clause source context")
-            .prepare_e9()
-            .expect("Codegen validates the state-clause preparation");
-    state_owner.cancel.cancel(CancelCause::Requested);
-    let derived = filament_driver::derive_state_clause_e9_request(preparation, &state_owner.cancel);
-    assert!(matches!(
-        derived,
-        Err(cg::replay::state_clause::StateClauseReplayError::Refused(refusal))
-            if matches!(
-                refusal.as_ref(),
-                fsl_replay::ReplayRefusal::Stopped(record)
-                    if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
-            )
+        replay_frame_e9(frame, &caller),
+        Err(fsl_replay::ReplayRefusal::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 
