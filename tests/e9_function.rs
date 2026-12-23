@@ -169,11 +169,13 @@ fn prepared_function() -> (
 #[test]
 fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
     let (request, owner) = prepared_function();
-    owner.cancel.cancel(CancelCause::Requested);
+    // A handle of its own, so only the argument the driver forwards can stop FSL.
+    let caller = filament_exact::Cancel::new();
+    caller.cancel(CancelCause::Requested);
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 1_000_000,
     });
-    let result = replay_function_e9(request, &mut output, &owner.cancel);
+    let result = replay_function_e9(request, &mut output, &caller);
     assert!(matches!(
         &result,
         Err(fsl_replay::ReplayRefusal::Stopped(record))

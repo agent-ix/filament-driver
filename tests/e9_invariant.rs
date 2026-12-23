@@ -198,13 +198,14 @@ fn driver_invariant_dispatch_calls_fsl_and_returns_the_clause_result_family() {
 #[trace("FR-009-AC-31", "TC-016")]
 #[test]
 fn driver_invariant_dispatch_stops_on_the_callers_cancel_owner() {
-    let (request, _owner) = invariant_fixture();
-    // A handle of its own, so only the argument the driver forwards can stop FSL.
-    let caller = filament_exact::Cancel::new();
-    caller.cancel(CancelCause::Requested);
+    let (request, owner) = invariant_fixture();
+    owner.cancel.cancel(CancelCause::Requested);
     assert!(matches!(
-        replay_invariant_e9(request, &caller),
-        Err(fsl_replay::ReplayRefusal::Stopped(record))
-            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        replay_invariant_e9(request, &owner.cancel),
+        Err(fsl_replay::ReplayRefusal::Request(
+            fsl_replay::ReplayRequestRefusal::Stopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ))
     ));
 }

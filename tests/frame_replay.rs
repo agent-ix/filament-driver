@@ -518,17 +518,18 @@ fn driver_frame_dispatch_calls_fsl_and_returns_the_frame_result_family() {
 #[test]
 fn frame_dispatch_forwards_the_callers_cancel_owner() {
     let fixture = Fixture::new(false);
-    let frame = fixture
-        .driven
-        .prepare_frame_replay(fixture.inputs())
-        .unwrap();
-    // A handle of its own, so only the argument the driver forwards can stop FSL.
-    let caller = Cancel::new();
+    let inputs = fixture.inputs();
+    let caller = inputs.run.bounds.cancel().clone();
+    let frame = fixture.driven.prepare_frame_replay(inputs).unwrap();
+    // The request's own handle: FSL sees it through the request bounds.
     caller.cancel(CancelCause::Requested);
     assert!(matches!(
         replay_frame_e9(frame, &caller),
-        Err(fsl_replay::ReplayRefusal::Stopped(record))
-            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        Err(fsl_replay::ReplayRefusal::Request(
+            fsl_replay::ReplayRequestRefusal::Stopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ))
     ));
 }
 
