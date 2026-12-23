@@ -25,6 +25,8 @@ mod dependency_fixtures;
 mod test_provider_path;
 #[path = "common/timed_analyze.rs"]
 mod timed_analyze;
+#[path = "../../tests/common/units.rs"]
+mod units;
 const RUN_REQUEST: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/frontend-run.json"
@@ -618,8 +620,8 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
 #[trace("TC-1262", "FR-287-AC-9")]
 #[test]
 fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
-    use filament_driver::{execute, ExecutionEngine, ExecutionRequest, ObjectEnvironment};
-    use fsl_command::command::{prepare_run, PreparedRun};
+    use filament_driver::{ExecutionEngine, ExecutionRequest, ObjectEnvironment, execute};
+    use fsl_command::command::{PreparedRun, prepare_run};
     let fixtures = std::path::Path::new(RUN_REQUEST)
         .parent()
         .expect("fixture directory");
@@ -763,7 +765,7 @@ fn request_byte_options_reach_owner_limits_and_compile_accepts_none() {
 #[trace("TC-1262", "FR-287-AC-9")]
 #[test]
 fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_providers() {
-    use fsl_command::command::{prepare_run, PreparedRun};
+    use fsl_command::command::{PreparedRun, prepare_run};
     use fsl_replay::{OutcomeDocument, OutcomeStage};
     use fsl_replay_spine::spine::ClauseRunSelection;
     let directory =
@@ -1117,9 +1119,10 @@ fn prove_document_equals_the_library_document() {
         serde_json::from_slice(&std::fs::read(&path).expect("the request")).unwrap();
     input["format"] = "native-prove/1".into();
     std::fs::write(&path, input.to_string()).expect("write native prove request");
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
     let library = fsl_command::command::prove_with_providers(
         &path,
-        &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
+        &mut negotiation,
         filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
@@ -1719,9 +1722,10 @@ fn timed_event_profile_cause_removed() {
             probability >= 0.9 [ eventually holds(c.value <= 3) ]\n\
           }\n",
     );
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
     let frontend_error = fsl_command::command::analyze_with_providers(
         &request.path(),
-        &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
+        &mut negotiation,
         filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
@@ -2981,9 +2985,10 @@ fn analyze_provider_limit_sets_the_request_deadline() {
 #[test]
 fn analyze_document_equals_the_library_document() {
     let request = AnalyzeRequest::new("parity", one_item("BelowThree"), serde_json::json!({}));
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
     let library = fsl_command::command::analyze_with_providers(
         &request.path(),
-        &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
+        &mut negotiation,
         filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
@@ -3371,8 +3376,8 @@ fn unsupported_result_refuses_during_check() {
 /// Emit a supported sequence result and give its element the package’s population type.
 /// This models an IR producer that can express a signature the source checker refuses.
 fn population_sequence_package(directory: &std::path::Path, models: &serde_json::Value) {
-    use fsl_package_base::wire_id::{resolve_operand_slots, write_operand_rows};
-    use serde_json::{json, Value};
+    use fsl_package_base::wire_id::write_operand_rows;
+    use serde_json::{Value, json};
 
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -3393,7 +3398,13 @@ function hasFleet using v(fleet: Population<M::Thing>[1]): Boolean pure { true }
             .expect("the supported source compiles");
     let mut package: Value =
         serde_json::from_slice(compiled.package_bytes()).expect("a checked package");
-    resolve_operand_slots(&mut package).expect("graph references resolve");
+    let owner = units::RequestOwner::generous();
+    fsl_package_base::wire_id::resolve_operand_slots_bounded(
+        &mut package,
+        &owner.bounds,
+        &owner.storage,
+    )
+    .expect("graph references resolve");
     let nodes = package["semantic_graph"]["nodes"]
         .as_array_mut()
         .expect("the node table");
@@ -3417,7 +3428,7 @@ function hasFleet using v(fleet: Population<M::Thing>[1]): Boolean pure { true }
 #[trace("TC-1705", "FR-650-AC-6")]
 #[test]
 fn unsupported_package_result_refuses_at_call() {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     let directory = tempfile::tempdir().expect("a request folder");
     let models = json!([{"format": "semantic-ir/2.0.0", "source": {"file": POPULATION_MODEL,
@@ -3457,7 +3468,7 @@ fn unsupported_package_result_refuses_at_call() {
 /// rendered by the core library from the same document the CLI writes, with
 /// the header operation replaced by the invoked command `run`.
 fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
-    use fsl_command::command::{prepare_run, PreparedRun};
+    use fsl_command::command::{PreparedRun, prepare_run};
     use fsl_replay::{OutcomeDocument, OutcomeStage};
     use fsl_replay_spine::spine::ClauseRunSelection;
     let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
@@ -3476,12 +3487,14 @@ fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
     let document =
         OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [(name.as_str(), &report)])
             .expect("the core producer's document");
+    let owner = units::RequestOwner::generous();
     let rendered = fsl_inspect::render_outcome(
         &document,
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
         fsl_replay_base::limits::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        &owner.bounds,
+        &owner.storage,
     )
     .expect("the FR-865 rendering")
     .into_value()
@@ -3499,11 +3512,11 @@ fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
 fn core_check_text(source_path: &str) -> String {
     use fsl_replay::OutcomeDocument;
     use fsl_replay_base::limits::spine_limits::SpineLimits;
-    use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
+    use fsl_replay_spine::spine::{DependencyInput, ParseRequest, check, parse, select};
     let bytes = std::fs::read(source_path).expect("the check source");
     let source = fsl_foundation::SourceIdentity::new("filament", source_path);
     let limits = SpineLimits::default();
-    let cancel = filament_exact::Cancel::new();
+    let owner = units::RequestOwner::generous();
     let parsed = parse(
         &ParseRequest {
             source: &source,
@@ -3511,14 +3524,22 @@ fn core_check_text(source_path: &str) -> String {
             bytes: &bytes,
         },
         limits.source,
-        &cancel,
+        &owner.cancel,
     )
     .expect("parse")
     .into_value();
-    let packages = fsl_model_intake::package_input(Vec::<&[u8]>::new()).expect("no models");
-    let selected = select(&parsed, &packages, limits.model, &cancel)
-        .expect("select")
-        .into_value();
+    let packages =
+        fsl_model_intake::package_input(Vec::<&[u8]>::new(), &owner.bounds, &owner.storage)
+            .expect("no models");
+    let selected = select(
+        &parsed,
+        &packages,
+        limits.model,
+        &owner.bounds,
+        &owner.storage,
+    )
+    .expect("select")
+    .into_value();
     let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
@@ -3526,7 +3547,8 @@ fn core_check_text(source_path: &str) -> String {
             &selected,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &owner.bounds,
+            &owner.storage,
         ),
     );
     let document = OutcomeDocument::from_check(&checked);
@@ -3535,7 +3557,8 @@ fn core_check_text(source_path: &str) -> String {
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
         fsl_replay_base::limits::RenderLimits::default(),
-        &cancel,
+        &owner.bounds,
+        &owner.storage,
     )
     .expect("the FR-865 rendering")
     .into_value()
@@ -3931,7 +3954,12 @@ object_types:
     let account = cwd.join("bundle/spec/account.md");
     let paths = ["spec/spec.md", "spec/account.md"];
     for (clause, success) in [("self.account_id > 0", true), ("self.unknown > 0", false)] {
-        std::fs::write(&account, format!("---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n\n## Invariants\n\n### positive\n\n```filament\n{clause}\n```\n"))?;
+        std::fs::write(
+            &account,
+            format!(
+                "---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n\n## Invariants\n\n### positive\n\n```filament\n{clause}\n```\n"
+            ),
+        )?;
         let output = Command::new(FSL)
             .current_dir(cwd)
             .args([
