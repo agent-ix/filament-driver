@@ -2000,6 +2000,10 @@ fn generate_stopped(stop: filament_exact::Stop) -> CommandResult {
 mod replay_result_tests;
 
 #[cfg(test)]
+#[path = "commands/replay_result_regression_tests.rs"]
+mod replay_result_regression_tests;
+
+#[cfg(test)]
 #[path = "commands/generate_stopped_tests.rs"]
 mod generate_stopped_tests;
 
