@@ -10,11 +10,9 @@ use std::ffi::OsString;
 #[test]
 #[trace("FR-003-AC-10")]
 fn request_overrides_preserve_the_canonical_unified_setting_keys() {
-    let overrides = LimitOverrides::parse(&[
-        "s1.nodes=7".to_owned(),
-        "value.integer_bits=23".to_owned(),
-    ])
-    .expect("FSL parses canonical stage and value settings");
+    let overrides =
+        LimitOverrides::parse(&["s1.nodes=7".to_owned(), "value.integer_bits=23".to_owned()])
+            .expect("FSL parses canonical stage and value settings");
 
     assert_eq!(
         super::request_override_maps(&overrides),

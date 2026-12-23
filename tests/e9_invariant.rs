@@ -12,7 +12,6 @@ use filament_driver::{
     build_registry, drive, replay_invariant_e9, CompileInput, FslCg, GenerationInput,
     ReplayE9Result,
 };
-use filament_exact::Cancel;
 use fsl_foundation::exec::{Exec, StorageOwner};
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
@@ -26,7 +25,10 @@ use serde_json::json;
 #[path = "common/units.rs"]
 mod units;
 
-fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
+fn invariant_fixture() -> (
+    cg::replay::e9::StateClauseReplayRequest,
+    units::RequestOwner,
+) {
     let source = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel M = \"driver/model\";\ninvariant Positive using v on M::Base at current { self.balance >= 1 }\n";
     let domain = json!({
         "contractVersion": "2.0.0",
@@ -51,8 +53,8 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
     .to_string()
     .into_bytes();
     let owner = units::RequestOwner::generous();
-    let bounds = std::sync::Arc::new(owner.bounds);
-    let storage = std::sync::Arc::new(owner.storage);
+    let bounds = std::sync::Arc::new(owner.bounds.clone());
+    let storage = std::sync::Arc::new(owner.storage.clone());
     let packages = fsl_model_intake::package_input([domain.as_slice()], &bounds, &storage).unwrap();
     let driven = drive(
         &FslCg,
@@ -175,18 +177,19 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
         obligation_identity,
     })
     .unwrap();
-    replay
+    let request = replay
         .prepare_e9()
         .unwrap()
         .with_derived_witness(Ok(None))
-        .unwrap()
+        .unwrap();
+    (request, owner)
 }
 
 #[trace("FR-009-AC-31", "TC-016")]
 #[test]
 fn driver_invariant_dispatch_calls_fsl_and_returns_the_clause_result_family() {
-    let request = invariant_fixture();
-    let result =
-        replay_invariant_e9(request, &Cancel::new()).expect("FSL receives the invariant request");
+    let (request, owner) = invariant_fixture();
+    let result = replay_invariant_e9(request, &owner.cancel)
+        .expect("FSL receives the invariant request");
     assert!(matches!(result, ReplayE9Result::StateClause(_)));
 }

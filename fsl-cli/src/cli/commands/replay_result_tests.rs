@@ -5,7 +5,7 @@ use fsl_replay::OutcomeDocument;
 use fsl_replay_base::outcome::label::Operation;
 use ix_trace_rs::trace;
 
-use super::{replay_success_result, OutputFormat};
+use super::{OutputFormat, replay_success_result};
 
 #[test]
 #[trace("FR-026-AC-1")]

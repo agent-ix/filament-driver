@@ -15,7 +15,7 @@ use filament_contract_codegen::{
 };
 use filament_contract_model::{ClauseId, ClauseRef, RequirementRef, SourceSpan};
 use filament_driver::{replay_function_e9, ReplayE9Result};
-use filament_exact::{Cancel, CancelCause, ValueLimits};
+use filament_exact::{CancelCause, ValueLimits};
 use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay_base::bounds::ReplayLimits;
@@ -70,7 +70,10 @@ fn harness(identity: &KaniObligationIdentity) -> KaniObligationHarness {
     }
 }
 
-fn prepared_function() -> filament_contract_codegen::replay::e9::FunctionReplayRequest {
+fn prepared_function() -> (
+    filament_contract_codegen::replay::e9::FunctionReplayRequest,
+    units::RequestOwner,
+) {
     let invocation = InvocationDocumentRef {
         authority: "driver".to_owned(),
         identity: "invocation".to_owned(),
@@ -126,8 +129,8 @@ fn prepared_function() -> filament_contract_codegen::replay::e9::FunctionReplayR
         invocation,
         function_observation: Some(observation),
         dependencies: Vec::new(),
-        bounds: std::sync::Arc::new(owner.bounds),
-        storage: std::sync::Arc::new(owner.storage),
+        bounds: std::sync::Arc::new(owner.bounds.clone()),
+        storage: std::sync::Arc::new(owner.storage.clone()),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         declared_domains: Vec::new(),
@@ -156,21 +159,21 @@ fn prepared_function() -> filament_contract_codegen::replay::e9::FunctionReplayR
         16,
     )
     .unwrap();
-    package
+    let request = package
         .prepare_counterexample(&harness(&identity), &playback)
-        .unwrap()
+        .unwrap();
+    (request, owner)
 }
 
 #[trace("FR-009-AC-31", "TC-016")]
 #[test]
 fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
-    let request = prepared_function();
-    let cancel = Cancel::new();
-    cancel.cancel(CancelCause::Requested);
+    let (request, owner) = prepared_function();
+    owner.cancel.cancel(CancelCause::Requested);
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 1_000_000,
     });
-    let result = replay_function_e9(request, &mut output, &cancel);
+    let result = replay_function_e9(request, &mut output, &owner.cancel);
     assert!(matches!(
         &result,
         Err(fsl_replay::ReplayRefusal::Stopped(record))
@@ -181,7 +184,8 @@ fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 1_000_000,
     });
-    let result = replay_function_e9(prepared_function(), &mut output, &Cancel::new());
+    let (request, owner) = prepared_function();
+    let result = replay_function_e9(request, &mut output, &owner.cancel);
     assert!(
         matches!(result, Ok(ReplayE9Result::Function(_))),
         "{result:?}"
