@@ -7,7 +7,6 @@ use std::process::{Command, Output};
 use filament_driver::{
     execute, ExecutionEngine, ExecutionFailure, ExecutionRequest, ObjectEnvironment,
 };
-use filament_exact::Cancel;
 use filament_exact::{Integer, Value};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
@@ -22,6 +21,8 @@ use ix_trace_rs::trace;
 
 #[path = "common/requests.rs"]
 mod requests;
+#[path = "../../tests/common/units.rs"]
+mod units;
 
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
 
@@ -72,7 +73,7 @@ fn expected(document: &OutcomeDocument) -> (Vec<u8>, i32) {
 fn library_check(path: &str, bytes: &[u8]) -> OutcomeDocument {
     let source = SourceIdentity::new("filament", path);
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
+    let owner = units::RequestOwner::generous();
     let packages = fsl_model_intake::ModelPackageInput::new();
     let parsed = match parse(
         &ParseRequest {
@@ -81,12 +82,18 @@ fn library_check(path: &str, bytes: &[u8]) -> OutcomeDocument {
             bytes,
         },
         limits.source,
-        &cancel,
+        &owner.cancel,
     ) {
         Ok(parsed) => parsed,
         Err(failure) => return OutcomeDocument::from_check(&Err(failure)),
     };
-    let models = match select(parsed.value(), &packages, limits.model, &cancel) {
+    let models = match select(
+        parsed.value(),
+        &packages,
+        limits.model,
+        &owner.bounds,
+        &owner.storage,
+    ) {
         Ok(models) => models,
         Err(failure) => return OutcomeDocument::from_check(&Err(failure)),
     };
@@ -97,7 +104,8 @@ fn library_check(path: &str, bytes: &[u8]) -> OutcomeDocument {
             models.value(),
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &owner.bounds,
+            &owner.storage,
         ),
     ))
 }
@@ -105,7 +113,7 @@ fn library_check(path: &str, bytes: &[u8]) -> OutcomeDocument {
 fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
     let source = SourceIdentity::new("filament", path);
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
+    let owner = units::RequestOwner::generous();
     let packages = fsl_model_intake::ModelPackageInput::new();
     let parsed = match parse(
         &ParseRequest {
@@ -114,12 +122,18 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
             bytes,
         },
         limits.source,
-        &cancel,
+        &owner.cancel,
     ) {
         Ok(parsed) => parsed,
         Err(failure) => return OutcomeDocument::from_package(&Err(failure)),
     };
-    let models = match select(parsed.value(), &packages, limits.model, &cancel) {
+    let models = match select(
+        parsed.value(),
+        &packages,
+        limits.model,
+        &owner.bounds,
+        &owner.storage,
+    ) {
         Ok(models) => models,
         Err(failure) => return OutcomeDocument::from_package(&Err(failure)),
     };
@@ -130,7 +144,8 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
             models.value(),
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &owner.bounds,
+            &owner.storage,
         ),
     ) {
         Ok(checked) => checked,
@@ -139,7 +154,7 @@ fn library_package(path: &str, bytes: &[u8]) -> OutcomeDocument {
     let packaged = package::<fsl_package_write::UseEmissionBudget>(
         checked.value(),
         PackageEmissionLimits::default(),
-        &cancel,
+        &owner.cancel,
     );
     let document = OutcomeDocument::from_package(&packaged);
     // FSL FR-286 "Compile results": a compile success carries the `packaged`
@@ -168,6 +183,7 @@ fn library_execute_with_law(
 ) -> OutcomeDocument {
     let packages = fsl_model_intake::ModelPackageInput::new();
     let dependencies = DependencyInput::default();
+    let owner = units::RequestOwner::generous();
     let request = ExecutionRequest {
         source: SourceIdentity::new("filament", path),
         package_name: path,
@@ -180,6 +196,7 @@ fn library_execute_with_law(
             function: function.to_owned(),
             arguments,
             accounting: fsl_foundation::setting::default_value_limits(),
+            storage: Default::default(),
             supplied: SuppliedLimits::default(),
             backend: Default::default(),
             clocks: Default::default(),
@@ -190,7 +207,7 @@ fn library_execute_with_law(
         },
         integer_division,
         object_environment: &ObjectEnvironment::default(),
-        cancel: Cancel::new(),
+        cancel: owner.cancel,
         engine: ExecutionEngine::Interpreter,
     };
     match execute(request) {
@@ -348,16 +365,18 @@ fn binary_run_equals_the_library_run_under_each_integer_division_law() {
     use fsl_semantics_value::value::DefinitionRole;
     let (_directory, path) = source_file("division", DIVISION_SOURCE);
     let source_path = std::fs::canonicalize(&path).expect("existing source");
-    let arguments = vec![
-        CallArgument {
-            parameter: "a".to_owned(),
-            value: Value::Integer(Integer::from(-7_i64)),
-        },
-        CallArgument {
-            parameter: "b".to_owned(),
-            value: Value::Integer(Integer::from(3_i64)),
-        },
-    ];
+    let arguments = || {
+        vec![
+            CallArgument {
+                parameter: "a".to_owned(),
+                value: Value::Integer(Integer::from(-7_i64)),
+            },
+            CallArgument {
+                parameter: "b".to_owned(),
+                value: Value::Integer(Integer::from(3_i64)),
+            },
+        ]
+    };
     for (law, role, expected_value) in [
         ("floor", DefinitionRole::IntegerDivisionFloor, "-3"),
         (
@@ -383,7 +402,7 @@ fn binary_run_equals_the_library_run_under_each_integer_division_law() {
             &path,
             DIVISION_SOURCE.as_bytes(),
             "q",
-            arguments.clone(),
+            arguments(),
             Some(admitted),
         );
         let output = fsl(&["run", &request.1]);

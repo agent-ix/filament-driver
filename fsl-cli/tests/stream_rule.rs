@@ -255,7 +255,7 @@ fn each_operation_accepts_its_exact_command_limit_set() {
 
     let directory = empty_directory();
     let monitor = CommandLimits::monitor(MonitorPreparationLimits {
-        value_occurrences: 1,
+        work: 1,
         storage: 1,
     });
     let operations = [

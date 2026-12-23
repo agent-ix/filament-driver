@@ -10,7 +10,6 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use filament_exact::Cancel;
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_replay::OutcomeDocument;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
@@ -19,6 +18,9 @@ use fsl_replay_spine::spine::{
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+
+#[path = "../../tests/common/units.rs"]
+mod units;
 
 #[path = "common/test_provider_path.rs"]
 mod test_provider_path;
@@ -503,10 +505,16 @@ fn check_markdown_limit_message_carries_no_debug() {
         extensions: None,
         integer_division: None,
     };
+    let owner = units::RequestOwner::generous();
+    let mut context = fsl_replay_spine::route::route_ctx_with_owner(
+        &owner.bounds,
+        owner.storage.clone(),
+        &owner.cancel,
+    );
     let Err(failure) = check_native_fences::<fsl_package_write::UseEmissionBudget>(
         &request,
         CheckLimits::default(),
-        &Cancel::new(),
+        &mut context,
     ) else {
         panic!("the extraction line limit refuses the document");
     };
@@ -609,11 +617,17 @@ fn counter_claim_occurrence(directory: &Path, claim: &str) -> String {
     .expect("the counter compiles to a checked package");
     let admitted = fsl_command::checked_handoff::compile(&directory.join(&handoff))
         .expect("the emitted handoff strictly reads back");
-    fsl_command::command::GeneratePackageRequirementRows::new(admitted.admitted())
-        .claim_context(claim)
+    let owner = units::RequestOwner::generous();
+    let rows = fsl_command::command::GeneratePackageRequirementRows::new(
+        admitted.admitted(),
+        &owner.bounds,
+        &owner.storage,
+    );
+    rows.claim_context(claim)
         .expect("the claim resolves in the package")
         .occurrence()
-        .to_string()
+        .render(&owner.bounds, &owner.storage)
+        .expect("the owner renders the exact occurrence")
 }
 
 /// Every string a JSON document holds, one per line.

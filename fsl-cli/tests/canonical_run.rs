@@ -70,12 +70,7 @@ fn source(file: &str) -> Value {
 }
 
 /// Plan compilation, initial-state admission and duplicate clocks use owner overrides.
-#[trace(
-    "FR-002-AC-27",
-    "FR-003-AC-1",
-    "FR-023-AC-5",
-    "bounded-execution-retired-accounting"
-)]
+#[trace("FR-002-AC-27", "FR-003-AC-1", "FR-023-AC-5")]
 #[test]
 fn canonical_run_overrides_reach_plan_stages_observations_accounting_and_clocks() {
     let directory = tempfile::tempdir().expect("fixture directory");

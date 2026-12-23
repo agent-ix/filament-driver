@@ -18,7 +18,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use filament_driver::{execute, ExecutionEngine, ExecutionRequest, ObjectEnvironment};
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::diagnostic::Code;
@@ -37,6 +36,9 @@ mod test_provider_path;
 
 #[path = "common/jit_execution.rs"]
 mod jit_execution;
+
+#[path = "../../tests/common/units.rs"]
+mod units;
 
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),
@@ -519,6 +521,7 @@ fn machine_run_writes_the_canonical_fsl_outcome() {
 
     let packages = fsl_model_intake::ModelPackageInput::new();
     let dependencies = DependencyInput::default();
+    let owner = units::RequestOwner::generous();
     let source_bytes = std::fs::read(SOURCE).expect("read source fixture");
     let request = ExecutionRequest {
         source: SourceIdentity::new("issuer", "document"),
@@ -532,6 +535,7 @@ fn machine_run_writes_the_canonical_fsl_outcome() {
             function: "yes".to_owned(),
             arguments: Vec::new(),
             accounting: fsl_foundation::setting::default_value_limits(),
+            storage: Default::default(),
             supplied: SuppliedLimits::default(),
             backend: Default::default(),
             clocks: Default::default(),
@@ -542,7 +546,7 @@ fn machine_run_writes_the_canonical_fsl_outcome() {
         },
         integer_division: None,
         object_environment: &ObjectEnvironment::default(),
-        cancel: Cancel::new(),
+        cancel: owner.cancel,
         engine: ExecutionEngine::Interpreter,
     };
     let result = execute(request).expect("obtain typed FSL result");

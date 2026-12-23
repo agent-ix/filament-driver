@@ -30,6 +30,8 @@ use ix_trace_rs::trace;
 
 #[path = "common/requests.rs"]
 mod requests;
+#[path = "../../tests/common/units.rs"]
+mod units;
 
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
 const SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ir608-run.fsl");
@@ -337,7 +339,7 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
     let limits = SpineLimits::default();
     let dependencies = DependencyInput::default();
     let packages = fsl_model_intake::ModelPackageInput::new();
-    let cancel = Cancel::new();
+    let owner = units::RequestOwner::generous();
     let document = match parse(
         &ParseRequest {
             source: &source,
@@ -345,10 +347,16 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
             bytes: &bytes,
         },
         limits.source,
-        &cancel,
+        &owner.cancel,
     ) {
         Err(failure) => OutcomeDocument::from_package(&Err(failure)),
-        Ok(parsed) => match select(parsed.value(), &packages, limits.model, &cancel) {
+        Ok(parsed) => match select(
+            parsed.value(),
+            &packages,
+            limits.model,
+            &owner.bounds,
+            &owner.storage,
+        ) {
             Err(failure) => OutcomeDocument::from_package(&Err(failure)),
             Ok(models) => match check::<fsl_package_write::UseEmissionBudget>(
                 parsed.value(),
@@ -357,7 +365,8 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
                     models.value(),
                     &dependencies,
                     limits,
-                    &cancel,
+                    &owner.bounds,
+                    &owner.storage,
                 ),
             ) {
                 Err(failure) => OutcomeDocument::from_package(&Err(failure)),
@@ -365,7 +374,7 @@ fn package_outcome_bytes(path: &'static str) -> Vec<u8> {
                     let packaged = package::<fsl_package_write::UseEmissionBudget>(
                         checked.value(),
                         PackageEmissionLimits::default(),
-                        &cancel,
+                        &owner.cancel,
                     );
                     let document = OutcomeDocument::from_package(&packaged);
                     // FSL FR-286 "Compile results": a compile success carries
@@ -2896,12 +2905,14 @@ fn canonical_line(document: &OutcomeDocument) -> Vec<u8> {
 
 /// The FSL FR-865 text form of `document`, as `fsl` writes it by default.
 fn text_form(document: &OutcomeDocument) -> Vec<u8> {
+    let owner = units::RequestOwner::generous();
     fsl_inspect::render_outcome(
         document,
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
         fsl_replay_base::limits::RenderLimits::default(),
-        &Cancel::new(),
+        &owner.bounds,
+        &owner.storage,
     )
     .expect("text form")
     .into_value()

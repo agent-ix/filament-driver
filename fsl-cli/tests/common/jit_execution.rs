@@ -259,7 +259,7 @@ fn run_jit_limit_overrides() {
     }
 }
 
-#[trace("FR-004-AC-11", "bounded-execution-value-limit")]
+#[trace("FR-004-AC-11")]
 #[test]
 fn jit_value_limit_is_distinct_from_preparation() {
     let directory = tempfile::tempdir().unwrap();

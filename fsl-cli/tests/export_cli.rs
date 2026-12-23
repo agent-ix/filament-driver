@@ -17,6 +17,9 @@ const UNIT: &str = include_str!("fixtures/export-counter.fsl");
 const MODEL: &str = include_str!("fixtures/export-counter.semantic-ir.json");
 const START: &str = include_str!("fixtures/export-counter-0.json");
 
+#[path = "../../tests/common/units.rs"]
+mod units;
+
 /// A fresh directory holding the counter's unit, model and initial snapshot.
 fn folder() -> tempfile::TempDir {
     let directory = tempfile::tempdir().expect("a test folder");
@@ -238,8 +241,10 @@ fn assert_counter_export_correspondence(source: &Value, selected: &Value, packag
     let selected_clause = clause("counter-unit", 5);
     // The wire holds operand slots; reports name document-held graph indices.
     // Use the owning reader's resolved view to check the reported references.
-    let documents = fsl_model_intake::package_input([MODEL.as_bytes()])
-        .expect("the selected model as package evidence");
+    let owner = units::RequestOwner::generous();
+    let documents =
+        fsl_model_intake::package_input([MODEL.as_bytes()], &owner.bounds, &owner.storage)
+            .expect("the selected model as package evidence");
     let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
         &documents,
         &std::collections::BTreeMap::new(),
@@ -248,17 +253,14 @@ fn assert_counter_export_correspondence(source: &Value, selected: &Value, packag
     let limits = fsl_package_base::V2ReadLimits::bounded(
         fsl_replay_spine::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT,
     );
-    let mut budget = limits
-        .native_join_limits()
-        .budget()
-        .with_read_storage_limit(u64::MAX);
     let admitted =
         fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
             package_bytes,
             &evidence,
             &fsl_semantics_library::library::bundle::DefinitionCatalog::default(),
             limits,
-            &mut budget,
+            &owner.bounds,
+            &owner.storage,
         )
         .expect("the original producer package with its selected model");
     let nodes: Vec<_> = admitted

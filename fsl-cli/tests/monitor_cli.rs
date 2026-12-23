@@ -119,7 +119,7 @@ fn library_lines(request: &Path, lines: &[String]) -> (Vec<String>, u8) {
         },
         RunLimits::default(),
         &CommandLimits::monitor(MonitorPreparationLimits {
-            value_occurrences: u64::MAX,
+            work: u64::MAX,
             storage: 268_435_456,
         }),
         &Cancel::new(),
