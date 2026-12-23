@@ -767,7 +767,7 @@ impl Serialize for IntegerDecimal<'_> {
         let text = self
             .0
             .to_decimal_text(self.1.bounds, self.1.storage)
-            .map_err(S::Error::custom)?;
+            .map_err(|stop| S::Error::custom(format!("{stop:?}")))?;
         serializer.serialize_str(text.as_str())
     }
 }
