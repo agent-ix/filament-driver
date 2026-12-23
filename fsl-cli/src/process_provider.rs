@@ -28,8 +28,10 @@ use serde::Serialize;
 /// Locates the Cargo-built process fixture binary of the `fsl-cli-process-fixture` workspace
 /// package. Cargo places every package binary in the profile directory, an ancestor of the
 /// unit-test executable under both the classic `deps` and the per-package
-/// `build/<package>/<hash>/out` layouts. The package is a dev-dependency of `fsl-cli`, so a test
-/// run builds it; `cargo build -p fsl-cli-process-fixture` also does.
+/// `build/<package>/<hash>/out` layouts. `fsl-cli` does not depend on that package, so a test run
+/// scoped to `fsl-cli` does not build it. A run that includes the package's own test (`cargo test`
+/// at the workspace root, or `-p fsl-cli-process-fixture`) builds it, as does
+/// `cargo build -p fsl-cli-process-fixture`.
 #[cfg(test)]
 pub(crate) fn fixture_executable() -> std::path::PathBuf {
     let executable = std::env::current_exe().expect("test executable");

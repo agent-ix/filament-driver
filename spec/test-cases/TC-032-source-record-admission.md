@@ -53,6 +53,11 @@ No monitor Program, clock or complete closure is inferred from this component.
    authentication on caller-created opaque keys or value types.
 7. Round-trip every error code through `as_str` and `from_code`, and reject
    unknown and differently cased spellings.
+8. Call the public driver component with a cancelled request and with a zero
+   storage budget, then cancel at each successive cancellation poll until the
+   stop lands in the join (FR-018-AC-6).
+9. Inspect the dispatch in `admit_source_records` for the reader's catalog
+   failure (FR-018-AC-7).
 
 ## Expected Results
 
@@ -64,3 +69,6 @@ that is too small stops with
 `Stop::Physical(PhysicalStop::WorkspaceLimit)` carrying that bound, and
 cancellation stops with its original cause. Neither returns a partial result.
 The join reports no work count, and no MemberId is invented for source records.
+A stop during the strict read has code `stopped`, and a stop during the join has
+code `join`; neither returns an owner. A catalog failure has code
+`catalog_unavailable` and carries the native error unchanged.
