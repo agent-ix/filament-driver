@@ -48,12 +48,17 @@ fn exact_provider_integer_copy_uses_and_releases_request_storage() {
         Cancel::new(),
     );
     let storage = StorageBudget::new(StorageClass::Workspace, 4096);
-    let source = fsl_replay_base::witness::WitnessValue::ExactInteger(Integer::from(42_i64));
+    // 10^40 lies outside the inline i64 and i128 forms, so a copy allocates.
+    // It is built under its own owner so `storage` counts only the copy.
+    let source_storage = StorageBudget::new(StorageClass::Workspace, 4096);
+    let large =
+        || Integer::power_of_ten(40, &bounds, &source_storage).expect("the source is admitted");
+    let source = fsl_replay_base::witness::WitnessValue::ExactInteger(large());
 
     let copied = value(&source, &bounds, &storage)
         .expect("the bounded copy is admitted")
         .expect("integer assignment is a value");
-    assert!(matches!(&copied, Value::Integer(actual) if *actual == Integer::from(42_i64)));
+    assert!(matches!(&copied, Value::Integer(actual) if *actual == large()));
     assert!(
         storage.live() > 0,
         "the returned integer retains its owner lease"
