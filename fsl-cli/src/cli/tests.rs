@@ -472,7 +472,7 @@ fn parse_check(arguments: &[OsString]) -> Result<CheckOptions, OptionRefusal> {
     CheckOptions::from_scanned(&scanned)
 }
 
-fn parse_run(arguments: &[OsString]) -> Result<RunOptions, OptionRefusal> {
+pub(super) fn parse_run(arguments: &[OsString]) -> Result<RunOptions, OptionRefusal> {
     let scanned = scanned("run", arguments)?;
     RunOptions::from_scanned(&scanned)
 }

@@ -36,7 +36,7 @@ fn request_overrides_refuse_retired_accounting_settings() {
 #[test]
 #[trace("FR-003-AC-10")]
 fn plain_and_provider_runs_share_the_same_unified_limit_map() {
-    let options = super::parse_run(&[
+    let options = super::tests::parse_run(&[
         OsString::from("run.json"),
         OsString::from("--limit"),
         OsString::from("s1.nodes=7"),
