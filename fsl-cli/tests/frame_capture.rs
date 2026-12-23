@@ -12,7 +12,7 @@ use filament_contract_codegen::{
     execute_kani_obligation, KaniExecutionRequest, KaniInstallation, KaniRunOutcome, ProofCeilings,
     WitnessDecodeLimits,
 };
-use filament_exact::{Cancel, StorageBudget, StorageClass};
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -305,8 +305,21 @@ fn capture_cli_projection(
         format!("{result:?}"),
     )
     .unwrap();
-    let row = fsl_replay::settle::replay_result_function_json(result.result(), None).unwrap();
-    fs::write(root.join("producer-row.json"), &row).unwrap();
+    let bounds = Bounds::new(
+        fsl_foundation::setting::default_value_limits(),
+        cancel.clone(),
+    );
+    let storage = StorageBudget::new(
+        StorageClass::Retained,
+        fsl_replay::CallerLimits::default()
+            .spine
+            .package
+            .output_bytes,
+    );
+    let wire = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
+    let row =
+        fsl_replay::settle::replay_result_function_json(result.result(), None, &wire).unwrap();
+    fs::write(root.join("producer-row.json"), &*row).unwrap();
     let expected = fsl_replay::OutcomeDocument::from_replay_with_row(
         result.result(),
         serde_json::from_str(&row).unwrap(),
@@ -320,7 +333,8 @@ fn capture_cli_projection(
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
         fsl_replay_base::limits::RenderLimits::default(),
-        cancel,
+        &bounds,
+        &storage,
     )
     .unwrap()
     .into_value();

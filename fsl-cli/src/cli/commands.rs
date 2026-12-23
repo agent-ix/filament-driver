@@ -24,8 +24,7 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
         &options.path,
         options.intake_limits,
         &cancel,
-    )
-    {
+    ) {
         Ok(selected) => selected,
         Err(error) => return run_result(Err(error)),
     };
@@ -446,9 +445,8 @@ fn check_markdown_source(
             .default_bound()
             .expect("FSL publishes a default builder-storage bound"),
     );
-    let context = fsl_analyze::analyze::document::EvalContext::route_root_with_owner(
-        &bounds, storage,
-    );
+    let context =
+        fsl_analyze::analyze::document::EvalContext::route_root_with_owner(&bounds, storage);
     match check_native_fences::<fsl_package_write::UseEmissionBudget>(
         &request,
         CheckLimits {
@@ -1354,7 +1352,14 @@ pub(super) fn provider_run_request<'a>(
     providers: Vec<fsl_analyze::analyze::Engine>,
     provider_options: fsl_analyze::provider::ProviderOptions,
 ) -> command::RunRequest<'a> {
-    run_request_with_route_options(options, negotiation, clocks, limits, providers, provider_options)
+    run_request_with_route_options(
+        options,
+        negotiation,
+        clocks,
+        limits,
+        providers,
+        provider_options,
+    )
 }
 
 /// Build a run request for either route from the same canonical setting map.

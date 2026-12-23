@@ -302,10 +302,8 @@ mod tests {
                     .default_bound()
                     .expect("FSL publishes a default builder-storage bound"),
             );
-            let route_owner = Exec::route_root(
-                &bounds,
-                StorageOwner::new(storage, "storage.builder_bytes"),
-            );
+            let route_owner =
+                Exec::route_root(&bounds, StorageOwner::new(storage, "storage.builder_bytes"));
             let owner = read_result_entry(
                 &response["results"][0],
                 7,

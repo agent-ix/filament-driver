@@ -13,15 +13,18 @@ use std::{num::NonZeroU64, time::Duration};
 use filament_contract_codegen::{
     state_frame_capture_support as frame_capture, ProofCeilings, WitnessDecodeLimits,
 };
-use filament_exact::{Cancel, Identifier};
+use filament_exact::{Bounds, Cancel, Identifier, StorageBudget};
 use filament_semantic_value::catalog::Category;
-use fsl_foundation::{
-    budget::{OutputAdmission, OutputAdmissionLimits},
-    BackendId, QualifiedName, SourceIdentity,
-};
+use fsl_foundation::{exec::Exec, BackendId, QualifiedName, SourceIdentity};
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::{CallerLimits, ReplayContextRun, ReplayRequestWire};
-use fsl_replay_spine::spine::{call_site::call_site, DependencyInput, SuppliedLibrary};
+use fsl_replay_spine::{
+    route::{route_bounds, route_exec},
+    spine::{
+        call_site::{call_site, value_identity::declaration_occurrence, CallSiteInputs},
+        DependencyInput, SuppliedLibrary,
+    },
+};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -232,11 +235,17 @@ fn source(file: &str, identity: &str) -> Value {
         "document": "Replay", "formal_revision": 1})
 }
 
-fn entry() -> QualifiedName {
-    QualifiedName::new(vec![
-        filament_exact::Identifier::new("entry").expect("a name")
-    ])
-    .expect("a qualified name")
+/// The bounds a test route runs under, at the caller's default value limits.
+fn test_bounds() -> Bounds {
+    route_bounds(CallerLimits::default().value, &Cancel::new())
+}
+
+fn identifier(name: &str, bounds: &Bounds, storage: &StorageBudget) -> Identifier {
+    Identifier::construct(name.to_owned(), bounds, storage).expect("an identifier")
+}
+
+fn entry(exec: &Exec<'_>) -> QualifiedName {
+    QualifiedName::parse("entry", exec.bounds(), exec.storage().budget()).expect("a qualified name")
 }
 
 /// Compile the program and its library with `fsl compile --output`, and
@@ -275,6 +284,9 @@ fn claim_free_request(package: &Value) -> Value {
         bytes: LIBRARY_SOURCE.as_bytes().to_vec(),
     }])
     .expect("the library input");
+    let bounds = test_bounds();
+    let exec = route_exec(&bounds);
+    let storage = exec.storage().budget();
     let site = call_site::<fsl_package_write::UseEmissionBudget, _>(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, PROGRAM_ID),
@@ -283,13 +295,16 @@ fn claim_free_request(package: &Value) -> Value {
             "unit.native",
             PROGRAM.as_bytes(),
         ),
-        &fsl_model_intake::ModelPackageInput::new(),
-        &dependencies,
-        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
-        &entry(),
+        CallSiteInputs {
+            packages: &fsl_model_intake::ModelPackageInput::new(),
+            dependencies: &dependencies,
+            clocks: &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+        },
+        &entry(&exec),
+        &exec,
     )
     .expect("the call site resolves");
-    let graph = WireGraph::of_package_value(package).expect("the package graph");
+    let graph = WireGraph::of_package_value(package, &bounds, storage).expect("the package graph");
     let occurrence = &site.site.declaration;
     let obligation = site.site.obligation_identity();
     // The negative fixture deliberately supplies no source observation.
@@ -337,8 +352,11 @@ enum FunctionClaim {
 /// the package and context. The context derives its replay obligation.
 fn declaration_request(run: &ReplayContextRun<'_>) -> ReplayRequestWire {
     use fsl_replay::spine::{self, ParseRequest, UnitCheckOptions};
-    use fsl_replay::{OccurrenceKey, Origin, PluginReplayContext, PluginReplayInvocation, Role};
+    use fsl_replay::{PluginReplayContext, PluginReplayInvocation};
 
+    let bounds = run.exec.bounds();
+    let storage = run.exec.storage().budget();
+    let cancel = bounds.cancel();
     let parsed = spine::parse(
         &ParseRequest {
             source: &run.unit.source,
@@ -346,13 +364,19 @@ fn declaration_request(run: &ReplayContextRun<'_>) -> ReplayRequestWire {
             bytes: run.unit.bytes,
         },
         run.limits.spine.source,
-        run.cancel,
+        cancel,
     )
     .expect("the replay source parses")
     .into_value();
-    let models = spine::select(&parsed, run.packages, run.limits.spine.model, run.cancel)
-        .expect("the replay model selections are admitted")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        run.packages,
+        run.limits.spine.model,
+        bounds,
+        storage,
+    )
+    .expect("the replay model selections are admitted")
+    .into_value();
     let checked = spine::check(
         &parsed,
         UnitCheckOptions::new(
@@ -360,28 +384,23 @@ fn declaration_request(run: &ReplayContextRun<'_>) -> ReplayRequestWire {
             &models,
             run.dependencies,
             run.limits.spine,
-            run.cancel,
+            bounds,
+            storage,
         ),
     )
     .expect("the replay program checks")
     .into_value();
-    let emitted = spine::package(
-        &checked,
-        spine::PackageEmissionLimits::default(),
-        run.cancel,
-    )
-    .expect("the checked replay program packages")
-    .into_value();
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), cancel)
+        .expect("the checked replay program packages")
+        .into_value();
     let graph = checked.package().checker_record();
     let callable = graph
         .checked()
         .functions()
         .callable(&run.call.function)
         .expect("the program declares the function");
-    let declaration = OccurrenceKey::new(
-        callable.identity().clone(),
-        Origin::new(Role::new("declaration"), 0),
-    );
+    let declaration = declaration_occurrence(callable.identity().clone(), bounds, storage)
+        .expect("the declaration occurrence");
     PluginReplayContext::new(
         &checked,
         &emitted,
@@ -393,19 +412,21 @@ fn declaration_request(run: &ReplayContextRun<'_>) -> ReplayRequestWire {
             run.observation.clone(),
             run.source_documents.clone(),
         ),
+        run.exec,
     )
+    .expect("the replay context is built")
     .request(
         &declaration,
         &[],
         &BackendId::new("fsl-replay-cli"),
         Vec::new(),
+        run.exec,
     )
     .expect("the function declaration issues its own Input request")
 }
 
 /// Bind the selected claim using supplied invocation and pre-snapshot documents.
 fn function_request(package: &Value, claim: FunctionClaim) -> ReplayRequestWire {
-    use filament_exact::Cancel;
     use filament_semantic_value::value_path::ObservationIdentity;
     use fsl_replay::{Call, CallOutcome, CallValue, InvocationDocumentRef};
 
@@ -446,6 +467,9 @@ fn function_request(package: &Value, claim: FunctionClaim) -> ReplayRequestWire 
     }])
     .unwrap();
     let caller = fsl_replay::CallerLimits::default();
+    let cancel = Cancel::new();
+    let bounds = route_bounds(caller.value, &cancel);
+    let exec = route_exec(&bounds);
     let call = Call {
         clocks: Default::default(),
         wire_arguments: Vec::new(),
@@ -453,7 +477,8 @@ fn function_request(package: &Value, claim: FunctionClaim) -> ReplayRequestWire 
         snapshot: None,
         function: "entry".to_owned(),
         arguments: Vec::new(),
-        accounting: caller.accounting.0,
+        accounting: caller.value,
+        storage: Default::default(),
         supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
         backend: fsl_replay::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -474,7 +499,7 @@ fn function_request(package: &Value, claim: FunctionClaim) -> ReplayRequestWire 
         source_documents,
         call: &call,
         objects: &fsl_replay::ObjectEnvironment::default(),
-        cancel: &Cancel::new(),
+        exec: &exec,
     };
     let declaration = match claim {
         FunctionClaim::Declaration => Some(declaration_request(&request)),
@@ -505,6 +530,7 @@ fn function_request(package: &Value, claim: FunctionClaim) -> ReplayRequestWire 
             &[],
             &BackendId::new("fsl-replay-cli"),
             Vec::new(),
+            &exec,
         )
         .expect("the Input request is bound to the actual application member")
 }
@@ -525,7 +551,10 @@ fn replay_request(directory: &Path, package: &Value) -> Value {
 
 fn replay_transport(directory: &Path, package: &Value, wire: &ReplayRequestWire) -> Value {
     let run_package = assert_cli_package(wire, package);
-    let graph = WireGraph::of_package_value(&run_package).unwrap();
+    let bounds = test_bounds();
+    let exec = route_exec(&bounds);
+    let graph =
+        WireGraph::of_package_value(&run_package, &bounds, exec.storage().budget()).unwrap();
     assert!(wire.profile_selections.is_empty() && wire.declared_domains.is_empty());
     assert!(wire.state_environment.entries().is_empty());
     assert!(
@@ -582,7 +611,7 @@ fn replay_transport(directory: &Path, package: &Value, wire: &ReplayRequestWire)
     });
     assert!(wire.declared_domains.is_empty() && wire.profile_selections.is_empty());
     assert!(
-        matches!(wire.source, fsl_replay::ReplaySource::Input(ref assignments) if assignments.is_empty())
+        matches!(*wire.source, fsl_replay::ReplaySource::Input(ref assignments) if assignments.is_empty())
     );
     let mut provisions = Vec::new();
     for (index, (authority, identity, bytes)) in wire.byte_provision.iter().enumerate() {
@@ -611,11 +640,19 @@ fn replay_input(wire: ReplayRequestWire) -> fsl_replay::InputArmResult {
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: caller.spine.package.projected_nodes,
     });
+    let cancel = Cancel::new();
+    let bounds = route_bounds(caller.value, &cancel);
+    let exec = route_exec(&bounds);
+    let storage = exec.storage().budget();
+    let mut context =
+        fsl_replay_spine::route::route_ctx_with_owner(&bounds, storage.clone(), &cancel);
     let result = fsl_replay::replay(ReplayJob::new(
         fsl_replay::decode_replay_request(wire, caller.replay),
         &fsl_model_intake::ModelPackageInput::new(),
         caller.replay,
+        &mut context,
         &mut output,
+        storage,
     ))
     .expect("the owner accepts the original Input request");
     let ReplayResult::Input(input) = result else {
@@ -1146,14 +1183,18 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
     let (refused_pair, _, _) =
         frame_capture::forbidden_pair(&harness.identity, &transcript, decode_limits)
             .expect("same current producer builds the typed-refusal input");
-    let mut crossed_wire = refused_pair.wire.clone();
+    let mut crossed_wire = refused_pair.wire;
     crossed_wire
         .replay_target
         .members
         .frame_operation
         .as_mut()
         .expect("producer selects frame operation")
-        .operation = Identifier::new("withdraw").unwrap();
+        .operation = {
+        let bounds = test_bounds();
+        let exec = route_exec(&bounds);
+        identifier("withdraw", &bounds, exec.storage().budget())
+    };
     let crossed_path = persist(&crossed_wire, &refused_pair.packet);
     let refusal_output = replay_configured(&crossed_path, &config);
     assert_eq!(

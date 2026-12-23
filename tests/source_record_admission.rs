@@ -10,7 +10,7 @@ use filament_driver::monitor::source_record::{
     AdmittedSourceRecords, SourceRecordAdmissionError, SourceRecordAdmissionErrorCode,
     admit_source_records as admit_source_records_bounded,
 };
-use filament_exact::{LimitKind, Presence, Stop, ValueType};
+use filament_exact::{CancelCause, PhysicalStop, Presence, Stop, StorageClass, ValueType};
 use fsl_foundation::{SourceIdentity, node_wire::node_key_to_json};
 use fsl_model_intake::package_input;
 use fsl_package_base::Emission;
@@ -26,17 +26,19 @@ const JOIN_LIMITS: MonitorPreparationLimits = MonitorPreparationLimits {
     storage: 1_000_000,
 };
 
+// PlanRoot production, strict reading and joining hold several MiB of live workspace.
+const PLAN_ROOT_LIMITS: MonitorPreparationLimits = MonitorPreparationLimits {
+    value_occurrences: 100_000,
+    storage: 64 << 20,
+};
+
 #[path = "common/units.rs"]
 mod units;
 
 fn owners(limits: MonitorPreparationLimits) -> units::RequestOwner {
     let mut value_limits = fsl_foundation::setting::default_value_limits();
     value_limits.value_occurrences = limits.value_occurrences;
-    units::RequestOwner::new(
-        value_limits,
-        filament_exact::StorageClass::Workspace,
-        limits.storage,
-    )
+    units::RequestOwner::new(value_limits, StorageClass::Workspace, limits.storage)
 }
 
 fn admit_source_records(
@@ -220,23 +222,22 @@ fn authentic_complete_rows_and_parameter_projections_preserve_opaque_types() {
             matches!(expected, ExactTypeProjectionBoundedError::Refused(error)
             if error.code == ExactTypeProjectionErrorCode::UnavailableIdentityWitness)
         );
-        let mut short = fsl_foundation::setting::default_value_limits();
-        short.value_occurrences = 0;
-        let short_owner = units::RequestOwner::new(
-            short,
-            filament_exact::StorageClass::Workspace,
-            JOIN_LIMITS.storage,
-        );
+        let short_owner = owners(MonitorPreparationLimits {
+            storage: 0,
+            ..JOIN_LIMITS
+        });
         let expected = admitted
             .project(parameter, &short_owner.bounds, &short_owner.storage)
             .unwrap_err();
         assert!(matches!(
             expected,
-            ExactTypeProjectionBoundedError::Stopped(Stop::ValueLimit {
-                limit: LimitKind::ValueOccurrences,
-                bound: 0,
-                ..
-            })
+            ExactTypeProjectionBoundedError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit {
+                    class: StorageClass::Workspace,
+                    bound: 0,
+                    ..
+                }
+            ))
         ));
     }
     drop(emission);
@@ -258,13 +259,10 @@ fn join_exhaustion_preserves_the_exact_native_failure() {
         JOIN_LIMITS,
     )
     .unwrap();
-    let mut short = fsl_foundation::setting::default_value_limits();
-    short.value_occurrences = 0;
-    let owner = units::RequestOwner::new(
-        short,
-        filament_exact::StorageClass::Workspace,
-        JOIN_LIMITS.storage,
-    );
+    let owner = owners(MonitorPreparationLimits {
+        storage: 0,
+        ..JOIN_LIMITS
+    });
     let stopped = SelectedExactIdentities::empty()
         .with_source_record_rows_bounded(
             admitted.package(),
@@ -275,11 +273,11 @@ fn join_exhaustion_preserves_the_exact_native_failure() {
         .unwrap_err();
     assert!(matches!(
         stopped,
-        ExactTypeProjectionBoundedError::Stopped(Stop::ValueLimit {
-            limit: LimitKind::ValueOccurrences,
+        ExactTypeProjectionBoundedError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Workspace,
             bound: 0,
             ..
-        })
+        }))
     ));
 }
 
@@ -294,27 +292,49 @@ fn authentic_join_preserves_bounded_stop_and_structural_refusal() {
         JOIN_LIMITS,
     )
     .unwrap();
-    let mut value_limits = fsl_foundation::setting::default_value_limits();
-    value_limits.value_occurrences = 0;
-    let owner = units::RequestOwner::new(
-        value_limits,
-        filament_exact::StorageClass::Workspace,
-        u64::MAX,
-    );
-    let stopped = SelectedExactIdentities::empty()
-        .with_source_record_rows_bounded(
+    let join = |owner: &units::RequestOwner| {
+        SelectedExactIdentities::empty().with_source_record_rows_bounded(
             admitted.package(),
             admitted.rows().cloned(),
             &owner.bounds,
             &owner.storage,
         )
-        .unwrap_err();
+    };
+    let with_storage = |storage| {
+        owners(MonitorPreparationLimits {
+            storage,
+            ..JOIN_LIMITS
+        })
+    };
+    // Smallest storage bound at which the join of these rows completes.
+    let (mut refused, mut enough) = (0_u64, JOIN_LIMITS.storage);
+    assert!(join(&with_storage(refused)).is_err());
+    assert!(join(&with_storage(enough)).is_ok());
+    while enough - refused > 1 {
+        let middle = refused + (enough - refused) / 2;
+        if join(&with_storage(middle)).is_ok() {
+            enough = middle;
+        } else {
+            refused = middle;
+        }
+    }
+    assert!(join(&with_storage(enough)).is_ok());
+    let stopped = join(&with_storage(enough - 1)).unwrap_err();
     assert!(matches!(
         stopped,
-        ExactTypeProjectionBoundedError::Stopped(Stop::ValueLimit {
-            limit: LimitKind::ValueOccurrences,
-            bound: 0,
+        ExactTypeProjectionBoundedError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Workspace,
+            bound,
             ..
+        })) if bound == enough - 1
+    ));
+
+    let cancelled = owners(JOIN_LIMITS);
+    cancelled.cancel.cancel(CancelCause::Requested);
+    assert!(matches!(
+        join(&cancelled).unwrap_err(),
+        ExactTypeProjectionBoundedError::Stopped(Stop::Cancelled {
+            cause: CancelCause::Requested
         })
     ));
 
@@ -529,7 +549,7 @@ fn final_real_plan_root_emission_retains_its_source_record_rows() {
     .expect("the owner model document");
     let parsed_document: serde_json::Value = serde_json::from_slice(&document).unwrap();
     let identity = parsed_document["package"]["identity"].as_str().unwrap();
-    let owner = units::RequestOwner::generous();
+    let owner = owners(PLAN_ROOT_LIMITS);
     let packages = package_input([document.as_slice()], &owner.bounds, &owner.storage).unwrap();
     let source = format!(
         r#"language "ix:native" edition "1-draft";
@@ -607,9 +627,14 @@ temporal SelectedMonitor using timed over (candidate: Selected::ConfigVersion) c
     let filament_contract_model::CheckedPackageDispatchResult::Refused(expected) = native else {
         panic!("original model documents are required by the strict owner reader")
     };
-    let error = admit_source_records(root.emission(), &missing_evidence, read_limits, JOIN_LIMITS)
-        .err()
-        .unwrap();
+    let error = admit_source_records(
+        root.emission(),
+        &missing_evidence,
+        read_limits,
+        PLAN_ROOT_LIMITS,
+    )
+    .err()
+    .unwrap();
     assert_eq!(error.code(), SourceRecordAdmissionErrorCode::ReadRefused);
     let SourceRecordAdmissionError::ReadRefused(actual) = error else {
         panic!("native reader refusal remains distinct")
@@ -626,7 +651,7 @@ temporal SelectedMonitor using timed over (candidate: Selected::ConfigVersion) c
             occurrences: 1_000_000,
             diagnostics: 1_000,
         },
-        JOIN_LIMITS,
+        PLAN_ROOT_LIMITS,
     )
     .unwrap_or_else(|error| {
         let filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) =

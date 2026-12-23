@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixed native packet members. Corpus value/domain leaves remain FSL-owned.
 
-use filament_exact::{Bounds, Cancel, Identifier, NodeKey, Origin, Role, StorageBudget, ValueLimits};
+use filament_exact::{
+    Bounds, Cancel, Identifier, NodeKey, Origin, Role, StorageBudget, ValueLimits,
+};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_base::obligation_identity::{ModelIdentity, ObligationIdentity};
 use fsl_package_base::wire_id::WireGraph;
@@ -231,10 +233,11 @@ pub(crate) fn target(
         .collect::<Result<Vec<_>, _>>()?;
     let object = fsl_foundation::QualifiedName::new(segments)
         .map_err(|_| invalid(&path(&at, "object"), "empty qualified name"))?;
-    let operation = Identifier::construct(text(
-        member(frame, "operation", &at)?,
-        &path(&at, "operation"),
-    )?.to_owned(), &bounds, &storage)
+    let operation = Identifier::construct(
+        text(member(frame, "operation", &at)?, &path(&at, "operation"))?.to_owned(),
+        &bounds,
+        &storage,
+    )
     .map_err(IntakeError::BoundedStop)?;
     Ok(ReplayTargetMembers::frame_operation(FrameOperation {
         object,
@@ -425,7 +428,10 @@ mod tests {
         .unwrap();
         let packet = unique_json::read(bytes).unwrap();
         let cancel = Cancel::new();
-        let bounds = Bounds::new(fsl_foundation::setting::default_value_limits(), cancel.clone());
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
         let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 4096);
         let node = NodeKey::construct(
             "example".to_owned(),
@@ -574,7 +580,10 @@ mod tests {
     #[trace("FR-026-AC-7", "FSpec-FR-336-AC-27")]
     fn the_original_deadline_cause_stops_before_invalid_node_lookup() {
         let cancel = Cancel::new();
-        let bounds = Bounds::new(fsl_foundation::setting::default_value_limits(), cancel.clone());
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
         let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 4096);
         let node = NodeKey::construct(
             "codec".to_owned(),

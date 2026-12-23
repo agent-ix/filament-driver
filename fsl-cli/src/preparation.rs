@@ -26,28 +26,28 @@ pub fn refusal(
     error: &MonitorPreparationError,
     caller: &CommandLimits,
 ) -> Option<PreparationRefusal> {
-    let (bound, actual) =
-        match error {
-            MonitorPreparationError::BoundedStop(filament_exact::Stop::ValueLimit {
-                limit: filament_exact::LimitKind::ValueOccurrences,
-                ..
-            }) => return None,
-            MonitorPreparationError::BoundedStop(filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::WorkspaceLimit { requested, .. },
-            )) => {
-                let actual = match requested {
-                    filament_exact::Needed::Exact(value)
-                    | filament_exact::Needed::AtLeast(value) => u128::from(*value),
-                    filament_exact::Needed::Unrepresentable => u128::MAX,
-                };
-                (PreparationBound::Storage, actual)
-            }
-            MonitorPreparationError::Storage { consumed, next, .. } => (
-                PreparationBound::Storage,
-                u128::from(*consumed) + u128::from(*next),
-            ),
-            _ => return None,
-        };
+    let (bound, actual) = match error {
+        MonitorPreparationError::BoundedStop(filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::ValueOccurrences,
+            ..
+        }) => return None,
+        MonitorPreparationError::BoundedStop(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit { requested, .. },
+        )) => {
+            let actual = match requested {
+                filament_exact::Needed::Exact(value) | filament_exact::Needed::AtLeast(value) => {
+                    u128::from(*value)
+                }
+                filament_exact::Needed::Unrepresentable => u128::MAX,
+            };
+            (PreparationBound::Storage, actual)
+        }
+        MonitorPreparationError::Storage { consumed, next, .. } => (
+            PreparationBound::Storage,
+            u128::from(*consumed) + u128::from(*next),
+        ),
+        _ => return None,
+    };
     Some(caller.preparation().refusal(bound, actual))
 }
 

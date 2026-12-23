@@ -2234,10 +2234,8 @@ fn with_format_as(
         .take()
         .unwrap_or_else(|| fsl_inspect::RenderSources::from_sources([]));
     let cancel = Cancel::new();
-    let bounds = filament_exact::Bounds::new(
-        fsl_foundation::setting::default_value_limits(),
-        cancel,
-    );
+    let bounds =
+        filament_exact::Bounds::new(fsl_foundation::setting::default_value_limits(), cancel);
     let storage = filament_exact::StorageBudget::new(
         filament_exact::StorageClass::Workspace,
         u64::try_from(fsl_replay_base::limits::RenderLimits::default().output_bytes)
@@ -2960,8 +2958,8 @@ mod outcome_tests {
 mod tests;
 
 #[cfg(test)]
-#[path = "cli/request_override_tests.rs"]
-mod request_override_tests;
-#[cfg(test)]
 #[path = "cli/request_override_route_tests.rs"]
 mod request_override_route_tests;
+#[cfg(test)]
+#[path = "cli/request_override_tests.rs"]
+mod request_override_tests;

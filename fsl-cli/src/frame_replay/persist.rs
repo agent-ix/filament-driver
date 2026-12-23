@@ -1031,7 +1031,13 @@ mod tests {
                     if error.actual == u128::from(bound) && error.bound == bound - 1
             ));
             let packet = transport
-                .packet(&graph, limits.with_input_bytes(bound), &bounds, &storage, &cancel)
+                .packet(
+                    &graph,
+                    limits.with_input_bytes(bound),
+                    &bounds,
+                    &storage,
+                    &cancel,
+                )
                 .expect("the original encoded envelope fits at its exact bound");
             assert_eq!(packet.backend.as_deref(), Some(backend));
             let Some(EnvelopeSource::Witness(witness)) = packet.source else {
@@ -1123,7 +1129,7 @@ mod tests {
     #[test]
     #[trace("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn profile_and_domain_projection_preserves_original_order_and_full_keys() {
-        let (cancel, bounds, storage) = owner();
+        let (_cancel, bounds, storage) = owner();
         let node = NodeKey::construct(
             "codec".to_owned(),
             vec![filament_exact::PathSegment::Text("parameter".to_owned())],
@@ -1156,13 +1162,8 @@ mod tests {
                         path: vec![2, 0],
                     },
                     Some(DomainKind::Integer),
-                    FiniteBound::integer_range(
-                        (-3_i64).into(),
-                        9_i64.into(),
-                        &bounds,
-                        &storage,
-                    )
-                    .unwrap(),
+                    FiniteBound::integer_range((-3_i64).into(), 9_i64.into(), &bounds, &storage)
+                        .unwrap(),
                 )
                 .unwrap(),
             ),

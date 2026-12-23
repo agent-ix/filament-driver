@@ -12,6 +12,7 @@ use filament_driver::{
     build_registry, drive, replay_invariant_e9, CompileInput, FslCg, GenerationInput,
     ReplayE9Result,
 };
+use filament_exact::CancelCause;
 use fsl_foundation::exec::{Exec, StorageOwner};
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
@@ -93,6 +94,21 @@ fn invariant_fixture() -> (
             &exec,
         )
         .unwrap();
+    {
+        let fsl = driven
+            .package()
+            .package()
+            .state_clause("Positive")
+            .expect("clause");
+        eprintln!(
+            "SITE {}",
+            located.site.node.to_debug_text(&bounds, &storage).unwrap().as_str()
+        );
+        eprintln!(
+            "IDENT {}",
+            fsl.identity().to_debug_text(&bounds, &storage).unwrap().as_str()
+        );
+    }
     let checked = driven.checked();
     let mut keys = fsl_package_base::wire_id::StructuralKeys::default();
     let clause_node = checked
@@ -189,7 +205,19 @@ fn invariant_fixture() -> (
 #[test]
 fn driver_invariant_dispatch_calls_fsl_and_returns_the_clause_result_family() {
     let (request, owner) = invariant_fixture();
-    let result = replay_invariant_e9(request, &owner.cancel)
-        .expect("FSL receives the invariant request");
+    let result =
+        replay_invariant_e9(request, &owner.cancel).expect("FSL receives the invariant request");
     assert!(matches!(result, ReplayE9Result::StateClause(_)));
+}
+
+#[trace("FR-009-AC-31", "TC-016")]
+#[test]
+fn driver_invariant_dispatch_stops_on_the_callers_cancel_owner() {
+    let (request, owner) = invariant_fixture();
+    owner.cancel.cancel(CancelCause::Requested);
+    assert!(matches!(
+        replay_invariant_e9(request, &owner.cancel),
+        Err(fsl_replay::ReplayRefusal::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+    ));
 }

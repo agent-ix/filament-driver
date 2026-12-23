@@ -668,10 +668,8 @@ mod tests {
             fsl_foundation::setting::default_value_limits(),
             cancel.clone(),
         );
-        let storage = filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Workspace,
-            4096,
-        );
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 4096);
         let node = filament_exact::NodeKey::construct(
             "codec".to_owned(),
             vec![filament_exact::PathSegment::Text("node".to_owned())],
@@ -683,8 +681,10 @@ mod tests {
         let id = fsl_package_base::wire_id::structural_id(&node);
         let graph = fsl_package_base::wire_id::WireGraph::new([&id], &bounds, &storage).unwrap();
         let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1);
-        assert!(matches!(transport.packet(&graph, limits, &bounds, &storage, &cancel),
-            Err(IntakeError::EnvelopeBound(bound)) if bound.bound == 1 && bound.actual == 2));
+        assert!(
+            matches!(transport.packet(&graph, limits, &bounds, &storage, &cancel),
+            Err(IntakeError::EnvelopeBound(bound)) if bound.bound == 1 && bound.actual == 2)
+        );
         assert!(
             matches!(transport.packet(&graph, limits.with_input_bytes(2), &bounds, &storage, &Cancel::new()),
             Err(IntakeError::Shape { pointer, .. }) if pointer == "/envelope")
