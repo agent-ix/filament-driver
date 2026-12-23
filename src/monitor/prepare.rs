@@ -17,6 +17,9 @@ use super::{MonitorPreparationError as Error, MonitorPreparationLimits};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "prepare/lease_lifetime_tests.rs"]
+mod lease_lifetime_tests;
 
 /// A complete program plus the driver's retained storage leases for all
 /// preparation allocations that became part of its type, body and layout.
