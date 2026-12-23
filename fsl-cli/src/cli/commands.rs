@@ -1524,11 +1524,25 @@ fn replay_generic_in_session(
         command::replay_with_limits_and_cancel(&path, RunLimits::default(), &caller, cancel);
     providers.close();
     match replayed {
-        Ok(result) => match result.outcome {
-            Some(document) => with_format(CommandResult::document(document), format),
-            None => native_result(result.value.as_value().clone(), result.exit_code),
-        },
+        Ok(result) => replay_success_result(
+            result.outcome,
+            result.value.as_value().clone(),
+            result.exit_code,
+            format,
+        ),
         Err(error) => with_format(CommandResult::document(error.outcome_document()), format),
+    }
+}
+
+fn replay_success_result(
+    document: Option<OutcomeDocument>,
+    native_value: serde_json::Value,
+    exit_code: u8,
+    format: OutputFormat,
+) -> CommandResult {
+    match document {
+        Some(document) => with_format(CommandResult::document(document), format),
+        None => with_format(native_result(native_value, exit_code), format),
     }
 }
 
@@ -1948,6 +1962,10 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
     };
     with_format(result, format)
 }
+
+#[cfg(test)]
+#[path = "commands/replay_result_tests.rs"]
+mod replay_result_tests;
 
 #[cfg(test)]
 #[allow(
