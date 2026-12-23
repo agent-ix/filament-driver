@@ -2870,7 +2870,7 @@ mod outcome_tests {
 
     /// FR-003-AC-12: a stage setting reaches the operation's own bound, and an
     /// operation never receives another operation's setting.
-    #[trace("TC-010", "FR-003-AC-12", "bounded-execution-retired-accounting")]
+    #[trace("TC-010", "FR-003-AC-12")]
     #[test]
     fn a_setting_outside_the_operation_set_is_refused_before_preparation() {
         let analyze = apply_command_limits(
