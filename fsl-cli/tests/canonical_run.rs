@@ -246,3 +246,36 @@ fn canonical_run_scalar_wire_forms_match_the_owner() {
         assert_owner_parity(&path, &RequestOverrides::default(), &actual);
     }
 }
+
+/// `--stop-at-step 1` stops the function call before its first dispatch with FSL's incomplete
+/// outcome, repeats identically, and leaves a run without the flag unchanged.
+#[trace("FR-002-AC-45")]
+#[test]
+fn stop_at_step_stops_a_function_route_and_repeats() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    std::fs::write(
+        directory.path().join("unit.fsl"),
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Remaining using v(total: Integer, held: Integer): Integer pure { total - held }\n",
+    )
+    .expect("source fixture");
+    let job = json!({"format":"native-run/1","request":{
+        "models":[],"program":{"source":source("unit.fsl")},"call":{"function":"Remaining","arguments":[
+            {"parameter":"total","value":{"type":"integer","value":"17"}},
+            {"parameter":"held","value":{"type":"integer","value":"5"}}]}}});
+    let path = directory.path().join("run.json");
+    write(&path, &job);
+
+    let stopped = cli(&path, &["--stop-at-step", "1"]);
+    assert_eq!(stopped.status.code(), Some(22), "{stopped:?}");
+    assert_eq!(document(&stopped)["outcome"]["kind"], "incomplete");
+    let again = cli(&path, &["--stop-at-step", "1"]);
+    assert_eq!(again.status.code(), Some(22), "{again:?}");
+    assert_eq!(document(&again), document(&stopped));
+
+    let plain = cli(&path, &[]);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    assert_eq!(
+        document(&plain)["result"]["value"],
+        json!({"type":"integer","value":"12"})
+    );
+}

@@ -907,6 +907,26 @@ fn run_options_refuse_a_malformed_provider_limit() {
     ));
 }
 
+/// Trace: FR-002-AC-45, the step is a positive integer and absent by default.
+#[test]
+fn run_options_take_a_positive_stop_at_step() {
+    let parse = |step: &str| {
+        parse_run(&[
+            OsString::from("unit.fsl"),
+            OsString::from("--stop-at-step"),
+            OsString::from(step),
+        ])
+    };
+    assert_eq!(
+        parse("3").expect("a positive step").stop_at_step.map(|stop| stop.step.get()),
+        Some(3)
+    );
+    assert!(parse("0").is_err());
+    assert!(parse("two").is_err());
+    let unset = parse_run(&[OsString::from("unit.fsl")]).expect("no flag");
+    assert!(unset.stop_at_step.is_none());
+}
+
 /// Trace: FR-004-AC-2, an unknown engine fails before any source stage.
 #[test]
 fn run_options_refuse_unknown_engine_values() {

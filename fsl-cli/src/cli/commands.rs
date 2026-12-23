@@ -1384,6 +1384,7 @@ pub(super) fn provider_run_request<'a>(
 /// Build a run request for either route from the same canonical setting map.
 /// The provider route changes only its provider options; request limits and
 /// caller overrides must stay identical to the plain route.
+#[implements("FR-002-AC-45")]
 fn run_request_with_route_options<'a>(
     options: &'a RunOptions,
     negotiation: &'a mut filament_driver::AnalyzeNegotiation,
@@ -1397,6 +1398,7 @@ fn run_request_with_route_options<'a>(
     request.overrides = run_request_overrides(clocks, limits);
     request.providers = providers;
     request.options = provider_options;
+    request.stop_at_step = options.stop_at_step;
     request
 }
 

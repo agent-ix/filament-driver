@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The driver's selected FSL execution engine (FR-004).
 
-use filament_eval::StopAtStep;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_command::outcome_format::outcome_document_bytes;
@@ -174,24 +173,6 @@ impl ExecutionFailure {
 pub fn execute(request: ExecutionRequest<'_>) -> Result<ExecutionResult, ExecutionFailure> {
     execute_using(request, |run_request, exec| {
         fsl_replay_spine::spine::run_with_exec::<UseEmissionBudget>(run_request, exec)
-    })
-}
-
-/// [`execute`], stopping before the evaluator dispatch `stop_at` names (the
-/// local `--stop-at-step` diagnostic). The injected stop is an incomplete
-/// outcome whose record carries the step count; the caller's cancellation
-/// handle is untouched.
-#[implements("FR-004-AC-10")]
-pub fn execute_stopping_at_step(
-    request: ExecutionRequest<'_>,
-    stop_at: StopAtStep,
-) -> Result<ExecutionResult, ExecutionFailure> {
-    execute_using(request, |run_request, exec| {
-        fsl_replay_spine::spine::run_with_stop_at_step::<UseEmissionBudget>(
-            run_request,
-            exec,
-            stop_at,
-        )
     })
 }
 
@@ -617,42 +598,6 @@ mod tests {
             matches!(result, Err(ExecutionFailure::Run { .. })),
             "a cancelled request is a typed run refusal with its document"
         );
-    }
-
-    /// Trace: FR-004-AC-10, the diagnostic stop is an incomplete outcome that
-    /// carries the step, repeats at the same step and never fires past the end.
-    #[test]
-    fn stopping_at_step_reports_a_reproducible_incomplete_record() {
-        use std::num::NonZeroU64;
-
-        let stop = |step: u64| {
-            let request = request(ExecutionEngine::default(), SpineLimits::default());
-            let cancel = request.cancel.clone();
-            let result = super::execute_stopping_at_step(
-                request,
-                filament_eval::StopAtStep {
-                    step: NonZeroU64::new(step).expect("steps are numbered from 1"),
-                    cause: CancelCause::Requested,
-                },
-            )
-            .expect("an injected stop is an incomplete outcome");
-            assert!(!cancel.poll(), "injection leaves the caller's handle alone");
-            result
-        };
-        let first = stop(1);
-        let CallOutcome::Incomplete(incomplete) = &first.outcome else {
-            panic!("step 1 stops the run: {:?}", first.outcome);
-        };
-        assert_eq!(incomplete.stop.steps, Some(1));
-        assert_eq!(incomplete.stop.position, None);
-        let CallOutcome::Incomplete(again) = stop(1).outcome else {
-            panic!("the same step stops again");
-        };
-        assert_eq!(again.stop, incomplete.stop);
-        assert!(matches!(
-            stop(u64::MAX).outcome,
-            CallOutcome::Completed(CallValue::Boolean(true))
-        ));
     }
 
     /// Trace: FR-004-AC-1, default interpreter result is returned unchanged.

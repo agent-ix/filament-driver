@@ -548,6 +548,8 @@ struct RunOptions {
     limits: LimitOverrides,
     engine: ExecutionEngine,
     clocks: Option<PathBuf>,
+    /// `--stop-at-step` (FR-002-AC-45): the diagnostic stop FSL injects before this dispatch.
+    stop_at_step: Option<filament_eval::StopAtStep>,
     /// `--provider-config` and `--provider-limit` (FSL FR-287; FR-006).
     providers: crate::provider_config::ProviderArguments,
 }
@@ -1064,6 +1066,7 @@ fn request_override_maps(overrides: &LimitOverrides) -> BTreeMap<Setting, u64> {
 impl RunOptions {
     #[implements("FR-004-AC-1", "FR-004-AC-2", "FR-004-AC-12")]
     #[implements("FR-002-AC-31")]
+    #[implements("FR-002-AC-45")]
     fn from_scanned(scanned: &Scanned) -> Result<Self, OptionRefusal> {
         let mut intake_limits = RunLimits::default();
         for (name, slot) in [
@@ -1088,6 +1091,21 @@ impl RunOptions {
             None => ExecutionEngine::default(),
         };
         let clocks = scanned.value(options::CLOCKS).map(PathBuf::from);
+        let stop_at_step = scanned
+            .value(options::STOP_AT_STEP)
+            .map(|value| {
+                value
+                    .to_str()
+                    .and_then(|value| value.parse::<std::num::NonZeroU64>().ok())
+                    .map(|step| filament_eval::StopAtStep {
+                        step,
+                        cause: filament_exact::CancelCause::Requested,
+                    })
+                    .ok_or_else(|| {
+                        format!("{} requires a positive step number", options::STOP_AT_STEP)
+                    })
+            })
+            .transpose()?;
         let mut providers = crate::provider_config::ProviderArguments::default();
         providers.take_all(scanned)?;
         let [path] = scanned.positionals.as_slice() else {
@@ -1100,6 +1118,7 @@ impl RunOptions {
                 .map_err(|error| limit_usage_message(&error, "run", &run_setting_names(engine)))?,
             engine,
             clocks,
+            stop_at_step,
             providers,
         })
     }
