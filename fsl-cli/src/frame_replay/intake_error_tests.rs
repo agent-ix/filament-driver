@@ -10,7 +10,7 @@ fn bounded_stop_error_formats_without_erasing_the_typed_stop() {
     let stop = Stop::Cancelled {
         cause: CancelCause::Requested,
     };
-    let error = IntakeError::BoundedStop(stop);
+    let error = IntakeError::BoundedStop(stop.clone());
 
     assert!(error
         .to_string()
