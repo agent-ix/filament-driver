@@ -27,6 +27,7 @@ use fsl_semantics_model::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 #[path = "common/units.rs"]
+#[allow(dead_code)] // only the source fixture is used here
 mod units;
 
 /// The real upstream, keeping the bounds and ledger each phase received.

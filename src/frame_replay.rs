@@ -126,14 +126,14 @@ impl Driven<'_> {
             )))
         };
         let selected = &inputs.selected_item;
-        let original = self
+        let (original_index, original_occurrence) = self
             .replay_item(selected.request_index)
             .ok_or_else(mismatch)?;
         if inputs.selected_target.is_some()
             || located.package != self.emitted().bytes()
             || selected.package != self.checked()
-            || original.index().get() != selected.request_index
-            || original.occurrence() != selected.occurrence
+            || *original_index != selected.request_index
+            || original_occurrence != selected.occurrence
             || located.site.frame_occurrence != *selected.occurrence
         {
             return Err(mismatch());

@@ -489,6 +489,9 @@ pub struct Driven<'a> {
     /// All FSL-produced request items, including export-refused items. Only
     /// bound entries construct the CG envelope or FR-331 process request.
     pub request_items: Vec<RequirementItem>,
+    /// Immutable original request index and occurrence of each item, for replay
+    /// association: the public inventory above is the caller's to edit.
+    replay_items: Vec<(usize, OccurrenceKey)>,
     /// Every item settled `supported`, with its routed backend, in request
     /// order.
     pub routed: Vec<Routed>,
@@ -502,8 +505,8 @@ pub struct Driven<'a> {
 }
 
 impl Driven<'_> {
-    pub(crate) fn replay_item(&self, index: usize) -> Option<&RequirementItem> {
-        self.request_items.get(index)
+    pub(crate) fn replay_item(&self, index: usize) -> Option<&(usize, OccurrenceKey)> {
+        self.replay_items.get(index)
     }
 
     /// The compiled in-process FSL package.
@@ -861,6 +864,10 @@ pub fn drive<'a>(
         checked,
         item_refusals: partition.item_refusals,
         settlements,
+        replay_items: items
+            .iter()
+            .map(|item| (item.index().get(), item.occurrence().clone()))
+            .collect(),
         request_items: items,
         routed,
         generation,

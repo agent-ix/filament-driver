@@ -94,21 +94,6 @@ fn invariant_fixture() -> (
             &exec,
         )
         .unwrap();
-    {
-        let fsl = driven
-            .package()
-            .package()
-            .state_clause("Positive")
-            .expect("clause");
-        eprintln!(
-            "SITE {}",
-            located.site.node.to_debug_text(&bounds, &storage).unwrap().as_str()
-        );
-        eprintln!(
-            "IDENT {}",
-            fsl.identity().to_debug_text(&bounds, &storage).unwrap().as_str()
-        );
-    }
     let checked = driven.checked();
     let mut keys = fsl_package_base::wire_id::StructuralKeys::default();
     let clause_node = checked

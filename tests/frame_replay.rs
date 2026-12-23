@@ -520,8 +520,8 @@ fn frame_and_state_clause_dispatch_forward_the_original_cancel_owner() {
     let fixture = Fixture::new(false);
     let inputs = fixture.inputs();
     let cancel = inputs.run.bounds.cancel().clone();
-    cancel.cancel(CancelCause::Requested);
     let frame = fixture.driven.prepare_frame_replay(inputs).unwrap();
+    cancel.cancel(CancelCause::Requested);
     assert!(matches!(
         replay_frame_e9(frame, &cancel),
         Err(fsl_replay::ReplayRefusal::Stopped(record))
