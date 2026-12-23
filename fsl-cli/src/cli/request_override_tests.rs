@@ -23,6 +23,17 @@ fn request_overrides_preserve_the_canonical_unified_setting_keys() {
 }
 
 #[test]
+#[trace("FR-003-AC-9")]
+fn request_overrides_refuse_retired_accounting_settings() {
+    for name in ["accounting.work_units", "accounting.value_bits"] {
+        assert!(
+            LimitOverrides::parse(&[name.to_owned()]).is_err(),
+            "retired setting {name} must be refused"
+        );
+    }
+}
+
+#[test]
 #[trace("FR-003-AC-10")]
 fn plain_and_provider_runs_share_the_same_unified_limit_map() {
     let options = super::parse_run(&[
