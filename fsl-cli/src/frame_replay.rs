@@ -17,6 +17,10 @@ pub(crate) mod decode;
 #[path = "frame_replay/persist.rs"]
 pub(crate) mod persist;
 
+#[cfg(test)]
+#[path = "frame_replay/intake_error_tests.rs"]
+mod intake_error_tests;
+
 /// A refusal before any retained-frame dispatch or native format classification.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum IntakeError {
