@@ -267,7 +267,8 @@ fn stop_at_step_stops_a_function_route_and_repeats() {
 
     let stopped = cli(&path, &["--stop-at-step", "1"]);
     assert_eq!(stopped.status.code(), Some(22), "{stopped:?}");
-    assert_eq!(document(&stopped)["outcome"]["kind"], "incomplete");
+    assert_eq!(document(&stopped)["result"]["kind"], "incomplete");
+    assert_eq!(document(&stopped)["result"]["limit"]["kind"], "cancelled");
     let again = cli(&path, &["--stop-at-step", "1"]);
     assert_eq!(again.status.code(), Some(22), "{again:?}");
     assert_eq!(document(&again), document(&stopped));

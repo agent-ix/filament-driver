@@ -1512,6 +1512,7 @@ dependencies = [
  "filament-contract-codegen",
  "filament-contract-model",
  "filament-driver",
+ "filament-eval",
  "filament-exact",
  "filament-plugin-host",
  "filament-semantic-value",
