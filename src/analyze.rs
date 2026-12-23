@@ -123,7 +123,7 @@ impl Negotiate for AnalyzeNegotiation {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
         cancel: &filament_exact::Cancel,
-    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+    ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
         settle(&self.manifest, item, candidates, bounds, storage, cancel)
     }
 }
@@ -258,24 +258,19 @@ fn settle(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
     cancel: &filament_exact::Cancel,
-) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-    let request = match request_item(item, candidates, bounds, storage, cancel) {
-        Ok(request) => request,
-        // The current FSL Negotiate callback returns only a route tuple, so it
-        // cannot carry this owner's typed Stop back to the command boundary.
-        // Keep this mapping marked as an API blocker rather than silently
-        // inventing a verdict for a bounded Codegen preparation failure.
-        Err(_) => return (RouteDisposition::InvalidRequest, None),
-    };
+) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
+    let request = request_item(item, candidates, bounds, storage, cancel)?;
     let mut generation =
         cg::kani::generate::context::GenerationContext::new(bounds.clone(), storage.clone());
-    match cg::negotiate_item(&mut generation, manifest, &request) {
-        Ok(disposition) => read_back(manifest, item, &request, disposition),
-        Err(_) => (
-            RouteDisposition::InvalidRequest,
-            Some(inconsistent(&request)),
-        ),
-    }
+    Ok(
+        match cg::negotiate_item(&mut generation, manifest, &request) {
+            Ok(disposition) => read_back(manifest, item, &request, disposition),
+            Err(_) => (
+                RouteDisposition::InvalidRequest,
+                Some(inconsistent(&request)),
+            ),
+        },
+    )
 }
 
 fn inconsistent(request: &cg::RequestItem) -> DispositionDiagnostic {
@@ -409,7 +404,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use filament_exact::{
-        Bounds, Cancel, NodeKey, Origin, PathSegment, Role, StorageBudget, StorageClass,
+        Bounds, Cancel, CancelCause, NodeKey, Origin, PathSegment, Role, Stop, StorageBudget,
+        StorageClass,
     };
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::bound::DomainKind;
@@ -500,8 +496,34 @@ mod tests {
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         let outcome = registry.candidates(KIND, item.backend.as_ref());
         with_owner(|bounds, storage, cancel| {
-            negotiation.negotiate(item, &outcome, bounds, storage, cancel)
+            negotiation
+                .negotiate(item, &outcome, bounds, storage, cancel)
+                .expect("the test owner admits the request")
         })
+    }
+
+    #[test]
+    #[trace("FR-004-AC-12", "FR-025-AC-8")]
+    fn negotiation_returns_the_original_owner_stop() {
+        let (registry, mut negotiation) = world(&[("en-1", &[Mode::Bounded])]);
+        let item = item(ExtentClassification::Bounded, None);
+        let candidates = registry.candidates(KIND, None);
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
+        let storage = StorageBudget::new(StorageClass::Workspace, 4096);
+
+        let result = negotiation.negotiate(&item, &candidates, &bounds, &storage, &cancel);
+
+        assert!(matches!(
+            result,
+            Err(Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ));
     }
 
     fn code(diagnostic: Option<&DispositionDiagnostic>) -> (&str, &str) {
@@ -720,8 +742,9 @@ mod tests {
                     let mut claim = item(extent, named);
                     claim.kind = kind;
                     let outcome = registry.candidates(kind, claim.backend.as_ref());
-                    let (disposition, _) =
-                        negotiation.negotiate(&claim, &outcome, &bounds, &storage, &cancel);
+                    let (disposition, _) = negotiation
+                        .negotiate(&claim, &outcome, &bounds, &storage, &cancel)
+                        .expect("the test owner admits the request");
                     let mut generation = cg::kani::generate::context::GenerationContext::new(
                         bounds.clone(),
                         storage.clone(),
@@ -774,7 +797,9 @@ mod tests {
         };
         let candidates = registry.candidates(kind, None);
         let (disposition, diagnostic) = with_owner(|bounds, storage, cancel| {
-            negotiation.negotiate(&item, &candidates, bounds, storage, cancel)
+            negotiation
+                .negotiate(&item, &candidates, bounds, storage, cancel)
+                .expect("the test owner admits the request")
         });
         (
             disposition,

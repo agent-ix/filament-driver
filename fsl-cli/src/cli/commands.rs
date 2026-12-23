@@ -1652,17 +1652,16 @@ fn replay_frame(
         Ok(result) => result,
         Err(error) => return frame_codegen_refusal(error, &options.path, format),
     };
-    let result =
-        match filament_driver::replay_retained_frame_e9(prepared, &bounds, &storage, cancel) {
-            Ok(filament_driver::ReplayE9Result::Frame(result)) => result,
-            Ok(_) => {
-                return CommandResult::failure(
-                    Category::InternalFailure,
-                    "retained frame replay returned a different replay family",
-                );
-            }
-            Err(refusal) => return frame_native_refusal(&refusal, &options.path, format),
-        };
+    let result = match filament_driver::replay_retained_frame_e9(prepared, cancel) {
+        Ok(filament_driver::ReplayE9Result::Frame(result)) => result,
+        Ok(_) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                "retained frame replay returned a different replay family",
+            );
+        }
+        Err(refusal) => return frame_native_refusal(&refusal, &options.path, format),
+    };
     let mut output = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,

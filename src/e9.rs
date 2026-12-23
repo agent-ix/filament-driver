@@ -84,18 +84,16 @@ pub fn prepare_retained_frame_e9(
 #[implements("FR-009-AC-31")]
 pub fn replay_retained_frame_e9(
     request: RetainedFrameReplayRequest,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
     cancel: &Cancel,
 ) -> Result<ReplayE9Result, ReplayRefusal> {
-    let (wire, model_packages, envelope, replay_limits) = request.into_parts();
+    let (wire, model_packages, envelope, replay_limits, bounds, storage) = request.into_parts();
     fsl_replay::replay_frame(
         wire,
         &model_packages,
         &envelope,
         replay_limits,
-        bounds,
-        storage,
+        &bounds,
+        &storage,
         cancel,
     )
     .map(|result: FrameReplayResult| ReplayE9Result::Frame(Box::new(result)))
