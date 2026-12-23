@@ -316,6 +316,21 @@ pub(super) fn prepare_real_monitor(
     storage_limit: u64,
     observer: &mut dyn FnMut(&'static str, &[u64], u64, u64),
 ) -> Result<PreparedMonitorProgram, Error> {
+    prepare_real_monitor_with(
+        MonitorPreparationLimits {
+            value_occurrences: 1_000_000,
+            storage: storage_limit,
+        },
+        &Cancel::new(),
+        observer,
+    )
+}
+
+pub(super) fn prepare_real_monitor_with(
+    limits: MonitorPreparationLimits,
+    cancel: &Cancel,
+    observer: &mut dyn FnMut(&'static str, &[u64], u64, u64),
+) -> Result<PreparedMonitorProgram, Error> {
     let root = real_plan_root();
     let test_cancel = Cancel::new();
     let test_bounds = Bounds::new(value_limits(), test_cancel);
@@ -349,7 +364,6 @@ pub(super) fn prepare_real_monitor(
         .expect("the expected Time dimension key encodes"),
     )
     .expect("the expected Time dimension is a checked node ID");
-    let cancel = Cancel::new();
     prepare_monitor_with_phase_observer(
         root,
         selection,
@@ -365,11 +379,8 @@ pub(super) fn prepare_real_monitor(
             order: filament_canonical::Limits::new(1 << 20),
         },
         &expected_time_dimension,
-        MonitorPreparationLimits {
-            value_occurrences: 1_000_000,
-            storage: storage_limit,
-        },
-        &cancel,
+        limits,
+        cancel,
         observer,
     )
 }

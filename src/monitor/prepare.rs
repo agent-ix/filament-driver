@@ -21,6 +21,9 @@ mod tests;
 #[path = "prepare/lease_lifetime_tests.rs"]
 mod lease_lifetime_tests;
 #[cfg(test)]
+#[path = "prepare/bound_tests.rs"]
+mod bound_tests;
+#[cfg(test)]
 #[path = "prepare/scratch_release_tests.rs"]
 mod scratch_release_tests;
 

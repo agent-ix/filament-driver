@@ -835,3 +835,70 @@ fn clock_entry_member_type_and_collections_pass_through_admission() {
     .unwrap();
     assert_complete_producer_rows(&admitted, &emission);
 }
+
+/// A bounded stop is classified by the phase that raised it: during the strict read it
+/// is `stopped` and carries the native `Stop`; during the join it is `join` and carries
+/// the native `ExactTypeProjectionBoundedError::Stopped`. No owner is returned.
+#[trace("FR-018-AC-6")]
+#[test]
+fn a_read_stop_has_code_stopped_and_a_join_stop_has_code_join() {
+    let (emission, _, _) = produce("record-stop-codes");
+    let admit_with = |owner: &units::RequestOwner| {
+        admit_source_records_bounded(
+            &emission,
+            emission.evidence(),
+            CheckedPackageReadLimits::bounded(),
+            &owner.bounds,
+            &owner.storage,
+        )
+    };
+    let with_storage = |storage| {
+        owners(MonitorPreparationLimits {
+            storage,
+            ..JOIN_LIMITS
+        })
+    };
+
+    let cancelled = owners(JOIN_LIMITS);
+    cancelled.cancel.cancel(CancelCause::Requested);
+    let error = admit_with(&cancelled).err().expect("a cancelled read stops");
+    assert_eq!(error.code(), SourceRecordAdmissionErrorCode::Stopped);
+    assert!(matches!(
+        error,
+        SourceRecordAdmissionError::Stopped(Stop::Cancelled {
+            cause: CancelCause::Requested
+        })
+    ));
+
+    let error = admit_with(&with_storage(0))
+        .err()
+        .expect("no storage stops the read");
+    assert_eq!(error.code(), SourceRecordAdmissionErrorCode::Stopped);
+    assert!(matches!(
+        error,
+        SourceRecordAdmissionError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { .. }))
+    ));
+
+    // The strict read's output stays live during the join, so the join is the last
+    // phase to need storage: the bound one under the least sufficient one stops there.
+    let (mut refused, mut enough) = (0_u64, JOIN_LIMITS.storage);
+    assert!(admit_with(&with_storage(enough)).is_ok());
+    while enough - refused > 1 {
+        let middle = refused + (enough - refused) / 2;
+        if admit_with(&with_storage(middle)).is_ok() {
+            enough = middle;
+        } else {
+            refused = middle;
+        }
+    }
+    let error = admit_with(&with_storage(enough - 1))
+        .err()
+        .expect("one under the least sufficient storage stops");
+    assert_eq!(error.code(), SourceRecordAdmissionErrorCode::Join);
+    assert!(matches!(
+        error,
+        SourceRecordAdmissionError::Join(ExactTypeProjectionBoundedError::Stopped(Stop::Physical(
+            PhysicalStop::WorkspaceLimit { .. }
+        )))
+    ));
+}

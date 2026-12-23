@@ -57,7 +57,7 @@ separate work, join or projection allowances, and no work is counted. When the
 `StorageBudget` cannot hold an allocation, the native operation stops with
 `Stop::Physical(PhysicalStop::WorkspaceLimit)`; cancellation stops it with
 `Stop::Cancelled` and its original cause. A stop during the strict read has code
-`stopped`. A stop during the join has code `join` and carries the native
+`stopped` (FR-018-AC-6). A stop during the join has code `join` and carries the native
 `ExactTypeProjectionBoundedError::Stopped`. No owner is returned in either case.
 
 Model-owned identity joining, complete generated-source closure, clock
@@ -73,6 +73,8 @@ outside this component.
 | FR-018-AC-3 | The public API accepts genuine immutable Emission authority and binds its rows to its own strict reader output; caller-created row structs cannot enter production admission. Native reader refusal and incompleteness remain distinct. | Test |
 | FR-018-AC-4 | Projection uses the retained package and native identities under the passed `Bounds` and `StorageBudget`, retaining the original native type and complete source_record_view without schema reconstruction or invented member identities. A zero storage budget returns `Stop::Physical(PhysicalStop::WorkspaceLimit)`. | Test |
 | FR-018-AC-5 | The native join of an authentic emission's rows succeeds at the smallest sufficient storage bound. One unit below it returns no identities and stops with `Stop::Physical(PhysicalStop::WorkspaceLimit)` carrying that bound. Cancellation returns `Stop::Cancelled` with its original cause. | Test |
+| FR-018-AC-6 | A bounded stop (storage exhaustion or cancellation) raised during the strict read returns code `stopped` carrying the native `Stop`; one raised during the join returns code `join` carrying `ExactTypeProjectionBoundedError::Stopped`; neither returns an owner. | Test |
+| FR-018-AC-7 | An operational catalog failure from the strict reader returns code `catalog_unavailable` carrying the native `CatalogReadError` unchanged, distinct from `read_refused` and `read_incomplete`. IR's catalog error has no public constructor and no public input induces it, so the mapping is checked by Inspection of the dispatch in `admit_source_records`. | Inspection |
 
 ## Qualification Status
 

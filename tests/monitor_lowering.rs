@@ -522,7 +522,7 @@ function letValue using v(a: Integer): Integer pure { let x = a in x + a }
     .is_ok());
 }
 
-#[trace("FR-017-AC-5")]
+#[trace("FR-017-AC-3", "FR-017-AC-5")]
 #[test]
 fn independent_component_stops_and_package_scoping_remain_native() {
     let fixture = source_fixture(SCALAR_SOURCE, "agent-ix/scalar-budgets", SCALAR_NAMES);
@@ -812,4 +812,60 @@ function mixedValue using v(unused: Integer, flag: Boolean, retainedNumber: Inte
             ..
         }
     )));
+}
+
+/// The least bound in `1..=ceiling` for which `succeeds` holds, for a monotone predicate.
+fn least_sufficient(ceiling: u64, succeeds: impl Fn(u64) -> bool) -> u64 {
+    assert!(succeeds(ceiling), "the ceiling must succeed");
+    let (mut low, mut high) = (0, ceiling);
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if succeeds(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    high
+}
+
+/// Trace: FR-017-AC-3 (TC-031), the value-size and storage bounds are exact: the least
+/// sufficient bound lowers, one under returns its own typed cause and no partial output.
+#[trace("FR-017-AC-3")]
+#[test]
+fn lowering_succeeds_at_the_exact_value_and_storage_bounds_and_stops_one_under() {
+    let fixture = source_fixture(SCALAR_SOURCE, "agent-ix/scalar-bounds", SCALAR_NAMES);
+    let roots = &fixture.originals[..1];
+    let lowers = |limits| {
+        lower_scalar_functions(
+            &fixture.package,
+            roots,
+            &fixture.identities,
+            limits,
+            &Cancel::new(),
+        )
+    };
+    let values = |value_occurrences| MonitorPreparationLimits {
+        value_occurrences,
+        ..allowances()
+    };
+    let exact_values = least_sufficient(1_000_000, |bound| lowers(values(bound)).is_ok());
+    assert!(lowers(values(exact_values)).is_ok());
+    assert!(matches!(
+        lowers(values(exact_values - 1)),
+        Err(MonitorPreparationError::BoundedStop(
+            filament_exact::Stop::ValueLimit { .. }
+        ))
+    ));
+
+    let storage = |storage| MonitorPreparationLimits {
+        storage,
+        ..allowances()
+    };
+    let exact_storage = least_sufficient(10_000_000, |bound| lowers(storage(bound)).is_ok());
+    assert!(lowers(storage(exact_storage)).is_ok());
+    assert!(matches!(
+        lowers(storage(exact_storage - 1)),
+        Err(MonitorPreparationError::Storage { .. })
+    ));
 }

@@ -25,7 +25,10 @@ exact `Layout`, or one typed first refusal.
 2. Observe the retained leases and live storage after each phase. Require every
    later phase to keep the earlier leases, lowering scratch to be released
    before layout, and the leases to live as long as the program or monitor.
-   Prepare at the smallest sufficient storage bound and one byte below it
+   Prepare at the smallest sufficient value-occurrence bound and one below it
+   (typed `ValueLimit` stop), at the smallest sufficient storage bound and one byte
+   below it (typed storage stop), and with a pre-cancelled `Deadline` and
+   `Requested` handle (the original cause, no program)
    (FR-019-AC-2).
 3. Stop `admit_authority`, `identity_rows` and an adapter with a bound that is
    too small; omit the progress view; change the claim and observation
@@ -50,7 +53,8 @@ plan alone receives no credit.
 ## Expected Results
 
 - Step 1: every field is byte-equal; both builds are independent.
-- Step 2: earlier leases stay charged; the exact bound succeeds and one byte
+- Step 2: earlier leases stay charged; each exact bound succeeds, one under the value
+  bound stops with a value-size cause, a deadline or request cancellation keeps its cause, and one byte
   below it stops with a storage cause and no program.
 - Step 3: each FSL or IR refusal arrives unchanged with its stated category;
   the second emission refuses `ForeignEmission`.

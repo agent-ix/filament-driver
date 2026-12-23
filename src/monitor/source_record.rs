@@ -8,6 +8,7 @@ use filament_contract_model::{
     SelectedSourceRecordRow,
 };
 use fsl_package_base::Emission;
+use ix_trace_rs::implements;
 
 use filament_exact::{Bounds, StorageBudget};
 
@@ -137,6 +138,7 @@ impl AdmittedSourceRecords {
 /// IR owns reader size limits. The caller's value and storage owners are
 /// shared with both strict reading and the native join.
 /// No caller-created row or separately admitted package supplies authority.
+#[implements("FR-018-AC-6", "FR-018-AC-7")]
 pub fn admit_source_records(
     emission: &Emission,
     evidence: &CheckedPackageEvidence,

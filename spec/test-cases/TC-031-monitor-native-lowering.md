@@ -62,7 +62,9 @@ or second plan DTO is introduced by the test harness.
    argument ownership. This proves function-arena scope, not temporal
    subject/subformula association.
 4. Bound the public helper's reads and assembly with its value-occurrence and
-   storage bounds and cancellation. Require a typed storage stop with a zero
+   storage bounds and cancellation. Require success at the smallest sufficient
+   value-occurrence bound and a typed value-size stop (`ValueLimit`) one below it;
+   a typed storage stop with a zero
    bound, success at the smallest sufficient storage bound, a stop one byte
    below it and the original cancellation cause. Publish no partial tuple.
    Setup-only source preflight is not public-helper or full preparation.

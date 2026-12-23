@@ -137,8 +137,9 @@ the lookup does not supply a Timed clock configuration.
 
 ### Native final-subject admission
 
-The driver SHALL expose this partial native-subject entry, consuming FSL's
-admitted plan authority rather than reading the emission itself:
+The driver SHALL expose this partial native-subject entry. It takes the request,
+the original FSL monitor subject and the emission that plan root carries, and no
+plan authority:
 
 ```rust
 admit_monitor_final_subject<'a>(
@@ -151,15 +152,17 @@ admit_monitor_final_subject<'a>(
 ) -> Result<AdmittedMonitorFinalSubject<'a>, MonitorPreparationError>
 ```
 
-The entry SHALL use `authority.admitted_package()` as the only admitted
-package; the driver SHALL make no strict read of its own. It SHALL compare
-that package's lock with the independently selected `package_lock` by value,
-and its single monitor plan's resolved root and four entry keys with the
-request's `root_key` and `entry_keys`. Equal package names, display labels or
-partial tables SHALL NOT establish this association.
+The entry SHALL strictly read `emission.package().bytes()` itself, once, through
+IR's `read_checked_package_bounded` with the supplied `evidence` and
+`read_limits` and the entry's own value bounds and storage owner. A refused,
+catalog-unavailable, incomplete or stopped read SHALL return that native cause
+unchanged and no token. It SHALL compare the admitted package with the request's
+independently selected package by value, and the existing partial selection
+SHALL compare the package lock and the request's `root_key` and `entry_keys`.
+Equal package names, display labels or partial tables SHALL NOT establish this
+association.
 
-With `subject = authority.root().plan().subject()` and
-`emission = authority.root().emission()`, the entry SHALL require the
+With the supplied `subject` and `emission`, the entry SHALL require the
 subject's occurrence node to equal its clause node, its package to match the
 admitted package's name, and its full origin to denote a Claim. It SHALL
 execute `emission.temporal_binding_rows().declaration(subject.clause_node(),
@@ -172,10 +175,10 @@ that exact declaration/ordinal SHALL match the subject's retained name; a
 name SHALL never select a row. Existing root/keys, subject, profile, target
 and full source-map validations SHALL remain required.
 
-The successful private-field token SHALL retain the authority borrow and the
-verified partial selection. Its `admit_clock(budget, cancel)` method SHALL
-continue on the same budget through the existing native clock admission path;
-it SHALL NOT reset the budget or derive a clock config. Mapping success alone
+The successful private-field token SHALL retain the verified partial selection
+and the subject and emission borrows. Its `admit_clock(cancel)` method SHALL
+continue on the same bounds and storage owners through the existing native
+clock admission path; it SHALL NOT reset them or derive a clock config. Mapping success alone
 SHALL establish no complete plan identity, formula or target provenance beyond
 the independent request checks, no clock receipt, no source-record closure,
 and no executable Program.
@@ -189,15 +192,14 @@ SHALL return unchanged.
 
 Before direct producer comparisons or origin conversion, the driver SHALL
 inspect both package-name byte strings, the complete occurrence and clause
-native NodeKeys, and the origin role/ordinal, charging the budget through
-`accounted_charge` with locus `NativeJoinLocusSource::PreparationSelection(k)`,
-where `k` is the comparison's position in this order. Native NodeKeys SHALL be
-walked iteratively through the owner's borrowed `view()`/path-segment views,
-without owned path extraction, Serde or identity copies. Work SHALL charge
-each native key/container/tag, eight units per ordinal and each UTF-8 byte.
-Traversal scratch SHALL be charged as storage in IR FR-358 logical units
-before reservation and is never refunded. With a valid authority, zero
-available bound SHALL refuse before comparing an edited producer identity.
+native NodeKeys, and the origin role/ordinal. Each inspection SHALL check the
+value-occurrence bound and cancellation under FR-019; no traversal or work count
+is a termination criterion. Native NodeKeys SHALL be walked iteratively through
+the owner's borrowed `view()`/path-segment views, without owned path
+extraction, Serde or identity copies. Traversal scratch SHALL be reserved
+from the same storage owner before use and becomes available again when the
+scratch allocation is dropped, as FR-019 states. With a valid subject, a zero
+available value bound SHALL refuse before comparing an edited producer identity.
 
 ### Executed narrow clock refusal evidence
 
@@ -399,8 +401,9 @@ FSL compile/recompile, source parsing, evaluator call, CG generation or external
 effect.
 
 The bounded locus-copy component of
-[FR-016](FR-016-retain-monitor-refusal-loci.md) and every diagnostic,
-target-path and failure allocation charge the same preparation budget under
+[FR-016](FR-016-retain-monitor-refusal-loci.md) charges its own storage allowance
+under FR-016 and FR-017, not the shared preparation budget. Every diagnostic,
+target-path and failure allocation charges the one preparation budget under
 FR-019. IR/model owns allocation-aware copying of opaque operation and native
 projection/callable failure payloads.
 
@@ -422,7 +425,7 @@ projection/callable failure payloads.
 | FR-015-AC-12 | Planned until IR-721 lands. Public consumer/API and dependency controls establish one retained RT Program, no source input/callback, no driver seal/mint export or copied plan/expression/value family, and no IR/FSL/driver backedge from RT or RT edge from the cycle-free IR model. | Test |
 | FR-015-AC-13 | The separate clock-admission entry preserves native `WrongClause`, `WrongRole`, `UnknownOccurrence` and `MissingClock` payloads with exact locus and occurrence. Semantic clock refusals map to `selection`; value, search, storage and stop causes retain typed bound outcomes. A missing clock returns no clock-admitted token even when the optional clock expectation is absent. Pre-cancellation returns the original cancellation cause, no token and unchanged inputs. Existing partial selection remains explicitly unclocked. | Test |
 | FR-015-AC-14 | A healthy clock-admission entry exposes the native `clock_for_claim` receipt for its independently selected final clause/Claim and compares every field of any optional independent clock row. A Timed model-subject receipt identifies the admitted timed-model root, model, source and exact unit with clock name `model-time` and no temporal clock row; an extra independent configured row refuses. The exposed inner selection retains the request owners for later projection. Authentic Timed model-time receipt and extra-row refusal are exercised; configured-profile row comparison and complete criterion qualification remain Planned. This establishes no order/progress association or complete program. | Test |
-| FR-015-AC-15 | A genuine `AdmittedPlanAuthority` admits one final-subject token over its own `admitted_package()`, with no driver strict read, only after lock and root/entry key equality with the independent request, owner declaration lookup, exact root/clause/Claim, full source-map, native name and existing independent selection checks. Two-clause controls select their own final declarations; absent lookup, foreign subject/package, role/node/ordinal and independent request discrepancies give typed refusal. Cancellation returns the original cause and no token. Budget consumption is retained across the token's native model-time clock path, and the owner's linear lookup stays outside the budget. No complete preparation credit is claimed. | Test |
+| FR-015-AC-15 | A genuine plan root's `MonitorSubject` and `Emission` admit one final-subject token only after the driver's own bounded strict read of the emission package (native read refusals return unchanged), lock and root/entry key equality with the independent request, owner declaration lookup, exact root/clause/Claim, full source-map, native name and existing independent selection checks. Two-clause controls select their own final declarations; absent lookup, foreign subject/package, role/node/ordinal and independent request discrepancies give typed refusal. Cancellation returns the original cause and no token. The bounds and storage owners are retained across the token's native model-time clock path (`admit_clock(cancel)`), and the owner's linear lookup stays outside the budget. No complete preparation credit is claimed. | Test |
 
 ## Dependencies
 
