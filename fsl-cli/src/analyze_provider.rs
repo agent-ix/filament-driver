@@ -685,7 +685,7 @@ mod tests {
         assignment_values, ClaimParameter, PackageGraph, ParameterKind, Unreadable,
         UnusableCounterexample,
     };
-    use filament_exact::Cancel;
+    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
     use filament_exact::{Integer, NodeKey, Value};
     use fsl_foundation::SourceIdentity;
     use fsl_replay_base::limits::spine_limits::SpineLimits;
@@ -700,6 +700,13 @@ mod tests {
             function odd using v(n: Integer, m: Integer): Boolean pure { n = m }\n";
         let limits = SpineLimits::default();
         let cancel = Cancel::new();
+        let bounds = Bounds::new(fsl_foundation::setting::default_value_limits(), cancel.clone());
+        let storage = StorageBudget::new(
+            StorageClass::Workspace,
+            fsl_foundation::Setting::StorageBuilderBytes
+                .default_bound()
+                .expect("FSL publishes a default builder-storage bound"),
+        );
         let identity = SourceIdentity::new("test", "held");
         let parsed = parse(
             &ParseRequest {
@@ -712,8 +719,9 @@ mod tests {
         )
         .expect("parse")
         .into_value();
-        let packages = fsl_model_intake::package_input(Vec::<&[u8]>::new()).expect("no models");
-        let selected = select(&parsed, &packages, limits.model, &cancel)
+        let packages = fsl_model_intake::package_input(Vec::<&[u8]>::new(), &bounds, &storage)
+            .expect("no models");
+        let selected = select(&parsed, &packages, limits.model, &bounds, &storage)
             .expect("select")
             .into_value();
         let checked = check::<fsl_package_write::UseEmissionBudget>(
@@ -723,7 +731,8 @@ mod tests {
                 &selected,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                &bounds,
+                &storage,
             ),
         )
         .expect("check")
@@ -756,10 +765,23 @@ mod tests {
     }
 
     fn key_of(bytes: &[u8], id: &serde_json::Value) -> NodeKey {
-        let graph =
-            fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes).expect("package graph");
-        let structural = graph.structural_value(id).expect("structural id");
-        fsl_foundation::node_wire::node_key_from_json(&structural).expect("node key")
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(fsl_foundation::setting::default_value_limits(), cancel);
+        let storage = StorageBudget::new(
+            StorageClass::Workspace,
+            fsl_foundation::Setting::StorageBuilderBytes
+                .default_bound()
+                .expect("FSL publishes a default builder-storage bound"),
+        );
+        let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
+            bytes, &bounds, &storage,
+        )
+        .expect("package graph");
+        let structural = graph
+            .structural_value_bounded(id, &bounds, &storage)
+            .expect("structural id");
+        fsl_foundation::node_wire::node_key_from_json(&structural, &bounds, &storage)
+            .expect("node key")
     }
 
     fn claim(keys: &[NodeKey]) -> Vec<ClaimParameter> {
