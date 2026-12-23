@@ -489,6 +489,26 @@ mod tests {
         assert_eq!(
             limits,
             ValueLimits {
+                integer_bits: 4096,
+                decimal_digits: 4096,
+                scale_expansion: 4096,
+                text_input_bytes: 1_048_576,
+                text_scalars: 1_048_576,
+                normalized_scalars: 1_048_576,
+                unit_edges: 256,
+                value_occurrences: 1_048_576
+            }
+        );
+        // A zero counter is a limit, not an absent member to default.
+        let zeros: serde_json::Map<_, _> = packet["value_limits"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|name| (name.clone(), serde_json::json!("0")))
+            .collect();
+        assert_eq!(
+            value_limits(&zeros.into(), "/envelope/value_limits").unwrap(),
+            ValueLimits {
                 integer_bits: 0,
                 decimal_digits: 0,
                 scale_expansion: 0,

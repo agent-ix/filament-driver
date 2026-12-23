@@ -11,8 +11,11 @@ use serde_json::Value;
 
 /// The text form of a native `run` result, or `None` for a shape this
 /// renderer does not know (the caller keeps the document's JSON then).
-#[implements("FR-002-AC-35")]
+#[implements("FR-002-AC-35", "FR-026-AC-2")]
 pub(crate) fn run_text(document: &Value, category: Category) -> Option<String> {
+    if document["format"] == "native-replay/1" {
+        return replay_text(document, category);
+    }
     let mut lines = vec![format!(
         "run: {} (exit {})",
         category.as_str(),
@@ -31,6 +34,23 @@ pub(crate) fn run_text(document: &Value, category: Category) -> Option<String> {
     }
     let mut text = lines.join("\n");
     text.push('\n');
+    Some(text)
+}
+
+/// A native replay result FSL gave no outcome document for: the header and
+/// one line per result row, or `None` when the document holds no rows.
+#[implements("FR-026-AC-2")]
+fn replay_text(document: &Value, category: Category) -> Option<String> {
+    let mut text = format!(
+        "replay: {} (exit {})\n",
+        category.as_str(),
+        category.exit_code()
+    );
+    for (index, row) in document["result"]["results"].as_array()?.iter().enumerate() {
+        let arm = row["arm"].as_str()?;
+        let settlement = row["settlement"].as_str()?;
+        text.push_str(&format!("result {index}: {arm} {settlement}\n"));
+    }
     Some(text)
 }
 
