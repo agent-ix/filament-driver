@@ -10,13 +10,11 @@ use ix_trace_rs::implements;
 use super::MonitorRefusalLocus;
 use crate::monitor::MonitorPreparationLimits;
 
-/// A canonical diagnostic copy and its cumulative work and retained logical bytes.
+/// A canonical diagnostic copy and its retained logical bytes.
 #[derive(Debug)]
 pub struct CopiedMonitorLocus {
     /// Original native diagnostic axes, copied without validating their meaning.
     pub locus: MonitorRefusalLocus,
-    /// Cumulative material inspection work.
-    pub work: u64,
     /// Retained logical allocation bytes, excluding released scratch.
     pub storage: u64,
 }
@@ -24,8 +22,6 @@ pub struct CopiedMonitorLocus {
 /// Stable categories for bounded diagnostic copying failures.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MonitorLocusCopyErrorCode {
-    /// Material work exhausted.
-    Work,
     /// Logical storage exhausted or its arithmetic overflowed.
     Storage,
     /// Native fallible allocation failed.
@@ -40,7 +36,6 @@ impl MonitorLocusCopyErrorCode {
     /// Stable machine-readable category spelling.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Work => "work",
             Self::Storage => "storage",
             Self::Allocation => "allocation",
             Self::Capacity => "capacity",
@@ -51,7 +46,6 @@ impl MonitorLocusCopyErrorCode {
     /// Complete stable category catalog.
     pub const fn all() -> &'static [Self] {
         &[
-            Self::Work,
             Self::Storage,
             Self::Allocation,
             Self::Capacity,
@@ -71,16 +65,6 @@ impl MonitorLocusCopyErrorCode {
 /// Operating failures from bounded diagnostic copying; no diagnostic is allocated on failure.
 #[derive(Debug, thiserror::Error)]
 pub enum MonitorLocusCopyError {
-    /// Work allowance exhausted before inspection.
-    #[error("diagnostic copy work exhausted ({consumed} + {next} > {limit})")]
-    Work {
-        /// Allowance.
-        limit: u64,
-        /// Consumed work.
-        consumed: u64,
-        /// Next charge.
-        next: u64,
-    },
     /// Shared live logical storage allowance exhausted.
     #[error("diagnostic copy storage exhausted ({consumed} + {next} > {limit})")]
     Storage {
@@ -111,7 +95,6 @@ impl MonitorLocusCopyError {
     /// Classify this failure without formatting or copying its native cause.
     pub const fn code(&self) -> MonitorLocusCopyErrorCode {
         match self {
-            Self::Work { .. } => MonitorLocusCopyErrorCode::Work,
             Self::Storage { .. } => MonitorLocusCopyErrorCode::Storage,
             Self::Allocation(_) => MonitorLocusCopyErrorCode::Allocation,
             Self::Capacity { .. } => MonitorLocusCopyErrorCode::Capacity,
@@ -125,24 +108,15 @@ type Result<T> = std::result::Result<T, MonitorLocusCopyError>;
 struct Ledger<'a> {
     limits: MonitorPreparationLimits,
     cancel: &'a Cancel,
-    work: u64,
     storage: u64,
 }
 
 impl Ledger<'_> {
-    fn charge(&mut self, next: u64) -> Result<()> {
+    fn poll(&self) -> Result<()> {
         self.cancel.poll();
         if let Some(cause) = self.cancel.cause() {
             return Err(MonitorLocusCopyError::Cancelled(cause));
         }
-        if next > self.limits.work.saturating_sub(self.work) {
-            return Err(MonitorLocusCopyError::Work {
-                limit: self.limits.work,
-                consumed: self.work,
-                next,
-            });
-        }
-        self.work += next;
         Ok(())
     }
 
@@ -155,7 +129,7 @@ impl Ledger<'_> {
     }
 
     fn bytes(&mut self, count: usize, width: usize) -> Result<()> {
-        self.charge(0)?;
+        self.poll()?;
         let next = count
             .checked_mul(width)
             .and_then(|n| u64::try_from(n).ok())
@@ -181,13 +155,8 @@ impl Ledger<'_> {
         Ok(output)
     }
 
-    fn text_work(&mut self, text: &str) -> Result<()> {
-        self.charge(1)?;
-        self.charge(u64::try_from(text.len()).map_err(|_| self.overflow())?)
-    }
-
     fn text(&mut self, text: &Arc<str>) -> Result<Arc<str>> {
-        self.text_work(text)?;
+        self.poll()?;
         self.bytes(text.len(), 1)?;
         Ok(Arc::clone(text))
     }
@@ -196,8 +165,8 @@ impl Ledger<'_> {
         if pending.len() < pending.capacity() {
             return Ok(());
         }
-        // Pay for relocating every live reference before any reservation or mutation.
-        self.charge(u64::try_from(pending.len()).map_err(|_| self.overflow())?)?;
+        // Observe cancellation before any reservation or mutation.
+        self.poll()?;
         let before = pending.capacity();
         let additional = before.max(1);
         let requested = before
@@ -215,30 +184,27 @@ impl Ledger<'_> {
         let mut pending = self.vector::<&CheckedNodeId>(1)?;
         pending.push(root);
         while let Some(node) = pending.pop() {
-            self.charge(1)?;
+            self.poll()?;
             self.bytes(1, size_of::<CheckedNodeId>())?;
-            self.text_work(&node.package)?;
             self.bytes(node.package.len(), 1)?;
-            self.charge(8)?;
-            self.charge(1)?;
+            self.poll()?;
+            self.poll()?;
             self.bytes(node.path.capacity(), size_of::<CheckedNodePathSegment>())?;
             for segment in &node.path {
-                self.charge(1)?;
+                self.poll()?;
                 match segment {
                     CheckedNodePathSegment::Name(name) => {
-                        self.text_work(name)?;
                         self.bytes(name.len(), 1)?;
                     }
                     CheckedNodePathSegment::Index(_) | CheckedNodePathSegment::Operand(_) => {
-                        self.charge(8)?
+                        self.poll()?
                     }
                     CheckedNodePathSegment::Dependency { package, .. } => {
-                        self.text_work(package)?;
                         self.bytes(package.len(), 1)?;
-                        self.charge(8)?
+                        self.poll()?
                     }
                     CheckedNodePathSegment::Node(child) => {
-                        self.charge(1)?;
+                        self.poll()?;
                         if pending.len() == pending.capacity() {
                             self.grow_pending(&mut pending)?;
                         }
@@ -258,35 +224,35 @@ impl Ledger<'_> {
 
     #[implements("FR-016-AC-10", "FR-016-AC-11")]
     fn node(&mut self, node: &CheckedNodeId) -> Result<CheckedNodeId> {
-        self.charge(1)?;
+        self.poll()?;
         let package = self.text(&node.package)?;
-        self.charge(8)?;
-        self.charge(1)?;
+        self.poll()?;
+        self.poll()?;
         let mut path = self.vector(node.path.len())?;
         for segment in &node.path {
-            self.charge(1)?;
+            self.poll()?;
             path.push(match segment {
                 CheckedNodePathSegment::Name(name) => {
                     CheckedNodePathSegment::Name(self.text(name)?)
                 }
                 CheckedNodePathSegment::Index(index) => {
-                    self.charge(8)?;
+                    self.poll()?;
                     CheckedNodePathSegment::Index(*index)
                 }
                 CheckedNodePathSegment::Operand(slot) => {
-                    self.charge(8)?;
+                    self.poll()?;
                     CheckedNodePathSegment::Operand(*slot)
                 }
                 CheckedNodePathSegment::Dependency { package, node } => {
                     let package = self.text(package)?;
-                    self.charge(8)?;
+                    self.poll()?;
                     CheckedNodePathSegment::Dependency {
                         package,
                         node: *node,
                     }
                 }
                 CheckedNodePathSegment::Node(child) => {
-                    self.charge(1)?;
+                    self.poll()?;
                     self.shared(child)?;
                     CheckedNodePathSegment::Node(Arc::clone(child))
                 }
@@ -308,7 +274,7 @@ fn exact_text_capacity(requested: usize, actual: usize) -> Result<()> {
     Ok(())
 }
 
-/// Copy already resolved native axes under independent work and live storage limits.
+/// Copy already resolved native axes under the caller's live storage limit.
 ///
 /// This makes no admission, membership or path-validity claim. Existing constructors,
 /// native operation copying and outer preparation errors remain outside this receipt.
@@ -323,24 +289,23 @@ pub fn copy_monitor_locus(
     let mut ledger = Ledger {
         limits,
         cancel,
-        work: 0,
         storage: 0,
     };
-    ledger.charge(0)?;
-    ledger.charge(1)?; // locus record
+    ledger.poll()?;
+    ledger.poll()?; // locus record
     let node = ledger.node(node)?;
     let structural_key = ledger.node(structural_key)?;
-    ledger.charge(1)?;
+    ledger.poll()?;
     let mut path = ledger.vector(body_path.len())?;
     for index in body_path {
-        ledger.charge(8)?;
+        ledger.poll()?;
         path.push(*index);
     }
-    ledger.charge(1)?; // optional occurrence tag
+    ledger.poll()?; // optional occurrence tag
     let occurrence = match occurrence {
         Some(value) => {
-            ledger.charge(2)?;
-            ledger.charge(8)?;
+            ledger.poll()?;
+            ledger.poll()?;
             Some(CheckedOccurrence {
                 role: value.role.clone(),
                 ordinal: value.ordinal,
@@ -355,7 +320,6 @@ pub fn copy_monitor_locus(
             body_path: path,
             occurrence,
         },
-        work: ledger.work,
         storage: ledger.storage,
     })
 }
@@ -367,10 +331,10 @@ mod tests {
 
     #[trace("FR-016-AC-10", "FR-016-AC-11")]
     #[test]
-    fn current_owner_boundary_operand_copy_preserves_axis_and_charge_prefix() {
+    fn current_owner_boundary_operand_copy_preserves_axis_and_storage() {
         let cancel = Cancel::new();
         let limits = MonitorPreparationLimits {
-            work: u64::MAX,
+            value_occurrences: u64::MAX,
             storage: u64::MAX,
         };
         let node = CheckedNodeId {
@@ -389,14 +353,6 @@ mod tests {
             .expect("copy original slot axes");
         assert_eq!(copied.locus.node, node);
         assert_eq!(copied.locus.structural_key, node);
-        let limited = MonitorPreparationLimits {
-            work: copied.work - 1,
-            storage: u64::MAX,
-        };
-        assert!(matches!(
-            copy_monitor_locus(&node, &node, &[], None, limited, &cancel),
-            Err(MonitorLocusCopyError::Work { .. })
-        ));
         let indexed = CheckedNodeId {
             path: vec![
                 CheckedNodePathSegment::Index(7),
@@ -411,7 +367,6 @@ mod tests {
         };
         let comparison = copy_monitor_locus(&indexed, &indexed, &[], None, limits, &cancel)
             .expect("copy original indices");
-        assert_eq!(copied.work, comparison.work);
         assert_eq!(copied.storage, comparison.storage);
     }
 
@@ -434,11 +389,10 @@ mod tests {
         let cancel = Cancel::new();
         let mut ledger = Ledger {
             limits: MonitorPreparationLimits {
-                work: u64::MAX,
+                value_occurrences: u64::MAX,
                 storage: u64::MAX,
             },
             cancel: &cancel,
-            work: 0,
             storage: 0,
         };
         assert!(matches!(
@@ -466,20 +420,19 @@ mod tests {
         let cancel = Cancel::new();
         let mut ledger = Ledger {
             limits: MonitorPreparationLimits {
-                work: 7,
-                storage: u64::MAX,
+                value_occurrences: u64::MAX,
+                storage: 64,
             },
             cancel: &cancel,
-            work: 0,
             storage: 64,
         };
         let error = ledger.grow_pending(&mut pending).unwrap_err();
         assert!(matches!(
             error,
-            MonitorLocusCopyError::Work {
-                limit: 7,
-                consumed: 0,
-                next: 8
+            MonitorLocusCopyError::Storage {
+                limit: 64,
+                consumed: 64,
+                ..
             }
         ));
         assert_eq!(pending.as_ptr(), pointer);
@@ -487,7 +440,6 @@ mod tests {
         assert_eq!(pending.len(), 8);
         assert!(pending.iter().all(|entry| std::ptr::eq(*entry, &node)));
         assert_eq!(ledger.storage, 64);
-        assert_eq!(ledger.work, 0);
     }
 
     #[test]
@@ -497,24 +449,21 @@ mod tests {
         let cancel = Cancel::new();
         let mut ledger = Ledger {
             limits: MonitorPreparationLimits {
-                work: 0,
+                value_occurrences: 0,
                 storage: 0,
             },
             cancel: &cancel,
-            work: 0,
             storage: 0,
         };
-        let work = ledger.charge(1).unwrap_err();
         let storage = ledger.bytes(1, 1).unwrap_err();
         ledger.limits = MonitorPreparationLimits {
-            work: u64::MAX,
+            value_occurrences: u64::MAX,
             storage: u64::MAX,
         };
         let allocation = ledger.vector::<u8>(usize::MAX).unwrap_err();
         cancel.cancel(CancelCause::Deadline);
-        let cancelled = ledger.charge(0).unwrap_err();
+        let cancelled = ledger.poll().unwrap_err();
         let errors = [
-            (work, Code::Work),
             (storage, Code::Storage),
             (allocation, Code::Allocation),
             (exact_text_capacity(1, 2).unwrap_err(), Code::Capacity),
@@ -525,7 +474,7 @@ mod tests {
                 .iter()
                 .map(|code| code.as_str())
                 .collect::<Vec<_>>(),
-            ["work", "storage", "allocation", "capacity", "cancelled"]
+            ["storage", "allocation", "capacity", "cancelled"]
         );
         assert_eq!(errors.len(), Code::all().len());
         for (error, expected) in errors {

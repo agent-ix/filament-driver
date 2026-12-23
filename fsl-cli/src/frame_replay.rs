@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause, Stop};
 use fsl_foundation::unique_json::{self, Deep, UniqueJsonError};
 use ix_trace_rs::implements;
 
@@ -16,6 +16,14 @@ pub(crate) mod decode;
 #[cfg(test)]
 #[path = "frame_replay/persist.rs"]
 pub(crate) mod persist;
+
+#[cfg(test)]
+#[path = "frame_replay/intake_error_tests.rs"]
+mod intake_error_tests;
+
+#[cfg(test)]
+#[path = "frame_replay/value_limits_tests.rs"]
+mod value_limits_tests;
 
 /// A refusal before any retained-frame dispatch or native format classification.
 #[derive(Debug, thiserror::Error)]
@@ -28,6 +36,8 @@ pub(crate) enum IntakeError {
     Cancelled(CancelCause),
     #[error("the replay cancellation handle reported no cancellation cause")]
     CancellationCauseMissing,
+    #[error("could not initialize replay request deadline: {0}")]
+    Deadline(String),
     #[error("invalid replay request JSON: {0}")]
     Json(#[from] UniqueJsonError),
     #[error("invalid retained frame replay at {pointer}: {message}")]
@@ -50,8 +60,19 @@ pub(crate) enum IntakeError {
     Transcript(#[from] fsl_replay_base::witness::MalformedTranscript),
     #[error(transparent)]
     Graph(#[from] fsl_package_base::wire_id::WireGraphError),
+    #[error("bounded frame graph projection stopped: {0:?}")]
+    BoundedStop(Stop),
     #[error("{0} at /envelope")]
     EnvelopeBound(fsl_replay::BoundExceeded),
+}
+
+impl From<fsl_package_base::wire_id::BoundedWireGraphError> for IntakeError {
+    fn from(error: fsl_package_base::wire_id::BoundedWireGraphError) -> Self {
+        match error {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => Self::BoundedStop(stop),
+            fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => Self::Graph(error),
+        }
+    }
 }
 
 /// One duplicate-admitted document and its original lexical bytes.
@@ -113,7 +134,7 @@ pub(crate) struct PacketFields<'a> {
     #[serde(borrow)]
     pub(crate) profile_selections: &'a serde_json::value::RawValue,
     #[serde(borrow)]
-    pub(crate) run_limits: &'a serde_json::value::RawValue,
+    pub(crate) value_limits: &'a serde_json::value::RawValue,
     #[serde(borrow)]
     pub(crate) declared_domains: &'a serde_json::value::RawValue,
     pub(crate) backend: String,
@@ -137,6 +158,8 @@ impl FrameTransport<'_> {
         &self,
         graph: &fsl_package_base::wire_id::WireGraph,
         limits: fsl_replay::ReplayLimits,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         cancel: &Cancel,
     ) -> Result<
         fsl_replay_base::witness::WitnessPacket<fsl_replay_base::witness::FrameCounterexample>,
@@ -148,7 +171,12 @@ impl FrameTransport<'_> {
         fsl_replay::BoundExceeded::check(self.envelope.get().len(), limits)
             .map_err(IntakeError::EnvelopeBound)?;
         let fields = self.packet_fields()?;
-        let context = decode::ReadContext { graph, cancel };
+        let context = decode::ReadContext {
+            graph,
+            cancel,
+            bounds,
+            storage,
+        };
         let value = |raw: &serde_json::value::RawValue, pointer: &str| {
             serde_json::from_str::<serde_json::Value>(raw.get()).map_err(|error| {
                 IntakeError::Shape {
@@ -198,15 +226,17 @@ impl FrameTransport<'_> {
             replay_target: decode::target(
                 &value(fields.replay_target, "/envelope/replay_target")?,
                 "/envelope/replay_target",
+                bounds,
+                storage,
             )?,
             profile_selections: Some(decode::profiles(
                 &value(fields.profile_selections, "/envelope/profile_selections")?,
                 "/envelope/profile_selections",
                 cancel,
             )?),
-            run_limits: Some(decode::scalars(
-                &value(fields.run_limits, "/envelope/run_limits")?,
-                "/envelope/run_limits",
+            run_limits: Some(decode::value_limits(
+                &value(fields.value_limits, "/envelope/value_limits")?,
+                "/envelope/value_limits",
             )?),
             declared_domains: Some(declared_domains),
             backend: Some(fields.backend),
@@ -230,21 +260,25 @@ impl FrameTransport<'_> {
         })
     }
 
-    /// Read R using its original owner and preserve its requested accounting.
+    /// Read R using its original owner and preserve its requested value limits.
     #[implements("FR-026-AC-5", "FR-026-AC-7", "FSpec-FR-336-AC-26")]
     pub(crate) fn request(
         &self,
         directory: &Path,
         package_bytes: u64,
         dependent_bytes: usize,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         cancel: &Cancel,
     ) -> Result<fsl_replay::ReplayRequestWire, IntakeError> {
         poll(cancel)?;
         let root = directory.canonicalize()?;
         let mut remaining = dependent_bytes;
-        let mut wire = fsl_command::replay_request::read(
+        let read = fsl_command::replay_request::read(
             self.request.get().as_bytes(),
             package_bytes,
+            bounds,
+            storage,
             |path, _pointer| {
                 poll(cancel)?;
                 let resolved = provision_path(&root, path)?;
@@ -254,7 +288,8 @@ impl FrameTransport<'_> {
                 Ok::<_, IntakeError>(bytes)
             },
             Vec::new(),
-        )?;
+        );
+        let mut wire = read.map_err(read_error_into_intake)?;
         // Frame sources and observation documents have different native channels.
         // Keep original bytes in both channels where the wire carrier requires
         // it; the FSL preparation owner admits identities and selected models.
@@ -266,6 +301,20 @@ impl FrameTransport<'_> {
         }
         poll(cancel)?;
         Ok(wire)
+    }
+}
+
+fn read_error_into_intake(
+    error: fsl_command::replay_request::ReplayRequestReadError<IntakeError>,
+) -> IntakeError {
+    match error {
+        fsl_command::replay_request::ReplayRequestReadError::Request(defect) => {
+            IntakeError::Request(defect)
+        }
+        fsl_command::replay_request::ReplayRequestReadError::Stopped(stop) => {
+            IntakeError::BoundedStop(stop)
+        }
+        fsl_command::replay_request::ReplayRequestReadError::Provider(error) => error,
     }
 }
 
@@ -515,12 +564,36 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ix_trace_rs::trace("FR-026-AC-6")]
+    fn bounded_wire_stop_remains_a_typed_intake_stop() {
+        let stop = Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        };
+        let error = IntakeError::from(fsl_package_base::wire_id::BoundedWireGraphError::Stop(
+            stop.clone(),
+        ));
+        assert!(matches!(error, IntakeError::BoundedStop(actual) if actual == stop));
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("FR-026-AC-6", "FR-026-AC-7")]
+    fn replay_request_read_stop_remains_a_typed_intake_stop() {
+        let stop = Stop::Cancelled {
+            cause: CancelCause::Requested,
+        };
+        let error = read_error_into_intake(
+            fsl_command::replay_request::ReplayRequestReadError::Stopped(stop.clone()),
+        );
+        assert!(matches!(error, IntakeError::BoundedStop(actual) if actual == stop));
+    }
+
+    #[test]
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
     fn repeated_format_is_refused_in_both_lexical_orders_before_classification() {
         for bytes in [
-            br#"{"format":"native-frame-replay/1","format":"native-replay/1"}"#.as_slice(),
-            br#"{"format":"native-replay/1","format":"native-frame-replay/1"}"#.as_slice(),
-            br#"{"format":"native-frame-replay/1","request":{"x":{"a":1,"a":2}}}"#.as_slice(),
+            br#"{"format":"native-frame-replay/2","format":"native-replay/1"}"#.as_slice(),
+            br#"{"format":"native-replay/1","format":"native-frame-replay/2"}"#.as_slice(),
+            br#"{"format":"native-frame-replay/2","request":{"x":{"a":1,"a":2}}}"#.as_slice(),
         ] {
             let result = read_from(Cursor::new(bytes), bytes.len(), &Cancel::new());
             assert!(matches!(
@@ -533,10 +606,10 @@ mod tests {
     #[test]
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-27")]
     fn raw_bytes_accept_exact_ceiling_and_refuse_one_short_before_json() {
-        let bytes = br#"{"format":"native-frame-replay/1"}"#;
+        let bytes = br#"{"format":"native-frame-replay/2"}"#;
         let admitted = read_from(Cursor::new(bytes), bytes.len(), &Cancel::new())
             .expect("exactly admitted JSON");
-        assert_eq!(admitted.value()["format"], "native-frame-replay/1");
+        assert_eq!(admitted.value()["format"], "native-frame-replay/2");
         assert!(matches!(
             read_from(Cursor::new(bytes), bytes.len() - 1, &Cancel::new()),
             Err(IntakeError::Bytes { limit }) if limit == bytes.len() - 1
@@ -584,31 +657,42 @@ mod tests {
     #[trace("FR-026-AC-6", "FR-026-AC-7", "FSpec-FR-336-AC-27")]
     fn packet_original_byte_bound_and_cancel_precede_structural_decoding() {
         let admitted = read_from(
-            Cursor::new(br#"{"format":"native-frame-replay/1","request":{},"envelope":{}}"#),
+            Cursor::new(br#"{"format":"native-frame-replay/2","request":{},"envelope":{}}"#),
             256,
             &Cancel::new(),
         )
         .unwrap();
         let transport: FrameTransport<'_> = admitted.decode().unwrap();
-        let node = filament_exact::NodeKey::new(
-            "codec",
+        let cancel = Cancel::new();
+        let bounds = filament_exact::Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 4096);
+        let node = filament_exact::NodeKey::construct(
+            "codec".to_owned(),
             vec![filament_exact::PathSegment::Text("node".to_owned())],
             0,
+            &bounds,
+            &storage,
         )
         .unwrap();
         let id = fsl_package_base::wire_id::structural_id(&node);
-        let graph = fsl_package_base::wire_id::WireGraph::new([&id]).unwrap();
+        let graph = fsl_package_base::wire_id::WireGraph::new([&id], &bounds, &storage).unwrap();
         let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1);
-        assert!(matches!(transport.packet(&graph, limits, &Cancel::new()),
-            Err(IntakeError::EnvelopeBound(bound)) if bound.bound == 1 && bound.actual == 2));
         assert!(
-            matches!(transport.packet(&graph, limits.with_input_bytes(2), &Cancel::new()),
+            matches!(transport.packet(&graph, limits, &bounds, &storage, &cancel),
+            Err(IntakeError::EnvelopeBound(bound)) if bound.bound == 1 && bound.actual == 2)
+        );
+        assert!(
+            matches!(transport.packet(&graph, limits.with_input_bytes(2), &bounds, &storage, &Cancel::new()),
             Err(IntakeError::Shape { pointer, .. }) if pointer == "/envelope")
         );
         let stopped = Cancel::new();
         stopped.cancel(CancelCause::Deadline);
         assert!(matches!(
-            transport.packet(&graph, limits, &stopped),
+            transport.packet(&graph, limits, &bounds, &storage, &stopped),
             Err(IntakeError::Cancelled(CancelCause::Deadline))
         ));
     }
@@ -618,7 +702,7 @@ mod tests {
     fn admitted_transport_keeps_original_package_and_request_lexemes() {
         let bytes = br#"{
           "format": "native-frame-replay/1",
-          "request": { "package" : { "node" : 123 }, "accounting_limits": {} },
+          "request": { "package" : { "node" : 123 }, "evaluation_bounds": {} },
           "envelope": {}
         }"#;
         let admitted = read_from(Cursor::new(bytes), bytes.len(), &Cancel::new())
@@ -626,7 +710,7 @@ mod tests {
         let transport: FrameTransport<'_> = admitted.decode().expect("borrow original members");
         assert_eq!(
             transport.request.get(),
-            r#"{ "package" : { "node" : 123 }, "accounting_limits": {} }"#
+            r#"{ "package" : { "node" : 123 }, "evaluation_bounds": {} }"#
         );
         assert_eq!(transport.envelope.get(), "{}");
     }

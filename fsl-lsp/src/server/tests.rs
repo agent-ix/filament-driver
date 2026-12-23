@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use fsl_cst::{ParserContext, SyntaxLimits};
@@ -148,14 +149,14 @@ fn shutdown_settles_running_and_queued_requests_before_its_reply() {
 
 #[trace("FR-032-AC-7")]
 #[test]
-fn queued_cancel_does_not_start_work_and_running_cancel_reaches_the_original_meter() {
+fn queued_cancel_does_not_start_and_running_cancel_reaches_the_original_owner() {
     let mut bytes = Vec::new();
     let mut session = ready(&mut bytes);
     session.input(format(1)).unwrap();
     session.input(format(2)).unwrap();
     let (polling, first_poll) = mpsc::channel();
     let (release, resume) = mpsc::channel();
-    let resume = std::sync::Mutex::new(resume);
+    let resume = Mutex::new(resume);
     let observed = AtomicBool::new(false);
     let active = RequestId::Integer(1);
     session.admitted.get_mut(&active).unwrap().cancel = Cancel::observing(move || {

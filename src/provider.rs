@@ -254,12 +254,6 @@ pub enum KaniProviderFailure {
     TractabilityUnavailable(TractabilityLoadError),
 }
 
-/// Backward-compatible name for Kani provider failures.
-///
-/// The shared result carrier now accepts provider-specific failure types, but
-/// existing callers may continue to refer to the original Kani failure type.
-pub type ProviderItemFailure = KaniProviderFailure;
-
 /// Results returned by one provider invocation, in the request's item order.
 #[derive(Debug)]
 pub struct ProviderResults<T = KaniExecutionEvidence, E = KaniProviderFailure> {
@@ -538,7 +532,7 @@ mod tests {
         KaniExecutableHarness, KaniFailureCause, KaniFailurePhase, KaniNoVerdictDiagnostics,
         KaniStreamExcerpt,
     };
-    use filament_exact::{Cancel, CancelCause};
+    use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass};
     use filament_exact::{Integer, Rational};
     use fsl_foundation::BackendId;
     use fsl_foundation::SourceIdentity;
@@ -582,6 +576,15 @@ mod tests {
             let source = "language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             function f using v(x: Int[0, 9]): Boolean pure { x + 1 < 10 }\n";
+            let bounds = Bounds::new(
+                fsl_foundation::setting::default_value_limits(),
+                Cancel::new(),
+            );
+            let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+            let exec = fsl_foundation::exec::Exec::route_root(
+                &bounds,
+                fsl_foundation::exec::StorageOwner::new(storage, "storage.provider_fixture"),
+            );
             let compiled = fsl_replay_engine::compile_entry::compile_package(
                 fsl_replay_spine::spine::compile::CompileRequest::new(
                     fsl_replay_spine::spine::compile::CompileUnit {
@@ -595,6 +598,7 @@ mod tests {
                     StageLimits::default(),
                     ReplayLimits::default(),
                 ),
+                &exec,
             )
             .expect("FSL compiles provider fixture");
             let mut evidence = CheckedPackageEvidence::new();
@@ -615,10 +619,19 @@ mod tests {
                 .expect("checked expression node")
                 .node_id
                 .clone();
-            let lowered = checked.lower(
-                std::slice::from_ref(&node_id),
-                &routed_contract_lowering_profile(),
+            let bounds = Bounds::new(
+                fsl_foundation::setting::default_value_limits(),
+                Cancel::new(),
             );
+            let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+            let lowered = checked
+                .lower(
+                    std::slice::from_ref(&node_id),
+                    &routed_contract_lowering_profile(),
+                    &bounds,
+                    &storage,
+                )
+                .expect("bounded provider fixture lowering completes");
             let package = lowered.package.wire().unwrap_or_else(|| {
                 panic!(
                     "native provider fixture lowering did not admit a contract package: {:?}",
@@ -823,11 +836,11 @@ mod tests {
         }
     }
 
-    fn generated_routed_item() -> RoutedItemOutput {
-        generated_routed_item_with(&crate::FslCg)
+    fn generated_routed_driver() -> crate::Driven<'static> {
+        generated_routed_driver_with(&crate::FslCg)
     }
 
-    fn generated_routed_item_with(upstream: &impl crate::Upstream) -> RoutedItemOutput {
+    fn generated_routed_driver_with(upstream: &impl crate::Upstream) -> crate::Driven<'static> {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"{}\";\n\
@@ -867,11 +880,6 @@ mod tests {
             },
         )
         .expect("the real driver and CG generation produce a Kani harness")
-        .generation()
-        .items
-        .first()
-        .cloned()
-        .expect("one generated Kani item")
     }
 
     fn provider() -> KaniProvider {
@@ -931,7 +939,12 @@ mod tests {
     }
 
     fn assert_request_home_directory() {
-        let item = generated_routed_item();
+        let driven = generated_routed_driver();
+        let item = driven
+            .generation()
+            .items
+            .first()
+            .expect("one generated Kani item");
         let KindOutput::Kani {
             harness: Some(harness),
             ..
@@ -989,7 +1002,12 @@ mod tests {
     #[trace("TC-012", "FR-005-AC-22")]
     #[test]
     fn general_route_scalar_harness_with_stale_evidence_is_refused_before_any_kani_launch() {
-        let item = generated_routed_item();
+        let driven = generated_routed_driver();
+        let item = driven
+            .generation()
+            .items
+            .first()
+            .expect("one generated Kani item");
         let KindOutput::Kani {
             harness: Some(harness),
             ..
@@ -1052,7 +1070,12 @@ mod tests {
     #[trace("TC-012", "FR-005-AC-22")]
     #[test]
     fn general_route_scalar_harness_with_current_evidence_is_refused_before_any_kani_launch() {
-        let item = generated_routed_item();
+        let driven = generated_routed_driver();
+        let item = driven
+            .generation()
+            .items
+            .first()
+            .expect("one generated Kani item");
         let KindOutput::Kani {
             harness: Some(harness),
             ..
@@ -1109,7 +1132,12 @@ mod tests {
     #[trace("TC-012", "FR-005-AC-22")]
     #[test]
     fn native_route_scalar_harness_still_reaches_execution() {
-        let item = generated_routed_item_with(&crate::upstream::NativeRouteFslCg);
+        let driven = generated_routed_driver_with(&crate::upstream::NativeRouteFslCg);
+        let item = driven
+            .generation()
+            .items
+            .first()
+            .expect("one generated Kani item");
         let KindOutput::Kani {
             harness: Some(harness),
             ..
@@ -1143,7 +1171,12 @@ mod tests {
     /// Trace: FR-005-AC-21.
     #[test]
     fn provider_result_preserves_optional_cg_diagnostics_and_failure_cause() {
-        let routed_item = generated_routed_item();
+        let driven = generated_routed_driver();
+        let routed_item = driven
+            .generation()
+            .items
+            .first()
+            .expect("one generated Kani item");
         let request = ProviderRequest::new(std::slice::from_ref(&routed_item));
         let installation = KaniInstallation::new("unused-test-launcher");
         let limits = ProviderLimits {
@@ -1370,7 +1403,17 @@ mod tests {
     fn shared_incomplete_terminal_preserves_cause_identity() {
         let request_index = fsl_foundation::RequestIndex::new(9);
         let backend = BackendId::new("kani".to_owned());
-        let cause = Arc::new(IncompleteCause::TimedOut);
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Workspace, 4096);
+        let cause = fsl_replay_base::proof_result::RetainedOutput::admit(
+            IncompleteCause::TimedOut,
+            &bounds,
+            &storage,
+        )
+        .expect("the shared cause fits the fixture owner");
         let record = ProviderItemResult::<KaniExecutionEvidence, KaniProviderFailure>::terminal_record_for_value(
             TerminalValue::IncompleteShared(Arc::clone(&cause)),
             request_index,
@@ -1580,16 +1623,23 @@ mod tests {
     /// Trace: FR-006-AC-15; statistical measurements are not Kani proof terminals.
     #[test]
     fn measured_fsl_value_remains_unmapped_in_kani_terminal_projection() {
-        let half = Rational::new(Integer::one(), Integer::from(2_i64))
-            .expect("one-half is a valid rational");
-        let confidence = StatisticalConfidence::new(half.clone(), half.clone(), half.clone())
+        let half = || {
+            let bounds = Bounds::new(
+                fsl_foundation::setting::default_value_limits(),
+                Cancel::new(),
+            );
+            let storage = StorageBudget::new(StorageClass::Workspace, 4096);
+            Rational::from_parts(&Integer::one(), &Integer::from(2_i64), &bounds, &storage)
+                .expect("one-half is a valid bounded rational")
+        };
+        let confidence = StatisticalConfidence::new(half(), half(), half())
             .expect("one-half is a valid confidence value");
         let verdict = StatisticalVerdict {
             decision: Decision::Undecided(UndecidedCause::IndifferenceRegion),
             bound: VerdictBound {
                 form: ClaimForm::Probability,
                 comparison: BoundComparison::GreaterOrEqual,
-                threshold: half.clone(),
+                threshold: half(),
                 level: None,
             },
             estimate: None,
@@ -1601,8 +1651,8 @@ mod tests {
                 samples: 0,
                 draws: 0,
                 tests: 0,
-                alpha_per_test: half.clone(),
-                beta_per_test: half,
+                alpha_per_test: half(),
+                beta_per_test: half(),
                 coverage: Coverage::FiniteSample,
                 delay_grid_bits: None,
             },
@@ -1660,7 +1710,12 @@ mod tests {
     #[test]
     fn kani_item_preflight_reports_missing_limits_and_harness() {
         let provider = provider();
-        let with_harness = generated_routed_item();
+        let driven = generated_routed_driver();
+        let with_harness = driven
+            .generation()
+            .items
+            .first()
+            .expect("one generated Kani item");
         let request = ProviderRequest::new(std::slice::from_ref(&with_harness));
         let missing_limits = provider.run_items(&request, &no_limits(), &Cancel::new());
         assert!(matches!(
@@ -1681,7 +1736,12 @@ mod tests {
     #[test]
     fn kani_execution_refuses_limits_that_differ_from_generated_identity() {
         let generated = ceilings();
-        let item = generated_routed_item();
+        let driven = generated_routed_driver();
+        let item = driven
+            .generation()
+            .items
+            .first()
+            .expect("one generated Kani item");
         let request = ProviderRequest::new(std::slice::from_ref(&item));
         let installation = KaniInstallation::new(PathBuf::from("unused-cg-launcher"));
         let mismatches = [

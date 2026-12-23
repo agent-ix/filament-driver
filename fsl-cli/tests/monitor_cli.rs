@@ -106,12 +106,13 @@ fn json_lines(output: &Output) -> Vec<Value> {
 /// The events and summary `command::monitor` gives in process, canonically encoded.
 fn library_lines(request: &Path, lines: &[String]) -> (Vec<String>, u8) {
     let mut encoded = Vec::new();
+    let mut negotiate = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
     let summary = monitor(
         request,
         lines.iter().map(|line| Ok(line.clone().into_bytes())),
         &mut |event| encoded.push(canonical(event.as_value())),
         fsl_command::command::MonitorProviders {
-            negotiate: &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
+            negotiate: &mut negotiate,
             providers: filament_driver::run_engines(Vec::new())
                 .expect("the hybrid engine registers"),
             options: &fsl_analyze::provider::ProviderOptions::default(),
@@ -133,10 +134,10 @@ fn canonical(value: &Value) -> String {
 }
 
 fn batch_result(request: &Path) -> fsl_command::command::RunResult {
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
-    let mut run = fsl_command::command::RunRequest::new(request, &negotiation);
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
+    let mut run = fsl_command::command::RunRequest::new(request, &mut negotiation);
     run.providers = filament_driver::run_engines(Vec::new()).expect("the hybrid registers");
-    fsl_command::command::run(&run).expect("the batch runs")
+    fsl_command::command::run(&mut run).expect("the batch runs")
 }
 
 fn run_binary(request: &Path, format: Option<&str>) -> Output {
@@ -340,12 +341,10 @@ fn run_function_and_clause_keep_their_lifecycle_outcome() {
 fn run_monitor_request_error_before_a_batch_document_keeps_the_outcome() {
     let folder = Folder::new("run-batch-request-error");
     let request = folder.request("missing-records.json", &["Reaches"]);
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
-        &request,
-        &negotiation,
-    ))
-    .expect_err("the batch records member is required");
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
+    let mut run = fsl_command::command::RunRequest::new(&request, &mut negotiation);
+    let error =
+        fsl_command::command::run(&mut run).expect_err("the batch records member is required");
     let outcome = error.outcome_document();
     let mut expected = fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap();
     expected.push(b'\n');

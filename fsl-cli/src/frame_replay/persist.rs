@@ -6,9 +6,10 @@ use std::cell::RefCell;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use filament_exact::{Cancel, CancelCause, NodeKey, ScalarLimits};
+use filament_exact::{
+    Cancel, CancelCause, NodeKey, Stop, StorageBudget, StorageLease, ValueLimits,
+};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_package_base::wire_id::{WireGraph, WireGraphError, WireIdError};
 use fsl_replay::{CallerLimits, ReplayRequestWire};
 use fsl_replay_base::identity::{DeclaredDomain, ProfileSelection};
@@ -31,12 +32,14 @@ pub(crate) enum PersistenceError {
     SourceFamily,
     #[error("capture output exceeded {bound} bytes at {actual} bytes")]
     OutputBytes { bound: u64, actual: u128 },
-    #[error("capture output admission refused: {0:?}")]
-    Admission(OutputAdmissionFailure),
+    #[error("capture storage budget stopped: {0:?}")]
+    Storage(Stop),
     #[error("capture persistence cancelled: {0:?}")]
     Cancelled(CancelCause),
     #[error("capture cancellation has no original cause")]
     CancellationCauseMissing,
+    #[error("capture package graph projection stopped: {0:?}")]
+    BoundedStop(Stop),
     #[error("capture provision repeats the label ({0}, {1})")]
     ProvisionLabel(String, String),
     #[error(transparent)]
@@ -51,6 +54,15 @@ pub(crate) enum PersistenceError {
     Transport(#[from] super::IntakeError),
 }
 
+impl From<fsl_package_base::wire_id::BoundedWireGraphError> for PersistenceError {
+    fn from(error: fsl_package_base::wire_id::BoundedWireGraphError) -> Self {
+        match error {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => Self::BoundedStop(stop),
+            fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => Self::Graph(error),
+        }
+    }
+}
+
 /// A complete publication; paths are returned only after the directory commit.
 pub(crate) struct PersistedPair {
     pub(crate) directory: PathBuf,
@@ -58,6 +70,7 @@ pub(crate) struct PersistedPair {
     pub(crate) transport_bytes: u64,
     pub(crate) provision_bytes: u64,
     pub(crate) output_grant: u64,
+    _storage: StorageLease,
 }
 
 struct Provision<'a> {
@@ -75,7 +88,7 @@ pub(crate) fn persist_producer_pair(
     wire: &ReplayRequestWire,
     packet: &WitnessPacket<FrameCounterexample>,
     caller: &CallerLimits,
-    output: &mut OutputAdmission,
+    storage: &StorageBudget,
     cancel: &Cancel,
 ) -> Result<PersistedPair, PersistenceError> {
     poll(cancel)?;
@@ -84,7 +97,7 @@ pub(crate) fn persist_producer_pair(
         ("occurrence_key", packet.occurrence_key.is_some()),
         ("clause_node", packet.clause_node.is_some()),
         ("profile_selections", packet.profile_selections.is_some()),
-        ("run_limits", packet.run_limits.is_some()),
+        ("value_limits", packet.run_limits.is_some()),
         ("declared_domains", packet.declared_domains.is_some()),
         ("backend", packet.backend.is_some()),
         ("trace_position", packet.trace_position.is_some()),
@@ -95,7 +108,7 @@ pub(crate) fn persist_producer_pair(
             return Err(PersistenceError::Missing(field));
         }
     }
-    if !matches!(&wire.source, ReplaySource::Witness(_))
+    if !matches!(&*wire.source, ReplaySource::Witness(_))
         || !matches!(packet.source.as_ref(), Some(EnvelopeSource::Witness(_)))
     {
         return Err(PersistenceError::SourceFamily);
@@ -107,25 +120,22 @@ pub(crate) fn persist_producer_pair(
             total.checked_add(u64::try_from(row.bytes.len()).unwrap_or(u64::MAX))
         })
         .ok_or(PersistenceError::OutputBytes {
-            bound: output.output_limit(),
+            bound: storage.bound(),
             actual: u128::MAX,
         })?;
-    let available = output.output_limit().saturating_sub(output.output_bytes());
+    let available = storage.bound().saturating_sub(storage.live());
     if provision_bytes > available {
         return Err(PersistenceError::OutputBytes {
             bound: available,
             actual: u128::from(provision_bytes),
         });
     }
-    let mut native = caller.spine.imports.native_join_budget();
-    let graph = WireGraph::read_package_bytes_accounted(
-        wire.package.bytes(),
-        &mut native,
-        caller.engines.model_check.identity,
-        cancel,
-    )?;
+    let bounds = filament_exact::Bounds::new(caller.value, cancel.clone());
+    let graph = WireGraph::read_package_bytes_bounded(wire.package.bytes(), &bounds, storage)?;
     let context = Context {
         graph: &graph,
+        bounds: &bounds,
+        storage,
         node_failure: RefCell::new(None),
     };
     let view = FrameTransport {
@@ -144,7 +154,6 @@ pub(crate) fn persist_producer_pair(
         io::sink(),
         &view,
         available - provision_bytes,
-        output,
         cancel,
         &context,
     )?;
@@ -155,14 +164,7 @@ pub(crate) fn persist_producer_pair(
                 bound: available,
                 actual: u128::MAX,
             })?;
-    output
-        .admit_output_bytes(
-            usize::try_from(total).map_err(|_| PersistenceError::OutputBytes {
-                bound: available,
-                actual: u128::from(total),
-            })?,
-        )
-        .map_err(PersistenceError::Admission)?;
+    let storage_lease = storage.reserve(total).map_err(PersistenceError::Storage)?;
     poll(cancel)?;
     // Both directories are uniquely created and owned here. Replacing our own
     // empty reservation publishes all completed files in one rename.
@@ -175,16 +177,13 @@ pub(crate) fn persist_producer_pair(
     std::fs::create_dir(staging.path().join("inputs"))?;
     for row in &rows {
         poll(cancel)?;
-        output
-            .admit_work(u64::try_from(row.bytes.len()).unwrap_or(u64::MAX))
-            .map_err(PersistenceError::Admission)?;
         let mut file = std::fs::File::create(staging.path().join(&row.path))?;
         file.write_all(row.bytes)?;
         file.sync_all()?;
         poll(cancel)?;
     }
     let mut file = std::fs::File::create(staging.path().join("request.json"))?;
-    let written = encode_to(&mut file, &view, transport_bytes, output, cancel, &context)?;
+    let written = encode_to(&mut file, &view, transport_bytes, cancel, &context)?;
     file.sync_all()?;
     if written != transport_bytes {
         return Err(PersistenceError::OutputBytes {
@@ -209,7 +208,8 @@ pub(crate) fn persist_producer_pair(
         directory,
         transport_bytes,
         provision_bytes,
-        output_grant: output.output_limit(),
+        output_grant: storage.bound(),
+        _storage: storage_lease,
     })
 }
 
@@ -289,7 +289,6 @@ struct LimitedWriter<'a, W> {
     inner: W,
     limit: u64,
     written: u64,
-    output: &'a mut OutputAdmission,
     cancel: &'a Cancel,
     failure: Option<PersistenceError>,
 }
@@ -306,9 +305,6 @@ impl<W: Write> Write for LimitedWriter<'_, W> {
                     actual,
                 });
             }
-            self.output
-                .admit_work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
-                .map_err(PersistenceError::Admission)?;
             self.inner.write_all(bytes)?;
             poll(self.cancel)?;
             self.written = u64::try_from(actual).map_err(|_| PersistenceError::OutputBytes {
@@ -333,7 +329,6 @@ fn encode_to(
     sink: impl Write,
     value: &impl Serialize,
     limit: u64,
-    output: &mut OutputAdmission,
     cancel: &Cancel,
     context: &Context<'_>,
 ) -> Result<u64, PersistenceError> {
@@ -341,7 +336,6 @@ fn encode_to(
         inner: sink,
         limit,
         written: 0,
-        output,
         cancel,
         failure: None,
     };
@@ -360,6 +354,8 @@ fn encode_to(
 
 struct Context<'a> {
     graph: &'a WireGraph,
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a StorageBudget,
     node_failure: RefCell<Option<WireIdError>>,
 }
 impl Context<'_> {
@@ -406,11 +402,11 @@ impl Serialize for Occurrence<'_> {
     }
 }
 
-struct Scalars<'a>(&'a ScalarLimits);
-impl Serialize for Scalars<'_> {
+struct Limits<'a>(&'a ValueLimits);
+impl Serialize for Limits<'_> {
     #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut object = serializer.serialize_map(Some(11))?;
+        let mut object = serializer.serialize_map(Some(8))?;
         for (name, value) in [
             ("integer_bits", self.0.integer_bits),
             ("decimal_digits", self.0.decimal_digits),
@@ -420,11 +416,25 @@ impl Serialize for Scalars<'_> {
             ("normalized_scalars", self.0.normalized_scalars),
             ("unit_edges", self.0.unit_edges),
             ("value_occurrences", self.0.value_occurrences),
-            ("work_units", self.0.work_units),
-            ("result_units", self.0.result_units),
-            ("projection_bytes", self.0.projection_bytes),
         ] {
             object.serialize_entry(name, &Decimal(&value))?;
+        }
+        object.end()
+    }
+}
+
+/// The request's value limits under FSL's canonical `value.*` setting names.
+struct EvaluationBounds<'a>(&'a ValueLimits);
+impl Serialize for EvaluationBounds<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut limits = *self.0;
+        let mut object = serializer.serialize_map(Some(fsl_foundation::VALUE_SETTINGS.len()))?;
+        for setting in fsl_foundation::VALUE_SETTINGS {
+            let bound = fsl_foundation::value_limit_field(&mut limits, setting)
+                .map(|bound| *bound)
+                .ok_or_else(|| S::Error::custom("a value setting has no value limit"))?;
+            object.serialize_entry(setting.name(), &Decimal(&bound))?;
         }
         object.end()
     }
@@ -519,7 +529,7 @@ impl Serialize for Domain<'_> {
         let mut object = serializer.serialize_struct("DeclaredDomain", 3)?;
         object.serialize_field("domain", &DomainKeyView(self.0.domain(), self.1))?;
         object.serialize_field("kind", &kind)?;
-        object.serialize_field("bound", &Bound(self.0.bound()))?;
+        object.serialize_field("bound", &Bound(self.0.bound(), self.1))?;
         object.end()
     }
 }
@@ -545,7 +555,7 @@ impl Serialize for RequestView<'_> {
                 "producer frame request has non-frame members",
             ));
         }
-        let ReplaySource::Witness(source) = &wire.source else {
+        let ReplaySource::Witness(source) = &*wire.source else {
             return Err(S::Error::custom(
                 "producer capture requires original Witness source",
             ));
@@ -580,7 +590,7 @@ impl Serialize for RequestView<'_> {
         )?;
         object.serialize_field("backend", &wire.backend)?;
         object.serialize_field("state_environment", wire.state_environment.entries())?;
-        object.serialize_field("accounting_limits", &Scalars(&wire.accounting_limits))?;
+        object.serialize_field("evaluation_bounds", &EvaluationBounds(&wire.value_limits))?;
         object.serialize_field("stage_limits", &DecimalMap(&wire.stage_limits))?;
         object.serialize_field(
             "supplied_limits",
@@ -702,7 +712,7 @@ impl Serialize for PacketView<'_> {
         let limits = packet
             .run_limits
             .as_ref()
-            .ok_or_else(|| missing("run_limits"))?;
+            .ok_or_else(|| missing("value_limits"))?;
         let domains = packet
             .declared_domains
             .as_deref()
@@ -724,7 +734,7 @@ impl Serialize for PacketView<'_> {
         object.serialize_field("clause_node", &Node(clause, self.context))?;
         object.serialize_field("replay_target", &Target(&packet.replay_target))?;
         object.serialize_field("profile_selections", &Profiles(profiles))?;
-        object.serialize_field("run_limits", &Scalars(limits))?;
+        object.serialize_field("value_limits", &Limits(limits))?;
         object.serialize_field("declared_domains", &Domains(domains, self.context))?;
         object.serialize_field("backend", backend)?;
         object.serialize_field("trace_position", &Option::<()>::None)?;
@@ -767,6 +777,18 @@ impl<T: std::fmt::Display> Serialize for Decimal<'_, T> {
     }
 }
 
+struct IntegerDecimal<'a>(&'a filament_exact::Integer, &'a Context<'a>);
+impl Serialize for IntegerDecimal<'_> {
+    #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let text = self
+            .0
+            .to_decimal_text(self.1.bounds, self.1.storage)
+            .map_err(|stop| S::Error::custom(format!("{stop:?}")))?;
+        serializer.serialize_str(text.as_str())
+    }
+}
+
 struct DomainKeyView<'a>(&'a fsl_replay::DomainKey, &'a Context<'a>);
 impl Serialize for DomainKeyView<'_> {
     #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
@@ -802,7 +824,7 @@ impl Serialize for DomainKeyView<'_> {
     }
 }
 
-struct Bound<'a>(&'a fsl_replay::FiniteBound);
+struct Bound<'a>(&'a fsl_replay::FiniteBound, &'a Context<'a>);
 impl Serialize for Bound<'_> {
     #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -819,8 +841,8 @@ impl Serialize for Bound<'_> {
             }
             FiniteBound::IntegerRange(interval) => {
                 object.serialize_entry("kind", "integer_range")?;
-                object.serialize_entry("lower", &Decimal(interval.lower()))?;
-                object.serialize_entry("upper", &Decimal(interval.upper()))?;
+                object.serialize_entry("lower", &IntegerDecimal(interval.lower(), self.1))?;
+                object.serialize_entry("upper", &IntegerDecimal(interval.upper(), self.1))?;
             }
             FiniteBound::Variants { members } => {
                 object.serialize_entry("kind", "variants")?;
@@ -835,15 +857,7 @@ struct Supplied<'a>(&'a filament_semantic_value::supplied_stop::SuppliedLimits);
 impl Serialize for Supplied<'_> {
     #[implements("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut object = serializer.serialize_struct("SuppliedLimits", 3)?;
-        object.serialize_field(
-            "admission_work_units",
-            &Decimal(&self.0.admission_work_units()),
-        )?;
-        object.serialize_field(
-            "conversion_work_units",
-            &Decimal(&self.0.conversion_work_units()),
-        )?;
+        let mut object = serializer.serialize_struct("SuppliedLimits", 1)?;
         object.serialize_field(
             "numeric_magnitude_bits",
             &Decimal(&self.0.numeric_magnitude_bits()),
@@ -950,6 +964,28 @@ mod tests {
 
     use super::*;
 
+    fn owner() -> (Cancel, filament_exact::Bounds, StorageBudget) {
+        let cancel = Cancel::new();
+        let bounds = filament_exact::Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
+        let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 20);
+        (cancel, bounds, storage)
+    }
+
+    #[test]
+    #[trace("FR-026-AC-8")]
+    fn bounded_wire_stop_remains_a_typed_capture_stop() {
+        let stop = Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        };
+        let error = PersistenceError::from(fsl_package_base::wire_id::BoundedWireGraphError::Stop(
+            stop.clone(),
+        ));
+        assert!(matches!(error, PersistenceError::BoundedStop(actual) if actual == stop));
+    }
+
     #[test]
     #[trace("FR-026-AC-5", "FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn serialized_witness_keeps_exact_text_at_the_original_envelope_bound() {
@@ -961,18 +997,20 @@ mod tests {
         )
         .expect("published packet");
         let schema = super::super::schema_for("FrameWitnessPacket").expect("packet schema");
-        let node = NodeKey::new(
-            "example",
+        let (cancel, bounds, storage) = owner();
+        let node = NodeKey::construct(
+            "example".to_owned(),
             vec![
                 filament_exact::PathSegment::Text("App".to_owned()),
                 filament_exact::PathSegment::Text("check".to_owned()),
             ],
             0,
+            &bounds,
+            &storage,
         )
         .unwrap();
         let id = fsl_package_base::wire_id::structural_id(&node);
-        let graph = WireGraph::new([&id]).unwrap();
-        let cancel = Cancel::new();
+        let graph = WireGraph::new([&id], &bounds, &storage).unwrap();
 
         for (transcript, backend, wire_format) in [
             (
@@ -1005,12 +1043,18 @@ mod tests {
             let bound = u64::try_from(transport.envelope.get().len()).unwrap();
             let limits = fsl_replay::ReplayLimits::default();
             assert!(matches!(
-                transport.packet(&graph, limits.with_input_bytes(bound - 1), &cancel),
+                transport.packet(&graph, limits.with_input_bytes(bound - 1), &bounds, &storage, &cancel),
                 Err(super::super::IntakeError::EnvelopeBound(error))
                     if error.actual == u128::from(bound) && error.bound == bound - 1
             ));
             let packet = transport
-                .packet(&graph, limits.with_input_bytes(bound), &cancel)
+                .packet(
+                    &graph,
+                    limits.with_input_bytes(bound),
+                    &bounds,
+                    &storage,
+                    &cancel,
+                )
                 .expect("the original encoded envelope fits at its exact bound");
             assert_eq!(packet.backend.as_deref(), Some(backend));
             let Some(EnvelopeSource::Witness(witness)) = packet.source else {
@@ -1102,16 +1146,21 @@ mod tests {
     #[test]
     #[trace("FR-026-AC-8", "FSpec-FR-336-AC-24")]
     fn profile_and_domain_projection_preserves_original_order_and_full_keys() {
-        let node = NodeKey::new(
-            "codec",
+        let (_cancel, bounds, storage) = owner();
+        let node = NodeKey::construct(
+            "codec".to_owned(),
             vec![filament_exact::PathSegment::Text("parameter".to_owned())],
             0,
+            &bounds,
+            &storage,
         )
         .unwrap();
         let id = fsl_package_base::wire_id::structural_id(&node);
-        let graph = WireGraph::new([&id]).unwrap();
+        let graph = WireGraph::new([&id], &bounds, &storage).unwrap();
         let context = Context {
             graph: &graph,
+            bounds: &bounds,
+            storage: &storage,
             node_failure: RefCell::new(None),
         };
         let profiles = [
@@ -1130,7 +1179,8 @@ mod tests {
                         path: vec![2, 0],
                     },
                     Some(DomainKind::Integer),
-                    FiniteBound::integer_range((-3_i64).into(), 9_i64.into()).unwrap(),
+                    FiniteBound::integer_range((-3_i64).into(), 9_i64.into(), &bounds, &storage)
+                        .unwrap(),
                 )
                 .unwrap(),
             ),
@@ -1155,3 +1205,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "persist_request_tests.rs"]
+mod request_tests;

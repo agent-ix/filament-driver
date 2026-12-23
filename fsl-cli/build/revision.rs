@@ -51,17 +51,19 @@ pub fn lock_entry(lock: &str) -> LockEntry {
     }
 }
 
-/// The 40-character commit a git `source` pins, checked against its `rev`
-/// query, or why it is not a pinned FSL git source.
+/// The 40-character commit a git `source` resolves, checked against its `rev`
+/// query or the bounded-exec branch selector, or why it is not an FSL source.
 pub fn pinned_commit(source: &str) -> Result<String, String> {
     let (repository, commit) = source
         .rsplit_once('#')
         .ok_or("fsl-analyze git source has no resolved commit")?;
-    let pinned = repository
+    let valid_selector = repository
         .strip_prefix("git+https://github.com/agent-ix/filament-spec-language?rev=")
-        .ok_or("fsl-analyze must resolve from the pinned FSL git repository")?;
-    if pinned != commit {
-        return Err("fsl-analyze Cargo.lock revision query and resolved commit differ".into());
+        .is_some_and(|revision| revision == commit)
+        || repository
+            == "git+https://github.com/agent-ix/filament-spec-language?branch=track%2Fbounded-exec";
+    if !valid_selector {
+        return Err("fsl-analyze must resolve from its FSL git selector".into());
     }
     if !is_sha(commit) {
         return Err(format!(

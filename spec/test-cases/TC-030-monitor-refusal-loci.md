@@ -70,33 +70,27 @@ payload merely because an enum can be constructed or displayed.
    independently owned. Obtain admitted examples from owner paths; direct
    public canonical structs may additionally test copying mechanics but grant
    no admission/monitor-selection evidence.
-8. Operating controls: independently calculate the documented work
-   schedule and logical retained/scratch storage using native sizes, input
-   capacities and each reached edge (count shared descendants per edge).
-   Require exact work and peak-storage success, and a one-under stop for each
-   limit separately. Include multibyte UTF-8 names, long native paths and
-   deep shared keys without a depth cutoff. Pre-cancel with a genuine Cancel
-   cause and require the same cause before allocation. Include a wide shared frontier whose independent work
-   calculation adds one unit per live reference relocated at each geometric
-   growth. Deny such a growth charge and require unchanged allocation pointer,
-   capacity, contents and storage ledger. Check the stable error code catalog,
-   exact round trips, actual error classification and unknown spellings.
-   Use deterministic
-   private reservation/capacity test seams to inject TryReserveError and
-   excess text capacity; require original Allocation or Capacity respectively,
-   no boxed-text shrink, no returned partial locus, and cleanup of all
-   outstanding component-owned reservations. These seams may exercise the
-   production reservation adapter; no mocked successful native operation or
-   duplicate copier supplies evidence. Exercise checked-arithmetic overflow
-   at that adapter with synthetic sizes, without attempting huge allocation.
-9. Inspect the production copy path and its reservation adapter for all new
-   allocations, Arc retention and cleanup. Require precharge and fallible
-   reservation, native canonical fields, no allocating Clone and no hidden
-   call to the unbounded resolution constructors. Confirm that private native
-   operation/projection-error copying, selection failure assembly, caller-input
-   acquisition and full Program preparation still have their named Planned
-   owner boundaries. These source inspections establish AC-12 only, not test
-   execution credit for opaque upstream allocation.
+8. Operating controls: independently calculate the logical retained and
+   scratch bytes using native sizes, input capacities and each reached edge
+   (count shared descendants per edge). Require success at the peak storage
+   bound and a `Storage` refusal one byte below it. Include multibyte UTF-8
+   names, long native paths and deep shared keys without a depth cutoff.
+   Pre-cancel with a genuine Cancel cause and require the same cause before
+   allocation. Include a wide shared frontier; deny its geometric growth and
+   require unchanged allocation pointer, capacity, contents and storage total.
+   Check the stable error code catalog, exact round trips, actual error
+   classification and unknown spellings. Use private reservation seams to
+   obtain the original Allocation and Capacity errors, with no returned partial
+   locus. Exercise checked-arithmetic overflow with synthetic sizes, without
+   attempting a huge allocation.
+9. Inspect the production copy path for all new allocations, Arc retention and
+   cleanup. Require a storage charge and fallible reservation, native canonical
+   fields, no allocating Clone and no hidden call to the unbounded resolution
+   constructors. Confirm that private native operation/projection-error
+   copying, selection failure assembly, caller-input acquisition and full
+   Program preparation still have their named Planned owner boundaries. These
+   source inspections establish AC-12 only, not test execution credit for
+   opaque upstream allocation.
 
 ## Expected Results
 

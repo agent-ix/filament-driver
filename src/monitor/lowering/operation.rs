@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Closed direct scalar mappings; source admission and accounting stay with the caller.
+//! Closed direct scalar mappings; source admission and value limits stay with the caller.
 
 use filament_contract_model::{ApplicationOperator, CheckedOperationRead};
 use filament_contract_runtime::monitor::{ExpressionId, Operation};

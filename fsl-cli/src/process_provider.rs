@@ -21,52 +21,29 @@ use filament_plugin_host::{
 use fsl_foundation::BackendId;
 use fsl_route::{BackendDescriptor, ProviderOrigin};
 use ix_trace_rs::implements;
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 
-/// Locates the Cargo-built process fixture test target. The classic layout puts
-/// it beside the unit-test executable in `target/<profile>/deps`; the
-/// per-package build-directory layout puts each test target under
-/// `target/<profile>/build/<package>/<hash>/out`, so the sibling hash
-/// directories are searched too. Earlier builds leave their fixtures behind, so
-/// the most recently written one is taken, never the first in directory order.
+/// Locates the Cargo-built process fixture binary of the `fsl-cli-process-fixture` workspace
+/// package. Cargo places every package binary in the profile directory, an ancestor of the
+/// unit-test executable under both the classic `deps` and the per-package
+/// `build/<package>/<hash>/out` layouts. `fsl-cli` does not depend on that package, so a test run
+/// scoped to `fsl-cli` does not build it. A run that includes the package's own test (`cargo test`
+/// at the workspace root, or `-p fsl-cli-process-fixture`) builds it, as does
+/// `cargo build -p fsl-cli-process-fixture`.
 #[cfg(test)]
 pub(crate) fn fixture_executable() -> std::path::PathBuf {
     let executable = std::env::current_exe().expect("test executable");
-    let own_dir = executable
-        .parent()
-        .expect("test executable has a directory");
-    let mut directories = vec![own_dir.to_path_buf()];
-    if let Some(package_dir) = own_dir.parent().and_then(Path::parent) {
-        directories.extend(
-            std::fs::read_dir(package_dir)
-                .expect("Cargo package build directory exists")
-                .filter_map(Result::ok)
-                .map(|entry| entry.path().join("out")),
-        );
-    }
-    directories
-        .iter()
-        .filter_map(|directory| std::fs::read_dir(directory).ok())
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            let name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-            (name.starts_with("fsl_cli_process_fixture-")
-                || name.starts_with("fsl-cli-process-fixture-"))
-                && path.extension().is_none_or(|extension| extension == "exe")
-        })
-        .max_by_key(|path| {
-            path.metadata()
-                .and_then(|metadata| metadata.modified())
-                .expect("fixture modification time")
-        })
-        .expect("Cargo-built Rust process fixture executable exists")
+    let name = format!("fsl-cli-process-fixture{}", std::env::consts::EXE_SUFFIX);
+    executable
+        .ancestors()
+        .skip(1)
+        .map(|directory| directory.join(&name))
+        .find(|candidate| candidate.is_file())
+        .expect(
+            "Cargo built the fsl-cli-process-fixture binary in an ancestor of the test executable",
+        )
 }
 
 /// Closed FR-331 result values retained before a FSL mapping is available.
@@ -405,21 +382,39 @@ pub(crate) fn transport_outcome<A, V, F>(
     if let Some(source) = cancel.cause() {
         return TransportOutcome::Cancelled { source };
     }
-    match transport_defect(error) {
-        Some(defect) => TransportOutcome::ToolFailure(defect),
-        None => TransportOutcome::TimedOut,
+    match host_end(error) {
+        HostEnd::Tool(defect) => TransportOutcome::ToolFailure(defect),
+        HostEnd::DeadlineOverrun => TransportOutcome::TimedOut,
+        HostEnd::Cancelled => {
+            // The host ended the request on a cancellation the run's handle
+            // has not recorded: record it, so the item settles with its cause
+            // and never as a malformed frame.
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            let source = cancel
+                .cause()
+                .unwrap_or(filament_exact::CancelCause::Requested);
+            TransportOutcome::Cancelled { source }
+        }
     }
 }
 
-/// The defect of a host failure, or `None` for a deadline overrun.
+/// How a host failure ends an open request.
+enum HostEnd {
+    /// The item settles `failed` with this tool failure.
+    Tool(fsl_replay_base::proof_result::ToolFailure),
+    /// The request outlived its deadline.
+    DeadlineOverrun,
+    /// The host ended the request because it was cancelled.
+    Cancelled,
+}
+
+/// The one exhaustive classification of a host failure.
 #[implements("FR-006-AC-30", "FR-006-AC-31")]
-fn transport_defect<A, V, F>(
-    error: &PluginError<A, V, F>,
-) -> Option<fsl_replay_base::proof_result::ToolFailure> {
+fn host_end<A, V, F>(error: &PluginError<A, V, F>) -> HostEnd {
     use filament_plugin_host::FrameError;
     use fsl_replay_base::proof_result::ToolFailure;
 
-    Some(match error {
+    HostEnd::Tool(match error {
         PluginError::Frame(FrameError::FrameTooLarge { actual, maximum }) => {
             ToolFailure::FrameLength {
                 limit: *maximum,
@@ -441,7 +436,7 @@ fn transport_defect<A, V, F>(
         PluginError::MissingFrame | PluginError::Exited(_) => ToolFailure::MissingTerminalRecord,
         PluginError::SessionClosed => ToolFailure::Crash,
         PluginError::Fault(_) | PluginError::ResultValidation(_) => ToolFailure::MalformedBody,
-        PluginError::WithDiagnostics { cause, .. } => return transport_defect(cause),
+        PluginError::WithDiagnostics { cause, .. } => return host_end(cause),
         PluginError::BareExecutableName(_)
         | PluginError::UnsupportedPlatform { .. }
         | PluginError::ShellScriptExecutable(_)
@@ -454,7 +449,6 @@ fn transport_defect<A, V, F>(
         | PluginError::GraceExpired
         | PluginError::ShutdownTimeout
         | PluginError::ProcessTreeCleanupTimeout
-        | PluginError::Cancelled
         | PluginError::ManifestAdmission(_)
         | PluginError::Json(_)
         | PluginError::TimerThread
@@ -466,7 +460,8 @@ fn transport_defect<A, V, F>(
         | PluginError::CaptureThread
         | PluginError::Stderr(_)
         | PluginError::Frame(_) => ToolFailure::MalformedFrame,
-        PluginError::TimedOut => return None,
+        PluginError::TimedOut => return HostEnd::DeadlineOverrun,
+        PluginError::Cancelled => return HostEnd::Cancelled,
     })
 }
 
@@ -644,20 +639,20 @@ where
 )]
 mod tests {
     use ix_trace_rs::trace;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     use filament_driver::{
-        ProcessProvider, ProcessProviderLimits, ProcessProviderRequest, ProcessProviderSession,
-        ProviderItemResult, ProviderManifest, ProviderResults, build_linked_providers,
+        build_linked_providers, ProcessProvider, ProcessProviderLimits, ProcessProviderRequest,
+        ProcessProviderSession, ProviderItemResult, ProviderManifest, ProviderResults,
     };
     use filament_exact::Cancel;
     use fsl_foundation::BackendId;
-    use fsl_route::{BackendDescriptor, Candidate, ProviderOrigin, descriptor_from_manifest};
+    use fsl_route::{descriptor_from_manifest, BackendDescriptor, Candidate, ProviderOrigin};
     use serde::Deserialize;
 
-    use super::{HostProcessProvider, fixture_executable};
+    use super::{fixture_executable, HostProcessProvider};
     use crate::test_support::with_provider_request;
 
     #[derive(Debug, Deserialize)]
@@ -995,7 +990,7 @@ mod tests {
         let cause = response["results"][0]["cause"].clone();
         assert!(matches!(
             fsl_replay::read_plugin_inconclusive_cause(&cause),
-            Err(fsl_replay::PluginResultRefusal::Unsupported { .. })
+            Ok(Err(fsl_replay::PluginResultRefusal::Unsupported { .. }))
         ));
         let backend = BackendId::new("agent-ix/provider/unmapped");
         let retained = super::convert_fr331_response(response.clone(), &backend).unwrap();
@@ -1163,7 +1158,7 @@ mod tests {
         use filament_plugin_host::{FrameError, PluginError};
         use fsl_replay_base::proof_result::ToolFailure;
 
-        use super::{TransportOutcome, transport_outcome};
+        use super::{transport_outcome, TransportOutcome};
 
         type Error = PluginError<(), (), ()>;
         let cancel = Cancel::new();
@@ -1215,5 +1210,35 @@ mod tests {
             transport_outcome(&Error::TimedOut, &cancel),
             TransportOutcome::Cancelled { .. }
         ));
+    }
+
+    /// A host that reports a cancellation the run's handle has not recorded
+    /// settles the item cancelled, never `failed` with a malformed frame, and
+    /// the handle carries the cause afterwards.
+    #[trace("FR-006-AC-30", "FR-006-AC-35")]
+    #[test]
+    fn host_reported_cancellation_is_recorded_and_never_a_malformed_frame() {
+        use filament_plugin_host::PluginError;
+
+        use super::{transport_outcome, TransportOutcome};
+
+        type Error = PluginError<(), (), ()>;
+        let cancel = Cancel::new();
+        assert_eq!(
+            transport_outcome(&Error::Cancelled, &cancel),
+            TransportOutcome::Cancelled {
+                source: filament_exact::CancelCause::Requested
+            }
+        );
+        assert_eq!(cancel.cause(), Some(filament_exact::CancelCause::Requested));
+
+        let deadline = Cancel::new();
+        deadline.cancel(filament_exact::CancelCause::Deadline);
+        assert_eq!(
+            transport_outcome(&Error::Cancelled, &deadline),
+            TransportOutcome::Cancelled {
+                source: filament_exact::CancelCause::Deadline
+            }
+        );
     }
 }

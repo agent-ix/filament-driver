@@ -12,8 +12,7 @@ use filament_contract_codegen::{
     execute_kani_obligation, KaniExecutionRequest, KaniInstallation, KaniRunOutcome, ProofCeilings,
     WitnessDecodeLimits,
 };
-use filament_exact::Cancel;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -154,16 +153,13 @@ fn capture_real_native_frame_pair_for_fresh_cli_replay() {
     )
     .unwrap();
     let caller = fsl_replay::CallerLimits::default();
-    let mut output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: caller.accounting.0.work_units,
-        output_bytes: caller.spine.package.output_bytes,
-    });
+    let storage = StorageBudget::new(StorageClass::Retained, caller.spine.package.output_bytes);
     let retained = frame_replay::persist::persist_producer_pair(
         &root,
         &pair.wire,
         &pair.packet,
         &caller,
-        &mut output,
+        &storage,
         &cancel,
     )
     .expect("persist original pair before consumption");
@@ -182,16 +178,13 @@ fn capture_real_native_frame_pair_for_fresh_cli_replay() {
     .unwrap();
     let exact_root = root.join("exact-output");
     fs::create_dir(&exact_root).unwrap();
-    let mut exact = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: caller.accounting.0.work_units,
-        output_bytes: total,
-    });
+    let exact = StorageBudget::new(StorageClass::Retained, total);
     let exact_pair = frame_replay::persist::persist_producer_pair(
         &exact_root,
         &pair.wire,
         &pair.packet,
         &caller,
-        &mut exact,
+        &exact,
         &cancel,
     )
     .expect("exact output ceiling admits");
@@ -201,17 +194,14 @@ fn capture_real_native_frame_pair_for_fresh_cli_replay() {
     );
     let short_root = root.join("one-short-output");
     fs::create_dir(&short_root).unwrap();
-    let mut short = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: caller.accounting.0.work_units,
-        output_bytes: total.checked_sub(1).unwrap(),
-    });
+    let short = StorageBudget::new(StorageClass::Retained, total.checked_sub(1).unwrap());
     assert!(matches!(
         frame_replay::persist::persist_producer_pair(
             &short_root,
             &pair.wire,
             &pair.packet,
             &caller,
-            &mut short,
+            &short,
             &cancel
         ),
         Err(frame_replay::persist::PersistenceError::OutputBytes { .. })
@@ -224,13 +214,15 @@ fn capture_real_native_frame_pair_for_fresh_cli_replay() {
     fs::create_dir(&cancelled_root).unwrap();
     let stopped = Cancel::new();
     stopped.cancel(filament_exact::CancelCause::Requested);
+    let cancelled_storage =
+        StorageBudget::new(StorageClass::Retained, caller.spine.package.output_bytes);
     assert!(matches!(
         frame_replay::persist::persist_producer_pair(
             &cancelled_root,
             &pair.wire,
             &pair.packet,
             &caller,
-            &mut output,
+            &cancelled_storage,
             &stopped
         ),
         Err(frame_replay::persist::PersistenceError::Cancelled(
@@ -240,17 +232,14 @@ fn capture_real_native_frame_pair_for_fresh_cli_replay() {
     assert!(fs::read_dir(&cancelled_root).unwrap().next().is_none());
     let blocked = root.join("not-a-directory");
     fs::write(&blocked, b"original blocking file").unwrap();
-    let mut io_output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: caller.accounting.0.work_units,
-        output_bytes: total,
-    });
+    let io_storage = StorageBudget::new(StorageClass::Retained, total);
     assert!(matches!(
         frame_replay::persist::persist_producer_pair(
             &blocked,
             &pair.wire,
             &pair.packet,
             &caller,
-            &mut io_output,
+            &io_storage,
             &cancel
         ),
         Err(frame_replay::persist::PersistenceError::Io(_))
@@ -279,16 +268,14 @@ fn capture_real_native_frame_pair_for_fresh_cli_replay() {
         .unwrap(),
     )
     .unwrap();
-    let mut healthy_output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: caller.accounting.0.work_units,
-        output_bytes: caller.spine.package.output_bytes,
-    });
+    let healthy_storage =
+        StorageBudget::new(StorageClass::Retained, caller.spine.package.output_bytes);
     let healthy_retained = frame_replay::persist::persist_producer_pair(
         &healthy_root,
         &healthy.wire,
         &healthy.packet,
         &caller,
-        &mut healthy_output,
+        &healthy_storage,
         &cancel,
     )
     .expect("retain original healthy native invocation");
@@ -318,8 +305,21 @@ fn capture_cli_projection(
         format!("{result:?}"),
     )
     .unwrap();
-    let row = fsl_replay::settle::replay_result_function_json(result.result(), None).unwrap();
-    fs::write(root.join("producer-row.json"), &row).unwrap();
+    let bounds = Bounds::new(
+        fsl_foundation::setting::default_value_limits(),
+        cancel.clone(),
+    );
+    let storage = StorageBudget::new(
+        StorageClass::Retained,
+        fsl_replay::CallerLimits::default()
+            .spine
+            .package
+            .output_bytes,
+    );
+    let wire = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
+    let row =
+        fsl_replay::settle::replay_result_function_json(result.result(), None, &wire).unwrap();
+    fs::write(root.join("producer-row.json"), &*row).unwrap();
     let expected = fsl_replay::OutcomeDocument::from_replay_with_row(
         result.result(),
         serde_json::from_str(&row).unwrap(),
@@ -333,7 +333,8 @@ fn capture_cli_projection(
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
         fsl_replay_base::limits::RenderLimits::default(),
-        cancel,
+        &bounds,
+        &storage,
     )
     .unwrap()
     .into_value();

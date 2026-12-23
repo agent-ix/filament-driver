@@ -15,7 +15,9 @@ use std::path::Path;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_command::command::CheckExtensionInput;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics_library::library::bundle::{CapabilityId, DefinitionCatalog, ExtensionDefinitionSource};
+use fsl_semantics_library::library::bundle::{
+    CapabilityId, DefinitionCatalog, ExtensionDefinitionSource,
+};
 use serde::Deserialize;
 
 /// The `format` member every set document carries.

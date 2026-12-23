@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixed native packet members. Corpus value/domain leaves remain FSL-owned.
 
-use filament_exact::{Cancel, Identifier, NodeKey, Origin, Role, ScalarLimits};
+use filament_exact::{
+    Bounds, Cancel, Identifier, NodeKey, Origin, Role, StorageBudget, ValueLimits,
+};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_base::obligation_identity::{ModelIdentity, ObligationIdentity};
 use fsl_package_base::wire_id::WireGraph;
@@ -18,6 +20,8 @@ use super::{poll, IntakeError};
 pub(crate) struct ReadContext<'a> {
     pub(crate) graph: &'a WireGraph,
     pub(crate) cancel: &'a Cancel,
+    pub(crate) bounds: &'a Bounds,
+    pub(crate) storage: &'a StorageBudget,
 }
 
 impl ReadContext<'_> {
@@ -26,7 +30,7 @@ impl ReadContext<'_> {
         poll(self.cancel)?;
         let key = self
             .graph
-            .key_of_value(value)
+            .key_of_value(value, self.bounds, self.storage)
             .map_err(|source| IntakeError::Node {
                 pointer: pointer.to_owned(),
                 source,
@@ -73,10 +77,11 @@ impl ReadContext<'_> {
             member(value, "ordinal", pointer)?,
             &path(pointer, "ordinal"),
         )?;
-        Ok(OccurrenceKey::new(
-            node,
-            Origin::new(Role::new(role), ordinal),
-        ))
+        let role = Role::construct(role.to_owned(), self.bounds, self.storage)
+            .map_err(IntakeError::BoundedStop)?;
+        let origin = Origin::construct(role, ordinal, self.bounds, self.storage)
+            .map_err(IntakeError::BoundedStop)?;
+        Ok(OccurrenceKey::new(node, origin))
     }
 
     #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
@@ -176,9 +181,28 @@ pub(crate) fn profiles(
 }
 
 #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
-pub(crate) fn scalars(value: &Value, pointer: &str) -> Result<ScalarLimits, IntakeError> {
+pub(crate) fn value_limits(value: &Value, pointer: &str) -> Result<ValueLimits, IntakeError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| invalid(pointer, "expected an object"))?;
+    const MEMBERS: [&str; 8] = [
+        "integer_bits",
+        "decimal_digits",
+        "scale_expansion",
+        "text_input_bytes",
+        "text_scalars",
+        "normalized_scalars",
+        "unit_edges",
+        "value_occurrences",
+    ];
+    if let Some(unknown) = object.keys().find(|name| !MEMBERS.contains(&name.as_str())) {
+        return Err(invalid(
+            &path(pointer, unknown),
+            "unknown value-limit member",
+        ));
+    }
     let counter = |name| unsigned(member(value, name, pointer)?, &path(pointer, name));
-    Ok(ScalarLimits {
+    Ok(ValueLimits {
         integer_bits: counter("integer_bits")?,
         decimal_digits: counter("decimal_digits")?,
         scale_expansion: counter("scale_expansion")?,
@@ -187,31 +211,34 @@ pub(crate) fn scalars(value: &Value, pointer: &str) -> Result<ScalarLimits, Inta
         normalized_scalars: counter("normalized_scalars")?,
         unit_edges: counter("unit_edges")?,
         value_occurrences: counter("value_occurrences")?,
-        work_units: counter("work_units")?,
-        result_units: counter("result_units")?,
-        projection_bytes: counter("projection_bytes")?,
     })
 }
 
 #[implements("FR-026-AC-6", "FSpec-FR-336-AC-24")]
-pub(crate) fn target(value: &Value, pointer: &str) -> Result<ReplayTargetMembers, IntakeError> {
+pub(crate) fn target(
+    value: &Value,
+    pointer: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ReplayTargetMembers, IntakeError> {
     let frame = member(value, "frame_operation", pointer)?;
     let at = path(pointer, "frame_operation");
     let object = text(member(frame, "object", &at)?, &path(&at, "object"))?;
     let segments = object
         .split('.')
         .map(|part| {
-            Identifier::new(part)
-                .map_err(|_| invalid(&path(&at, "object"), "invalid qualified name"))
+            Identifier::construct(part.to_owned(), &bounds, &storage)
+                .map_err(IntakeError::BoundedStop)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let object = fsl_foundation::QualifiedName::new(segments)
         .map_err(|_| invalid(&path(&at, "object"), "empty qualified name"))?;
-    let operation = Identifier::new(text(
-        member(frame, "operation", &at)?,
-        &path(&at, "operation"),
-    )?)
-    .map_err(|_| invalid(&path(&at, "operation"), "invalid operation identifier"))?;
+    let operation = Identifier::construct(
+        text(member(frame, "operation", &at)?, &path(&at, "operation"))?.to_owned(),
+        &bounds,
+        &storage,
+    )
+    .map_err(IntakeError::BoundedStop)?;
     Ok(ReplayTargetMembers::frame_operation(FrameOperation {
         object,
         operation,
@@ -394,27 +421,36 @@ mod tests {
 
     #[test]
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
-    fn fixed_packet_members_keep_model_full_ordinals_profiles_and_zero_limits() {
+    fn fixed_packet_members_keep_model_full_ordinals_profiles_and_limits() {
         let bytes = filament_specification::published_file(
             "proposals/conformance-corpus-v1/fixtures/frame-replay-structural/packet.json",
         )
         .unwrap();
         let packet = unique_json::read(bytes).unwrap();
-        let node = NodeKey::new(
-            "example",
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
+        let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 4096);
+        let node = NodeKey::construct(
+            "example".to_owned(),
             vec![
                 filament_exact::PathSegment::Text("App".to_owned()),
                 filament_exact::PathSegment::Text("check".to_owned()),
             ],
             0,
+            &bounds,
+            &storage,
         )
         .unwrap();
         let id = fsl_package_base::wire_id::structural_id(&node);
-        let graph = WireGraph::new([&id]).unwrap();
-        let cancel = Cancel::new();
+        let graph = WireGraph::new([&id], &bounds, &storage).unwrap();
         let read = ReadContext {
             graph: &graph,
             cancel: &cancel,
+            bounds: &bounds,
+            storage: &storage,
         };
         let identity = read
             .identity(
@@ -449,10 +485,30 @@ mod tests {
                 ("alpha", "filament.value.complete/v1")
             ]
         );
-        let limits = scalars(&packet["run_limits"], "/envelope/run_limits").unwrap();
+        let limits = value_limits(&packet["value_limits"], "/envelope/value_limits").unwrap();
         assert_eq!(
             limits,
-            ScalarLimits {
+            ValueLimits {
+                integer_bits: 4096,
+                decimal_digits: 4096,
+                scale_expansion: 4096,
+                text_input_bytes: 1_048_576,
+                text_scalars: 1_048_576,
+                normalized_scalars: 1_048_576,
+                unit_edges: 256,
+                value_occurrences: 1_048_576
+            }
+        );
+        // A zero counter is a limit, not an absent member to default.
+        let zeros: serde_json::Map<_, _> = packet["value_limits"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|name| (name.clone(), serde_json::json!("0")))
+            .collect();
+        assert_eq!(
+            value_limits(&zeros.into(), "/envelope/value_limits").unwrap(),
+            ValueLimits {
                 integer_bits: 0,
                 decimal_digits: 0,
                 scale_expansion: 0,
@@ -460,10 +516,7 @@ mod tests {
                 text_scalars: 0,
                 normalized_scalars: 0,
                 unit_edges: 0,
-                value_occurrences: 0,
-                work_units: 0,
-                result_units: 0,
-                projection_bytes: 0
+                value_occurrences: 0
             }
         );
         let payload = read
@@ -484,7 +537,13 @@ mod tests {
                 field: "audit".to_owned()
             }
         );
-        let decoded_target = target(&packet["replay_target"], "/envelope/replay_target").unwrap();
+        let decoded_target = target(
+            &packet["replay_target"],
+            "/envelope/replay_target",
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         let target = decoded_target.frame_operation.unwrap();
         assert_eq!(target.object.render_double_colon(), "Config::ConfigVersion");
         assert_eq!(target.operation.as_str(), "attemptUpdate");
@@ -492,8 +551,8 @@ mod tests {
 
     #[test]
     #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
-    fn scalar_counter_lexemes_refuse_without_defaulting_and_keep_the_exact_path() {
-        let at = "/envelope/run_limits/work_units";
+    fn value_limit_lexemes_refuse_without_defaulting_and_keep_the_exact_path() {
+        let at = "/envelope/value_limits/value_occurrences";
         for value in [
             serde_json::json!("00"),
             serde_json::json!("+1"),
@@ -512,21 +571,56 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-026-AC-6", "FSpec-FR-336-AC-24")]
+    fn value_limits_reject_unknown_members_before_dispatch() {
+        let zero = || {
+            serde_json::json!({
+                "integer_bits": "0",
+                "decimal_digits": "0",
+                "scale_expansion": "0",
+                "text_input_bytes": "0",
+                "text_scalars": "0",
+                "normalized_scalars": "0",
+                "unit_edges": "0",
+                "value_occurrences": "0"
+            })
+        };
+        for member in ["unexpected"] {
+            let mut limits = zero();
+            limits[member] = serde_json::json!("0");
+            let expected = format!("/envelope/value_limits/{member}");
+            assert!(matches!(
+                value_limits(&limits, "/envelope/value_limits"),
+                Err(IntakeError::Shape { pointer, .. }) if pointer == expected
+            ));
+        }
+    }
+
+    #[test]
     #[trace("FR-026-AC-7", "FSpec-FR-336-AC-27")]
     fn the_original_deadline_cause_stops_before_invalid_node_lookup() {
-        let node = NodeKey::new(
-            "codec",
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            cancel.clone(),
+        );
+        let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 4096);
+        let node = NodeKey::construct(
+            "codec".to_owned(),
             vec![filament_exact::PathSegment::Text("node".to_owned())],
             0,
+            &bounds,
+            &storage,
         )
         .unwrap();
         let id = fsl_package_base::wire_id::structural_id(&node);
-        let graph = WireGraph::new([&id]).unwrap();
-        let cancel = Cancel::new();
+        let graph = WireGraph::new([&id], &bounds, &storage).unwrap();
         cancel.cancel(filament_exact::CancelCause::Deadline);
         let read = ReadContext {
             graph: &graph,
             cancel: &cancel,
+            bounds: &bounds,
+            storage: &storage,
         };
         assert!(matches!(
             read.key(&Value::Null, "/envelope/frame"),

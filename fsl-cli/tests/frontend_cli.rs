@@ -25,6 +25,8 @@ mod dependency_fixtures;
 mod test_provider_path;
 #[path = "common/timed_analyze.rs"]
 mod timed_analyze;
+#[path = "../../tests/common/units.rs"]
+mod units;
 const RUN_REQUEST: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/frontend-run.json"
@@ -511,9 +513,9 @@ predicate Square using v(x: Integer): Boolean { x * x >= 0 }
         }
     });
     std::fs::write(&path, request.to_string()).expect("model-based request");
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("owner negotiation");
-    let request = fsl_command::command::RunRequest::new(&path, &negotiation);
-    let library = fsl_command::command::run(&request).expect("owner model-based run");
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("owner negotiation");
+    let mut request = fsl_command::command::RunRequest::new(&path, &mut negotiation);
+    let library = fsl_command::command::run(&mut request).expect("owner model-based run");
     let expected: serde_json::Value =
         serde_json::from_str(&library.value.to_string()).expect("owner result document");
     let output = Command::new(FSL)
@@ -568,8 +570,8 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
     std::fs::write(&path, request.to_string()).expect("transfer request");
     let limits = RunLimits::default();
     let overrides = RequestOverrides::default();
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("engine negotiation");
-    let mut request = command::RunRequest::new(&path, &negotiation);
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("engine negotiation");
+    let mut request = command::RunRequest::new(&path, &mut negotiation);
     request.limits = limits;
     request.overrides = overrides;
     assert!(matches!(
@@ -581,8 +583,8 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
     request.options = fsl_analyze::provider::ProviderOptions::default();
     let cancel = filament_exact::Cancel::new();
     request.cancel = Some(&cancel);
-    let error =
-        command::run(&request).expect_err("the checked source declares no selected abstract model");
+    let error = command::run(&mut request)
+        .expect_err("the checked source declares no selected abstract model");
     match &error.cause {
         RunCause::TransferSelection {
             stage,
@@ -618,8 +620,8 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
 #[trace("TC-1262", "FR-287-AC-9")]
 #[test]
 fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
-    use filament_driver::{execute, ExecutionEngine, ExecutionRequest, ObjectEnvironment};
-    use fsl_command::command::{prepare_run, PreparedRun};
+    use filament_driver::{ExecutionEngine, ExecutionRequest, ObjectEnvironment, execute};
+    use fsl_command::command::{PreparedRun, prepare_run};
     let fixtures = std::path::Path::new(RUN_REQUEST)
         .parent()
         .expect("fixture directory");
@@ -645,9 +647,11 @@ fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
                 }
             }
         } else {
-            let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
-            let prepared_request =
-                fsl_command::command::RunRequest::new(std::path::Path::new(request), &negotiation);
+            let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+            let prepared_request = fsl_command::command::RunRequest::new(
+                std::path::Path::new(request),
+                &mut negotiation,
+            );
             let PreparedRun::Function(prepared) =
                 prepare_run(&prepared_request).expect("prepare request")
             else {
@@ -761,7 +765,7 @@ fn request_byte_options_reach_owner_limits_and_compile_accepts_none() {
 #[trace("TC-1262", "FR-287-AC-9")]
 #[test]
 fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_providers() {
-    use fsl_command::command::{prepare_run, PreparedRun};
+    use fsl_command::command::{PreparedRun, prepare_run};
     use fsl_replay::{OutcomeDocument, OutcomeStage};
     use fsl_replay_spine::spine::ClauseRunSelection;
     let directory =
@@ -777,8 +781,8 @@ fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_pro
             "observations":{"current":"current.json"}}}});
     let request_path = directory.0.join("request.json");
     std::fs::write(&request_path, request.to_string()).expect("clause request");
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
-    let run_request = fsl_command::command::RunRequest::new(&request_path, &negotiation);
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+    let run_request = fsl_command::command::RunRequest::new(&request_path, &mut negotiation);
     let PreparedRun::Clause(request) = prepare_run(&run_request).expect("prepare actual clause")
     else {
         panic!("clause request must not become a function call");
@@ -1047,7 +1051,7 @@ fn prove_package_reads_the_compiled_handoff() {
             "handoff": {
                 "directory": "handoff",
                 "package_name": "prove-package",
-                "native_join": {"work_units": 1099511627776_u64, "storage": 16777216_u64}
+                "native_join": {"storage": 16777216_u64}
             }
         }
     });
@@ -1115,9 +1119,10 @@ fn prove_document_equals_the_library_document() {
         serde_json::from_slice(&std::fs::read(&path).expect("the request")).unwrap();
     input["format"] = "native-prove/1".into();
     std::fs::write(&path, input.to_string()).expect("write native prove request");
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
     let library = fsl_command::command::prove_with_providers(
         &path,
-        &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
+        &mut negotiation,
         filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
@@ -1717,9 +1722,10 @@ fn timed_event_profile_cause_removed() {
             probability >= 0.9 [ eventually holds(c.value <= 3) ]\n\
           }\n",
     );
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
     let frontend_error = fsl_command::command::analyze_with_providers(
         &request.path(),
-        &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
+        &mut negotiation,
         filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
@@ -2224,11 +2230,7 @@ fn sparse_plugin_result_refusal_uses_its_provider_array_offset() {
 #[trace("FR-005-AC-11", "FR-006-AC-19")]
 #[test]
 fn plugin_replay_and_vacuity_claims_are_tool_failures() {
-    for cause in [
-        "replay-parity",
-        "replay-refused",
-        "kani_vacuous_proof",
-    ] {
+    for cause in ["replay-parity", "replay-refused", "kani_vacuous_proof"] {
         let request = AnalyzeRequest::new(
             cause,
             serde_json::json!([
@@ -2332,10 +2334,7 @@ fn a_later_provider_start_or_hello_failure_closes_earlier_sessions() {
             "unknown-mode" => "did not register",
             _ => unreachable!(),
         };
-        assert!(
-            detail.contains(expected_failure),
-            "{failure}: {document}"
-        );
+        assert!(detail.contains(expected_failure), "{failure}: {document}");
         assert_eq!(std::fs::read(shutdown).unwrap(), b"shutdown", "{failure}");
         assert!(
             !log.exists(),
@@ -2986,9 +2985,10 @@ fn analyze_provider_limit_sets_the_request_deadline() {
 #[test]
 fn analyze_document_equals_the_library_document() {
     let request = AnalyzeRequest::new("parity", one_item("BelowThree"), serde_json::json!({}));
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("the engines register");
     let library = fsl_command::command::analyze_with_providers(
         &request.path(),
-        &filament_driver::AnalyzeNegotiation::fsl().expect("the engines register"),
+        &mut negotiation,
         filament_driver::run_engines(Vec::new()).expect("the hybrid engine registers"),
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
@@ -3186,8 +3186,8 @@ fn run_refuses_a_bare_integer_argument_with_the_owner_refusal() {
         .to_string(),
     )
     .expect("the untagged request");
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
-    let request = fsl_command::command::RunRequest::new(&path, &negotiation);
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+    let request = fsl_command::command::RunRequest::new(&path, &mut negotiation);
     let error = fsl_command::command::prepare_run(&request)
         .err()
         .expect("the owner refuses a bare argument before preparing a call");
@@ -3376,8 +3376,8 @@ fn unsupported_result_refuses_during_check() {
 /// Emit a supported sequence result and give its element the package’s population type.
 /// This models an IR producer that can express a signature the source checker refuses.
 fn population_sequence_package(directory: &std::path::Path, models: &serde_json::Value) {
-    use fsl_package_base::wire_id::{resolve_operand_slots, write_operand_rows};
-        use serde_json::{json, Value};
+    use fsl_package_base::wire_id::write_operand_rows;
+    use serde_json::{Value, json};
 
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -3398,7 +3398,13 @@ function hasFleet using v(fleet: Population<M::Thing>[1]): Boolean pure { true }
             .expect("the supported source compiles");
     let mut package: Value =
         serde_json::from_slice(compiled.package_bytes()).expect("a checked package");
-    resolve_operand_slots(&mut package).expect("graph references resolve");
+    let owner = units::RequestOwner::generous();
+    fsl_package_base::wire_id::resolve_operand_slots_bounded(
+        &mut package,
+        &owner.bounds,
+        &owner.storage,
+    )
+    .expect("graph references resolve");
     let nodes = package["semantic_graph"]["nodes"]
         .as_array_mut()
         .expect("the node table");
@@ -3422,7 +3428,7 @@ function hasFleet using v(fleet: Population<M::Thing>[1]): Boolean pure { true }
 #[trace("TC-1705", "FR-650-AC-6")]
 #[test]
 fn unsupported_package_result_refuses_at_call() {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     let directory = tempfile::tempdir().expect("a request folder");
     let models = json!([{"format": "semantic-ir/2.0.0", "source": {"file": POPULATION_MODEL,
@@ -3462,11 +3468,11 @@ fn unsupported_package_result_refuses_at_call() {
 /// rendered by the core library from the same document the CLI writes, with
 /// the header operation replaced by the invoked command `run`.
 fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
-    use fsl_command::command::{prepare_run, PreparedRun};
+    use fsl_command::command::{PreparedRun, prepare_run};
     use fsl_replay::{OutcomeDocument, OutcomeStage};
     use fsl_replay_spine::spine::ClauseRunSelection;
-    let negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
-    let run_request = fsl_command::command::RunRequest::new(request_path, &negotiation);
+    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
+    let run_request = fsl_command::command::RunRequest::new(request_path, &mut negotiation);
     let PreparedRun::Clause(request) =
         prepare_run(&run_request).expect("prepare the clause request")
     else {
@@ -3481,12 +3487,14 @@ fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
     let document =
         OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [(name.as_str(), &report)])
             .expect("the core producer's document");
+    let owner = units::RequestOwner::generous();
     let rendered = fsl_inspect::render_outcome(
         &document,
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
         fsl_replay_base::limits::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        &owner.bounds,
+        &owner.storage,
     )
     .expect("the FR-865 rendering")
     .into_value()
@@ -3504,11 +3512,11 @@ fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
 fn core_check_text(source_path: &str) -> String {
     use fsl_replay::OutcomeDocument;
     use fsl_replay_base::limits::spine_limits::SpineLimits;
-    use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
+    use fsl_replay_spine::spine::{DependencyInput, ParseRequest, check, parse, select};
     let bytes = std::fs::read(source_path).expect("the check source");
     let source = fsl_foundation::SourceIdentity::new("filament", source_path);
     let limits = SpineLimits::default();
-    let cancel = filament_exact::Cancel::new();
+    let owner = units::RequestOwner::generous();
     let parsed = parse(
         &ParseRequest {
             source: &source,
@@ -3516,14 +3524,22 @@ fn core_check_text(source_path: &str) -> String {
             bytes: &bytes,
         },
         limits.source,
-        &cancel,
+        &owner.cancel,
     )
     .expect("parse")
     .into_value();
-    let packages = fsl_model_intake::package_input(Vec::<&[u8]>::new()).expect("no models");
-    let selected = select(&parsed, &packages, limits.model, &cancel)
-        .expect("select")
-        .into_value();
+    let packages =
+        fsl_model_intake::package_input(Vec::<&[u8]>::new(), &owner.bounds, &owner.storage)
+            .expect("no models");
+    let selected = select(
+        &parsed,
+        &packages,
+        limits.model,
+        &owner.bounds,
+        &owner.storage,
+    )
+    .expect("select")
+    .into_value();
     let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
@@ -3531,7 +3547,8 @@ fn core_check_text(source_path: &str) -> String {
             &selected,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &owner.bounds,
+            &owner.storage,
         ),
     );
     let document = OutcomeDocument::from_check(&checked);
@@ -3540,7 +3557,8 @@ fn core_check_text(source_path: &str) -> String {
         fsl_inspect::RenderForm::Text,
         &fsl_inspect::RenderSources::from_sources([]),
         fsl_replay_base::limits::RenderLimits::default(),
-        &cancel,
+        &owner.bounds,
+        &owner.storage,
     )
     .expect("the FR-865 rendering")
     .into_value()
@@ -3936,7 +3954,12 @@ object_types:
     let account = cwd.join("bundle/spec/account.md");
     let paths = ["spec/spec.md", "spec/account.md"];
     for (clause, success) in [("self.account_id > 0", true), ("self.unknown > 0", false)] {
-        std::fs::write(&account, format!("---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n\n## Invariants\n\n### positive\n\n```filament\n{clause}\n```\n"))?;
+        std::fs::write(
+            &account,
+            format!(
+                "---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n\n## Invariants\n\n### positive\n\n```filament\n{clause}\n```\n"
+            ),
+        )?;
         let output = Command::new(FSL)
             .current_dir(cwd)
             .args([
@@ -5178,12 +5201,12 @@ fn composition_text_preserves_derived_outcomes_trust_basis_and_extents_from_json
     let program = br#"language "ix:native" edition "1-draft";
 profile audit = "filament.model.complete/v1";
 import "driver/counter-invariants" as Invariants;
-import "driver/meter-invariants" as MeterInvariants;
+import "driver/auxiliary-invariants" as AuxiliaryInvariants;
 model M = "test/counter";
-model Meter = "driver/audit-meter";
+model Auxiliary = "driver/audit-auxiliary";
 compose CounterBoundaryAudit rule interface {
   component Proven from Invariants using M;
-  component Violated from MeterInvariants using Meter;
+  component Violated from AuxiliaryInvariants using Auxiliary;
   guarantee Proven::Bounded;
   guarantee Violated::BelowThree;
 }
@@ -5200,23 +5223,23 @@ compose CounterBoundaryAudit rule interface {
         .join("analyze-counter.fsl");
     // Instantiate the existing driver schema and initial data for a second
     // selected model. Both components keep the original clause predicates.
-    fn meter_identity(value: &mut serde_json::Value) {
+    fn auxiliary_identity(value: &mut serde_json::Value) {
         match value {
             serde_json::Value::String(text) => {
                 if text == "test/counter" {
-                    *text = "driver/audit-meter".to_owned();
+                    *text = "driver/audit-auxiliary".to_owned();
                 } else if let Some(suffix) = text.strip_prefix("ix://test/counter/") {
-                    *text = format!("ix://driver/audit-meter/{suffix}");
+                    *text = format!("ix://driver/audit-auxiliary/{suffix}");
                 }
             }
             serde_json::Value::Array(entries) => {
                 for entry in entries {
-                    meter_identity(entry);
+                    auxiliary_identity(entry);
                 }
             }
             serde_json::Value::Object(members) => {
                 for value in members.values_mut() {
-                    meter_identity(value);
+                    auxiliary_identity(value);
                 }
             }
             serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
@@ -5224,22 +5247,22 @@ compose CounterBoundaryAudit rule interface {
         }
     }
     let fixtures = source.parent().expect("driver fixture directory");
-    let mut meter_model: serde_json::Value = serde_json::from_slice(
+    let mut auxiliary_model: serde_json::Value = serde_json::from_slice(
         &std::fs::read(fixtures.join("analyze-counter.semantic-ir.json"))
             .expect("owned Counter schema"),
     )
     .expect("Counter model JSON");
-    meter_identity(&mut meter_model);
-    let model_path = request.directory.0.join("meter.semantic-ir.json");
-    std::fs::write(&model_path, meter_model.to_string()).expect("independent meter model");
+    auxiliary_identity(&mut auxiliary_model);
+    let model_path = request.directory.0.join("auxiliary.semantic-ir.json");
+    std::fs::write(&model_path, auxiliary_model.to_string()).expect("independent auxiliary model");
     let mut initial_world: serde_json::Value = serde_json::from_slice(
         &std::fs::read(fixtures.join("analyze-counter-start.json"))
             .expect("owned Counter initial data"),
     )
     .expect("Counter snapshot JSON");
-    let mut meter_start = initial_world.clone();
-    meter_identity(&mut meter_start);
-    meter_start["populations"][0]["objects"][0]["key"] = "meter".into();
+    let mut auxiliary_start = initial_world.clone();
+    auxiliary_identity(&mut auxiliary_start);
+    auxiliary_start["populations"][0]["objects"][0]["key"] = "auxiliary".into();
     // Every initialization document is a whole initial world. Supply both
     // real populations together, rather than two partial alternative worlds.
     initial_world["identity"] =
@@ -5248,9 +5271,9 @@ compose CounterBoundaryAudit rule interface {
         .as_array_mut()
         .expect("initial world populations")
         .extend(
-            meter_start["populations"]
+            auxiliary_start["populations"]
                 .as_array()
-                .expect("meter population and initial object")
+                .expect("auxiliary population and initial object")
                 .iter()
                 .cloned(),
         );
@@ -5262,29 +5285,29 @@ compose CounterBoundaryAudit rule interface {
     // map both populations present in the shared initialization world.
     let counter_library = counter_source.replace(
         "model M = \"test/counter\";",
-        "model M = \"test/counter\";\nmodel Meter = \"driver/audit-meter\";",
+        "model M = \"test/counter\";\nmodel Auxiliary = \"driver/audit-auxiliary\";",
     );
     let counter_library_path = request.directory.0.join("counter-invariants.fsl");
     std::fs::write(&counter_library_path, counter_library).expect("counter library model mappings");
-    let meter_source = counter_source
+    let auxiliary_source = counter_source
         .replace(
             "model M = \"test/counter\";",
-            "model Meter = \"driver/audit-meter\";\nmodel M = \"test/counter\";",
+            "model Auxiliary = \"driver/audit-auxiliary\";\nmodel M = \"test/counter\";",
         )
-        .replace("M::Counter", "Meter::Counter");
-    let library_path = request.directory.0.join("meter-invariants.fsl");
-    std::fs::write(&library_path, meter_source).expect("meter library model mappings");
+        .replace("M::Counter", "Auxiliary::Counter");
+    let library_path = request.directory.0.join("auxiliary-invariants.fsl");
+    std::fs::write(&library_path, auxiliary_source).expect("auxiliary library model mappings");
     let mut input: serde_json::Value =
         serde_json::from_slice(&std::fs::read(request.path()).expect("request")).expect("JSON");
     input["request"]["libraries"] = serde_json::json!([
         {"identity": "driver/counter-invariants", "source": {"file": counter_library_path,
             "authority": "driver", "identity": "counter-fixture", "document": "CounterInvariants", "formal_revision": 1}},
-        {"identity": "driver/meter-invariants", "source": {"file": library_path,
-            "authority": "driver", "identity": "meter-fixture", "document": "MeterInvariants", "formal_revision": 1}}
+        {"identity": "driver/auxiliary-invariants", "source": {"file": library_path,
+            "authority": "driver", "identity": "auxiliary-fixture", "document": "AuxiliaryInvariants", "formal_revision": 1}}
     ]);
     input["request"]["models"].as_array_mut().expect("model selections").push(
         serde_json::json!({"format": "semantic-ir/2.0.0", "source": {"file": model_path,
-            "authority": "driver", "identity": "meter-model", "document": "AuditMeter", "formal_revision": 1}}));
+            "authority": "driver", "identity": "auxiliary-model", "document": "AuditAuxiliary", "formal_revision": 1}}));
     input["request"]["documents"] = serde_json::json!([{"file": start_path}]);
     std::fs::write(request.path(), input.to_string()).expect("composition request");
     let (document, exit) = request.json();
@@ -5411,7 +5434,7 @@ compose CounterBoundaryAudit rule interface {
     assert_eq!(
         binding["object_type"]["original"],
         serde_json::json!({
-            "package": "driver/audit-meter", "node": "ix://driver/audit-meter/Counter"
+            "package": "driver/audit-auxiliary", "node": "ix://driver/audit-auxiliary/Counter"
         }),
         "{document}"
     );
@@ -5427,11 +5450,11 @@ compose CounterBoundaryAudit rule interface {
         .collect();
     // State-key bytes retain the internal identity; the witness wire uses hex.
     let mut state_binding = binding.clone();
-    state_binding["identity"] = serde_json::json!("meter");
+    state_binding["identity"] = serde_json::json!("auxiliary");
     let mut deciding = Vec::new();
     let mut peer = Vec::new();
     for state in &states {
-        let (value, reference) = counter_field(state, "driver/audit-meter", "meter");
+        let (value, reference) = counter_field(state, "driver/audit-auxiliary", "auxiliary");
         assert_eq!(
             reference, &state_binding,
             "the witness follows the actual clause binding"
@@ -5444,7 +5467,7 @@ compose CounterBoundaryAudit rule interface {
     assert_eq!(peer, ["0", "0", "0"], "{document}");
     let final_state = states.last().expect("a deciding final state");
     assert_eq!(
-        counter_field(final_state, "driver/audit-meter", "meter").0,
+        counter_field(final_state, "driver/audit-auxiliary", "auxiliary").0,
         &serde_json::json!({"type": "integer", "value": "3"}),
         "{document}"
     );

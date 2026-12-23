@@ -374,7 +374,6 @@ fn run_help_limits_for_selected_engine() {
             .find(|line| line.contains("JIT"))
             .expect("JIT source call limits");
         assert!(line.starts_with("  --limit name=value"), "{line}");
-        assert!(line.contains("prepare.compile_work_units"), "{line}");
         assert!(line.contains("prepare.code_bytes"), "{line}");
     }
     for engine in [None, Some("interpreter"), Some("jit")] {
@@ -388,7 +387,7 @@ fn run_help_limits_for_selected_engine() {
         assert!(message.contains("names no setting"), "{message}");
         let expected = usize::from(engine == Some("jit"));
         assert_eq!(message.matches("prepare (").count(), expected, "{message}");
-        for name in ["compile_work_units", "code_bytes"] {
+        for name in ["code_bytes"] {
             assert_eq!(message.matches(name).count(), expected, "{message}");
         }
     }

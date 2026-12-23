@@ -4,9 +4,10 @@
 use filament_contract_model::{
     CheckedMonitorClock, CheckedMonitorClockRead, CheckedMonitorPlanRef, CheckedNodeId,
     CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageV2, CheckedSelectionRole, CheckedTerm,
-    ClockConfiguration, LawRole, NativeJoinBudget,
+    ClockConfiguration, LawRole,
 };
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget};
+use ix_trace_rs::implements;
 
 use crate::monitor_refusal::{target_mismatch_at, TargetPremise};
 
@@ -23,7 +24,10 @@ use super::{
 pub struct AdmittedMonitorSelection<'a> {
     pub(super) request: &'a MonitorPreparationRequest<'a>,
     pub(super) plan: CheckedMonitorPlanRef<'a>,
-    pub(super) work: u64,
+    pub(super) value_occurrences: u64,
+    pub(super) bounds: Bounds,
+    pub(super) storage: StorageBudget,
+    pub(super) lease_owner: super::budget::LeaseOwner,
 }
 
 impl<'a> AdmittedMonitorSelection<'a> {
@@ -39,9 +43,9 @@ impl<'a> AdmittedMonitorSelection<'a> {
     pub fn plan(&self) -> CheckedMonitorPlanRef<'a> {
         self.plan
     }
-    /// Operating work admitted while matching the independent selection.
-    pub fn work(&self) -> u64 {
-        self.work
+    /// Caller-selected maximum value occurrence size for this selection.
+    pub fn value_occurrences(&self) -> u64 {
+        self.value_occurrences
     }
 }
 
@@ -66,7 +70,7 @@ pub(super) fn bind<'a>(
     request: &'a MonitorPreparationRequest<'a>,
     budget: &mut Budget<'_>,
 ) -> Result<CheckedMonitorPlanRef<'a>, Error> {
-    budget.charge(1)?;
+    budget.visit(1)?;
     let root = request.selection.root;
     if !std::ptr::eq(request.selection.package, request.package) {
         return Err(mismatch(Field::Package, root));
@@ -181,7 +185,7 @@ fn check_target(
     if request.counter != plan.counter() {
         return Err(refuse(TargetPremise::Counter, None));
     }
-    budget.charge(1)?;
+    budget.visit(1)?;
     if request.counter_width_bits != plan.counter_width_bits() {
         return Err(refuse(TargetPremise::CounterWidth, None));
     }
@@ -190,7 +194,7 @@ fn check_target(
     if request.tick_unit != plan.tick_unit() {
         return Err(refuse(TargetPremise::TickUnit, None));
     }
-    budget.charge(1)?;
+    budget.visit(1)?;
     if request.max_reading_gap != plan.max_reading_gap() {
         return Err(refuse(TargetPremise::MaxReadingGap, None));
     }
@@ -205,7 +209,7 @@ fn check_target(
         return Err(refuse(TargetPremise::Uncertainty, None));
     }
     let mut buffers = plan.buffers();
-    budget.charge(1)?;
+    budget.visit(1)?;
     if buffers.len() != request.buffers.len() {
         return Err(mismatch(Field::BufferAssociation, plan.node_id()));
     }
@@ -241,6 +245,7 @@ pub fn admit_monitor_selection<'a>(
     select_with_budget(request, &mut budget)
 }
 
+#[implements("FR-019-AC-2")]
 pub(super) fn select_with_budget<'a>(
     request: &'a MonitorPreparationRequest<'a>,
     budget: &mut Budget<'_>,
@@ -289,7 +294,10 @@ pub(super) fn select_with_budget<'a>(
     Ok(AdmittedMonitorSelection {
         request,
         plan,
-        work: budget.work(),
+        value_occurrences: budget.value_occurrences(),
+        bounds: budget.bounds().clone(),
+        storage: budget.native_storage().clone(),
+        lease_owner: budget.lease_owner(),
     })
 }
 
@@ -303,7 +311,7 @@ pub struct AdmittedMonitorClockSelection<'a> {
 }
 
 impl<'a> AdmittedMonitorClockSelection<'a> {
-    /// The verified selection, including cumulative clock admission work.
+    /// The verified selection, retaining its caller-owned bounds and storage.
     pub fn selection(&self) -> &AdmittedMonitorSelection<'a> {
         &self.selection
     }
@@ -337,6 +345,7 @@ pub(super) fn resume_clock<'a>(
     clock_with_budget(selection.request, selection.plan, &mut budget)
 }
 
+#[implements("FR-019-AC-2")]
 fn clock_with_budget<'a>(
     request: &'a MonitorPreparationRequest<'a>,
     plan: CheckedMonitorPlanRef<'a>,
@@ -351,21 +360,25 @@ fn clock_with_budget<'a>(
             break;
         }
     }
-    budget.charge(0)?;
-    let mut native_budget = NativeJoinBudget::new(budget.remaining(), budget.remaining_storage());
+    budget.visit(0)?;
     let clock = plan
-        .clock_for_claim(
+        .clock_for_claim_bounded(
             request.clause,
             &CheckedOccurrence {
                 role: request.occurrence.role.clone(),
                 ordinal: request.occurrence.ordinal,
             },
-            &mut native_budget,
+            budget.bounds(),
+            budget.native_storage(),
         )
-        .map_err(|native| Error::ClockRead(Box::new(native)))?;
-    // Native failures carry their own consumed/attempted work unchanged. Only
-    // a success continues with the live cumulative driver ledger.
-    budget.charge(clock.work())?;
+        .map_err(|error| match error {
+            filament_contract_model::CheckedMonitorClockBoundedReadError::Refused(error) => {
+                Error::ClockRead(Box::new(error))
+            }
+            filament_contract_model::CheckedMonitorClockBoundedReadError::Stopped(stop) => {
+                Error::BoundedStop(stop)
+            }
+        })?;
     if request.occurrence.node_id != *clock.clause() || !occurrence_found {
         return Err(mismatch(Field::Occurrence, plan.clause()));
     }
@@ -383,7 +396,10 @@ fn clock_with_budget<'a>(
         selection: AdmittedMonitorSelection {
             request,
             plan,
-            work: budget.work(),
+            value_occurrences: budget.value_occurrences(),
+            bounds: budget.bounds().clone(),
+            storage: budget.native_storage().clone(),
+            lease_owner: budget.lease_owner(),
         },
         clock,
     })

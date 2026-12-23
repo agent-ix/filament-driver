@@ -4,16 +4,15 @@
 use filament_contract_model::{
     CheckedCallableReadError, CheckedCallableReadErrorCode, CheckedMonitorClockReadError,
     CheckedMonitorClockReadErrorCode, CheckedNodeId, CheckedOperationViewError,
-    CheckedPackageHostAllocationFailed, CheckedPackageIncomplete, CheckedPackageRefusal,
-    ExactTypeProjectionError, ExactTypeProjectionErrorCode, NativeJoinChargeKind,
-    SelectedMonitorTypeClosureErrorCode,
+    CheckedPackageIncomplete, CheckedPackageRefusal, ExactTypeProjectionError,
+    ExactTypeProjectionErrorCode, SelectedMonitorTypeClosureErrorCode,
 };
 use filament_contract_runtime::monitor::ProgramRefusal;
 use filament_exact::InvalidNodeKey;
+use filament_exact::{CancelCause, Stop};
 use fsl_analyze::monitor_root::PlanAuthorityRefusal;
 use fsl_package_base::{NativeRowError, NativeRowErrorCode};
 use fsl_package_read::bare::IdentityFileRefusal;
-use filament_exact::CancelCause;
 
 use filament_semantic_value::declaration::EnvironmentFailure;
 
@@ -69,10 +68,12 @@ pub enum MonitorPreparationErrorCode {
     Projection,
     /// Original runtime program construction refused before any entry executed.
     Program,
-    /// Operating work was exhausted before the next inspection.
-    Work,
+    /// A caller-selected value or size bound stopped an operation.
+    SizeLimit,
     /// Operating storage was exhausted or allocation failed.
     Storage,
+    /// A caller-owned bounded operation stopped with its original cause.
+    BoundedStop,
     /// The caller cancelled preparation.
     Cancelled,
     /// A supposedly valid diagnostic locus could not be constructed.
@@ -88,8 +89,9 @@ impl MonitorPreparationErrorCode {
             Self::Unsupported => "unsupported",
             Self::Projection => "projection",
             Self::Program => "program",
-            Self::Work => "work",
+            Self::SizeLimit => "size_limit",
             Self::Storage => "storage",
+            Self::BoundedStop => "bounded_stop",
             Self::Cancelled => "cancelled",
             Self::Internal => "internal",
         }
@@ -103,8 +105,9 @@ impl MonitorPreparationErrorCode {
             Self::Unsupported,
             Self::Projection,
             Self::Program,
-            Self::Work,
+            Self::SizeLimit,
             Self::Storage,
+            Self::BoundedStop,
             Self::Cancelled,
             Self::Internal,
         ]
@@ -139,6 +142,9 @@ pub enum MonitorPreparationError {
     /// The native IR type-projection refusal without relabelling its cause.
     #[error(transparent)]
     Projection(#[from] ExactTypeProjectionError),
+    /// The caller-owned value, cancellation, or storage stop.
+    #[error("monitor bounded operation stopped: {0:?}")]
+    BoundedStop(Stop),
     /// The original bounded selective callable-read failure and its first locus.
     #[error(transparent)]
     CallableRead(Box<CheckedCallableReadError>),
@@ -154,9 +160,6 @@ pub enum MonitorPreparationError {
     /// The native catalog acquisition failure, separate from malformed input.
     #[error(transparent)]
     CatalogUnavailable(filament_contract_model::CatalogReadError),
-    /// Host allocation failure during strict package acquisition.
-    #[error("monitor emission host allocation failed: {0:?}")]
-    HostAllocationFailed(CheckedPackageHostAllocationFailed),
     /// Original strict native acquisition limit, outside the driver ledger.
     #[error("monitor emission acquisition incomplete: {0:?}")]
     EmissionIncomplete(Box<CheckedPackageIncomplete>),
@@ -175,7 +178,7 @@ pub enum MonitorPreparationError {
     /// FSL refused the identity rows of the final emission.
     #[error(transparent)]
     IdentityRows(Box<fsl_package_read::bare::IdentityFileRefusal>),
-    /// A FSL row adapter refused or was denied a charge.
+    /// A FSL row adapter refused or was denied a visit.
     #[error(transparent)]
     Rows(#[from] fsl_package_base::NativeRowError),
     /// IR refused the same-emission authority row.
@@ -196,16 +199,6 @@ pub enum MonitorPreparationError {
     /// The admitted package does not hold exactly one monitor plan.
     #[error("admitted package holds {0} monitor plans, expected one")]
     MonitorRootCount(usize),
-    /// Work stopped before inspecting the named input.
-    #[error("monitor preparation work limit {limit} after {consumed}, next {next}")]
-    Work {
-        /// Caller-selected limit.
-        limit: u64,
-        /// Successfully admitted work.
-        consumed: u64,
-        /// Unadmitted next amount.
-        next: u64,
-    },
     /// Temporary storage stopped before reserving more material.
     #[error("monitor preparation storage limit {limit} after {consumed}, next {next}")]
     Storage {
@@ -255,11 +248,21 @@ pub enum MonitorPreparationError {
     },
 }
 
-fn row_code(native: NativeRowError) -> MonitorPreparationErrorCode {
+fn row_code(native: &NativeRowError) -> MonitorPreparationErrorCode {
     match native.code() {
-        NativeRowErrorCode::WorkLimit => MonitorPreparationErrorCode::Work,
-        NativeRowErrorCode::StorageLimit => MonitorPreparationErrorCode::Storage,
+        NativeRowErrorCode::Stopped => native
+            .stop()
+            .map_or(MonitorPreparationErrorCode::Internal, stop_code),
         NativeRowErrorCode::IncompleteEnum => MonitorPreparationErrorCode::Projection,
+    }
+}
+
+fn stop_code(stop: &Stop) -> MonitorPreparationErrorCode {
+    match stop {
+        Stop::Cancelled { .. } => MonitorPreparationErrorCode::Cancelled,
+        Stop::Physical(_) => MonitorPreparationErrorCode::Storage,
+        Stop::ValueLimit { .. } => MonitorPreparationErrorCode::SizeLimit,
+        Stop::Semantic(_) => MonitorPreparationErrorCode::Projection,
     }
 }
 
@@ -271,10 +274,11 @@ impl MonitorPreparationError {
             Self::TargetMismatch(_) => MonitorPreparationErrorCode::TargetMismatch,
             Self::Unsupported(_) => MonitorPreparationErrorCode::Unsupported,
             Self::Projection(native) => match native.code {
-                ExactTypeProjectionErrorCode::ExhaustedWork => MonitorPreparationErrorCode::Work,
-                ExactTypeProjectionErrorCode::ExhaustedStorage => {
-                    MonitorPreparationErrorCode::Storage
-                }
+                ExactTypeProjectionErrorCode::Stopped => native
+                    .stop
+                    .as_ref()
+                    .map(stop_code)
+                    .unwrap_or(MonitorPreparationErrorCode::Internal),
                 ExactTypeProjectionErrorCode::UnknownNode
                 | ExactTypeProjectionErrorCode::ForeignNode
                 | ExactTypeProjectionErrorCode::IncompleteIdentityWitness
@@ -286,8 +290,8 @@ impl MonitorPreparationError {
                     MonitorPreparationErrorCode::Projection
                 }
             },
+            Self::BoundedStop(stop) => stop_code(stop),
             Self::CallableRead(native) => match native.code {
-                CheckedCallableReadErrorCode::WorkLimit => MonitorPreparationErrorCode::Work,
                 CheckedCallableReadErrorCode::UnknownNode
                 | CheckedCallableReadErrorCode::MissingBody
                 | CheckedCallableReadErrorCode::MalformedBody
@@ -300,10 +304,11 @@ impl MonitorPreparationError {
                 }
             },
             Self::ClockRead(native) => match native.code {
-                CheckedMonitorClockReadErrorCode::WorkLimit => MonitorPreparationErrorCode::Work,
-                CheckedMonitorClockReadErrorCode::StorageLimit => {
-                    MonitorPreparationErrorCode::Storage
-                }
+                CheckedMonitorClockReadErrorCode::Stopped => native
+                    .stop
+                    .as_ref()
+                    .map(stop_code)
+                    .unwrap_or(MonitorPreparationErrorCode::Internal),
                 CheckedMonitorClockReadErrorCode::WrongClause
                 | CheckedMonitorClockReadErrorCode::WrongRole
                 | CheckedMonitorClockReadErrorCode::UnknownOccurrence
@@ -314,10 +319,8 @@ impl MonitorPreparationError {
             Self::MissingFinalSubject(_) | Self::EmissionRefused(_) => {
                 MonitorPreparationErrorCode::Selection
             }
-            Self::CatalogUnavailable(_) | Self::HostAllocationFailed(_) => {
-                MonitorPreparationErrorCode::Internal
-            }
-            Self::EmissionIncomplete(_) => MonitorPreparationErrorCode::Work,
+            Self::CatalogUnavailable(_) => MonitorPreparationErrorCode::Internal,
+            Self::EmissionIncomplete(_) => MonitorPreparationErrorCode::SizeLimit,
             Self::Program(_) => MonitorPreparationErrorCode::Program,
             Self::OperationRead(_) => MonitorPreparationErrorCode::Internal,
             Self::Key(native) => match native {
@@ -327,27 +330,25 @@ impl MonitorPreparationError {
                 | InvalidNodeKey::OrdinalOutOfRange => MonitorPreparationErrorCode::Internal,
             },
             Self::Authority(native) => match native.as_ref() {
-                PlanAuthorityRefusal::Budget { denied, .. } => match denied.kind {
-                    NativeJoinChargeKind::Work => MonitorPreparationErrorCode::Work,
-                    NativeJoinChargeKind::Storage => MonitorPreparationErrorCode::Storage,
+                PlanAuthorityRefusal::Stopped(stop) => stop_code(stop),
+                PlanAuthorityRefusal::ReadIncomplete(incomplete) => match incomplete.limit_kind {
+                    filament_contract_model::CheckedPackageLimit::Diagnostics => {
+                        MonitorPreparationErrorCode::Internal
+                    }
+                    _ => MonitorPreparationErrorCode::SizeLimit,
                 },
-                PlanAuthorityRefusal::ReadBudgetIncomplete(_)
-                | PlanAuthorityRefusal::ReadExhausted(_) => MonitorPreparationErrorCode::Work,
                 PlanAuthorityRefusal::Allocation(_) => MonitorPreparationErrorCode::Storage,
                 _ => MonitorPreparationErrorCode::Selection,
             },
             Self::IdentityRows(native) => match native.as_ref() {
-                IdentityFileRefusal::Rows(rows) => row_code(*rows),
+                IdentityFileRefusal::Rows(rows) => row_code(rows),
                 _ => MonitorPreparationErrorCode::Projection,
             },
-            Self::Rows(native) => row_code(*native),
+            Self::Rows(native) => row_code(native),
             Self::Rational | Self::UnitGraph(_) => MonitorPreparationErrorCode::Projection,
             Self::TypeEnvironment(native) => match native.as_ref() {
                 EnvironmentFailure::Refused(_) => MonitorPreparationErrorCode::Projection,
-                EnvironmentFailure::Limit(_) => MonitorPreparationErrorCode::Work,
-                EnvironmentFailure::Allocation(_) | EnvironmentFailure::Capacity(_) => {
-                    MonitorPreparationErrorCode::Storage
-                }
+                EnvironmentFailure::Limit(_) => MonitorPreparationErrorCode::SizeLimit,
             },
             Self::AuthorityRow(_) | Self::MonitorRootCount(_) => {
                 MonitorPreparationErrorCode::Selection
@@ -356,13 +357,8 @@ impl MonitorPreparationError {
                 SelectedMonitorTypeClosureErrorCode::Authority(_) => {
                     MonitorPreparationErrorCode::Selection
                 }
-                SelectedMonitorTypeClosureErrorCode::WorkLimit => MonitorPreparationErrorCode::Work,
-                SelectedMonitorTypeClosureErrorCode::StorageLimit => {
-                    MonitorPreparationErrorCode::Storage
-                }
                 _ => MonitorPreparationErrorCode::Projection,
             },
-            Self::Work { .. } => MonitorPreparationErrorCode::Work,
             Self::Storage { .. } => MonitorPreparationErrorCode::Storage,
             Self::Cancelled(_) => MonitorPreparationErrorCode::Cancelled,
             Self::Internal(_) => MonitorPreparationErrorCode::Internal,

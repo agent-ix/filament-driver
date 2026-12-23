@@ -12,10 +12,10 @@ use filament_contract_codegen::{
     NegotiationDescriptor, RoutedGeneration, RoutedGenerationError, RoutedGenerationItem,
 };
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    read_checked_package_bounded, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2, ContractPackageV1,
 };
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
@@ -26,7 +26,7 @@ use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_engine::spine::{check, package};
 use fsl_replay_spine::spine::{
     parse, refusal_or_fault, select, AdmittedModels, CheckedUnit, DependencyInput, EmittedUnit,
-    FrontEndFailure, ParseRequest, SpineStage,
+    FrontEndFailure, FrontEndStop, ParseRequest, SpineStage,
 };
 use fsl_route::routing::{route, RouteDisposition};
 use fsl_route::Candidate;
@@ -62,7 +62,15 @@ fn driver_refusal(failure: FrontEndFailure, operation: LifecycleOperation) -> Dr
         },
         failure => match refusal_or_fault(failure) {
             Ok(refusal) => DriverRefusal::Compile(refusal),
-            Err(fault) => DriverRefusal::Fault(DriverFault::Spine {
+            Err(FrontEndStop::Cancelled(cause)) => DriverRefusal::Cancelled {
+                stage: operation.stage(),
+                cause,
+            },
+            Err(FrontEndStop::Kernel(stop)) => DriverRefusal::CompileStopped {
+                stage: operation.stage(),
+                stop,
+            },
+            Err(FrontEndStop::Fault(fault)) => DriverRefusal::Fault(DriverFault::Spine {
                 stage: operation.stage(),
                 fault,
             }),
@@ -79,7 +87,9 @@ pub trait Upstream {
         &self,
         package: &CheckedPackage,
         items: &[OccurrenceKey],
-    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, ExportRefusal>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, filament_exact::Stop>;
     /// S1 to S4 and the E4 emitter, composed from FSL's typed lifecycle
     /// operations. The driver supplies no libraries (ADR-015 D-1): it does
     /// not yet support compiling a unit's `import`s against caller-supplied
@@ -94,6 +104,8 @@ pub trait Upstream {
         packages: &ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal>;
 
     /// E5: IR's checked-package reader,
@@ -104,6 +116,8 @@ pub trait Upstream {
         emitted: &EmittedUnit,
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> CheckedPackageDispatchResult;
 
     /// CG's origin-aware conversion of the exact projected descriptor to its
@@ -118,6 +132,8 @@ pub trait Upstream {
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
         envelope: &BackendProviderEnvelope,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>>;
 
     /// The compiled package's requirement records (`SourceCheckedGraph::requirements()`),
@@ -134,7 +150,7 @@ pub trait Upstream {
     /// `filament_contract_codegen::generate_routed`, borrowing that same original source.
     fn generate(
         &self,
-        generation: &mut filament_contract_codegen::GenerationContext<'_>,
+        generation: &mut filament_contract_codegen::GenerationContext,
         source: &CheckedPackageV2,
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
@@ -147,6 +163,59 @@ pub trait Upstream {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FslCg;
 
+impl FslCg {
+    /// E4 with a stage-entry observer: `on_stage_entry` runs immediately before each lifecycle
+    /// function (parse, select, check, package) with the stage it is about to run, so a caller
+    /// can act, for example cancel, exactly at a stage boundary.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compile_observed(
+        &self,
+        source: SourceIdentity,
+        path: &str,
+        bytes: &[u8],
+        package_name: &str,
+        packages: &ModelPackageInput,
+        limits: SpineLimits,
+        cancel: &Cancel,
+        owner: (&Bounds, &StorageBudget),
+        on_stage_entry: &mut dyn FnMut(SpineStage),
+    ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
+        let (bounds, storage) = owner;
+        let request = ParseRequest {
+            source: &source,
+            path,
+            bytes,
+        };
+        on_stage_entry(SpineStage::Source);
+        let parsed = parse(&request, limits.source, cancel)
+            .map_err(|failure| driver_refusal(failure, LifecycleOperation::Parse))?
+            .into_value();
+        on_stage_entry(SpineStage::Intake);
+        let models = select(&parsed, packages, limits.model, bounds, storage)
+            .map_err(|failure| driver_refusal(failure, LifecycleOperation::Select))?
+            .into_value();
+        on_stage_entry(SpineStage::Check);
+        let checked = check(
+            &parsed,
+            fsl_replay_spine::spine::UnitCheckOptions::new(
+                package_name.to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                bounds,
+                storage,
+            ),
+        )
+        .map_err(|failure| driver_refusal(failure, LifecycleOperation::Check))?
+        .into_value();
+        on_stage_entry(SpineStage::Emit);
+        let emitted = package(&checked, limits.package, cancel)
+            .map_err(|failure| driver_refusal(failure, LifecycleOperation::Package))?
+            .into_value();
+        Ok((checked, models, emitted))
+    }
+}
+
 impl Upstream for FslCg {
     fn has_abstraction_relation(&self, package: &CheckedPackage) -> bool {
         package.abstraction().is_some()
@@ -155,8 +224,10 @@ impl Upstream for FslCg {
         &self,
         package: &CheckedPackage,
         items: &[OccurrenceKey],
-    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, ExportRefusal> {
-        Ok(fsl_package_read::export::export_bindings(package, items))
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, filament_exact::Stop> {
+        fsl_package_read::export::export_bindings(package, items, bounds, storage)
     }
     fn compile(
         &self,
@@ -167,34 +238,20 @@ impl Upstream for FslCg {
         packages: &ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
-        let request = ParseRequest {
-            source: &source,
+        self.compile_observed(
+            source,
             path,
             bytes,
-        };
-        let parsed = parse(&request, limits.source, cancel)
-            .map_err(|failure| driver_refusal(failure, LifecycleOperation::Parse))?
-            .into_value();
-        let models = select(&parsed, packages, limits.model, cancel)
-            .map_err(|failure| driver_refusal(failure, LifecycleOperation::Select))?
-            .into_value();
-        let checked = check(
-            &parsed,
-            fsl_replay_spine::spine::UnitCheckOptions::new(
-                package_name.to_owned(),
-                &models,
-                &DependencyInput::default(),
-                limits,
-                cancel,
-            ),
+            package_name,
+            packages,
+            limits,
+            cancel,
+            (bounds, storage),
+            &mut |_| {},
         )
-        .map_err(|failure| driver_refusal(failure, LifecycleOperation::Check))?
-        .into_value();
-        let emitted = package(&checked, limits.package, cancel)
-            .map_err(|failure| driver_refusal(failure, LifecycleOperation::Package))?
-            .into_value();
-        Ok((checked, models, emitted))
     }
 
     fn read_package(
@@ -202,8 +259,10 @@ impl Upstream for FslCg {
         emitted: &EmittedUnit,
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> CheckedPackageDispatchResult {
-        read_checked_package(emitted.package().bytes(), limits, evidence)
+        read_checked_package_bounded(emitted.package().bytes(), limits, evidence, bounds, storage)
     }
 
     fn backend_kind(&self, descriptor: &NegotiationDescriptor) -> Option<BackendKind> {
@@ -216,8 +275,13 @@ impl Upstream for FslCg {
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
         envelope: &BackendProviderEnvelope,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>> {
-        negotiate_contract_package(source, package, positions, envelope).map_err(Box::new)
+        let mut context =
+            filament_contract_codegen::GenerationContext::new(bounds.clone(), storage.clone());
+        negotiate_contract_package(source, package, positions, &mut context, envelope)
+            .map_err(Box::new)
     }
 
     fn route<'d>(&self, dispositions: &'d [RouteDisposition]) -> Vec<Option<&'d Candidate>> {
@@ -226,7 +290,7 @@ impl Upstream for FslCg {
 
     fn generate(
         &self,
-        generation: &mut filament_contract_codegen::GenerationContext<'_>,
+        generation: &mut filament_contract_codegen::GenerationContext,
         source: &CheckedPackageV2,
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
@@ -252,8 +316,10 @@ impl Upstream for NativeRouteFslCg {
         &self,
         package: &CheckedPackage,
         items: &[OccurrenceKey],
-    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, ExportRefusal> {
-        FslCg.export_bindings(package, items)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<Result<BoundItem, ExportRefusal>>, filament_exact::Stop> {
+        FslCg.export_bindings(package, items, bounds, storage)
     }
     fn compile(
         &self,
@@ -264,16 +330,30 @@ impl Upstream for NativeRouteFslCg {
         packages: &ModelPackageInput,
         limits: SpineLimits,
         cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
-        FslCg.compile(source, path, bytes, package_name, packages, limits, cancel)
+        FslCg.compile(
+            source,
+            path,
+            bytes,
+            package_name,
+            packages,
+            limits,
+            cancel,
+            bounds,
+            storage,
+        )
     }
     fn read_package(
         &self,
         emitted: &EmittedUnit,
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> CheckedPackageDispatchResult {
-        FslCg.read_package(emitted, limits, evidence)
+        FslCg.read_package(emitted, limits, evidence, bounds, storage)
     }
     fn backend_kind(&self, descriptor: &NegotiationDescriptor) -> Option<BackendKind> {
         FslCg.backend_kind(descriptor)
@@ -284,15 +364,17 @@ impl Upstream for NativeRouteFslCg {
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
         envelope: &BackendProviderEnvelope,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<ContractItemSettlement>, Box<ContractNegotiationError>> {
-        FslCg.negotiate(source, package, positions, envelope)
+        FslCg.negotiate(source, package, positions, envelope, bounds, storage)
     }
     fn route<'d>(&self, dispositions: &'d [RouteDisposition]) -> Vec<Option<&'d Candidate>> {
         FslCg.route(dispositions)
     }
     fn generate(
         &self,
-        generation: &mut filament_contract_codegen::GenerationContext<'_>,
+        generation: &mut filament_contract_codegen::GenerationContext,
         source: &CheckedPackageV2,
         package: &ContractPackageV1,
         positions: &[ContractRequestPosition],
@@ -363,19 +445,12 @@ mod tests {
 
     /// Trace: FR-001-AC-5
     #[test]
-    fn lifecycle_limits_preserve_fsl_payload_cause_and_field_stage() {
-        for (setting, expected_stage, code) in [
-            (
-                Setting::S1InputBytes,
-                SpineStage::Source,
-                "stage_limit_exceeded/input-bytes-exceeded",
-            ),
-            (
-                Setting::S3WorkUnits,
-                SpineStage::Check,
-                "stage_limit_exceeded/work-budget-exceeded",
-            ),
-        ] {
+    fn lifecycle_size_limits_preserve_fsl_payload_cause_and_field_stage() {
+        for (setting, expected_stage, code) in [(
+            Setting::S1InputBytes,
+            SpineStage::Source,
+            "stage_limit_exceeded/input-bytes-exceeded",
+        )] {
             let expected = LimitExceeded::new(setting, 8, 9);
             for (operation, _) in OPERATIONS {
                 let refusal = driver_refusal(StageFailure::Limit(expected.clone()), operation);

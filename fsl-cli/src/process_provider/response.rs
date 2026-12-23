@@ -8,7 +8,7 @@ use filament_driver::{Candidate, ProviderItemResult, ProviderResults};
 use fsl_foundation::BackendId;
 use ix_trace_rs::implements;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::{Fr331ResultKind, ProcessProviderItemOutcome, ProcessProviderOutcome};
 
@@ -169,7 +169,10 @@ pub(super) fn retain_fr331_response(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay::planner::{ProviderParty, read_result_entry};
+    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
+    use fsl_foundation::exec::{Exec, StorageOwner};
+    use fsl_foundation::{setting, Setting};
+    use fsl_replay::planner::{read_result_entry, ProviderParty};
     use fsl_replay::{DeclineCode, TerminalValue};
     use ix_trace_rs::trace;
 
@@ -188,11 +191,8 @@ mod tests {
             json!({"request_index":0,"kind":"value-validity"}),
             json!({"request_index":1,"kind":"value-validity"}),
         ];
-        let response = fsl_test_provider::outcome::outcome(
-            "fsl.test",
-            &items,
-            "sparse-cause-replay-parity",
-        );
+        let response =
+            fsl_test_provider::outcome::outcome("fsl.test", &items, "sparse-cause-replay-parity");
         let results = response["results"].as_array().expect("one sparse result");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0]["request_index"], 1);
@@ -215,7 +215,10 @@ mod tests {
             } if capability_kind == "value-validity"
         ));
         assert_eq!(second.response["results"][0]["request_index"], 1);
-        assert_eq!(second.response["results"][0]["cause"]["type"], "replay-parity");
+        assert_eq!(
+            second.response["results"][0]["cause"]["type"],
+            "replay-parity"
+        );
     }
 
     #[trace("FR-006-AC-31")]
@@ -291,8 +294,24 @@ mod tests {
             let items = [json!({"request_index":7,"kind":"value-validity"})];
             let mut response = fsl_test_provider::outcome::outcome("fsl.test", &items, result);
             response["results"][0]["backend"] = json!("agent-ix/provider/refusal");
-            let owner = read_result_entry(&response["results"][0], 7, ProviderParty::ThirdParty)
-                .expect("the refusal fixture is valid at the owning FSL boundary");
+            let cancel = Cancel::new();
+            let bounds = Bounds::new(setting::default_value_limits(), cancel);
+            let storage = StorageBudget::new(
+                StorageClass::Workspace,
+                Setting::StorageBuilderBytes
+                    .default_bound()
+                    .expect("FSL publishes a default builder-storage bound"),
+            );
+            let route_owner =
+                Exec::route_root(&bounds, StorageOwner::new(storage, "storage.builder_bytes"));
+            let owner = read_result_entry(
+                &response["results"][0],
+                7,
+                ProviderParty::ThirdParty,
+                &route_owner,
+            )
+            .expect("the refusal fixture did not stop at its bound")
+            .expect("the refusal fixture is valid at the owning FSL boundary");
             assert_eq!(owner.diagnostic, Some(diagnostic));
             let retained = retain_fr331_response(response.clone(), &BackendId::new("fsl.test"))
                 .expect("valid owner result is retained");

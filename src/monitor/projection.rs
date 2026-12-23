@@ -2,7 +2,7 @@
 //! The actual bounded initializer type read, without an environment substitute.
 
 use filament_contract_model::{
-    CheckedTerm, ExactTypeProjection, NativeJoinBudget, SelectedExactIdentities,
+    CheckedTerm, ExactTypeProjection, ExactTypeProjectionBoundedError, SelectedExactIdentities,
 };
 use filament_exact::Cancel;
 
@@ -12,7 +12,7 @@ use super::{AdmittedMonitorSelection, MonitorPreparationError as Error};
 /// Read the initializer expression's native type using identities admitted before this read.
 ///
 /// The caller supplies an existing native identity set from the same acquisition.
-/// Constructing/joining that set is outside this operation's work allowance; this
+/// Constructing/joining that set is outside this operation's value-size limit; this
 /// function does not call the unbounded `from_stage_rows` constructor. It is not
 /// an authenticated complete-closure entry. Native projection has no cancellation
 /// argument: cancellation is polled before it and before a successful result is exposed.
@@ -20,7 +20,7 @@ use super::{AdmittedMonitorSelection, MonitorPreparationError as Error};
 /// This is a partial preparation read, not complete source-closure lowering.
 /// In particular its success does not authorize a `TypeEnvironment` or runtime
 /// program. Native unavailable-witness and unsupported-type errors remain
-/// upstream projection errors, including their original node, cause and work.
+/// upstream projection errors, including their original node and cause.
 pub fn project_monitor_initializer(
     selection: &AdmittedMonitorSelection<'_>,
     identities: &SelectedExactIdentities,
@@ -29,7 +29,7 @@ pub fn project_monitor_initializer(
     let request = selection.request;
     let mut budget = Budget::resume(selection, cancel)?;
     let init = selection.plan.init();
-    budget.charge(1)?;
+    budget.visit(1)?;
     let invalid = || Error::InvalidAdmittedEntry {
         node: Box::new(init.node_id().clone()),
     };
@@ -38,7 +38,7 @@ pub fn project_monitor_initializer(
     };
     let mut body = None;
     for member in members {
-        budget.charge(1)?;
+        budget.visit(1)?;
         if let CheckedTerm::Binding { name, value, .. } = member {
             if name.as_ref() == "body" {
                 body = Some(value.as_ref());
@@ -53,10 +53,12 @@ pub fn project_monitor_initializer(
         return Err(invalid());
     };
     budget.inspect(target)?;
-    let mut native_budget = NativeJoinBudget::new(budget.remaining(), budget.remaining_storage());
     let projected = request
         .package
-        .project_exact_type(target, identities, &mut native_budget)?;
-    budget.charge(projected.work())?;
+        .project_exact_type_bounded(target, identities, budget.bounds(), budget.native_storage())
+        .map_err(|error| match error {
+            ExactTypeProjectionBoundedError::Refused(error) => Error::Projection(error),
+            ExactTypeProjectionBoundedError::Stopped(stop) => Error::BoundedStop(stop),
+        })?;
     Ok(projected)
 }
