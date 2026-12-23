@@ -222,6 +222,8 @@ impl FrameTransport<'_> {
             replay_target: decode::target(
                 &value(fields.replay_target, "/envelope/replay_target")?,
                 "/envelope/replay_target",
+                bounds,
+                storage,
             )?,
             profile_selections: Some(decode::profiles(
                 &value(fields.profile_selections, "/envelope/profile_selections")?,
