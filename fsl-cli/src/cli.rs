@@ -2958,3 +2958,7 @@ mod outcome_tests {
 )]
 #[path = "cli/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cli/request_override_tests.rs"]
+mod request_override_tests;
