@@ -38,7 +38,7 @@ use filament_driver::{
     ProviderItemResult, ProviderLimits, ProviderManifest, ProviderRequest,
     RequirementRecordUnresolvedCause, ScalarExecutionInput, Upstream,
 };
-use filament_exact::{Bounds, Cancel, CancelCause, Stop, StorageBudget, StorageClass, ValueLimits};
+use filament_exact::{Bounds, Cancel, CancelCause, Stop, StorageBudget, StorageClass};
 use filament_exact::{Integer, Value};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::BackendId;
@@ -234,6 +234,92 @@ static IMPORT_UNIT: LazyLock<String> = LazyLock::new(|| {
     unit("import \"test/library\" as lib;\nfunction f using v(): Boolean pure { true }\n")
 });
 
+/// Package input built under a generous request owner.
+fn model_packages(document: &str) -> Result<fsl_model_intake::ModelPackageInput, String> {
+    let owner = shared_units::RequestOwner::generous();
+    fsl_model_intake::package_input([document.as_bytes()], &owner.bounds, &owner.storage)
+        .map_err(|error| format!("{error:?}"))
+}
+
+fn fixture_origin(role: &str) -> filament_exact::Origin {
+    let owner = shared_units::RequestOwner::generous();
+    let role = filament_exact::Role::construct(role.to_owned(), &owner.bounds, &owner.storage)
+        .expect("a fixture role");
+    filament_exact::Origin::construct(role, 0, &owner.bounds, &owner.storage)
+        .expect("a fixture origin")
+}
+
+fn fixture_node(segment: &str) -> filament_exact::NodeKey {
+    let owner = shared_units::RequestOwner::generous();
+    filament_exact::NodeKey::construct(
+        "missing".to_owned(),
+        vec![filament_exact::PathSegment::Text(segment.to_owned())],
+        0,
+        &owner.bounds,
+        &owner.storage,
+    )
+    .expect("a fixture key")
+}
+
+/// Rebuild a requirement map from the records a rewrite kept.
+trait IntoRequirementMap {
+    fn into_requirement_map(self) -> fsl_semantics_check::check::RequirementMap;
+}
+
+impl<I> IntoRequirementMap for I
+where
+    I: Iterator<
+        Item = (
+            filament_semantic_value::provenance::OccurrenceKey,
+            fsl_semantics_check::check::RequirementRecord,
+        ),
+    >,
+{
+    fn into_requirement_map(self) -> fsl_semantics_check::check::RequirementMap {
+        let owner = shared_units::RequestOwner::generous();
+        fsl_semantics_check::check::RequirementMap::from_records(
+            self,
+            &owner.bounds,
+            &owner.storage,
+        )
+        .expect("the rewritten records fit the fixture owner")
+    }
+}
+
+/// An envelope the recorder keeps past `negotiate`; CG's envelope is not `Clone`.
+fn copy_envelope(envelope: &BackendProviderEnvelope) -> BackendProviderEnvelope {
+    BackendProviderEnvelope {
+        contract_version: envelope.contract_version.clone(),
+        capability_vocabulary: envelope.capability_vocabulary.clone(),
+        manifest: envelope.manifest.clone(),
+        items: envelope
+            .items
+            .iter()
+            .map(|item| filament_contract_codegen::RequestItem {
+                kind: item.kind.clone(),
+                extent: item.extent.as_ref().map(|extent| {
+                    filament_contract_codegen::ExtentClassification {
+                        extent: extent.extent,
+                        finite_bound_available: extent.finite_bound_available,
+                        domains: extent.domains.clone(),
+                        bounds: {
+                            assert!(
+                                extent.bounds.is_empty(),
+                                "the driver passes no proof bounds"
+                            );
+                            Vec::new()
+                        },
+                    }
+                }),
+                named_backend: item.named_backend.clone(),
+                candidates: item.candidates.clone(),
+                kani_input: item.kani_input.clone(),
+                requirements: item.requirements.clone(),
+            })
+            .collect(),
+    }
+}
+
 /// One upstream call, as the driver made it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Call {
@@ -265,9 +351,9 @@ struct Recorder {
     source: RefCell<Option<Arc<CheckedPackageV2>>>,
     source_matches: RefCell<Vec<bool>>,
     export_refused_at: Vec<usize>,
-    export_whole_refusal: bool,
+    /// When set, the export as a whole stops with this typed bounded stop.
+    export_stop: Option<Stop>,
     export_operation_refusal_at: Option<(usize, ExportOperationRefusal)>,
-    export_whole_operation_refusal: Option<ExportOperationRefusal>,
     export_unknown_at: Option<usize>,
     export_fault_at: Option<usize>,
     export_wrong_bound_at: Option<usize>,
@@ -275,6 +361,8 @@ struct Recorder {
     export_short_result: bool,
     export_keys: RefCell<Vec<filament_semantic_value::provenance::OccurrenceKey>>,
     calls: RefCell<Vec<Call>>,
+    /// The bounds and storage ledger each upstream phase received.
+    owners: RefCell<Vec<(Bounds, StorageBudget)>>,
     /// When set, the IR read answers this instead of reading.
     read_answer: Option<CheckedPackageDispatchResult>,
     /// When set, negotiation returns this typed refusal before consulting CG.
@@ -323,15 +411,23 @@ struct Recorder {
 }
 
 impl Recorder {
+    fn record_owner(&self, bounds: &Bounds, storage: &StorageBudget) {
+        self.owners
+            .borrow_mut()
+            .push((bounds.clone(), storage.clone()));
+    }
+
     fn calls(&self) -> Vec<Call> {
         self.calls.borrow().clone()
     }
 
     fn envelope(&self) -> BackendProviderEnvelope {
-        self.envelope
-            .borrow()
-            .clone()
-            .expect("negotiate was called")
+        copy_envelope(
+            self.envelope
+                .borrow()
+                .as_ref()
+                .expect("negotiate was called"),
+        )
     }
 
     fn source_provision(&self) -> Vec<(SourceIdentity, String)> {
@@ -352,9 +448,8 @@ impl Recorder {
 impl Upstream for Recorder {
     fn has_abstraction_relation(&self, package: &fsl_package_base::CheckedPackage) -> bool {
         !self.export_refused_at.is_empty()
-            || self.export_whole_refusal
+            || self.export_stop.is_some()
             || self.export_operation_refusal_at.is_some()
-            || self.export_whole_operation_refusal.is_some()
             || self.export_unknown_at.is_some()
             || self.export_fault_at.is_some()
             || self.export_wrong_bound_at.is_some()
@@ -366,17 +461,17 @@ impl Upstream for Recorder {
         &self,
         _package: &fsl_package_base::CheckedPackage,
         items: &[filament_semantic_value::provenance::OccurrenceKey],
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         Vec<Result<fsl_package_read::export::BoundItem, fsl_package_read::export::ExportRefusal>>,
-        fsl_package_read::export::ExportRefusal,
+        Stop,
     > {
         self.calls.borrow_mut().push(Call::ExportBindings);
         *self.export_keys.borrow_mut() = items.to_vec();
-        if let Some(refusal) = self.export_whole_operation_refusal {
-            return Err(fixture_operation_refusal(refusal, &items[0]));
-        }
-        if self.export_whole_refusal {
-            return Err(fixture_unbound(&items[0]));
+        self.record_owner(bounds, storage);
+        if let Some(stop) = &self.export_stop {
+            return Err(stop.clone());
         }
         let mut results = items
             .iter()
@@ -440,6 +535,7 @@ impl Upstream for Recorder {
         DriverRefusal,
     > {
         self.calls.borrow_mut().push(Call::Compile);
+        self.record_owner(bounds, storage);
         FslCg.compile(
             source,
             path,
@@ -462,6 +558,7 @@ impl Upstream for Recorder {
         storage: &StorageBudget,
     ) -> CheckedPackageDispatchResult {
         self.calls.borrow_mut().push(Call::ReadPackage);
+        self.record_owner(bounds, storage);
         *self.read_evidence.borrow_mut() = Some(evidence.clone());
         *self.source_provision.borrow_mut() = Some(
             emitted
@@ -495,7 +592,8 @@ impl Upstream for Recorder {
         self.calls.borrow_mut().push(Call::Negotiate {
             items: envelope.items.len(),
         });
-        *self.envelope.borrow_mut() = Some(envelope.clone());
+        self.record_owner(bounds, storage);
+        *self.envelope.borrow_mut() = Some(copy_envelope(envelope));
         if let Some(KaniRequestInput::Projected(KaniForm::V2ScalarClaim { package, .. })) = envelope
             .items
             .first()
@@ -555,7 +653,7 @@ impl Upstream for Recorder {
 
     fn generate(
         &self,
-        generation: &mut filament_contract_codegen::GenerationContext<'_>,
+        generation: &mut filament_contract_codegen::GenerationContext,
         source: &filament_contract_model::CheckedPackageV2,
         package: &filament_contract_model::ContractPackageV1,
         positions: &[filament_contract_codegen::ContractRequestPosition],
@@ -672,7 +770,7 @@ fn input(packages: &fsl_model_intake::ModelPackageInput) -> CompileInput<'_> {
 }
 
 fn cancellation_source_and_packages() -> (String, fsl_model_intake::ModelPackageInput) {
-    let packages = fsl_model_intake::package_input([CANCEL_MODEL_DOCUMENT.as_bytes()])
+    let packages = model_packages(CANCEL_MODEL_DOCUMENT)
         .expect("the cancellation model document is a package");
     let source = unit(
         "model M = \"driver/cancellation-model\";\n\
@@ -703,18 +801,20 @@ fn cancellation_boundaries(
         .expect("cancellation fixture parses")
         .into_value();
     let after_parse = observations.load(Ordering::SeqCst);
-    let models = select(&parsed, packages, limits.model, &cancel)
+    let (bounds, storage) = limits.imports.execution_resources(&cancel);
+    let models = select(&parsed, packages, limits.model, &bounds, &storage)
         .expect("cancellation model selects")
         .into_value();
     let after_select = observations.load(Ordering::SeqCst);
     let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
-            "cancellation".to_owned(),
+            "driver-cancellation".to_owned(),
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &bounds,
+            &storage,
         ),
     )
     .expect("cancellation fixture checks")
@@ -838,7 +938,7 @@ fn rr16_input(packages: &fsl_model_intake::ModelPackageInput) -> CompileInput<'_
 }
 
 /// `INT_UNIT` driven with an empty registry: its E5 package.
-fn int_package() -> Driven {
+fn int_package() -> Driven<'static> {
     let registry = build_registry(&[]).expect("an empty registry builds");
     let packages = fsl_model_intake::ModelPackageInput::new();
     drive(
@@ -979,7 +1079,7 @@ fn tc_019_e5_receives_source_provision_and_checked_unit_retains_bounded_root() {
 }
 
 /// `EQ_UNIT` driven with an empty registry: its E5 package.
-fn eq_package() -> Driven {
+fn eq_package() -> Driven<'static> {
     let registry = build_registry(&[]).expect("an empty registry builds");
     let packages = fsl_model_intake::ModelPackageInput::new();
     drive(
@@ -993,7 +1093,7 @@ fn eq_package() -> Driven {
 }
 
 /// `TWO_PARAM_UNIT` driven with an empty registry: its E5 package.
-fn two_param_package() -> Driven {
+fn two_param_package() -> Driven<'static> {
     let registry = build_registry(&[]).expect("an empty registry builds");
     let packages = fsl_model_intake::ModelPackageInput::new();
     drive(
@@ -1007,7 +1107,7 @@ fn two_param_package() -> Driven {
 }
 
 /// `NEGATE_UNIT` driven with an empty registry: its E5 package.
-fn negate_package() -> Driven {
+fn negate_package() -> Driven<'static> {
     let registry = build_registry(&[]).expect("an empty registry builds");
     let packages = fsl_model_intake::ModelPackageInput::new();
     drive(
@@ -1202,6 +1302,7 @@ fn export_partition_withholds_b_and_preserves_a_and_c_indices() {
         driver_positions[0],
         ContractRequestPosition::DriverItem { .. }
     ));
+    let fixtures = shared_units::RequestOwner::generous();
     let ContractRequestPosition::Excluded { node_id } = driver_positions[1] else {
         panic!("the refused position must remain excluded");
     };
@@ -1213,8 +1314,12 @@ fn export_partition_withholds_b_and_preserves_a_and_c_indices() {
                 .expect("the excluded ID is admitted")
         )
         .expect("the resolved key serializes"),
-        fsl_foundation::node_wire::node_key_to_json(driven.request_items[1].node())
-            .expect("the selected FSL key serializes"),
+        fsl_foundation::node_wire::node_key_to_json(
+            driven.request_items[1].node(),
+            &fixtures.bounds,
+            &fixtures.storage
+        )
+        .expect("the selected FSL key serializes"),
     );
     assert!(matches!(
         driver_positions[2],
@@ -1339,16 +1444,20 @@ fn export_run_refusal_and_unknown_driver_key_keep_their_distinct_outcomes() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
     let packages = fsl_model_intake::ModelPackageInput::new();
+    let stop = Stop::ValueLimit {
+        limit: filament_exact::LimitKind::ValueOccurrences,
+        bound: 0,
+        needed: filament_exact::Needed::Exact(1),
+    };
     let whole = Recorder {
-        export_whole_refusal: true,
+        export_stop: Some(stop.clone()),
         ..Recorder::default()
     };
     let refusal = drive(&whole, int_input(&packages), &registry, None, kani_input())
-        .expect_err("whole export refusal stops the run");
+        .expect_err("whole export stop refuses the run");
     assert_eq!(refusal.stage(), DriverStage::BindingsExport);
-    assert_eq!(refusal.kind(), OutcomeKind::Refused);
-    assert!(matches!(refusal, DriverRefusal::BindingsExport(ref actual)
-        if *actual == fixture_unbound(&whole.export_keys.borrow()[0])));
+    assert_eq!(refusal.kind(), OutcomeKind::Limit);
+    assert!(matches!(refusal, DriverRefusal::BindingsStopped(ref actual) if *actual == stop));
     let unknown = Recorder {
         export_unknown_at: Some(0),
         ..Recorder::default()
@@ -1395,22 +1504,6 @@ fn operation_export_refusals_keep_the_missing_declaration_context() {
             operation_refusal,
             &driven.item_refusals[0].occurrence,
         );
-
-        let whole = Recorder {
-            export_whole_operation_refusal: Some(operation_refusal),
-            ..Recorder::default()
-        };
-        let refusal = drive(&whole, int_input(&packages), &registry, None, kani_input())
-            .expect_err("a whole-export operation refusal keeps its typed class");
-        let DriverRefusal::BindingsExport(actual) = &refusal else {
-            panic!("the full FSL export refusal must be retained");
-        };
-        assert_export_operation_refusal(actual, operation_refusal, &whole.export_keys.borrow()[0]);
-        assert_eq!(refusal.code(), actual.code().as_str());
-        assert_eq!(refusal.kind(), OutcomeKind::Refused);
-        let rendered = refusal.to_string();
-        assert!(rendered.contains("test/Counter.increment"), "{rendered}");
-        assert!(rendered.contains(&format!("item: {:?}", whole.export_keys.borrow()[0])));
     }
 }
 
@@ -1578,7 +1671,7 @@ fn direct_generation(
     };
     let source = recorder.source.borrow();
     let cancel = Cancel::new();
-    let mut value_limits = ValueLimits::default();
+    let mut value_limits = fsl_foundation::setting::default_value_limits();
     value_limits.value_occurrences = 16_000_000;
     let mut generation = filament_contract_codegen::GenerationContext::new(
         Bounds::new(value_limits, cancel.clone()),
@@ -1858,7 +1951,7 @@ fn tc_001_caller_emit_ceiling_bounds_e4_and_admits_at_e5() {
 /// Trace: FR-001-AC-7; TC-006 step 11.
 #[test]
 fn tc_006_handoff_passes_domain_package_evidence_unchanged() {
-    let packages = fsl_model_intake::package_input([CANCEL_MODEL_DOCUMENT.as_bytes()])
+    let packages = model_packages(CANCEL_MODEL_DOCUMENT)
         .expect("the cancellation model document is a package");
     let recorder = Recorder::default();
     let registry = build_registry(&[]).expect("an empty registry builds");
@@ -2181,7 +2274,7 @@ fn foreign_admitted_source_is_refused_by_negotiation_and_generation() {
     let (contract, positions) = recorder.generation_input();
     let expected = contract.wire().package.source.clone();
     let generation_cancel = Cancel::new();
-    let mut generation_limits = ValueLimits::default();
+    let mut generation_limits = fsl_foundation::setting::default_value_limits();
     generation_limits.value_occurrences = 16_000_000;
     let generation_bounds = Bounds::new(generation_limits, generation_cancel.clone());
     let generation_storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
@@ -2341,6 +2434,7 @@ fn tc_006_rr16_preserves_each_occurrence_conversion_context() {
         actual_contexts.push((application, conversion));
     }
 
+    let fixtures = shared_units::RequestOwner::generous();
     let assert_key = |id: &CheckedNodeId, key: &filament_exact::NodeKey| {
         assert_eq!(
             serde_json::to_value(
@@ -2350,7 +2444,7 @@ fn tc_006_rr16_preserves_each_occurrence_conversion_context() {
                     .expect("the occurrence ID is admitted")
             )
             .expect("the resolved key serializes"),
-            fsl_foundation::node_wire::node_key_to_json(key)
+            fsl_foundation::node_wire::node_key_to_json(key, &fixtures.bounds, &fixtures.storage)
                 .expect("the selected FSL key serializes")
         );
     };
@@ -2399,7 +2493,7 @@ fn tc_006_rr16_preserves_each_occurrence_conversion_context() {
     assert_eq!(driven.generation(), &expected);
 }
 
-/// Trace: FR-001-AC-13, FR-001-AC-14, FR-001-AC-15, FR-001-AC-16, FR-009-AC-13, TC-006.
+/// Trace: FR-001-AC-13, FR-001-AC-14, FR-001-AC-15, FR-001-AC-16, FR-009-AC-13, FR-020-AC-2, TC-006.
 /// Provenance: FSL RR-16.
 #[test]
 fn tc_006_rr16_binds_each_exact_occurrence_to_its_generated_item() {
@@ -2419,6 +2513,10 @@ fn tc_006_rr16_binds_each_exact_occurrence_to_its_generated_item() {
         canonical_values: false,
         snapshot: None,
         accounting: fsl_foundation::setting::default_value_limits(),
+        storage: filament_eval::StorageLimits {
+            builder_bytes: 1 << 22,
+            ..filament_eval::StorageLimits::default()
+        },
         supplied: Default::default(),
         backend: Default::default(),
         clocks: Default::default(),
@@ -2462,6 +2560,9 @@ fn tc_006_rr16_binds_each_exact_occurrence_to_its_generated_item() {
     let population = PopulationKey::decode("rr16-marker".to_owned());
     assert_eq!(first.environment().population_size(&population), Some(2));
     assert_eq!(second.environment().population_size(&population), Some(2));
+    // The call's storage ceiling bounds the one ledger every phase used.
+    assert_eq!(first.storage_bytes(), 1 << 22);
+    assert_eq!(recorder.owners.borrow()[0].1.bound(), 1 << 22);
     assert_eq!(first.cancel(), &cancel);
     assert_eq!(second.cancel(), &cancel);
     assert_eq!(first.call().function, "f");
@@ -2555,6 +2656,7 @@ fn tc_006_no_selected_scalar_item_skips_binding_and_native_execution() {
         canonical_values: false,
         snapshot: None,
         accounting: fsl_foundation::setting::default_value_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: Default::default(),
         backend: Default::default(),
         clocks: Default::default(),
@@ -2674,10 +2776,9 @@ fn tc_006_x_plus_1_settles_supported() {
     // The declared result bound, `Int[0, 10]`: not in `ScalarObligationIdentity`
     // itself, only rendered into the harness source's non-vacuity assertion.
     assert!(
-        harness
-            .rust
-            .contents
-            .contains("integer(\"0\")?, integer(\"10\")?"),
+        harness.rust.contents.contains(
+            "integer(\"0\", bounds, storage)), bounded!(integer(\"10\", bounds, storage)"
+        ),
         "{}",
         harness.rust.contents
     );
@@ -2737,10 +2838,9 @@ fn tc_006_x_plus_y_settles_supported_with_independent_argument_bounds() {
     // `ScalarObligationIdentity` itself, only rendered into the harness
     // source's non-vacuity assertion.
     assert!(
-        harness
-            .rust
-            .contents
-            .contains("integer(\"10\")?, integer(\"29\")?"),
+        harness.rust.contents.contains(
+            "integer(\"10\", bounds, storage)), bounded!(integer(\"29\", bounds, storage)"
+        ),
         "{}",
         harness.rust.contents
     );
@@ -3100,6 +3200,46 @@ fn tc_004_repeated_manifest_identity_from_negotiation_is_an_internal_fault() {
     );
 }
 
+#[test]
+#[trace("FR-020-AC-2")]
+fn one_caller_request_owner_reaches_every_upstream_phase() {
+    let registry = build_registry(&[manifest("kani", &["value-validity"])])
+        .expect("the kani manifest registers");
+    let packages = fsl_model_intake::ModelPackageInput::new();
+    let cancel = Cancel::new();
+    let mut compile = partition_input(&packages);
+    compile.cancel = cancel.clone();
+    let recorder = Recorder {
+        export_refused_at: vec![0],
+        ..Recorder::default()
+    };
+
+    drive(&recorder, compile, &registry, None, kani_input()).expect("the run completes");
+
+    let owners = recorder.owners.borrow();
+    assert_eq!(
+        owners.len(),
+        4,
+        "compile, package read, export and negotiate"
+    );
+    let before = owners[0].1.live();
+    let lease = owners[3]
+        .1
+        .reserve(7)
+        .expect("the request ledger has room for seven bytes");
+    for (_, storage) in owners.iter() {
+        assert_eq!(storage.live(), before + 7, "one live storage ledger");
+    }
+    drop(lease);
+    cancel.cancel(CancelCause::Requested);
+    for (bounds, _) in owners.iter() {
+        assert!(
+            bounds.poll().is_err(),
+            "the caller's handle stops each phase"
+        );
+    }
+}
+
 #[trace("TC-004", "FR-001-AC-22")]
 #[test]
 fn cg_bounded_stop_stops_after_negotiation_and_retains_its_owner() {
@@ -3124,7 +3264,7 @@ fn cg_bounded_stop_stops_after_negotiation_and_retains_its_owner() {
         GenerationInput::default(),
     )
     .expect_err("CG's original host allocation failure stops the driver");
-    assert_eq!(refusal.stage(), DriverStage::PackageRead);
+    assert_eq!(refusal.stage(), DriverStage::Generation);
     assert_eq!(refusal.code(), "stage_limit_exceeded");
     assert_eq!(refusal.kind(), OutcomeKind::Limit);
     assert_eq!(refusal.fsl_category(), Some(Category::Incomplete));
@@ -3384,27 +3524,45 @@ fn e5_reader_stop_preserves_its_owner_record() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
     let packages = fsl_model_intake::ModelPackageInput::new();
-    let stop = Stop::Cancelled {
+    let stop = Stop::ValueLimit {
+        limit: filament_exact::LimitKind::ValueOccurrences,
+        bound: 0,
+        needed: filament_exact::Needed::Exact(1),
+    };
+    let cancelled = Stop::Cancelled {
         cause: CancelCause::Requested,
     };
-    let recorder = Recorder {
-        read_answer: Some(CheckedPackageDispatchResult::Stopped(stop.clone())),
-        ..Recorder::default()
-    };
 
-    let driven = drive(
-        &recorder,
-        int_input(&packages),
-        &registry,
-        None,
-        GenerationInput::default(),
-    )
-    .expect_err("injected host allocation failure stops E5 handoff");
-    assert!(matches!(driven, DriverRefusal::HandoffStopped(actual) if actual == stop));
-    assert_eq!(driven.stage(), DriverStage::Handoff);
-    assert_eq!(driven.kind(), OutcomeKind::Cancelled);
-    assert_eq!(driven.code(), "cancelled");
-    assert_eq!(recorder.calls(), [Call::Compile, Call::ReadPackage]);
+    for answer in [stop.clone(), cancelled] {
+        let recorder = Recorder {
+            read_answer: Some(CheckedPackageDispatchResult::Stopped(answer.clone())),
+            ..Recorder::default()
+        };
+        let driven = drive(
+            &recorder,
+            int_input(&packages),
+            &registry,
+            None,
+            GenerationInput::default(),
+        )
+        .expect_err("an injected E5 stop refuses the run");
+        if answer == stop {
+            assert!(matches!(&driven, DriverRefusal::HandoffStopped(actual) if *actual == stop));
+            assert_eq!(driven.stage(), DriverStage::Handoff);
+            assert_eq!(driven.kind(), OutcomeKind::Limit);
+        } else {
+            assert!(matches!(
+                &driven,
+                DriverRefusal::Cancelled {
+                    stage: SpineStage::Emit,
+                    cause: CancelCause::Requested
+                }
+            ));
+            assert_eq!(driven.kind(), OutcomeKind::Cancelled);
+            assert_eq!(driven.code(), "cancelled");
+        }
+        assert_eq!(recorder.calls(), [Call::Compile, Call::ReadPackage]);
+    }
 }
 
 /// FR-001-AC-7 (TC-006): E5 admits units with text and rational parameter
@@ -3683,7 +3841,7 @@ static GUARDED_UNIT: LazyLock<String> = LazyLock::new(|| {
 });
 
 #[allow(clippy::result_large_err, reason = "the driver's own refusal type")]
-fn drive_unit(recorder: &Recorder, source: &str) -> Result<Driven, DriverRefusal> {
+fn drive_unit(recorder: &Recorder, source: &str) -> Result<Driven<'static>, DriverRefusal> {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
     let packages = fsl_model_intake::ModelPackageInput::new();
@@ -3700,7 +3858,10 @@ fn drive_unit(recorder: &Recorder, source: &str) -> Result<Driven, DriverRefusal
 }
 
 fn resolve_node(driven: &Driven, key: &filament_exact::NodeKey) -> CheckedNodeId {
-    let wanted = fsl_foundation::node_wire::node_key_to_json(key).expect("the key serializes");
+    let fixtures = shared_units::RequestOwner::generous();
+    let wanted =
+        fsl_foundation::node_wire::node_key_to_json(key, &fixtures.bounds, &fixtures.storage)
+            .expect("the key serializes");
     let checked = driven.checked();
     checked
         .resolved_graph()
@@ -3988,7 +4149,7 @@ fn a_routed_item_without_a_record_refuses_before_generation() {
             map.iter()
                 .filter(|(_, record)| record.requirements().kind() != Capability::ValueValidity)
                 .map(|(key, record)| (key.clone(), record.clone()))
-                .collect()
+                .into_requirement_map()
         }),
         ..Recorder::default()
     };
@@ -4034,7 +4195,7 @@ fn rekey(
                 (key.clone(), record.clone())
             }
         })
-        .collect()
+        .into_requirement_map()
 }
 
 /// FR-020-AC-14: a record whose key does not project refuses the run before
@@ -4047,7 +4208,7 @@ fn an_unprojectable_record_refuses_before_negotiation() {
             rekey(map, |key| {
                 filament_semantic_value::provenance::OccurrenceKey::new(
                     key.node().clone(),
-                    filament_exact::Origin::new(filament_exact::Role::new("nope"), 0),
+                    fixture_origin("nope"),
                 )
             })
         }),
@@ -4065,12 +4226,7 @@ fn an_unprojectable_record_refuses_before_negotiation() {
         requirement_rewrite: Some(|map| {
             rekey(map, |key| {
                 filament_semantic_value::provenance::OccurrenceKey::new(
-                    filament_exact::NodeKey::new(
-                        "missing".to_owned(),
-                        vec![filament_exact::PathSegment::Text("n".to_owned())],
-                        0,
-                    )
-                    .expect("a fixture key"),
+                    fixture_node("n"),
                     key.origin().clone(),
                 )
             })
@@ -4110,14 +4266,7 @@ fn an_unprojectable_record_refuses_before_negotiation() {
 #[test]
 #[trace("TC-034", "FR-020-AC-14")]
 fn a_guard_whose_node_the_package_lacks_refuses_before_negotiation() {
-    let missing = || {
-        filament_exact::NodeKey::new(
-            "missing".to_owned(),
-            vec![filament_exact::PathSegment::Text("guard".to_owned())],
-            0,
-        )
-        .expect("a fixture key")
-    };
+    let missing = || fixture_node("guard");
     let recorder = Recorder {
         requirement_rewrite: Some(|map| {
             map.iter()
@@ -4128,19 +4277,14 @@ fn a_guard_whose_node_the_package_lacks_refuses_before_negotiation() {
                     }
                     let guard = fsl_semantics_check::check::PathGuard::new(
                         filament_semantic_value::provenance::OccurrenceKey::new(
-                            filament_exact::NodeKey::new(
-                                "missing".to_owned(),
-                                vec![filament_exact::PathSegment::Text("guard".to_owned())],
-                                0,
-                            )
-                            .expect("a fixture key"),
+                            fixture_node("guard"),
                             key.origin().clone(),
                         ),
                         true,
                     );
                     (key.clone(), record.clone().with_path_condition(vec![guard]))
                 })
-                .collect()
+                .into_requirement_map()
         }),
         ..Recorder::default()
     };
@@ -4199,8 +4343,8 @@ static MODEL_READING_UNIT: LazyLock<String> = LazyLock::new(|| {
 fn a_bound_operation_contract_item_projects_none_and_raises_no_fault() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = fsl_model_intake::package_input([SWITCH_MODEL_DOCUMENT.as_bytes()])
-        .expect("the switch model document is a package");
+    let packages =
+        model_packages(SWITCH_MODEL_DOCUMENT).expect("the switch model document is a package");
     let recorder = Recorder::default();
     let driven = drive(
         &recorder,
@@ -4272,8 +4416,8 @@ fn a_bound_operation_contract_item_projects_none_and_raises_no_fault() {
 fn two_capabilities_at_one_occurrence_project_only_the_value_validity_record() {
     let registry = build_registry(&[manifest("kani", &["value-validity"])])
         .expect("the kani manifest registers");
-    let packages = fsl_model_intake::package_input([SWITCH_MODEL_DOCUMENT.as_bytes()])
-        .expect("the switch model document is a package");
+    let packages =
+        model_packages(SWITCH_MODEL_DOCUMENT).expect("the switch model document is a package");
     let shared = Recorder {
         requirement_rewrite: Some(|map| {
             let vv_key = map
@@ -4291,7 +4435,7 @@ fn two_capabilities_at_one_occurrence_project_only_the_value_validity_record() {
                         (key.clone(), record.clone())
                     }
                 })
-                .collect()
+                .into_requirement_map()
         }),
         ..Recorder::default()
     };
@@ -4419,7 +4563,7 @@ fn the_export_partition_vector_projects_a_and_c_and_not_b() {
                         }
                     })
                     .map(|(key, record)| (key.clone(), record.clone()))
-                    .collect()
+                    .into_requirement_map()
             }),
             ..Recorder::default()
         };
@@ -4488,7 +4632,7 @@ fn a_disagreeing_result_bound_is_cg_s_refusal_returned_unchanged() {
                         (key.clone(), record.clone())
                     }
                 })
-                .collect()
+                .into_requirement_map()
         }),
         ..Recorder::default()
     };
