@@ -168,7 +168,7 @@ fn prepared_function() -> (
 #[trace("FR-009-AC-31", "TC-016")]
 #[test]
 fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
-    let (request, owner) = prepared_function();
+    let (request, _owner) = prepared_function();
     // A handle of its own, so only the argument the driver forwards can stop FSL.
     let caller = filament_exact::Cancel::new();
     caller.cancel(CancelCause::Requested);
