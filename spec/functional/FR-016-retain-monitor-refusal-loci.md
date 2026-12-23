@@ -136,12 +136,6 @@ policy decision before constructing this diagnostic payload.
 
 ### Bounded copying of an already resolved locus
 
-The component charges the caller's one preparation `NativeJoinBudget` under
-[FR-019](FR-019-prepare-the-complete-monitor-program-under-one-budget.md),
-through `accounted_charge` with locus `NativeJoinLocusSource::PreparationOutput(k)`
-and form `"monitor_locus"`, where `k` is the caller's index of this diagnostic
-in its output. Work and storage charges are cumulative and are never refunded.
-
 The driver SHALL expose this independent component in `monitor_refusal`:
 
 ```rust
@@ -150,15 +144,17 @@ copy_monitor_locus(
     structural_key: &CheckedNodeId,
     body_path: &[usize],
     occurrence: Option<&CheckedOccurrence>,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    limits: MonitorPreparationLimits,
     cancel: &Cancel,
 ) -> Result<CopiedMonitorLocus, MonitorLocusCopyError>
 ```
 
+`limits.storage` is the component's live logical storage allowance in bytes. The
+component does not read `limits.value_occurrences` and counts no work.
 `CopiedMonitorLocus` SHALL contain the existing `MonitorRefusalLocus` as
-`locus`, `work: u64` and `storage: u64`: the work and storage units this call
-admitted to the budget, scratch included. It is an accounting
-receipt for this component, not a second location or semantic representation.
+`locus` and `storage: u64`, the retained logical allocation bytes of the copy,
+excluding released scratch. It is not a second location or semantic
+representation.
 The caller supplies the two original axes after resolving their meaning;
 this entry SHALL copy them without a package lookup, equality test, structural
 identity recomputation, occurrence-membership check or path derivation. In
@@ -167,89 +163,60 @@ final binding child zero when supplied by target derivation. Its success
 asserts copying only, not that a node/key/path/occurrence combination is valid.
 
 The component SHALL construct the canonical `CheckedNodeId` fields directly:
-fallibly copy each root's package text, path vector and `Name` text, retain
-`Index`, `Operand` and ordinal unchanged, and share each existing `Node(Arc<CheckedNodeId>)`
-by cloning that Arc. It SHALL NOT invoke the native allocating node/path Clone,
-serialize a key, allocate a replacement Arc, or duplicate an Arc's subtree.
-The occurrence SHALL retain its native role and ordinal without allocation.
+fallibly reserve each path vector, share the immutable package, `Name` and
+dependency-package text and each existing `Node(Arc<CheckedNodeId>)` by cloning
+its Arc, and retain `Index`, `Operand`, dependency node and ordinal unchanged.
+It SHALL NOT invoke the native allocating node/path Clone, serialize a key,
+allocate a replacement Arc, or duplicate an Arc's subtree. The occurrence SHALL
+retain its native role and ordinal.
 The native `Vec<usize>` path SHALL be copied with fallible capacity reservation.
 After success, the locus SHALL remain readable after every supplied buffer and
 its source package have been dropped.
 
-Before inspecting or copying each represented record, container, segment tag,
-integer scalar or UTF-8 byte, the component SHALL charge work: one unit per
-record/container/tag, eight per integer scalar (including each `Operand` slot), and one per UTF-8 byte. Each Arc
-edge SHALL also incur one unit before sharing. Traversal SHALL be
-iterative and interruptible, with no semantic depth limit, whole-package scan
-or uncharged scratch collection. Cancellation SHALL be polled before every
-charge, including an initial zero charge and allocation reservations. The scratch
-frontier SHALL grow geometrically by requesting twice its full current capacity
-(or one slot from empty), using fallible exact reservation. Before any growth
-reservation or budget storage charge it SHALL additionally charge one work
-unit per live reference that the reservation may relocate. This relocation
-charge is separate from represented-material work; denied work SHALL leave
-the frontier allocation, capacity, contents and the budget unchanged.
+Before allocating vector capacity or retaining shared material, the component
+SHALL charge its bytes against the allowance: element size times capacity for a
+vector, the byte length for each text, and the record and path capacity of each
+shared subtree. An allocator's excess reported capacity SHALL be charged too.
+Traversal of shared subtrees SHALL be iterative, with no semantic depth limit or
+whole-package scan. Its scratch frontier grows geometrically, is charged against
+the same allowance before reservation, and is released when the walk ends. A
+refused reservation SHALL leave the frontier allocation, capacity, contents and
+the storage total unchanged. Cancellation SHALL be polled before every charge.
 
-Before allocating new vector or text capacity, the component SHALL charge its
-storage in IR FR-358 logical units: one container unit plus one unit per
-element slot of the requested vector capacity, and one container unit plus one
-unit per UTF-8 byte of boxed text. Sharing an existing Arc edge SHALL charge
-one handle unit and SHALL NOT copy or measure its subtree. Scratch and retained
-allocations charge the same cumulative counter. Cleanup SHALL drop scratch and
-failed partial output without allocating or polling cancellation; dropping
-memory refunds no charge. An allocator's excess reported capacity SHALL be
-charged before that capacity is retained or used.
+`MonitorLocusCopyErrorCode` SHALL expose stable Copy categories `Storage`,
+`Allocation`, `Capacity` and `Cancelled`, with exact lowercase `as_str`,
+complete `all` and exact `from_code` catalog accessors. Each failure SHALL
+expose its category through a nonallocating `code` accessor without formatting
+or copying the native cause. Unknown spellings SHALL return None.
 
-Text copying SHALL use fallible reservation and a conversion to native
-`Box<str>` that performs no further allocation. An implementation using
-`String::into_boxed_str` SHALL first require capacity equal to length; it SHALL
-refuse excess capacity rather than invoke an infallible shrink allocation.
-This explicit portability refusal is `Capacity { requested, actual }`, not an
-input-semantic refusal. No allocating Clone, infallible reserve/collect or
-post-clone charge SHALL substitute for the bounded construction path.
-
-`MonitorLocusCopyErrorCode` SHALL expose stable Copy categories `Work`,
-`Storage`, `Allocation`, `Capacity` and `Cancelled`, with exact lowercase
-`as_str`, complete `all` and exact `from_code` catalog accessors. Each failure
-SHALL expose its category through a nonallocating `code` accessor without
-formatting or copying the native cause. Unknown spellings SHALL return None.
-
-`MonitorLocusCopyError` SHALL distinguish `Work(NativeJoinDeniedCharge,
-NativeJoinLocus)`, `Storage(NativeJoinDeniedCharge, NativeJoinLocus)`,
+`MonitorLocusCopyError` SHALL distinguish `Storage { limit, consumed, next }`,
 `Allocation(TryReserveError)`, `Capacity { requested, actual }` and
-`Cancelled(CancelCause)`. The `Work` and `Storage` payloads SHALL equal the
-budget's `first_unpaid()` and `first_unpaid_locus()` after the denial.
-Arithmetic capacity/charge overflow SHALL be presented to the budget as a
-storage charge of `u128::MAX` and returned as `Storage` before allocation; it
-SHALL NOT wrap or truncate. Allocation and cancellation
-SHALL retain their original native causes. These errors SHALL contain no owned
-node/key/path/operation or formatted error text whose construction would itself
-require copying a diagnostic. Every failure SHALL return no partial locus and
-leave all supplied material unchanged.
+`Cancelled(CancelCause)`. Arithmetic size overflow SHALL return `Storage` with
+`next` equal to `u64::MAX` before allocation; it SHALL NOT wrap or truncate.
+Allocation and cancellation SHALL retain their original native causes. These
+errors SHALL contain no owned node/key/path/operation or formatted error text.
+Every failure SHALL return no partial locus and leave all supplied material
+unchanged.
 
 ### Unqualified native ownership boundaries
 
 The bounded copy entry SHALL NOT call `target_mismatch_at` or `unsupported_at`
 as a hidden prepass. Those existing constructors perform package resolution,
 path derivation, membership scans and owned error construction outside this
-component's accounting. They remain functional diagnostic evidence only.
+component's allowance. They remain functional diagnostic evidence only.
 
 Complete bounded diagnostic construction remains Planned. The IR/model owner
-must supply an allocation/work/storage-aware native copy or sharing API for
+must supply an allocation/storage-aware native copy or sharing API for
 `CheckedApplicationOperation`: its private retained record, execution point
 and admitted views cannot be reconstructed by this driver, and its public
 infallible Clone is not a bounded-copy API. Native callable/type-projection
 failure retention likewise needs the corresponding IR/model owner APIs.
-The driver owns later budget threading into target derivation, selection,
-unsupported and projection failure assembly and outer error boxing; neither
-this helper nor its receipt qualifies those paths. Caller-input acquisition
-remains caller-owned and unaccounted by this component. The complete preparer,
-TypeEnvironment, Layout and RT Program handoff remain Planned under
-[FR-015](FR-015-prepare-an-admitted-monitor-program.md) and
-[FR-017](FR-017-lower-and-retain-admitted-monitor-programs.md), with IR/model
-owning opaque native copies and RT owning its Program construction. No
-replacement operation DTO, copied semantic vocabulary or compatibility layer
-SHALL bypass a missing native owner API.
+The driver owns later storage threading into target derivation, selection,
+unsupported and projection failure assembly and outer error boxing; this helper
+does not qualify those paths. Caller-input acquisition remains caller-owned and
+outside this component's allowance. No replacement operation DTO, copied
+semantic vocabulary or compatibility layer SHALL bypass a missing native owner
+API.
 
 ### Composition boundary
 
@@ -275,20 +242,20 @@ second graph, or recompute content identities to construct a diagnostic.
 | FR-016-AC-7 | Construction retains typed error distinctions and returns no partial diagnostic on failure. Neither constructor changes the admitted package, target values, operation records or source correspondence. | Test |
 | FR-016-AC-8 | The diagnostic module uses native IR identities/terms and native Vec child paths, introduces no plan/target/expression DTO or evaluator, and performs no parse, initialization, runtime build, support-policy decision, whole-graph index collection or identity recomputation. | Inspection |
 | FR-016-AC-9 | The bounded copy entry returns the existing canonical locus with both original node axes, native path and exact optional occurrence; after source destruction, shared nested Arc keys and copied text/path fields remain usable. It performs no resolution or validity claim. | Test |
-| FR-016-AC-10 | A budget whose work and storage limits equal the consumption before the call plus the call's measured cumulative work and storage (scratch included) succeeds, and the receipt's `work` and `storage` equal those measured amounts; one unit below either returns `Work` or `Storage` whose payload equals the budget's first unpaid kind, amount and `PreparationOutput` locus, with no locus copied; pre-cancellation returns the original cancellation cause. Nested/shared keys, UTF-8 text and long native paths are included; arithmetic overflow refuses before allocation. | Test |
-| FR-016-AC-11 | Every allocating copy/scratch reservation is fallible and precharged; reservation failure preserves TryReserveError, excess text capacity returns Capacity before conversion, and cleanup drops partial output without allocating or refunding a charge. No allocating native clone or infallible boxed-text shrink hides behind a successful receipt. | Test |
+| FR-016-AC-10 | A storage allowance equal to the copy's peak live bytes (scratch included) succeeds, and the result's `storage` equals the retained bytes; one byte below returns `Storage` with no locus copied; pre-cancellation returns the original cancellation cause. Nested/shared keys, UTF-8 text and long native paths are included; arithmetic overflow refuses before allocation. | Test |
+| FR-016-AC-11 | Every allocating copy/scratch reservation is fallible and charged; reservation failure preserves TryReserveError, a refused frontier growth changes neither the allocation nor the storage total, and failure returns no partial locus. No allocating native clone hides behind a successful copy. | Test |
 | FR-016-AC-12 | Source inspection confirms opaque operation/native failure clones, existing diagnostic derivation and error boxing are outside bounded-copy coverage; no bounded whole-preparation claim or replacement native operation representation is introduced. | Inspection |
 
 ## Qualification Status
 
-The independent `copy_monitor_locus` component implements AC-9 through AC-11;
-focused tests cover native ownership, exact independently calculated work/storage,
-operating refusals, deep/shared and wide-frontier keys, precharged geometric
-relocation, stable error categories and private reservation boundaries. AC-12
-has source-inspection evidence only. The copy path calls neither existing
-constructor, retains Arc backing without cloning its subtree, and constructs
-boxed text only after the exact-capacity guard. Its receipt covers this component
-only; bounded diagnostic integration remains Planned.
+The independent `copy_monitor_locus` component implements AC-9 through AC-11.
+`tests/monitor_locus_copy.rs` and the unit tests of
+`src/monitor_refusal/copy.rs` hold their controls: native ownership, exact
+storage bounds, cancellation, deep, shared and wide-frontier keys, stable error
+categories and private reservation boundaries. AC-12 has source-inspection
+evidence only. The copy path calls neither existing constructor and retains Arc
+backing without cloning its subtree. Bounded diagnostic integration remains
+Planned.
 
 The four original focused `monitor_refusal` tests execute the diagnostic-constructor
 controls of AC-1 through AC-7 through public FSL checking/emission and strict

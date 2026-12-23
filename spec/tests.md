@@ -137,8 +137,8 @@ verification; they do not substitute for IR-528 acceptance evidence.
 | FR-014 | FR-014-AC-6 | TC-028, TC-041 | 🚧 Planned (QSL-2335): `--provider-config` is the sole plugin source and `--provider-limit` the sole limit source for `fsl run`. |
 | FR-014 | FR-014-AC-7 | TC-028 | ✅ Empty-prefix `cargo install --path fsl-cli --locked` installs only `fsl`; the installed version, model-free check and sample run succeed. The focused provider process lane builds `fsl-test-provider` before running the `fsl-cli` provider tests. |
 | FR-015 | FR-015-AC-1..FR-015-AC-12 | TC-029 | 🚧 Planned: producer/read/lower/RT evidence in TC-029 has not executed. QSL-1631 source-owned witnesses, complete IR FR-357 projection and driver preparation remain open; the first witnessed IR subset does not complete a `TypeEnvironment` or RT `ProgramParts`. No criterion is accepted by this inventory row. |
-| FR-016 | FR-016-AC-1..FR-016-AC-12 | TC-030 | 🚧 Planned for the one-budget accounting of FR-016-AC-10/11; locus-retention evidence as recorded in TC-030. |
-| FR-017 | FR-017-AC-1..FR-017-AC-8 | TC-031 | 🚧 Planned: full lowering on the caller budget; scalar helper evidence as recorded in TC-031. |
+| FR-016 | FR-016-AC-1..FR-016-AC-12 | TC-030 | 🚧 Bounded-copy evidence for FR-016-AC-9..11 and locus-retention evidence as recorded in TC-030. |
+| FR-017 | FR-017-AC-1..FR-017-AC-8 | TC-031 | 🚧 Planned: full lowering under the request owners; scalar helper evidence as recorded in TC-031. |
 | FR-018 | FR-018-AC-1..FR-018-AC-5 | TC-032 | 🚧 Evidence as recorded in TC-032. |
 | FR-019 | FR-019-AC-1..FR-019-AC-10 | TC-033 | 🚧 Planned: one-budget preparation from a genuine plan root; producer criteria run in `filament-integration`. |
 | FR-020 | FR-020-AC-1..FR-020-AC-15 | TC-034 | ✅ AC-1 to AC-9 and AC-11 to AC-15 run, tagged, in `tests/drive.rs` and `src/refusal.rs` against CG main; AC-14's guard-node case uses FSL's `test-support` constructors. AC-10 is retired by CG IR-304 slice (b). Driver ticket IR-1494. |

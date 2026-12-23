@@ -135,7 +135,7 @@ the native join ceilings. This `compile.json` compiles `yes.fsl` and writes its
 handoff to `handoff`:
 
 ```json
-{"format":"native-compile/1","request":{"models":[],"program":{"source":{"file":"yes.fsl","authority":"example","identity":"yes","document":"ExampleYes","formal_revision":1}},"handoff":{"directory":"handoff","package_name":"yes","native_join":{"work_units":1000000,"storage":1000000}}}}
+{"format":"native-compile/1","request":{"models":[],"program":{"source":{"file":"yes.fsl","authority":"example","identity":"yes","document":"ExampleYes","formal_revision":1}},"handoff":{"directory":"handoff","package_name":"yes","native_join":{"storage":1000000}}}}
 ```
 
 ```sh
@@ -150,9 +150,9 @@ function and its callees. Unsupported JIT entries and non-call routes exit 21
 without retrying on the interpreter. This build also recognizes `--engine aot`
 and refuses it before reading the request (exit 21).
 
-JIT preparation accepts `--limit prepare.compile_work_units=N` and
-`--limit prepare.code_bytes=N`. Exhausting either limit stops before
-evaluation (exit 22). Interpreter calls refuse those settings (exit 20).
+JIT preparation accepts `--limit prepare.code_bytes=N`. Exhausting that limit
+stops before evaluation (exit 22). Interpreter calls refuse the setting
+(exit 20).
 On Linux and macOS, SIGINT or SIGTERM during function execution cancels the
 call and its requirement items. The CLI reports the FSL outcome after provider
 cleanup. The lower-level Rust `filament_driver::execute` API remains

@@ -13,8 +13,8 @@ relationships:
 Verify [FR-017](../functional/FR-017-lower-and-retain-admitted-monitor-programs.md)
 through native owner facts and RT-native output. Exercise the agreed public
 `filament_driver::monitor::lowering::lower_scalar_functions` helper separately
-from complete monitor selection, construction and accounting. Its implementation
-shares the private worklist with the full by-value lowerer; no fake full lowerer
+from complete monitor selection and construction. Its implementation
+is separate from the full entry-body lowering of `prepare_monitor`; no fake lowerer
 or second plan DTO is introduced by the test harness.
 
 ## Test Procedure
@@ -36,9 +36,9 @@ or second plan DTO is introduced by the test harness.
    driver Unsupported at that original Value(Literal) node, with no operation.
    Preserve a native UnknownNode failure using an actual function selector
    from another independently produced and strictly admitted package; invent
-   no foreign key. Compare its complete native payload, including work/locus.
+   no foreign key. Compare its complete native payload, including its locus.
 2. Invoke the public helper with that package, requested root selectors,
-   original SelectedExactIdentities, independent limits and Cancel. Inspect its
+   original SelectedExactIdentities, MonitorPreparationLimits and Cancel. Inspect its
    existing RT root FunctionId addresses, Function and Expression arenas.
    Request roots in a nondeclaration order and repeat one root; require output
    address order to match requests and identical FunctionId for the repetition,
@@ -61,11 +61,11 @@ or second plan DTO is introduced by the test harness.
    addresses and require its different package-qualified keys and independent
    argument ownership. This proves function-arena scope, not temporal
    subject/subformula association.
-4. Bound the public helper's selective native reads and assembly with its
-   independent actual work/storage/cancellation allowance. Preserve typed stops
-   and publish no partial tuple. Observe native successful-read receipts; do not
-   guess them or use a whole callable table for an unrelated global receipt.
-   Setup-only source preflight is not public-helper or full preparation work.
+4. Bound the public helper's reads and assembly with its value-occurrence and
+   storage bounds and cancellation. Require a typed storage stop with a zero
+   bound, success at the smallest sufficient storage bound, a stop one byte
+   below it and the original cancellation cause. Publish no partial tuple.
+   Setup-only source preflight is not public-helper or full preparation.
    Exercise genuinely admitted excluded forms: literal, If, Let, ordinary
    source Call (including a recursive call if the producer admits one), integer
    modulo and Boolean implies. Require located Unsupported rather than native
@@ -75,24 +75,21 @@ or second plan DTO is introduced by the test harness.
    closed table; an admitted variant outside it must be Unsupported. Retain
    shared acyclic expressions and owner-independent deduplication without
    inventing a cyclic healthy fixture or relaxing strict IR admission.
-5. Once the actual complete authority-bearing native interfaces exist, obtain
-   a genuine final monitor emission, admit it, and consume p8's original opaque
-   AdmittedMonitorSelection by value through the concrete full lowerer. Use
-   authentic anonymous entry, record/member, union, type and clock/order/
-   progress channels from the owner. Require RT Program::try_new success with
-   the unchanged original Layout and complete retained arenas. A missing
-   native fact is a dependency/refusal, never an empty environment or a skip.
+5. Obtain a genuine final monitor emission and prepare it through
+   `prepare_monitor`, with authentic anonymous entry, record/member, union, type
+   and clock/order/progress channels from the owner. Require RT
+   Program::try_new success with complete retained arenas. A missing native fact
+   is a dependency/refusal, never an empty environment or a skip.
 6. Drop preparation inputs and build the actual retained program twice with
    explicit runtime budgets. Assert independent prescribed initial state and
    unchanged source/association ownership. Exercise genuine different subjects
    with equal numeric subformula indices and require no aliasing. These full
    controls cannot be satisfied by scalar arena inspection.
-7. Exercise full lowering after nonzero admission work under the same total
-   allowance. Check exact and one-under work/storage boundaries, original
-   cancellation, native IR projection refusal, a real unsupported operation
-   and native RT ProgramRefusal. Preserve each original typed cause/locus and
-   no partial output. Observe actual owner-reported successful read work;
-   setup-only component costs or a guessed count supply no total-budget proof.
+7. Exercise full lowering under the request's shared owners. Check storage
+   bounds that stop during lowering, original cancellation, native IR projection
+   refusal, a real unsupported operation and native RT ProgramRefusal. Preserve
+   each original typed cause/locus and no partial output, and require lowering
+   scratch to be released before layout.
 8. Inspect the production paths for another parser/evaluator, copied transition,
    duplicate reader/vocabulary, hidden source-identity mint, whole-package
    graph/index scan or semantic depth cap. Keep this inspection separate from
@@ -104,18 +101,15 @@ Status: Planned. The existing original-source preflight proves genuine shared
 parameter/body handles only; it does not execute the public helper. Real public
 scalar helper output can back only its executed
 FR-017-AC-5/6 controls and explicitly scoped component operating checks. It
-supplies no complete monitor Program, RT initialization, total admission-plus-
-lowering allowance or temporal subject/subformula evidence. Full AC-1/2/3/4/7
+supplies no complete monitor Program, RT initialization, whole-preparation
+bound or temporal subject/subformula evidence. Full AC-1/2/3/4/7
 remain Planned until the required native interfaces and exact controls execute.
 AC-8 is Inspection; no Test trace substitutes for that evidence method.
 
-Native key-constructor internal reservations are now observed through the
-owner's callback, alongside measurable driver vector/text/worklist storage.
-The same genuine public-helper fixture exercises measured storage success and
-one-under typed denial. This qualifies those component reservation cells only;
-caller-owned input acquisition and native diagnostic clone allocation remain
-outside complete retained-storage qualification. Exact whole-preparation
-storage remains Planned.
+Native keys are built under the same storage owner as driver vector, text and
+worklist allocations. The public-helper fixture exercises measured storage
+success and one-under typed denial. Caller-owned input acquisition and native
+diagnostic clone allocation are outside the storage bound.
 
 Observed partial execution covers the eleven plain operation mappings, exact
 native parameter/result types, requested order and repeated roots, shared
@@ -125,7 +119,7 @@ and original unsupported modulo/call/If/Let/implies loci. Refreshed ordinary
 Value-root controls execute parameter-only success with native Argument owner,
 position, type and original body key retained after setup destruction; literal
 read success followed by located driver Unsupported with no operation; and
-complete original native UnknownNode payload/work/locus from a genuine
+complete original native UnknownNode payload and locus from a genuine
 foreign-package selector. No expectation retains
 the resolved Expression-only ordinary-reader narrowing. Complete monitor-entry
 Expression-only acceptance and full monitor preparation remain Planned.
