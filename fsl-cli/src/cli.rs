@@ -29,6 +29,7 @@ use fsl_replay::OutcomeDocument;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_replay_base::outcome::label::Operation;
+use fsl_replay_spine::spine::front_end_report::cancelled_diagnostic;
 use fsl_replay_spine::spine::{
     check_native_fences, parse, parse_selecting_extensions, CheckLimits, CompileRefusal,
     DependencyInput, NativeFenceRequest, ParseRequest, ProfileCatalogInput,
@@ -2579,16 +2580,30 @@ fn emit_result_with_hook(
 }
 
 #[implements("FR-026-AC-7")]
+/// FSL's document for a refused replay. FSL's replay projection writes a
+/// cancel stop with cause `cancelled`, so the retained source (`requested` or
+/// `deadline`) is restored with FSL's own cancel diagnostic.
+#[implements("FR-026-AC-7")]
+fn replay_refusal_document(
+    refusal: &fsl_replay::ReplayRefusal,
+    path: Option<&str>,
+) -> OutcomeDocument {
+    let document = OutcomeDocument::from_replay_refusal_at(refusal, path);
+    match refusal {
+        fsl_replay::ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled {
+            cause,
+        }) => document.with_diagnostics(vec![cancelled_diagnostic(*cause)]),
+        _ => document,
+    }
+}
+
 fn publication_expiration(result: &CommandResult, format: OutputFormat) -> Option<CommandResult> {
     let deadline = result.publication_deadline.as_ref()?;
     let cause = deadline.guard.poll()?;
     let refusal =
         fsl_replay::ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled { cause });
     Some(with_format(
-        CommandResult::document(OutcomeDocument::from_replay_refusal_at(
-            &refusal,
-            deadline.path.to_str(),
-        )),
+        CommandResult::document(replay_refusal_document(&refusal, deadline.path.to_str())),
         format,
     ))
 }

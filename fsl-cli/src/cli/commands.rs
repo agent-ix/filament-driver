@@ -1611,10 +1611,7 @@ fn frame_native_refusal(
     format: OutputFormat,
 ) -> CommandResult {
     with_format(
-        CommandResult::document(OutcomeDocument::from_replay_refusal_at(
-            refusal,
-            path.to_str(),
-        )),
+        CommandResult::document(replay_refusal_document(refusal, path.to_str())),
         format,
     )
 }
