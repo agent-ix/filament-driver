@@ -524,17 +524,20 @@ fn frame_and_state_clause_dispatch_forward_the_original_cancel_owner() {
     cancel.cancel(CancelCause::Requested);
     assert!(matches!(
         replay_frame_e9(frame, &cancel),
-        Err(fsl_replay::ReplayRefusal::Stopped(record))
-            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        Err(fsl_replay::ReplayRefusal::Request(
+            fsl_replay::ReplayRequestRefusal::Stopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ))
     ));
 
     let state_owner = units::RequestOwner::generous();
-    state_owner.cancel.cancel(CancelCause::Requested);
     let preparation =
         cg::replay::state_clause::StateClauseReplay::new(fixture.state_clause_inputs(&state_owner))
             .expect("Codegen prepares the state-clause source context")
             .prepare_e9()
             .expect("Codegen validates the state-clause preparation");
+    state_owner.cancel.cancel(CancelCause::Requested);
     let derived = filament_driver::derive_state_clause_e9_request(preparation, &state_owner.cancel);
     assert!(matches!(
         derived,
