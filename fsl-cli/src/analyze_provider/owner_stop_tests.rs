@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use filament_exact::{Bounds, Cancel, CancelCause, Stop, StorageBudget, StorageClass};
+use filament_exact::{
+    Bounds, Cancel, CancelCause, Integer, Stop, StorageBudget, StorageClass, Value,
+};
 use ix_trace_rs::trace;
 
-use super::{stopped_input, PackageGraph};
+use super::{stopped_input, value, PackageGraph};
 
 #[test]
 #[trace("FR-022-AC-15")]
@@ -36,4 +38,27 @@ fn provider_owner_stop_remains_a_typed_incomplete_terminal() {
         fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::KernelStopped(actual))
             if actual == stop
     ));
+}
+
+#[test]
+#[trace("FR-022-AC-15")]
+fn exact_provider_integer_copy_uses_and_releases_request_storage() {
+    let bounds = Bounds::new(
+        fsl_foundation::setting::default_value_limits(),
+        Cancel::new(),
+    );
+    let storage = StorageBudget::new(StorageClass::Workspace, 4096);
+    let source = fsl_replay_base::witness::WitnessValue::ExactInteger(Integer::from(42_i64));
+
+    let copied = value(&source, &bounds, &storage)
+        .expect("the bounded copy is admitted")
+        .expect("integer assignment is a value");
+    assert!(matches!(&copied, Value::Integer(actual) if *actual == Integer::from(42_i64)));
+    assert!(
+        storage.live() > 0,
+        "the returned integer retains its owner lease"
+    );
+
+    drop(copied);
+    assert_eq!(storage.live(), 0);
 }

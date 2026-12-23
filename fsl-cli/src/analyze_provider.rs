@@ -648,7 +648,8 @@ fn assignment_values(
     assigned
         .into_iter()
         .map(|(kind, assigned)| {
-            value(assigned)
+            value(assigned, package.bounds, package.storage)
+                .map_err(Unreadable::Stopped)?
                 .filter(|value| kind.admits(value))
                 .ok_or(Unreadable::Unusable(
                     UnusableCounterexample::ParameterValueKindMismatch,
@@ -659,12 +660,18 @@ fn assignment_values(
 
 /// The runtime value of an assignment over the provider arm's `Integer`
 /// and `Boolean` parameters (FSL FR-495).
-fn value(value: &WitnessValue) -> Option<Value> {
+fn value(
+    value: &WitnessValue,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Value>, filament_exact::Stop> {
     match value {
-        WitnessValue::Integer(integer) => Some(Value::Integer(Integer::from(*integer))),
-        WitnessValue::ExactInteger(integer) => Some(Value::Integer(integer.clone())),
-        WitnessValue::Boolean(boolean) => Some(Value::Boolean(*boolean)),
-        _ => None,
+        WitnessValue::Integer(integer) => Ok(Some(Value::Integer(Integer::from(*integer)))),
+        WitnessValue::ExactInteger(integer) => {
+            Ok(Some(Value::Integer(integer.checked_copy(bounds, storage)?)))
+        }
+        WitnessValue::Boolean(boolean) => Ok(Some(Value::Boolean(*boolean))),
+        _ => Ok(None),
     }
 }
 
