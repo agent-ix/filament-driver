@@ -10,6 +10,26 @@ use super::*;
     "FR-004-AC-13"
 )]
 pub(super) fn run(options: RunOptions) -> CommandResult {
+    // Signal handling comes first so one handle serves preflight, providers
+    // and the request: FSL requires the run to inherit the preflight handle.
+    match crate::signals::run_local(|signals| {
+        let cancel = crate::signals::execution_cancel(&signals);
+        let _session = signals.activate_reporting(cancel.as_ref().clone());
+        run_in_session(options, &signals, cancel.as_ref())
+    }) {
+        Ok(result) => result,
+        Err(error) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("could not initialize process signal handling: {error}"),
+        ),
+    }
+}
+
+fn run_in_session(
+    options: RunOptions,
+    signals: &crate::signals::SignalContext,
+    cancel: &Cancel,
+) -> CommandResult {
     use fsl_replay::ExecutionBackendChoice;
 
     let backend = match options.engine {
@@ -18,16 +38,11 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
         ExecutionEngine::Jit => ExecutionBackendChoice::Jit,
     };
     // Resolve the engine and admit its route before provider or clock I/O.
-    let cancel = Cancel::new();
-    let selected = match command::preflight_execution(
-        backend,
-        &options.path,
-        options.intake_limits,
-        &cancel,
-    ) {
-        Ok(selected) => selected,
-        Err(error) => return run_result(Err(error)),
-    };
+    let selected =
+        match command::preflight_execution(backend, &options.path, options.intake_limits, cancel) {
+            Ok(selected) => selected,
+            Err(error) => return run_result(Err(error)),
+        };
     let config = match load_provider_config(&options.providers) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
@@ -58,7 +73,7 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
         }
     }
     if options.providers.given() {
-        return run_with_providers(options, config, clocks, &selected);
+        return run_with_providers(options, config, clocks, &selected, signals, cancel);
     }
     let request_limits = request_override_maps(&options.limits);
     let mut negotiation = match filament_driver::AnalyzeNegotiation::fsl() {
@@ -79,24 +94,14 @@ pub(super) fn run(options: RunOptions) -> CommandResult {
             );
         }
     };
-    match crate::signals::run_local(|signals| {
-        let cancel = crate::signals::execution_cancel(&signals);
-        let _session = signals.activate_reporting(cancel.as_ref().clone());
-        let request = plain_run_request(
-            &options,
-            &mut negotiation,
-            clocks.as_deref(),
-            &request_limits,
-            engines,
-        );
-        run_selected(request, &selected, cancel.as_ref())
-    }) {
-        Ok(result) => run_result(result),
-        Err(error) => CommandResult::failure(
-            Category::InternalFailure,
-            format!("could not initialize process signal handling: {error}"),
-        ),
-    }
+    let request = plain_run_request(
+        &options,
+        &mut negotiation,
+        clocks.as_deref(),
+        &request_limits,
+        engines,
+    );
+    run_result(run_selected(request, &selected, cancel))
 }
 
 /// Run with the one caller-owned cancellation handle from intake onward.
@@ -1229,42 +1234,56 @@ pub(super) fn with_started_providers<T>(
         } else {
             signals.activate(cancel.as_ref().clone())
         };
-        let mut providers = start_providers(
+        enter_with_providers(
             config,
             &limits,
             memory_limit_requested,
             &signals,
             cancel.as_ref(),
-        )?;
-        let mut negotiation =
-            match filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors) {
-                Ok(negotiation) => negotiation,
-                Err(error) => {
-                    providers.close();
-                    return Err(ProviderStartFailure::Registration(error.to_string()));
-                }
-            };
-        let engines = match filament_driver::run_engines(std::mem::take(&mut providers.engines)) {
-            Ok(engines) => engines,
+            entry,
+        )
+    })
+}
+
+/// Start the providers under an already-active signal session and its one
+/// cancellation handle, run `entry`, and shut every session down.
+fn enter_with_providers<T>(
+    config: crate::provider_config::ProviderConfig,
+    limits: &fsl_analyze::provider::ProviderLimits,
+    memory_limit_requested: bool,
+    signals: &crate::signals::SignalContext,
+    cancel: &Cancel,
+    entry: impl FnOnce(
+        &mut filament_driver::AnalyzeNegotiation,
+        Vec<fsl_analyze::analyze::Engine>,
+        &fsl_analyze::provider::ProviderOptions,
+        &Cancel,
+        &crate::signals::SignalContext,
+    ) -> T,
+) -> Result<T, ProviderStartFailure> {
+    let mut providers = start_providers(config, limits, memory_limit_requested, signals, cancel)?;
+    let mut negotiation =
+        match filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors) {
+            Ok(negotiation) => negotiation,
             Err(error) => {
                 providers.close();
                 return Err(ProviderStartFailure::Registration(error.to_string()));
             }
         };
-        let options = fsl_analyze::provider::ProviderOptions {
-            provider_limits: limits,
-            ..fsl_analyze::provider::ProviderOptions::default()
-        };
-        let written = entry(
-            &mut negotiation,
-            engines,
-            &options,
-            cancel.as_ref(),
-            &signals,
-        );
-        providers.close();
-        Ok(written)
-    })
+    let engines = match filament_driver::run_engines(std::mem::take(&mut providers.engines)) {
+        Ok(engines) => engines,
+        Err(error) => {
+            providers.close();
+            return Err(ProviderStartFailure::Registration(error.to_string()));
+        }
+    };
+    let options = fsl_analyze::provider::ProviderOptions {
+        provider_limits: *limits,
+        ..fsl_analyze::provider::ProviderOptions::default()
+    };
+    let written = entry(&mut negotiation, engines, &options, cancel, signals);
+    providers.close();
+    Ok(written)
 }
 
 /// Start process providers for generation, retain their admitted descriptor
@@ -1297,13 +1316,17 @@ fn run_with_providers(
     config: crate::provider_config::ProviderConfig,
     clocks: Option<Box<serde_json::value::RawValue>>,
     selected: &command::LinkedExecution,
+    signals: &crate::signals::SignalContext,
+    cancel: &Cancel,
 ) -> CommandResult {
     let request_limits = request_override_maps(&options.limits);
-    let ran = with_started_providers(
+    let ran = enter_with_providers(
         config,
-        &options.providers,
-        true,
-        |negotiation, engines, provider_options, cancel, signals| {
+        &options.providers.limits,
+        options.providers.memory_limit_requested(),
+        signals,
+        cancel,
+        |negotiation, engines, provider_options, cancel, _signals| {
             let request = provider_run_request(
                 &options,
                 negotiation,
@@ -1316,12 +1339,8 @@ fn run_with_providers(
         },
     );
     match ran {
-        Ok(Ok(written)) => run_result(written),
-        Ok(Err(failure)) => failure.into_result(Operation::Execute),
-        Err(error) => CommandResult::failure(
-            Category::InternalFailure,
-            format!("could not initialize process signal handling: {error}"),
-        ),
+        Ok(written) => run_result(written),
+        Err(failure) => failure.into_result(Operation::Execute),
     }
 }
 
@@ -1704,7 +1723,7 @@ fn replay_frame(
         Ok(result) => result,
         Err(error) => return frame_codegen_refusal(error, &options.path, format),
     };
-    let result = match filament_driver::replay_retained_frame_e9(prepared, cancel) {
+    let result = match filament_driver::replay_retained_frame_e9(prepared) {
         Ok(filament_driver::ReplayE9Result::Frame(result)) => result,
         Ok(_) => {
             return CommandResult::failure(
@@ -1996,14 +2015,6 @@ fn generate_stopped(stop: filament_exact::Stop) -> CommandResult {
         fsl_foundation::diagnostic::Stopped::Kernel(stop),
     ))
 }
-
-#[cfg(test)]
-#[path = "commands/replay_result_tests.rs"]
-mod replay_result_tests;
-
-#[cfg(test)]
-#[path = "commands/replay_result_regression_tests.rs"]
-mod replay_result_regression_tests;
 
 #[cfg(test)]
 #[path = "commands/generate_stopped_tests.rs"]

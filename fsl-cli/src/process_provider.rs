@@ -25,48 +25,26 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
 
-/// Locates the Cargo-built process fixture test target. The classic layout puts
-/// it beside the unit-test executable in `target/<profile>/deps`; the
-/// per-package build-directory layout puts each test target under
-/// `target/<profile>/build/<package>/<hash>/out`, so the sibling hash
-/// directories are searched too. Earlier builds leave their fixtures behind, so
-/// the most recently written one is taken, never the first in directory order.
+/// Locates the Cargo-built process fixture binary. Cargo builds every package binary
+/// beside the profile's `deps` directory for the package's integration tests, so a
+/// unit-test run that includes one has it; `cargo build --bin fsl-cli-process-fixture` also builds it.
 #[cfg(test)]
 pub(crate) fn fixture_executable() -> std::path::PathBuf {
     let executable = std::env::current_exe().expect("test executable");
-    let own_dir = executable
+    let profile_dir = executable
         .parent()
-        .expect("test executable has a directory");
-    let mut directories = vec![own_dir.to_path_buf()];
-    if let Some(package_dir) = own_dir.parent().and_then(Path::parent) {
-        directories.extend(
-            std::fs::read_dir(package_dir)
-                .expect("Cargo package build directory exists")
-                .filter_map(Result::ok)
-                .map(|entry| entry.path().join("out")),
-        );
-    }
-    directories
-        .iter()
-        .filter_map(|directory| std::fs::read_dir(directory).ok())
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            let name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-            (name.starts_with("fsl_cli_process_fixture-")
-                || name.starts_with("fsl-cli-process-fixture-"))
-                && path.extension().is_none_or(|extension| extension == "exe")
-        })
-        .max_by_key(|path| {
-            path.metadata()
-                .and_then(|metadata| metadata.modified())
-                .expect("fixture modification time")
-        })
-        .expect("Cargo-built Rust process fixture executable exists")
+        .and_then(Path::parent)
+        .expect("test executable sits in the profile deps directory");
+    let fixture = profile_dir.join(format!(
+        "fsl-cli-process-fixture{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    assert!(
+        fixture.is_file(),
+        "process fixture binary is built beside the profile deps directory: {}",
+        fixture.display()
+    );
+    fixture
 }
 
 /// Closed FR-331 result values retained before a FSL mapping is available.

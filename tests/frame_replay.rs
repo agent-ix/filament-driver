@@ -315,7 +315,10 @@ impl Fixture {
     }
 
     fn inputs(&self) -> FrameReplayInputs<'_> {
-        let owner = units::RequestOwner::generous();
+        self.inputs_for(&units::RequestOwner::generous())
+    }
+
+    fn inputs_for(&self, owner: &units::RequestOwner) -> FrameReplayInputs<'_> {
         let limits = WitnessDecodeLimits {
             bytes: 100_000,
             values: 100,
@@ -340,8 +343,8 @@ impl Fixture {
                 },
                 function_observation: None,
                 dependencies: vec![],
-                bounds: std::sync::Arc::new(owner.bounds),
-                storage: std::sync::Arc::new(owner.storage),
+                bounds: std::sync::Arc::new(owner.bounds.clone()),
+                storage: std::sync::Arc::new(owner.storage.clone()),
                 stage_limits: BTreeMap::new(),
                 supplied_limits: None,
                 declared_domains: vec![],
@@ -507,7 +510,7 @@ fn driver_frame_dispatch_calls_fsl_and_returns_the_frame_result_family() {
         .driven
         .prepare_frame_replay(fixture.inputs())
         .unwrap();
-    let result = replay_frame_e9(prepared, &Cancel::new());
+    let result = replay_frame_e9(prepared);
     assert!(matches!(
         result,
         Err(fsl_replay::ReplayRefusal::Admission(_))
@@ -518,15 +521,14 @@ fn driver_frame_dispatch_calls_fsl_and_returns_the_frame_result_family() {
 #[test]
 fn frame_dispatch_forwards_the_callers_cancel_owner() {
     let fixture = Fixture::new(false);
+    let owner = units::RequestOwner::generous();
     let frame = fixture
         .driven
-        .prepare_frame_replay(fixture.inputs())
+        .prepare_frame_replay(fixture.inputs_for(&owner))
         .unwrap();
-    // A handle of its own, so only the argument the driver forwards can stop FSL.
-    let caller = Cancel::new();
-    caller.cancel(CancelCause::Requested);
+    owner.cancel.cancel(CancelCause::Requested);
     assert!(matches!(
-        replay_frame_e9(frame, &caller),
+        replay_frame_e9(frame),
         Err(fsl_replay::ReplayRefusal::Request(
             fsl_replay::ReplayRequestRefusal::Stopped(filament_exact::Stop::Cancelled {
                 cause: CancelCause::Requested
@@ -545,12 +547,8 @@ fn state_clause_derivation_stops_on_the_callers_cancel_owner() {
             .expect("Codegen prepares the state-clause source context")
             .prepare_e9()
             .expect("Codegen validates the state-clause preparation");
-    let caller = Cancel::new();
-    caller.cancel(CancelCause::Requested);
-    let derived = filament_driver::derive_state_clause_e9_request(preparation, &caller);
-    if let Err(error) = &derived {
-        eprintln!("GOT {error:?}");
-    }
+    owner.cancel.cancel(CancelCause::Requested);
+    let derived = filament_driver::derive_state_clause_e9_request(preparation);
     assert!(matches!(
         derived,
         Err(cg::replay::state_clause::StateClauseReplayError::Refused(refusal))
@@ -575,7 +573,7 @@ fn driver_state_clause_derivation_preserves_fsl_refusal() {
             .expect("Codegen prepares the state-clause source context")
             .prepare_e9()
             .expect("Codegen validates the state-clause preparation");
-    let derived = filament_driver::derive_state_clause_e9_request(preparation, &owner.cancel);
+    let derived = filament_driver::derive_state_clause_e9_request(preparation);
     let Err(cg::replay::state_clause::StateClauseReplayError::Refused(refusal)) = derived else {
         panic!("FSL derivation refusal must remain typed through Driver");
     };
@@ -595,7 +593,7 @@ fn driver_state_clause_dispatch_calls_fsl_and_preserves_typed_refusal() {
             .with_derived_witness(Ok(None))
             .expect("Codegen finalizes the request with no separating witness");
 
-    let result = filament_driver::replay_state_clause_e9(request, &Cancel::new());
+    let result = filament_driver::replay_state_clause_e9(request);
     assert!(matches!(
         result,
         Err(fsl_replay::ReplayRefusal::Admission(_))

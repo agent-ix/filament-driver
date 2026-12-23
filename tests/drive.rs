@@ -34,7 +34,7 @@ use filament_contract_model::{
 };
 use filament_driver::{
     build_registry, drive, CompileInput, Driven, DriverFault, DriverRefusal, DriverStage, FslCg,
-    GenerationInput, KaniInput, KaniProvider, OutcomeKind, Provider, ProviderItemFailure,
+    GenerationInput, KaniInput, KaniProvider, KaniProviderFailure, OutcomeKind, Provider,
     ProviderItemResult, ProviderLimits, ProviderManifest, ProviderRequest,
     RequirementRecordUnresolvedCause, ScalarExecutionInput, Upstream,
 };
@@ -3762,7 +3762,7 @@ fn provider_trait_run_processes_a_selected_item() {
     assert_eq!(results.items.len(), 1);
     assert!(matches!(
         results.items[0].result,
-        Err(ProviderItemFailure::MissingExecutionLimits)
+        Err(KaniProviderFailure::MissingExecutionLimits)
     ));
 }
 
