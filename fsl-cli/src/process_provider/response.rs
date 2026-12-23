@@ -170,6 +170,7 @@ pub(super) fn retain_fr331_response(
 mod tests {
     use super::*;
     use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
+    use fsl_foundation::exec::{Exec, StorageOwner};
     use fsl_foundation::{setting, Setting};
     use fsl_replay::planner::{read_result_entry, ProviderParty};
     use fsl_replay::{DeclineCode, TerminalValue};
@@ -301,14 +302,15 @@ mod tests {
                     .default_bound()
                     .expect("FSL publishes a default builder-storage bound"),
             );
-            let mut context = fsl_analyze::analyze::document::EvalContext::route_root_with_owner(
-                &bounds, storage,
+            let route_owner = Exec::route_root(
+                &bounds,
+                StorageOwner::new(storage, "storage.builder_bytes"),
             );
             let owner = read_result_entry(
                 &response["results"][0],
                 7,
                 ProviderParty::ThirdParty,
-                context.exec_mut(),
+                &route_owner,
             )
             .expect("the refusal fixture did not stop at its bound")
             .expect("the refusal fixture is valid at the owning FSL boundary");
