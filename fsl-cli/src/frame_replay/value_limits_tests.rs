@@ -9,14 +9,14 @@ use super::decode::value_limits;
 #[trace("FR-026-AC-6")]
 fn replay_value_limit_reader_retains_each_nondefault_counter() {
     let wire = serde_json::json!({
-        "integer_bits": 17,
-        "decimal_digits": 19,
-        "scale_expansion": 23,
-        "text_input_bytes": 29,
-        "text_scalars": 31,
-        "normalized_scalars": 37,
-        "unit_edges": 41,
-        "value_occurrences": 43
+        "integer_bits": "17",
+        "decimal_digits": "19",
+        "scale_expansion": "23",
+        "text_input_bytes": "29",
+        "text_scalars": "31",
+        "normalized_scalars": "37",
+        "unit_edges": "41",
+        "value_occurrences": "43"
     });
 
     assert_eq!(
