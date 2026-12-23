@@ -6,7 +6,7 @@ use filament_exact::{Cancel, CancelCause, Stop};
 use ix_trace_rs::trace;
 
 use super::tests::prepare_real_monitor_with;
-use super::{MonitorPreparationError as Error, MonitorPreparationLimits};
+use crate::monitor::{MonitorPreparationError as Error, MonitorPreparationLimits};
 
 const AMPLE_VALUES: u64 = 1_000_000;
 const AMPLE_STORAGE: u64 = 64 * 1024 * 1024;

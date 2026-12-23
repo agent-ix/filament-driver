@@ -16,16 +16,16 @@ use super::types::build_type_environment_with_lease_owner;
 use super::{MonitorPreparationError as Error, MonitorPreparationLimits};
 
 #[cfg(test)]
-mod tests;
+#[path = "prepare/bound_tests.rs"]
+mod bound_tests;
 #[cfg(test)]
 #[path = "prepare/lease_lifetime_tests.rs"]
 mod lease_lifetime_tests;
 #[cfg(test)]
-#[path = "prepare/bound_tests.rs"]
-mod bound_tests;
-#[cfg(test)]
 #[path = "prepare/scratch_release_tests.rs"]
 mod scratch_release_tests;
+#[cfg(test)]
+mod tests;
 
 /// A complete program plus the driver's retained storage leases for all
 /// preparation allocations that became part of its type, body and layout.
