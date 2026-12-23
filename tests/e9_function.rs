@@ -22,6 +22,9 @@ use fsl_replay_base::bounds::ReplayLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
 
+#[path = "common/units.rs"]
+mod units;
+
 fn identity() -> KaniObligationIdentity {
     let source_span: SourceSpan = serde_json::from_value(json!({
         "start": {"source": {"document": "function-replay", "revision": 1}, "line": 1, "column": 1, "byte_offset": 0},
@@ -108,6 +111,7 @@ fn prepared_function() -> filament_contract_codegen::replay::e9::FunctionReplayR
         unit_edges: u64::MAX,
         value_occurrences: u64::MAX,
     };
+    let owner = units::RequestOwner::new(limits, filament_exact::StorageClass::Workspace, u64::MAX);
     let inputs = ReplayInputs {
         decode_limits: WitnessDecodeLimits {
             bytes: 16_384,
@@ -122,14 +126,8 @@ fn prepared_function() -> filament_contract_codegen::replay::e9::FunctionReplayR
         invocation,
         function_observation: Some(observation),
         dependencies: Vec::new(),
-        bounds: std::sync::Arc::new(filament_exact::Bounds::new(
-            limits,
-            filament_exact::Cancel::new(),
-        )),
-        storage: std::sync::Arc::new(filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Workspace,
-            u64::MAX,
-        )),
+        bounds: std::sync::Arc::new(owner.bounds),
+        storage: std::sync::Arc::new(owner.storage),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         declared_domains: Vec::new(),
@@ -175,7 +173,8 @@ fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
     let result = replay_function_e9(request, &mut output, &cancel);
     assert!(matches!(
         &result,
-        Err(fsl_replay::ReplayRefusal::Cancelled(CancelCause::Requested))
+        Err(fsl_replay::ReplayRefusal::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     assert!(!matches!(&result, Ok(ReplayE9Result::Function(_))));
 

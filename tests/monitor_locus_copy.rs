@@ -13,6 +13,9 @@ use filament_driver::{
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 
+#[path = "common/units.rs"]
+mod units;
+
 #[test]
 #[trace("FR-016-AC-9", "FR-016-AC-10")]
 fn native_axes_share_backing_and_obey_independent_exact_limits() {
@@ -38,7 +41,9 @@ fn native_axes_share_backing_and_obey_independent_exact_limits() {
     };
     let storage = 2 * (1 + 4 * size_of::<Segment>() + 2 + 2 * (size_of::<CheckedNodeId>() + 2))
         + 128 * size_of::<usize>();
+    let owner = units::RequestOwner::generous();
     let limits = MonitorPreparationLimits {
+        value_occurrences: u64::MAX,
         storage: u64::try_from(storage).unwrap(),
     };
     let copied = copy_monitor_locus(
@@ -47,7 +52,7 @@ fn native_axes_share_backing_and_obey_independent_exact_limits() {
         &path,
         Some(&occurrence),
         limits,
-        &Cancel::new(),
+        &owner.cancel,
     )
     .unwrap();
     assert_eq!(copied.storage, limits.storage);
@@ -69,11 +74,11 @@ fn native_axes_share_backing_and_obey_independent_exact_limits() {
                 storage: limits.storage - 1,
                 ..limits
             },
-            &Cancel::new()
+            &owner.cancel
         ),
         Err(MonitorLocusCopyError::Storage { .. })
     ));
-    let none = copy_monitor_locus(&node, &node, &path, None, limits, &Cancel::new()).unwrap();
+    let none = copy_monitor_locus(&node, &node, &path, None, limits, &owner.cancel).unwrap();
     assert_eq!(none.locus.occurrence, None);
     drop((node, child, path, occurrence));
     assert_eq!(
@@ -95,16 +100,19 @@ fn cancellation_wins_before_work_and_storage_reservations() {
         path: Vec::new(),
         ordinal: 0,
     };
-    let cancel = Cancel::new();
-    cancel.cancel(CancelCause::Deadline);
+    let owner = units::RequestOwner::generous();
+    owner.cancel.cancel(CancelCause::Deadline);
     assert!(matches!(
         copy_monitor_locus(
             &node,
             &node,
             &[],
             None,
-            MonitorPreparationLimits { storage: 0 },
-            &cancel
+            MonitorPreparationLimits {
+                value_occurrences: u64::MAX,
+                storage: 0,
+            },
+            &owner.cancel
         ),
         Err(MonitorLocusCopyError::Cancelled(CancelCause::Deadline))
     ));
@@ -125,13 +133,17 @@ fn deep_native_edges_have_no_semantic_depth_cutoff() {
             ordinal,
         });
     }
+    let owner = units::RequestOwner::generous();
     let copied = copy_monitor_locus(
         &child,
         &child,
         &[3, 0],
         None,
-        MonitorPreparationLimits { storage: u64::MAX },
-        &Cancel::new(),
+        MonitorPreparationLimits {
+            value_occurrences: u64::MAX,
+            storage: u64::MAX,
+        },
+        &owner.cancel,
     )
     .unwrap();
     let mut cursor = &copied.locus.node;
@@ -159,8 +171,12 @@ fn scratch_and_retained_bytes_share_the_same_peak_allowance() {
     };
     let retained = 2 * (size_of::<Segment>() + size_of::<CheckedNodeId>());
     let peak = u64::try_from(retained + size_of::<&CheckedNodeId>()).unwrap();
-    let limits = MonitorPreparationLimits { storage: peak };
-    let copied = copy_monitor_locus(&node, &node, &[], None, limits, &Cancel::new()).unwrap();
+    let owner = units::RequestOwner::generous();
+    let limits = MonitorPreparationLimits {
+        value_occurrences: u64::MAX,
+        storage: peak,
+    };
+    let copied = copy_monitor_locus(&node, &node, &[], None, limits, &owner.cancel).unwrap();
     assert_eq!(copied.storage, u64::try_from(retained).unwrap());
     assert!(matches!(
         copy_monitor_locus(
@@ -172,7 +188,7 @@ fn scratch_and_retained_bytes_share_the_same_peak_allowance() {
                 storage: peak - 1,
                 ..limits
             },
-            &Cancel::new()
+            &owner.cancel
         ),
         Err(MonitorLocusCopyError::Storage { .. })
     ));
@@ -205,8 +221,12 @@ fn wide_shared_frontier_pays_geometric_relocation_before_growth() {
         + WIDTH * (size_of::<Segment>() + size_of::<CheckedNodeId>());
     let retained = u64::try_from(2 * per_root).unwrap();
     let peak = retained + u64::try_from(WIDTH * size_of::<&CheckedNodeId>()).unwrap();
-    let limits = MonitorPreparationLimits { storage: peak };
-    let copied = copy_monitor_locus(&node, &node, &[], None, limits, &Cancel::new()).unwrap();
+    let owner = units::RequestOwner::generous();
+    let limits = MonitorPreparationLimits {
+        value_occurrences: u64::MAX,
+        storage: peak,
+    };
+    let copied = copy_monitor_locus(&node, &node, &[], None, limits, &owner.cancel).unwrap();
     assert_eq!(copied.storage, retained);
     assert!(matches!(
         copy_monitor_locus(
@@ -218,7 +238,7 @@ fn wide_shared_frontier_pays_geometric_relocation_before_growth() {
                 storage: peak - 1,
                 ..limits
             },
-            &Cancel::new()
+            &owner.cancel
         ),
         Err(MonitorLocusCopyError::Storage { .. })
     ));

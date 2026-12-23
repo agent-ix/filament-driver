@@ -11,9 +11,12 @@
 use std::sync::Arc;
 
 use filament_driver::{build_linked_providers, build_registry, GenerateDriver, ProviderManifest};
-use filament_exact::{Bounds, Cancel, NodeKey, StorageBudget, StorageClass};
+use filament_exact::{Cancel, NodeKey};
 use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
 use ix_trace_rs::trace;
+
+#[path = "common/units.rs"]
+mod units;
 use serde_json::{json, Value};
 
 /// A linked Kani descriptor that advertises temporal satisfaction.
@@ -340,7 +343,12 @@ fn a_boolean_function_claim_settles_unsupported_with_an_empty_output_directory()
     // The locus is the occurrence `claim_route` resolved for the name.
     let admitted = fsl_command::checked_handoff::compile(&package_directory.path().join("handoff"))
         .expect("the emitted handoff strictly reads back");
-    let rows = command::GeneratePackageRequirementRows::new(admitted.admitted());
+    let owner = units::RequestOwner::generous();
+    let rows = command::GeneratePackageRequirementRows::new(
+        admitted.admitted(),
+        &owner.bounds,
+        &owner.storage,
+    );
     let command::ClaimRoute::FunctionClause(claim) = rows
         .claim_route(
             "Small",
@@ -519,9 +527,14 @@ fn a_temporal_clause_under_the_scalar_claim_form_settles_unsupported_without_art
     let registry = linked.registry();
     let admitted = fsl_command::checked_handoff::compile(&directory.path().join("handoff"))
         .expect("the emitted handoff strictly reads back");
-    let claim = command::GeneratePackageRequirementRows::new(admitted.admitted())
-        .claim_context("Unused")
-        .expect("the requested claim resolves in the selected package");
+    let owner = units::RequestOwner::generous();
+    let claim = command::GeneratePackageRequirementRows::new(
+        admitted.admitted(),
+        &owner.bounds,
+        &owner.storage,
+    )
+    .claim_context("Unused")
+    .expect("the requested claim resolves in the selected package");
     let expected_node = bounded_node_text(claim.occurrence().node());
 
     let path = request_path(
@@ -612,18 +625,21 @@ fn empty_candidate_settlement_retains_the_authenticated_claim_occurrence() {
 fn unused_claim_locus(directory: &std::path::Path) -> String {
     let admitted = fsl_command::checked_handoff::compile(&directory.join("handoff"))
         .expect("the emitted handoff strictly reads back");
-    let occurrence = command::GeneratePackageRequirementRows::new(admitted.admitted())
-        .claim_context("Unused")
-        .expect("the requested claim resolves in the selected package")
-        .occurrence();
+    let owner = units::RequestOwner::generous();
+    let rows = command::GeneratePackageRequirementRows::new(
+        admitted.admitted(),
+        &owner.bounds,
+        &owner.storage,
+    )
+    .claim_context("Unused")
+    .expect("the requested claim resolves in the selected package");
+    let occurrence = rows.occurrence();
     bounded_occurrence_text(occurrence)
 }
 
 fn bounded_node_text(node: &NodeKey) -> String {
-    let cancel = Cancel::new();
-    let bounds = Bounds::new(fsl_foundation::setting::default_value_limits(), cancel);
-    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
-    fsl_foundation::node_wire::node_key_to_json(node, &bounds, &storage)
+    let owner = units::RequestOwner::generous();
+    fsl_foundation::node_wire::node_key_to_json(node, &owner.bounds, &owner.storage)
         .expect("the fixture node fits its owner")
         .to_string()
 }

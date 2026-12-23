@@ -13,6 +13,7 @@ use filament_driver::{
     ReplayE9Result,
 };
 use filament_exact::Cancel;
+use fsl_foundation::exec::{Exec, StorageOwner};
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
@@ -21,6 +22,9 @@ use fsl_replay_spine::spine::DependencyInput;
 use fsl_semantics_model::model::observation::{AnchorKind, SelectedAnchor};
 use ix_trace_rs::trace;
 use serde_json::json;
+
+#[path = "common/units.rs"]
+mod units;
 
 fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
     let source = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel M = \"driver/model\";\ninvariant Positive using v on M::Base at current { self.balance >= 1 }\n";
@@ -46,7 +50,10 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
     })
     .to_string()
     .into_bytes();
-    let packages = fsl_model_intake::package_input([domain.as_slice()]).unwrap();
+    let owner = units::RequestOwner::generous();
+    let bounds = std::sync::Arc::new(owner.bounds);
+    let storage = std::sync::Arc::new(owner.storage);
+    let packages = fsl_model_intake::package_input([domain.as_slice()], &bounds, &storage).unwrap();
     let driven = drive(
         &FslCg,
         CompileInput {
@@ -56,7 +63,7 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
             package_name: "invariant",
             packages: &packages,
             limits: SpineLimits::default(),
-            cancel: Cancel::new(),
+            cancel: owner.cancel.clone(),
         },
         &build_registry(&[]).unwrap(),
         None,
@@ -64,16 +71,24 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
     )
     .unwrap();
     let clause_name = fsl_replay_base::outcome::call_site_refusal::ClauseName(
-        filament_exact::Identifier::new("Positive").unwrap(),
+        filament_exact::Identifier::construct("Positive".to_owned(), &bounds, &storage).unwrap(),
     );
+    let exec = Exec::route_root(
+        &bounds,
+        StorageOwner::new((*storage).clone(), "storage.work"),
+    );
+    let clocks = fsl_replay_spine::spine::RequestClocks::default();
     let located = CallSiteContext::new()
         .call_site::<fsl_package_write::UseEmissionBudget, _>(
             SourceIdentity::new("driver", "invariant"),
             CallSiteUnit::new("invariant", "invariant", source),
-            &packages,
-            &DependencyInput::default(),
-            &Default::default(),
+            fsl_replay_spine::spine::call_site::CallSiteInputs {
+                packages: &packages,
+                dependencies: &DependencyInput::default(),
+                clocks: &clocks,
+            },
             &clause_name,
+            &exec,
         )
         .unwrap();
     let checked = driven.checked();
@@ -85,7 +100,7 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
         .enumerate()
         .find(|(index, _)| {
             let id = checked.structural_key_at(*index).unwrap();
-            keys.key(id).unwrap() == located.site.node
+            keys.key(id, &bounds, &storage).unwrap() == located.site.node
         })
         .map(|(_, node)| node.node_id.clone())
         .unwrap();
@@ -107,6 +122,8 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
         u32::try_from(located.site.occurrence.origin().ordinal()).unwrap(),
     );
     let replay = StateClauseReplay::new_invariant(cg::InvariantReplayInputs {
+        bounds: &bounds,
+        storage: &storage,
         run: cg::ReplayInputs {
             decode_limits: cg::WitnessDecodeLimits {
                 bytes: 100_000,
@@ -126,14 +143,8 @@ fn invariant_fixture() -> cg::replay::e9::StateClauseReplayRequest {
             },
             function_observation: None,
             dependencies: Vec::new(),
-            bounds: std::sync::Arc::new(filament_exact::Bounds::new(
-                fsl_foundation::setting::default_value_limits(),
-                filament_exact::Cancel::new(),
-            )),
-            storage: std::sync::Arc::new(filament_exact::StorageBudget::new(
-                filament_exact::StorageClass::Workspace,
-                u64::MAX,
-            )),
+            bounds: bounds.clone(),
+            storage: storage.clone(),
             stage_limits: BTreeMap::new(),
             supplied_limits: None,
             declared_domains: Vec::new(),

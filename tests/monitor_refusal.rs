@@ -11,7 +11,6 @@ use filament_contract_model::{
 use filament_driver::monitor_refusal::{
     target_mismatch_at, unsupported_at, MonitorLocusErrorCode, TargetPremise,
 };
-use filament_exact::Cancel;
 use filament_exact::{Integer, Rational};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
@@ -24,6 +23,9 @@ use ix_trace_rs::trace;
 
 #[path = "common/dependency_fixtures.rs"]
 mod dependency_fixtures;
+
+#[path = "common/units.rs"]
+mod units;
 
 // These ordinary functions only supply admitted diagnostic data. They are
 // neither a temporal algorithm nor evidence of monitor preparation/build.
@@ -118,9 +120,9 @@ fn fixture() -> Fixture {
     let model: serde_json::Value = serde_json::from_slice(&document).unwrap();
     let identity = model["package"]["identity"].as_str().unwrap();
     let text = SOURCE.replace("agent-ix/config-version", identity);
-    let packages = package_input([document.as_slice()]).unwrap();
+    let owner = units::RequestOwner::generous();
+    let packages = package_input([document.as_slice()], &owner.bounds, &owner.storage).unwrap();
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
     let parsed = parse(
         &ParseRequest {
             source: &SourceIdentity::new("agent-ix", "monitor-diagnostic"),
@@ -128,13 +130,19 @@ fn fixture() -> Fixture {
             bytes: text.as_bytes(),
         },
         limits.source,
-        &cancel,
+        &owner.cancel,
     )
     .unwrap()
     .into_value();
-    let selected = select(&parsed, &packages, limits.model, &cancel)
-        .unwrap()
-        .into_value();
+    let selected = select(
+        &parsed,
+        &packages,
+        limits.model,
+        &owner.bounds,
+        &owner.storage,
+    )
+    .unwrap()
+    .into_value();
     let checked = check::<fsl_package_write::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
@@ -142,12 +150,13 @@ fn fixture() -> Fixture {
             &selected,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &owner.bounds,
+            &owner.storage,
         ),
     )
     .unwrap()
     .into_value();
-    let base = fsl_replay_engine::spine::package(&checked, limits.package, &cancel)
+    let base = fsl_replay_engine::spine::package(&checked, limits.package, &owner.cancel)
         .unwrap()
         .into_value();
     let mut evidence = base.evidence().clone();
@@ -176,6 +185,20 @@ fn fixture() -> Fixture {
         .collect::<Vec<_>>();
     assert_eq!(operators.len(), 1);
     let buffers = [(operators[0].0, 7)];
+    let max_event_rate = Rational::from_parts(
+        &Integer::from(2_u64),
+        &Integer::one(),
+        &owner.bounds,
+        &owner.storage,
+    )
+    .unwrap();
+    let uncertainty = Rational::from_parts(
+        &Integer::one(),
+        &Integer::from(2_u64),
+        &owner.bounds,
+        &owner.storage,
+    )
+    .unwrap();
     let emission = emit_monitor_plan_over(
         base.emission(),
         LibraryName::new("agent-ix/monitor-diagnostic").unwrap(),
@@ -186,8 +209,8 @@ fn fixture() -> Fixture {
             counter: "diagnostic-counter",
             counter_width_bits: 16,
             max_reading_gap: 100,
-            max_event_rate: &Rational::from_integer(Integer::from(2_u64)),
-            uncertainty: &Rational::new(Integer::one(), Integer::from(2_u64)).unwrap(),
+            max_event_rate: &max_event_rate,
+            uncertainty: &uncertainty,
             buffers: &buffers,
             tick_unit: "ms",
             activation_capacity: 3,
@@ -206,6 +229,8 @@ fn fixture() -> Fixture {
         },
         V2ReadLimits::bounded(1 << 24),
         limits.package.emit(),
+        &owner.bounds,
+        &owner.storage,
     )
     .expect("the public FSL writer emits the checked diagnostic root");
     let package = admit(&emission, &evidence);
@@ -586,8 +611,11 @@ fn bounded_copy_preserves_actual_resolved_target_axes() {
         &actual.locus.structural_key,
         &actual.locus.body_path,
         actual.locus.occurrence.as_ref(),
-        MonitorPreparationLimits { storage: u64::MAX },
-        &Cancel::new(),
+        MonitorPreparationLimits {
+            value_occurrences: u64::MAX,
+            storage: u64::MAX,
+        },
+        &units::RequestOwner::generous().cancel,
     )
     .unwrap();
     assert_eq!(copied.locus, actual.locus);

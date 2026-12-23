@@ -356,11 +356,12 @@ fn hosted_composition_preserves_public_vector_and_refusal_oracles_for_source_and
                         json!({"code":refusal.code(),"cause":refusal.cause(),"pointer":refusal.pointer()}),
                         oracle
                     );
+                    let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().unwrap();
                     let original = fsl_command::command::with_analyze_execution(
                         &path,
                         RunLimits::default(),
                         &CommandLimits::analyze(),
-                        &filament_driver::AnalyzeNegotiation::fsl().unwrap(),
+                        &mut negotiation,
                         filament_driver::run_engines(Vec::new()).unwrap(),
                         &ProviderOptions::default(),
                         &Cancel::new(),
@@ -473,7 +474,7 @@ fn hosted_composition_forwards_selection_read_budget_native_limits_and_cancellat
                 request_index: 0,
                 settlement: &bounded_bytes,
                 read_limits: &read_limits,
-                budget: fsl_replay_planner::planner::Budget { max_work: 0 },
+                budget: fsl_replay_planner::planner::Budget { max_steps: 0 },
             })
             .unwrap();
         assert_eq!(result.value.as_str(), "incomplete");
