@@ -59,7 +59,10 @@ fn complete_preparation_retains_cross_phase_leases_until_monitor_drop() {
             &cancel,
         )
         .expect("runtime monitor build retains the prepared owner");
-    assert!(owner.upgrade().is_some(), "the built monitor owns its leases");
+    assert!(
+        owner.upgrade().is_some(),
+        "the built monitor owns its leases"
+    );
     drop(monitor);
     assert!(
         owner.upgrade().is_none(),

@@ -836,8 +836,10 @@ fn package_item_stopped_settlement(
     request_index: usize,
     item: &GenerateRequestItem,
 ) -> GenerateSettlement {
+    if let GeneratePackageItemError::Stopped(record) = &error {
+        return driver_refusal_settlement(DriverRefusal::PackageItemStopped(record.clone()));
+    }
     let stop = match &error {
-        GeneratePackageItemError::Stopped(stop) => Some(stop),
         GeneratePackageItemError::NativeJoin { failure, .. } => failure.stop(),
         GeneratePackageItemError::FunctionClauseUnread {
             native_join: Some(failure),
@@ -1742,6 +1744,24 @@ mod generation_error_tests {
             GenerateItemResult::Incomplete,
             "resource_exhausted",
         );
+    }
+
+    #[test]
+    fn a_package_item_stop_record_settles_incomplete_with_its_catalog_code() {
+        use fsl_foundation::stop_record::StopRecord;
+        let fixture = fixture();
+        let limit = StopRecord::search_limit("expansion.max_candidates", 4, 9);
+        let interrupted = StopRecord::interruption(CancelCause::Requested);
+        for (record, code) in [(limit, "stage_limit_exceeded"), (interrupted, "cancelled")] {
+            let settlement = package_item_stopped_settlement(
+                GeneratePackageItemError::Stopped(record),
+                0,
+                &fixture.request,
+            );
+            assert_eq!(settlement.result(), GenerateItemResult::Incomplete);
+            let rendered = format!("{settlement:?}");
+            assert!(rendered.contains(code), "{rendered}");
+        }
     }
 
     #[test]

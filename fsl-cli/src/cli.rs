@@ -1520,6 +1520,7 @@ fn lifecycle_result_with(
 /// `<request_index> <claim_name> <record label>` and the record's cause or
 /// proof basis when it has one, the composition lines of a natively settled
 /// composition item, then the document category.
+#[implements("FR-865-AC-26")]
 fn analyze_text(document: &serde_json::Value, category: Category) -> String {
     let mut text = String::new();
     let items = document["items"].as_array().map_or(&[][..], Vec::as_slice);
@@ -1567,6 +1568,15 @@ fn analyze_text(document: &serde_json::Value, category: Category) -> String {
         text.push('\n');
         for diagnostic in item["diagnostics"].as_array().into_iter().flatten() {
             if let Some(line) = unusable_counterexample_line(diagnostic) {
+                text.push_str(&line);
+                text.push('\n');
+            }
+        }
+        if item["request"]["kind"] != "composition" {
+            for line in fsl_inspect::counterexample_lines(&item["counterexample"])
+                .into_iter()
+                .flatten()
+            {
                 text.push_str(&line);
                 text.push('\n');
             }

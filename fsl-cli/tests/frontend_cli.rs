@@ -620,8 +620,8 @@ fn refinement_transfer_run_preserves_the_owner_selection_refusal() {
 #[trace("TC-1262", "FR-287-AC-9")]
 #[test]
 fn request_paths_are_independent_and_documents_equal_the_actual_producers() {
-    use filament_driver::{ExecutionEngine, ExecutionRequest, ObjectEnvironment, execute};
-    use fsl_command::command::{PreparedRun, prepare_run};
+    use filament_driver::{execute, ExecutionEngine, ExecutionRequest, ObjectEnvironment};
+    use fsl_command::command::{prepare_run, PreparedRun};
     let fixtures = std::path::Path::new(RUN_REQUEST)
         .parent()
         .expect("fixture directory");
@@ -765,7 +765,7 @@ fn request_byte_options_reach_owner_limits_and_compile_accepts_none() {
 #[trace("TC-1262", "FR-287-AC-9")]
 #[test]
 fn clause_requests_use_the_core_monitor_document_and_never_ignore_configured_providers() {
-    use fsl_command::command::{PreparedRun, prepare_run};
+    use fsl_command::command::{prepare_run, PreparedRun};
     use fsl_replay::{OutcomeDocument, OutcomeStage};
     use fsl_replay_spine::spine::ClauseRunSelection;
     let directory =
@@ -3377,7 +3377,7 @@ fn unsupported_result_refuses_during_check() {
 /// This models an IR producer that can express a signature the source checker refuses.
 fn population_sequence_package(directory: &std::path::Path, models: &serde_json::Value) {
     use fsl_package_base::wire_id::write_operand_rows;
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
 
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -3428,7 +3428,7 @@ function hasFleet using v(fleet: Population<M::Thing>[1]): Boolean pure { true }
 #[trace("TC-1705", "FR-650-AC-6")]
 #[test]
 fn unsupported_package_result_refuses_at_call() {
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
 
     let directory = tempfile::tempdir().expect("a request folder");
     let models = json!([{"format": "semantic-ir/2.0.0", "source": {"file": POPULATION_MODEL,
@@ -3468,7 +3468,7 @@ fn unsupported_package_result_refuses_at_call() {
 /// rendered by the core library from the same document the CLI writes, with
 /// the header operation replaced by the invoked command `run`.
 fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
-    use fsl_command::command::{PreparedRun, prepare_run};
+    use fsl_command::command::{prepare_run, PreparedRun};
     use fsl_replay::{OutcomeDocument, OutcomeStage};
     use fsl_replay_spine::spine::ClauseRunSelection;
     let mut negotiation = filament_driver::AnalyzeNegotiation::fsl().expect("negotiation");
@@ -3512,7 +3512,7 @@ fn core_clause_text_as_run(request_path: &std::path::Path) -> String {
 fn core_check_text(source_path: &str) -> String {
     use fsl_replay::OutcomeDocument;
     use fsl_replay_base::limits::spine_limits::SpineLimits;
-    use fsl_replay_spine::spine::{DependencyInput, ParseRequest, check, parse, select};
+    use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest};
     let bytes = std::fs::read(source_path).expect("the check source");
     let source = fsl_foundation::SourceIdentity::new("filament", source_path);
     let limits = SpineLimits::default();
@@ -5511,4 +5511,85 @@ fn hybrid_process_refuses_nontrusted_plugin_certification() {
             b"shutdown"
         );
     }
+}
+
+const REVIEW_MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    domain \"example/review\";\n\
+    enum Status { Planned, Ready, Blocked, InReview }\n\
+    object Change identity (id) {\n\
+      id: Int[0, 9];\n\
+      status: Status;\n\
+      operation to_blocked(): Boolean modifies self.status;\n\
+      operation to_review(): Boolean modifies self.status;\n\
+    }\n\
+    population changes: Change;\n";
+
+const REVIEW_PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    profile values = \"filament.value.complete/v1\";\n\
+    profile paths = \"filament.temporal.infinite-trace/v1\";\n\
+    model R = \"example/review\";\n\
+    pre CanBlock using values on R::Change::to_blocked { self.status = R::Status::Planned }\n\
+    post Blocks using values on R::Change::to_blocked { self.status = R::Status::Blocked }\n\
+    pre CanReview using values on R::Change::to_review { self.status = R::Status::Blocked }\n\
+    post Reviews using values on R::Change::to_review { self.status = R::Status::InReview }\n\
+    temporal NeverInReview using paths over (c: R::Change) clock \"model-steps\" on origin {\n\
+      always holds(c.status != R::Status::InReview)\n\
+    }\n";
+
+const REVIEW_START: &str = r#"{
+  "format": "filament.state.snapshot/v1",
+  "identity": {"authority": "agent-ix", "identity": "test:review:start"},
+  "model": {"identity": "example/review"},
+  "observation": "current",
+  "anchor": {"kind": "initialization", "name": "start"},
+  "populations": [{
+    "population": "ix://example/review/changes",
+    "complete": true,
+    "objects": [{
+      "key": "c1",
+      "type": "ix://example/review/Change",
+      "fields": {"id": {"integer": "1"}, "status": {"variant": {"type": "ix://example/review/Status", "case": "Planned"}}}
+    }]
+  }]
+}"#;
+
+/// The text of a refuted `fsl prove` claim lists the counterexample steps:
+/// the enum cases by name, `Blocked` before `InReview`.
+#[trace("FR-865-AC-26")]
+#[test]
+fn prove_text_of_a_refuted_claim_lists_the_counterexample_steps() {
+    let directory =
+        TestDirectory(std::env::temp_dir().join(format!("fsl-prove-steps-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&directory.0);
+    std::fs::create_dir_all(&directory.0).expect("a request folder");
+    let dir = &directory.0;
+    std::fs::write(dir.join("model.fsl"), REVIEW_MODEL).expect("model");
+    std::fs::write(dir.join("program.fsl"), REVIEW_PROGRAM).expect("program");
+    std::fs::write(dir.join("start.json"), REVIEW_START).expect("start state");
+    let source = |file: &str| {
+        serde_json::json!({"file": file, "authority": "agent-ix",
+            "identity": format!("test:review:{file}"), "document": file, "formal_revision": 1})
+    };
+    let request = serde_json::json!({"format": "native-prove/1", "request": {
+        "models": [{"format": "native-model-unit/1", "source": source("model.fsl")}],
+        "documents": [{"file": "start.json"}],
+        "program": {"source": source("program.fsl")},
+        "items": [{"claim": "NeverInReview"}]}});
+    let path = dir.join("prove.json");
+    std::fs::write(&path, request.to_string()).expect("request");
+    let output = Command::new(FSL)
+        .arg("prove")
+        .arg(&path)
+        .args(["--format", "text"])
+        .output()
+        .expect("run fsl prove");
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(text.contains("NeverInReview refuted"), "{text}");
+    let steps = text
+        .find("counterexample:")
+        .map(|at| &text[at..])
+        .unwrap_or_else(|| panic!("{text}"));
+    let blocked = steps.find("Blocked").unwrap_or_else(|| panic!("{text}"));
+    let review = steps.find("InReview").unwrap_or_else(|| panic!("{text}"));
+    assert!(blocked < review, "{text}");
 }

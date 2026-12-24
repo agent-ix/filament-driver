@@ -155,6 +155,31 @@ fn fsl_lifecycle_and_binding_stops_keep_their_stage_and_native_cause() {
     assert!(bindings.to_string().contains("needed: Exact(9)"));
 }
 
+#[trace("FR-001-AC-22")]
+#[test]
+fn package_item_stop_records_keep_code_kind_category_and_stage() {
+    use filament_exact::CancelCause;
+    use fsl_foundation::stop_record::StopRecord;
+
+    let limit = DriverRefusal::PackageItemStopped(StopRecord::search_limit(
+        "expansion.max_candidates",
+        4,
+        9,
+    ));
+    assert_eq!(limit.code(), "stage_limit_exceeded");
+    assert_eq!(limit.kind(), OutcomeKind::Limit);
+    assert_eq!(limit.fsl_category(), Some(Category::Incomplete));
+    assert_eq!(limit.stage(), DriverStage::Generation);
+
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let interrupted = DriverRefusal::PackageItemStopped(StopRecord::interruption(cause));
+        assert_eq!(interrupted.code(), "cancelled");
+        assert_eq!(interrupted.kind(), OutcomeKind::Cancelled);
+        assert_eq!(interrupted.fsl_category(), Some(Category::Incomplete));
+        assert_eq!(interrupted.stage(), DriverStage::Generation);
+    }
+}
+
 #[trace("FR-001-AC-5")]
 #[test]
 fn current_owner_boundary_extension_keeps_native_code_and_cause() {

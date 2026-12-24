@@ -18,6 +18,7 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_foundation::{BackendId, Code, EmptyBackendIdentity};
 use fsl_package_read::export::ExportRefusal;
 use fsl_replay_base::outcome::spine_stage::SpineStage;
@@ -143,6 +144,9 @@ pub enum DriverRefusal {
     /// E7: bounded Contract IR lowering stopped with its original owner record.
     #[error("IR contract lowering stopped: {0:?}")]
     LoweringStopped(Stop),
+    /// E7: a package item stopped with the common FR-286 stop record.
+    #[error("package item stopped: {0:?}")]
+    PackageItemStopped(StopRecord),
     /// CG generation refused the routed items as a whole.
     #[error("CG generation refused the routed items: {}", generation_message(.0))]
     Generation(RoutedGenerationError),
@@ -587,6 +591,14 @@ impl DriverRefusal {
                 Some(failure.category())
             }
             Self::LoweringStopped(_) => Some(Category::Incomplete),
+            Self::PackageItemStopped(record) => match record_cancel_cause(record) {
+                Some(cause) => {
+                    let failure: StageFailure<fsl_foundation::diagnostic::LimitExceeded> =
+                        StageFailure::Cancelled(cause);
+                    Some(failure.category())
+                }
+                None => Some(Category::Incomplete),
+            },
             Self::PackageRead(failure) => Some(failure.diagnostic().category()),
             Self::Envelope(refusal) => match refusal.as_ref() {
                 EnvelopeRefusal::ScalarPreflightStopped { stop }
@@ -752,6 +764,7 @@ impl DriverRefusal {
             Self::HandoffLimit(_) => Code::StageLimitExceeded.as_str().to_owned(),
             Self::HandoffStopped(stop) => bounded_stop_code(stop).as_str().to_owned(),
             Self::LoweringStopped(stop) => bounded_stop_code(stop).as_str().to_owned(),
+            Self::PackageItemStopped(record) => record_stop_code(record).as_str().to_owned(),
             Self::LoweringLimit { .. } => Code::ResourceExhausted.as_str().to_owned(),
             Self::Generation(error) => generation_code(error).as_str().to_owned(),
             Self::ManifestEncoding(error) if manifest_encoding_exhausted(error) => {
@@ -820,6 +833,7 @@ impl DriverRefusal {
             Self::Generation(_)
             | Self::LoweringLimit { .. }
             | Self::LoweringStopped(_)
+            | Self::PackageItemStopped(_)
             | Self::Fault(DriverFault::UnknownNode { .. } | DriverFault::AmbiguousNode { .. }) => {
                 DriverStage::Generation
             }
@@ -903,6 +917,11 @@ impl DriverRefusal {
                 _ => OutcomeKind::Refused,
             },
             Self::LoweringStopped(stop) => match bounded_stop_code(stop) {
+                Code::Cancelled => OutcomeKind::Cancelled,
+                Code::StageLimitExceeded | Code::ResourceExhausted => OutcomeKind::Limit,
+                _ => OutcomeKind::Refused,
+            },
+            Self::PackageItemStopped(record) => match record_stop_code(record) {
                 Code::Cancelled => OutcomeKind::Cancelled,
                 Code::StageLimitExceeded | Code::ResourceExhausted => OutcomeKind::Limit,
                 _ => OutcomeKind::Refused,
@@ -1111,6 +1130,19 @@ fn package_request_code(error: &PackageRequestError) -> Code {
         | PackageRequestError::Position { .. }
         | PackageRequestError::OrphanContextRoot { .. }
         | PackageRequestError::ReachedClosure { .. } => Code::InvalidRequest,
+    }
+}
+
+fn record_stop_code(record: &StopRecord) -> Code {
+    fsl_replay_base::shared_wire::diagnostic::stop_catalog(record).0
+}
+
+/// The caller cancellation a stop record names, if it records one.
+fn record_cancel_cause(record: &StopRecord) -> Option<CancelCause> {
+    match record.cause {
+        StopCause::Cancelled => Some(CancelCause::Requested),
+        StopCause::Deadline => Some(CancelCause::Deadline),
+        _ => None,
     }
 }
 
