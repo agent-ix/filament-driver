@@ -5512,3 +5512,81 @@ fn hybrid_process_refuses_nontrusted_plugin_certification() {
         );
     }
 }
+
+const REVIEW_MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    domain \"example/review\";\n\
+    enum Status { Planned, Ready, Blocked, InReview }\n\
+    object Change identity (id) {\n\
+      id: Int[0, 9];\n\
+      status: Status;\n\
+      operation to_blocked(): Boolean modifies self.status;\n\
+      operation to_review(): Boolean modifies self.status;\n\
+    }\n\
+    population changes: Change;\n";
+
+const REVIEW_PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    profile values = \"filament.value.complete/v1\";\n\
+    profile paths = \"filament.temporal.infinite-trace/v1\";\n\
+    model R = \"example/review\";\n\
+    pre CanBlock using values on R::Change::to_blocked { self.status = R::Status::Planned }\n\
+    post Blocks using values on R::Change::to_blocked { self.status = R::Status::Blocked }\n\
+    pre CanReview using values on R::Change::to_review { self.status = R::Status::Blocked }\n\
+    post Reviews using values on R::Change::to_review { self.status = R::Status::InReview }\n\
+    temporal NeverInReview using paths over (c: R::Change) clock \"model-steps\" on origin {\n\
+      always holds(c.status != R::Status::InReview)\n\
+    }\n";
+
+const REVIEW_START: &str = r#"{
+  "format": "filament.state.snapshot/v1",
+  "identity": {"authority": "agent-ix", "identity": "test:review:start"},
+  "model": {"identity": "example/review"},
+  "observation": "current",
+  "anchor": {"kind": "initialization", "name": "start"},
+  "populations": [{
+    "population": "ix://example/review/changes",
+    "complete": true,
+    "objects": [{
+      "key": "c1",
+      "type": "ix://example/review/Change",
+      "fields": {"id": {"integer": "1"}, "status": {"variant": {"type": "ix://example/review/Status", "case": "Planned"}}}
+    }]
+  }]
+}"#;
+
+/// The text of a refuted `fsl prove` claim lists the counterexample steps:
+/// the enum cases by name, `Blocked` before `InReview`.
+#[trace("FR-022-AC-2")]
+#[test]
+fn prove_text_of_a_refuted_claim_lists_the_counterexample_steps() {
+    let directory = TestDirectory(
+        std::env::temp_dir().join(format!("fsl-prove-steps-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&directory.0);
+    std::fs::create_dir_all(&directory.0).expect("a request folder");
+    let dir = &directory.0;
+    std::fs::write(dir.join("model.fsl"), REVIEW_MODEL).expect("model");
+    std::fs::write(dir.join("program.fsl"), REVIEW_PROGRAM).expect("program");
+    std::fs::write(dir.join("start.json"), REVIEW_START).expect("start state");
+    let source = |file: &str| {
+        serde_json::json!({"file": file, "authority": "agent-ix",
+            "identity": format!("test:review:{file}"), "document": file, "formal_revision": 1})
+    };
+    let request = serde_json::json!({"format": "native-prove/1", "request": {
+        "models": [{"format": "native-model-unit/1", "source": source("model.fsl")}],
+        "documents": [{"file": "start.json"}],
+        "program": {"source": source("program.fsl")},
+        "items": [{"claim": "NeverInReview"}]}});
+    let path = dir.join("prove.json");
+    std::fs::write(&path, request.to_string()).expect("request");
+    let output = Command::new(FSL)
+        .arg("prove")
+        .arg(&path)
+        .args(["--format", "text"])
+        .output()
+        .expect("run fsl prove");
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(text.contains("NeverInReview refuted"), "{text}");
+    let blocked = text.find("Blocked").unwrap_or_else(|| panic!("{text}"));
+    let review = text.find("InReview").unwrap_or_else(|| panic!("{text}"));
+    assert!(blocked < review, "{text}");
+}

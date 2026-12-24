@@ -1571,6 +1571,15 @@ fn analyze_text(document: &serde_json::Value, category: Category) -> String {
                 text.push('\n');
             }
         }
+        if item["request"]["kind"] != "composition" {
+            for line in fsl_inspect::counterexample_lines(&item["counterexample"])
+                .into_iter()
+                .flatten()
+            {
+                text.push_str(&line);
+                text.push('\n');
+            }
+        }
         for line in crate::composition_text::composition_lines(item, items) {
             text.push_str(&line);
             text.push('\n');
