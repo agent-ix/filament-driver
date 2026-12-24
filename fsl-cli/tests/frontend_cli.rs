@@ -5555,7 +5555,7 @@ const REVIEW_START: &str = r#"{
 
 /// The text of a refuted `fsl prove` claim lists the counterexample steps:
 /// the enum cases by name, `Blocked` before `InReview`.
-#[trace("FR-022-AC-2")]
+#[trace("FR-865-AC-26")]
 #[test]
 fn prove_text_of_a_refuted_claim_lists_the_counterexample_steps() {
     let directory =

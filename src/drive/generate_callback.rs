@@ -1747,6 +1747,24 @@ mod generation_error_tests {
     }
 
     #[test]
+    fn a_package_item_stop_record_settles_incomplete_with_its_catalog_code() {
+        use fsl_foundation::stop_record::StopRecord;
+        let fixture = fixture();
+        let limit = StopRecord::search_limit("expansion.max_candidates", 4, 9);
+        let interrupted = StopRecord::interruption(CancelCause::Requested);
+        for (record, code) in [(limit, "stage_limit_exceeded"), (interrupted, "cancelled")] {
+            let settlement = package_item_stopped_settlement(
+                GeneratePackageItemError::Stopped(record),
+                0,
+                &fixture.request,
+            );
+            assert_eq!(settlement.result(), GenerateItemResult::Incomplete);
+            let rendered = format!("{settlement:?}");
+            assert!(rendered.contains(code), "{rendered}");
+        }
+    }
+
+    #[test]
     fn callback_maps_cancelled_owner_at_a_real_generation_call() {
         let fixture = fixture();
         let calls = Arc::new(AtomicUsize::new(0));
