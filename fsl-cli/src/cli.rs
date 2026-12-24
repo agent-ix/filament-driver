@@ -753,6 +753,16 @@ fn check_fence_inventory(scanned: &Scanned) -> CommandResult {
     ) else {
         return usage();
     };
+    let output = match scanned.value(options::OUTPUT) {
+        Some(value) => match operand(value) {
+            Some(output) => Some(output),
+            None => return usage(),
+        },
+        None => None,
+    };
+    if let Some(output) = output {
+        return commands::check_fences_into_package(root, alias, &modules, &artifacts, output);
+    }
     match command::check_fences(Path::new("."), root, alias, &modules, &artifacts) {
         Ok(result) => {
             let sources = fsl_command::render_sources(result.sources());

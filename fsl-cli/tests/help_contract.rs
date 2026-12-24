@@ -226,6 +226,7 @@ fn verb_help_writes_its_section() {
         "  --root <directory>\n",
         "  --alias <name>\n",
         "  --module-root <directory> (repeatable)\n",
+        "  --output <file>\n",
         "  --model <identity>=<file> (repeatable)\n",
         "  --library <identity>=<file> (repeatable)\n",
         "  --dependent-bytes <bytes>\n",

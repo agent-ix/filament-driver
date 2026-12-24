@@ -148,6 +148,76 @@ fn run_result(result: Result<command::RunResult, Box<command::RunError>>) -> Com
     }
 }
 
+/// `check --fences ... --output <file>`: FSL writes the checked package a later `fsl run`
+/// reads through `program.inventory.package`, from its argument-document form of the command.
+/// The paths are made absolute first because FSL resolves them against the document's own
+/// directory, which is a private scratch directory.
+#[implements("FR-002-AC-34")]
+pub(super) fn check_fences_into_package(
+    root: &str,
+    alias: &str,
+    module_roots: &[&str],
+    artifacts: &[&str],
+    output: &str,
+) -> CommandResult {
+    let refusal = |message: String| CommandResult::failure(Category::InternalFailure, message);
+    let working = match std::env::current_dir() {
+        Ok(working) => working,
+        Err(error) => return refusal(format!("could not read the working directory: {error}")),
+    };
+    let absolute = |path: &str| working.join(path).to_string_lossy().into_owned();
+    let mut argv = vec![
+        "check".to_owned(),
+        "--fences".to_owned(),
+        "--root".to_owned(),
+        absolute(root),
+        "--alias".to_owned(),
+        alias.to_owned(),
+        "--output".to_owned(),
+        absolute(output),
+    ];
+    for module in module_roots {
+        argv.push("--module-root".to_owned());
+        argv.push(absolute(module));
+    }
+    argv.extend(artifacts.iter().map(|artifact| (*artifact).to_owned()));
+    let scratch = std::env::temp_dir().join(format!(
+        "fsl-check-fences-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos())
+    ));
+    if let Err(error) = std::fs::create_dir_all(&scratch) {
+        return refusal(format!("could not create a scratch directory: {error}"));
+    }
+    let request_path = scratch.join("check.json");
+    let written = std::fs::write(
+        &request_path,
+        serde_json::json!({ "argv": argv }).to_string(),
+    );
+    let result = match written {
+        Ok(()) => run_argument_document(&request_path),
+        Err(error) => refusal(format!("could not write the check request: {error}")),
+    };
+    let _ = std::fs::remove_dir_all(&scratch);
+    result
+}
+
+fn run_argument_document(path: &Path) -> CommandResult {
+    let mut negotiation = match filament_driver::AnalyzeNegotiation::fsl() {
+        Ok(negotiation) => negotiation,
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize FSL engine negotiation: {error:?}"),
+            );
+        }
+    };
+    let mut request = command::RunRequest::new(path, &mut negotiation);
+    run_result(command::run(&mut request))
+}
+
 /// Run FSL's checked-package exporter, emit its outcome, and write target
 /// text only after the request assembled successfully.
 #[implements("FR-002-AC-3", "FR-027-AC-1", "FR-004-AC-13")]

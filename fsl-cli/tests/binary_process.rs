@@ -1130,7 +1130,7 @@ fn unlisted_option_refuses_and_names_the_option() {
     for (verb, accepted) in [
         (
             "check",
-            "--markdown, --fences, --root, --alias, --module-root, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
+            "--markdown, --fences, --root, --alias, --module-root, --output, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
         ),
         ("analyze", "--limit, --provider-config, --provider-limit, --example, --format"),
         (
