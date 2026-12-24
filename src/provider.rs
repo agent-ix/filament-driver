@@ -1372,6 +1372,16 @@ mod tests {
         ));
     }
 
+    fn deadline_stop() -> fsl_foundation::stop_record::StopRecord {
+        fsl_foundation::stop_record::StopRecord::from_kernel(
+            filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            },
+            fsl_foundation::stop_record::DEADLINE_SETTING,
+        )
+        .expect("a cancellation is a common stop")
+    }
+
     /// Trace: FSpec-FR-331-AC-77; cancellation remains the same typed incomplete cause.
     #[trace("FSpec-FR-331-AC-77")]
     #[test]
@@ -1379,8 +1389,8 @@ mod tests {
         let request_index = fsl_foundation::RequestIndex::new(8);
         let backend = BackendId::new("kani".to_owned());
         let record = ProviderItemResult::<KaniExecutionEvidence, KaniProviderFailure>::terminal_record_for_value(
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Deadline,
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(deadline_stop()),
             }),
             request_index,
             backend.clone(),
@@ -1389,9 +1399,8 @@ mod tests {
 
         assert!(matches!(
             record.value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Deadline,
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ));
         assert_eq!(record.request_index(), request_index);
         assert_eq!(record.backend(), Some(&backend));

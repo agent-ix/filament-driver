@@ -283,11 +283,13 @@ fn compile_refusal_settlement(
                 None,
                 "FSL source lifecycle refused the generate input",
             );
-            if let Some(limit) = cause.limit {
-                diagnostic = diagnostic.with_details(Some(serde_json::Map::from_iter([
-                    ("setting".to_owned(), serde_json::json!(limit.name)),
-                    ("limit".to_owned(), serde_json::json!(limit.bound)),
-                ])));
+            if let Some(stop) = &cause.stop {
+                if let (Some(setting), Some(bound)) = (stop.setting, stop.bound) {
+                    diagnostic = diagnostic.with_details(Some(serde_json::Map::from_iter([
+                        ("setting".to_owned(), serde_json::json!(setting)),
+                        ("limit".to_owned(), serde_json::json!(bound)),
+                    ])));
+                }
             }
             diagnostic
         })

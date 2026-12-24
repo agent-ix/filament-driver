@@ -836,8 +836,10 @@ fn package_item_stopped_settlement(
     request_index: usize,
     item: &GenerateRequestItem,
 ) -> GenerateSettlement {
+    if let GeneratePackageItemError::Stopped(record) = &error {
+        return driver_refusal_settlement(DriverRefusal::PackageItemStopped(record.clone()));
+    }
     let stop = match &error {
-        GeneratePackageItemError::Stopped(stop) => Some(stop),
         GeneratePackageItemError::NativeJoin { failure, .. } => failure.stop(),
         GeneratePackageItemError::FunctionClauseUnread {
             native_join: Some(failure),

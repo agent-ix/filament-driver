@@ -1981,7 +1981,7 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
         }
         command::GenerateRunFailure::Stopped(stop) => generate_stopped(stop),
         command::GenerateRunFailure::PackageItem(error) => match error {
-            command::GeneratePackageItemError::Stopped(stop) => generate_stopped(stop),
+            command::GeneratePackageItemError::Stopped(record) => generate_stopped_record(&record),
             error => CommandResult::failure(
                 Category::InternalFailure,
                 format!("the generated package item could not be projected: {error}"),
@@ -2016,6 +2016,33 @@ fn generate_stopped(stop: filament_exact::Stop) -> CommandResult {
         Operation::Generate,
         fsl_foundation::diagnostic::Stopped::Kernel(stop),
     ))
+}
+
+/// The incomplete outcome of a package item that stopped with the common stop record.
+fn generate_stopped_record(record: &fsl_foundation::stop_record::StopRecord) -> CommandResult {
+    use fsl_foundation::stop_record::StopCause;
+    let document = match record.cause {
+        StopCause::Cancelled => OutcomeDocument::from_stopped(
+            Operation::Generate,
+            fsl_foundation::diagnostic::Stopped::Cancelled(filament_exact::CancelCause::Requested),
+        ),
+        StopCause::Deadline => OutcomeDocument::from_stopped(
+            Operation::Generate,
+            fsl_foundation::diagnostic::Stopped::Cancelled(filament_exact::CancelCause::Deadline),
+        ),
+        _ => {
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(record);
+            OutcomeDocument::new(Operation::Generate, None, Category::Incomplete).with_diagnostics(
+                vec![OutcomeDiagnostic::new(
+                    Some(cause),
+                    code.as_str(),
+                    None,
+                    "a bounded operation stopped the generated package item",
+                )],
+            )
+        }
+    };
+    CommandResult::document(document)
 }
 
 #[cfg(test)]
