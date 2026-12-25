@@ -697,12 +697,8 @@ fn caller_generation_refusal(
         ("claim".to_owned(), serde_json::json!(item.claim)),
         ("target".to_owned(), serde_json::json!(item.target.as_str())),
         (
-            "occurrence".to_owned(),
-            serde_json::json!(format!("{occurrence:?}")),
-        ),
-        (
-            "typed_stop".to_owned(),
-            serde_json::json!(format!("{refusal:?}")),
+            "reason".to_owned(),
+            serde_json::json!(format!("{refusal:?} at {occurrence:?}")),
         ),
     ])));
     GenerateExecution {
@@ -1697,6 +1693,9 @@ mod generation_error_tests {
         assert_eq!(execution.settlement.result(), expected_result);
         let rendered = format!("{:?}", execution.settlement);
         assert!(rendered.contains(expected_code), "{rendered}");
+        // FSL's outcome schema closes a generate diagnostic's details.
+        assert!(!rendered.contains("typed_stop"), "{rendered}");
+        assert!(rendered.contains("\"reason\""), "{rendered}");
         assert!(
             rendered.contains("inc"),
             "the selected claim is retained: {rendered}"
