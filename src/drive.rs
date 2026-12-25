@@ -385,10 +385,24 @@ mod request_owner_tests {
     }
 }
 
+/// The value bounds of an import and the storage ledger one request shares
+/// across its strict reads and native joins, so it admits both ceilings.
+fn import_owners(
+    imports: &fsl_package_base::V2ReadLimits,
+    cancel: &Cancel,
+) -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+    let (bounds, _) = imports.read_resources(cancel);
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Workspace,
+        imports.storage.saturating_add(imports.read_storage_bytes),
+    );
+    (bounds, storage)
+}
+
 impl RequestOwner {
     #[implements("FR-020-AC-2")]
     fn new(input: &CompileInput<'_>, scalar: Option<ScalarExecutionInput<'_>>) -> Self {
-        let (bounds, import_storage) = input.limits.imports.execution_resources(&input.cancel);
+        let (bounds, import_storage) = import_owners(&input.limits.imports, &input.cancel);
         let scalar_bounds = scalar.map(|scalar| {
             filament_exact::Bounds::new(scalar.call.accounting, input.cancel.clone())
         });
@@ -1770,7 +1784,7 @@ mod lowering_order_tests {
 
     fn owners() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
         let cancel = Cancel::new();
-        SpineLimits::default().imports.execution_resources(&cancel)
+        import_owners(&SpineLimits::default().imports, &cancel)
     }
 
     fn driven_unit() -> Driven<'static> {
