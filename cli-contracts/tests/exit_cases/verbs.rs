@@ -143,7 +143,7 @@ fn inspect_success_comes_from_the_checked_handoff_not_help() -> Result<(), Contr
         &std::fs::read(case.directory().join("compile.json")).expect("fixture"),
     )?;
     request["request"]["handoff"] = json!({"directory":"handoff","package_name":"exit-program",
-        "native_join":{"work_units":100000,"storage":100000}});
+        "native_join":{"storage":100000}});
     write_json(&case, "handoff.json", &request)?;
     outcome(
         &case.run(&["compile", "handoff.json", "--format", "json"])?,

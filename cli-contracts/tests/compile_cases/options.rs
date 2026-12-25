@@ -494,7 +494,7 @@ fn an_output_inside_the_requested_handoff_is_refused_without_partial_artifacts()
     let case = parcel()?;
     let mut input = request(source("parcel.fsl", "parcel"));
     input["request"]["output"] = json!({"package":"handoff/package.json"});
-    input["request"]["handoff"] = json!({"directory":"handoff","package_name":"parcel-contract","native_join":{"work_units":100000,"storage":100000}});
+    input["request"]["handoff"] = json!({"directory":"handoff","package_name":"parcel-contract","native_join":{"storage":100000}});
     write_request(&case, "inputs/conflicting-handoff.json", &input)?;
     let doc = refusal(
         &case.run(&[

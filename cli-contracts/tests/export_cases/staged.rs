@@ -168,7 +168,7 @@ fn checked_package_export_uses_its_selected_source_reference_without_source_fall
         "compile.json",
         &json!({"format":"native-compile/1","request":{
         "models":input["request"]["models"],"program":input["request"]["program"],"output":{"package":"bin.package.json"},
-        "handoff":{"directory":"handoff","package_name":"bin-capacity","native_join":{"work_units":1_000_000,"storage":1_000_000}}}}),
+        "handoff":{"directory":"handoff","package_name":"bin-capacity","native_join":{"storage":1_000_000}}}}),
     )?;
     let compiled = case.run(&["compile", "compile.json", "--format", "json"])?;
     assert_eq!(compiled.0.status.code(), Some(0), "{compiled:?}");

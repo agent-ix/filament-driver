@@ -28,7 +28,7 @@ fn checkpoint_resumption_preserves_trace_positions_deciding_prefix_and_finality(
     );
     let state_bytes = fs::read(&state)?;
     let checkpoint: Value = serde_json::from_slice(&state_bytes)?;
-    assert_eq!(checkpoint["format"], "filament.monitor-state/1");
+    assert_eq!(checkpoint["format"], "filament.monitor-state/2");
     let mut resumed = request();
     resumed["request"]["state"] = json!("checkpoints/load.json");
     case.write("inputs/resumed.json", &serde_json::to_vec(&resumed)?)?;

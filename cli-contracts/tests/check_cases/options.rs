@@ -286,7 +286,6 @@ fn frontend_limits_are_applied_and_distinct_limits_compose() -> Result<(), Contr
         "s1.work_units",
         "s3.input_bytes",
         "s3.nodes",
-        "s3.work_units",
     ] {
         let bound = format!("{setting}=0");
         let value = document(
