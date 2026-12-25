@@ -281,7 +281,8 @@ fn assert_tc018_refused_range_observation(path: &std::path::Path, source_path: &
 fn expected_overflow_check_document(path: &str, bytes: &[u8]) -> Vec<u8> {
     let source = SourceIdentity::new("filament", path);
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
+    let cancel = filament_exact::Cancel::new();
+    let (bounds, storage) = limits.imports.read_resources(&cancel);
     let packages = fsl_model_intake::ModelPackageInput::new();
     let result = parse(
         &ParseRequest {
@@ -293,7 +294,7 @@ fn expected_overflow_check_document(path: &str, bytes: &[u8]) -> Vec<u8> {
         &cancel,
     )
     .and_then(|parsed| {
-        select(parsed.value(), &packages, limits.model, &cancel).and_then(|models| {
+        select(parsed.value(), &packages, limits.model, &bounds, &storage).and_then(|models| {
             check::<fsl_package_write::UseEmissionBudget>(
                 parsed.value(),
                 fsl_replay_spine::spine::UnitCheckOptions::new(
@@ -301,7 +302,8 @@ fn expected_overflow_check_document(path: &str, bytes: &[u8]) -> Vec<u8> {
                     models.value(),
                     &DependencyInput::default(),
                     limits,
-                    &cancel,
+                    &bounds,
+                    &storage,
                 ),
             )
         })
