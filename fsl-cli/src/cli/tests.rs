@@ -278,6 +278,57 @@ fn bounded_frame_stop_keeps_fsl_replay_step_diagnostic() {
     assert_eq!(document.diagnostics()[0].cause(), Some("deadline"));
 }
 
+/// A stop during frame preparation keeps FSL's typed category instead of
+/// becoming an invalid request.
+#[test]
+#[trace("FR-026-AC-6", "FR-026-AC-7")]
+fn frame_preparation_stops_are_incomplete_not_invalid_requests() {
+    use filament_driver::RetainedFrameReplayError;
+    use filament_exact::{CancelCause, Stop};
+    use fsl_foundation::stop_record::StopRecord;
+    use fsl_replay::FrameReplayPreparationRefusal;
+
+    let preparation = |record| {
+        RetainedFrameReplayError::Preparation(Box::new(FrameReplayPreparationRefusal::Stopped(
+            Box::new(record),
+        )))
+    };
+    for (error, cause) in [
+        (
+            preparation(StopRecord::interruption(CancelCause::Deadline)),
+            Some("deadline"),
+        ),
+        (
+            preparation(StopRecord::interruption(CancelCause::Requested)),
+            Some("requested"),
+        ),
+        (
+            preparation(StopRecord::search_limit("expansion.max_candidates", 4, 9)),
+            None,
+        ),
+        (
+            RetainedFrameReplayError::Envelope(fsl_replay_base::witness::WitnessRefusal::Stopped(
+                Stop::Cancelled {
+                    cause: CancelCause::Deadline,
+                },
+            )),
+            Some("deadline"),
+        ),
+    ] {
+        let refusal = super::commands::frame_codegen_refusal(
+            error,
+            Path::new("request.json"),
+            OutputFormat::Json,
+        );
+        let document = refusal.document.expect("typed stop becomes FSL document");
+        assert_eq!(document.category(), super::Category::Incomplete);
+        assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S8));
+        if cause.is_some() {
+            assert_eq!(document.diagnostics()[0].cause(), cause);
+        }
+    }
+}
+
 #[test]
 #[trace("FR-026-AC-6", "FR-026-AC-7")]
 fn bounded_frame_leaf_stop_keeps_typed_fsl_replay_diagnostic() {

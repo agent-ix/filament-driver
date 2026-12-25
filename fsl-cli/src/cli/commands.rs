@@ -1649,6 +1649,11 @@ fn replay_frame(
 ) -> CommandResult {
     let mut caller = fsl_replay::CallerLimits::default();
     for (setting, value) in options.limits.values() {
+        // The command's deadline guard already enforces this setting; FSL's
+        // replay limits hold no field for it.
+        if *setting == fsl_foundation::Setting::EvaluationDeadlineMs {
+            continue;
+        }
         if let Some(bound) = fsl_foundation::setting::value_limit_field(&mut caller.value, *setting)
         {
             *bound = *value;
@@ -1813,7 +1818,7 @@ fn replay_cancel_refusal(cause: filament_exact::CancelCause) -> fsl_replay::Repl
 }
 
 #[implements("FR-026-AC-6", "FR-026-AC-7")]
-fn frame_codegen_refusal(
+pub(super) fn frame_codegen_refusal(
     error: filament_driver::RetainedFrameReplayError,
     path: &Path,
     format: OutputFormat,
@@ -1836,16 +1841,28 @@ fn frame_codegen_refusal(
             format,
         );
     }
-    let cancelled = match &error {
-        filament_driver::RetainedFrameReplayError::Cancelled(cause) => Some(*cause),
-        filament_driver::RetainedFrameReplayError::Preparation(_) => None,
+    let message = error.to_string();
+    // A stop keeps FSL's typed cancellation, deadline or limit category.
+    let stopped = match error {
+        filament_driver::RetainedFrameReplayError::Cancelled(cause) => {
+            Some(replay_cancel_refusal(cause))
+        }
+        filament_driver::RetainedFrameReplayError::Preparation(refusal) => match *refusal {
+            fsl_replay::FrameReplayPreparationRefusal::Stopped(record) => {
+                Some(fsl_replay::ReplayRefusal::Stopped(record))
+            }
+            _ => None,
+        },
+        filament_driver::RetainedFrameReplayError::Envelope(
+            fsl_replay_base::witness::WitnessRefusal::Stopped(stop),
+        ) => Some(fsl_replay::ReplayRefusal::ValueMaterialization(stop)),
         _ => None,
     };
-    if let Some(cause) = cancelled {
-        return frame_native_refusal(&replay_cancel_refusal(cause), path, format);
+    if let Some(refusal) = stopped {
+        return frame_native_refusal(&refusal, path, format);
     }
     with_format(
-        CommandResult::input_refusal(Operation::Replay, error.to_string()),
+        CommandResult::input_refusal(Operation::Replay, message),
         format,
     )
 }
@@ -1871,12 +1888,14 @@ pub(super) fn generate(options: &GenerateOptions, format: OutputFormat) -> Comma
     };
     let path = options.path.clone();
     let output = options.output.clone();
+    let value_limits = options.limits.value_limits();
     let ran = with_started_generation_providers(
         config,
         &options.providers,
         move |descriptors, manifests, cancel| {
             let linked = generation_providers(descriptors, manifests)?;
-            let mut executor = filament_driver::GenerateDriver::new(linked.registry(), &caller);
+            let mut executor = filament_driver::GenerateDriver::new(linked.registry(), &caller)
+                .with_value_limits(value_limits);
             Ok(command::generate_from_path(
                 &path,
                 output.as_deref(),
