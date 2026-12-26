@@ -5718,23 +5718,24 @@ fn hybrid_process_refuses_nontrusted_plugin_certification() {
 const REVIEW_MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
     domain \"example/review\";\n\
     enum Status { Planned, Ready, Blocked, InReview }\n\
-    object Change identity (id) {\n\
+    enum Image { First, Second }\n\
+    object Incident identity (id) {\n\
       id: Int[0, 9];\n\
       status: Status;\n\
       operation to_blocked(): Boolean modifies self.status;\n\
-      operation to_review(): Boolean modifies self.status;\n\
+      operation retest(image: Image, passes: Boolean): Boolean modifies self.status;\n\
     }\n\
-    population changes: Change;\n";
+    population changes: Incident;\n";
 
 const REVIEW_PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile values = \"filament.value.complete/v1\";\n\
     profile paths = \"filament.temporal.infinite-trace/v1\";\n\
     model R = \"example/review\";\n\
-    pre CanBlock using values on R::Change::to_blocked { self.status = R::Status::Planned }\n\
-    post Blocks using values on R::Change::to_blocked { self.status = R::Status::Blocked }\n\
-    pre CanReview using values on R::Change::to_review { self.status = R::Status::Blocked }\n\
-    post Reviews using values on R::Change::to_review { self.status = R::Status::InReview }\n\
-    temporal NeverInReview using paths over (c: R::Change) clock \"model-steps\" on origin {\n\
+    pre CanBlock using values on R::Incident::to_blocked { self.status = R::Status::Planned }\n\
+    post Blocks using values on R::Incident::to_blocked { self.status = R::Status::Blocked }\n\
+    pre CanReview using values on R::Incident::retest { self.status = R::Status::Blocked and image = R::Image::First and passes }\n\
+    post Reviews using values on R::Incident::retest { self.status = R::Status::InReview }\n\
+    temporal NeverInReview using paths over (c: R::Incident) clock \"model-steps\" on origin {\n\
       always holds(c.status != R::Status::InReview)\n\
     }\n";
 
@@ -5748,23 +5749,30 @@ const REVIEW_START: &str = r#"{
     "population": "ix://example/review/changes",
     "complete": true,
     "objects": [{
-      "key": "c1",
-      "type": "ix://example/review/Change",
+      "key": "incident",
+      "type": "ix://example/review/Incident",
       "fields": {"id": {"integer": "1"}, "status": {"variant": {"type": "ix://example/review/Status", "case": "Planned"}}}
     }]
   }]
 }"#;
 
-/// The text of a refuted `fsl prove` claim lists the counterexample steps:
-/// the enum cases by name, `Blocked` before `InReview`.
-#[trace("FR-865-AC-26")]
+/// Prove text keeps counterexample step order and checked parameter names.
+#[trace("FR-865-AC-26", "FR-865-AC-27")]
 #[test]
 fn prove_text_of_a_refuted_claim_lists_the_counterexample_steps() {
-    let directory =
-        TestDirectory(std::env::temp_dir().join(format!("fsl-prove-steps-{}", std::process::id())));
-    let _ = std::fs::remove_dir_all(&directory.0);
-    std::fs::create_dir_all(&directory.0).expect("a request folder");
-    let dir = &directory.0;
+    assert_named_counterexample_steps("prove");
+}
+
+/// Analyze text uses the checked names from the analysis result.
+#[trace("FR-865-AC-27")]
+#[test]
+fn analyze_text_of_a_refuted_claim_names_counterexample_arguments() {
+    assert_named_counterexample_steps("analyze");
+}
+
+fn assert_named_counterexample_steps(verb: &str) {
+    let directory = tempfile::tempdir().expect("a request folder");
+    let dir = directory.path();
     std::fs::write(dir.join("model.fsl"), REVIEW_MODEL).expect("model");
     std::fs::write(dir.join("program.fsl"), REVIEW_PROGRAM).expect("program");
     std::fs::write(dir.join("start.json"), REVIEW_START).expect("start state");
@@ -5772,26 +5780,34 @@ fn prove_text_of_a_refuted_claim_lists_the_counterexample_steps() {
         serde_json::json!({"file": file, "authority": "agent-ix",
             "identity": format!("test:review:{file}"), "document": file, "formal_revision": 1})
     };
-    let request = serde_json::json!({"format": "native-prove/1", "request": {
+    let request = serde_json::json!({"format": format!("native-{verb}/1"), "request": {
         "models": [{"format": "native-model-unit/1", "source": source("model.fsl")}],
         "documents": [{"file": "start.json"}],
         "program": {"source": source("program.fsl")},
         "items": [{"claim": "NeverInReview"}]}});
-    let path = dir.join("prove.json");
+    let path = dir.join(format!("{verb}.json"));
     std::fs::write(&path, request.to_string()).expect("request");
     let output = Command::new(FSL)
-        .arg("prove")
+        .arg(verb)
         .arg(&path)
         .args(["--format", "text"])
         .output()
-        .expect("run fsl prove");
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    assert!(text.contains("NeverInReview refuted"), "{text}");
-    let steps = text
-        .find("counterexample:")
-        .map(|at| &text[at..])
-        .unwrap_or_else(|| panic!("{text}"));
-    let blocked = steps.find("Blocked").unwrap_or_else(|| panic!("{text}"));
-    let review = steps.find("InReview").unwrap_or_else(|| panic!("{text}"));
-    assert!(blocked < review, "{text}");
+        .expect("run fsl");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(10), "{verb}: {text}");
+    assert!(text.contains("NeverInReview refuted"), "{verb}: {text}");
+    let (_, steps) = text
+        .split_once("counterexample:")
+        .unwrap_or_else(|| panic!("{verb}: {text}"));
+    assert!(
+        steps.contains("Incident::retest(image = First, passes = true) on incident"),
+        "{verb}: {text}"
+    );
+    let blocked = steps
+        .find("Blocked")
+        .unwrap_or_else(|| panic!("{verb}: {text}"));
+    let review = steps
+        .find("InReview")
+        .unwrap_or_else(|| panic!("{verb}: {text}"));
+    assert!(blocked < review, "{verb}: {text}");
 }
