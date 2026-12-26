@@ -2,11 +2,37 @@
 
 use super::*;
 
-use fsl_command::command::ClaimRoute;
+use fsl_command::command::{ClaimRoute, GeneratePackageInputs};
 use std::collections::BTreeSet;
 
 use filament_exact::{Bounds, Stop, StorageBudget, StorageClass, ValueLimits};
 use fsl_foundation::{Setting, SettingLimits};
+
+fn invalid_monitor_backend_settlement(
+    index: usize,
+    item: &GenerateRequestItem,
+) -> GenerateSettlement {
+    let diagnostic = OutcomeDiagnostic::new(
+        Some("invalid-backend"),
+        "invalid_capability",
+        Some(OutcomeLocus::Document {
+            document: None,
+            path: None,
+            pointer: format!("/items/{index}/backend"),
+            object: None,
+            member: Some("backend".to_owned()),
+        }),
+        "the runtime-monitor target does not accept an explicit backend",
+    )
+    .with_details(Some(serde_json::Map::from_iter([
+        ("request_index".to_owned(), serde_json::json!(index)),
+        ("backend".to_owned(), serde_json::json!(item.backend)),
+        ("kind".to_owned(), serde_json::json!(item.kind)),
+        ("claim".to_owned(), serde_json::json!(item.claim)),
+        ("target".to_owned(), serde_json::json!(item.target.as_str())),
+    ])));
+    GenerateSettlement::from_diagnostic(GenerateTerminal::InvalidRequest, diagnostic)
+}
 
 /// Driver implementation of FSL's native-generate lifecycle callback.
 ///
@@ -61,6 +87,7 @@ pub struct GeneratePreparedState {
     function_claims: BTreeSet<usize>,
     bounds: Bounds,
     storage: StorageBudget,
+    monitor_digest: Option<String>,
 }
 
 struct PreparedPackageItems {
@@ -92,35 +119,48 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let bounds = Bounds::new(self.value_limits, cancel.clone());
         let storage = StorageBudget::new(StorageClass::Workspace, self.generation_storage_limit);
         let registry_entries = registry_entries(self.registry)?;
+        let needs_monitor_digest = requested
+            .iter()
+            .any(|item| item.target == GenerateTarget::RuntimeMonitor && item.backend.is_none());
         let mut function_claims = BTreeSet::new();
-        let (checked, requirement_map, package_projection, mut selected_items, mut selections) =
-            match inputs {
-                GenerateAdmittedInputs::Source(source) => {
-                    let (checked, requirements) =
-                        self.prepare_source(source, cancel, &bounds, &storage)?;
-                    (
-                        checked,
-                        Some(requirements),
-                        None,
-                        std::iter::repeat_with(|| None)
-                            .take(requested.len())
-                            .collect(),
-                        Vec::with_capacity(requested.len()),
-                    )
-                }
-                GenerateAdmittedInputs::Package(package) => {
-                    let prepared =
-                        self.prepare_package_items(package, requested, cancel, &bounds, &storage)?;
-                    function_claims = prepared.function_claims;
-                    (
-                        prepared.checked,
-                        None,
-                        Some(package),
-                        prepared.items,
-                        prepared.selections,
-                    )
-                }
-            };
+        let (
+            checked,
+            requirement_map,
+            package_projection,
+            mut selected_items,
+            mut selections,
+            monitor_digest,
+        ) = match inputs {
+            GenerateAdmittedInputs::Source(source) => {
+                let (checked, requirements, digest) =
+                    self.prepare_source(source, cancel, &bounds, &storage, needs_monitor_digest)?;
+                (
+                    checked,
+                    Some(requirements),
+                    None,
+                    std::iter::repeat_with(|| None)
+                        .take(requested.len())
+                        .collect(),
+                    Vec::with_capacity(requested.len()),
+                    digest,
+                )
+            }
+            GenerateAdmittedInputs::Package(package) => {
+                let prepared =
+                    self.prepare_package_items(package, requested, cancel, &bounds, &storage)?;
+                let digest = needs_monitor_digest
+                    .then(|| crate::monitor::emit::package_digest(package.package_bytes()));
+                function_claims = prepared.function_claims;
+                (
+                    prepared.checked,
+                    None,
+                    Some(package),
+                    prepared.items,
+                    prepared.selections,
+                    digest,
+                )
+            }
+        };
 
         if let Some(cause) = cancel.cause() {
             return Err(incomplete_settlement(cause));
@@ -146,58 +186,32 @@ impl GenerateExecutor for GenerateDriver<'_> {
             .enumerate()
             .filter_map(|(request_index, item)| item.as_ref().map(|_| request_index))
             .collect::<Vec<_>>();
-        let mut packed_items = Vec::with_capacity(request_indexes.len());
-        for (packed_index, request_index) in request_indexes.iter().enumerate() {
-            let Some(selected) = selected_items[*request_index].as_ref() else {
-                return Err(internal_generate_settlement(
-                    GenerateInvariant::SelectedRequestIndexLost,
-                ));
-            };
-            let mut parts = selected
-                .parts(&bounds, &storage)
-                .map_err(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)))?;
-            parts.index = fsl_foundation::RequestIndex::new(packed_index);
-            packed_items.push(RequirementItem::from_parts(
-                parts,
-                selected.candidates().clone(),
+        if request_indexes.is_empty() {
+            return Ok((
+                GeneratePreparedState {
+                    checked,
+                    lowered: None,
+                    descriptors: Vec::new(),
+                    items: Vec::new(),
+                    request_indexes,
+                    function_claims,
+                    bounds,
+                    storage,
+                    monitor_digest,
+                },
+                selections,
+                registry_entries,
             ));
         }
-        let partition = ExportPartition {
-            bound_indices: (0..packed_items.len()).collect(),
-            item_refusals: Vec::new(),
-        };
-        let lowered = if let Some(requirement_map) = requirement_map.as_ref() {
-            lower_driver_request(
-                &checked,
-                &packed_items,
-                &partition,
-                requirement_map,
-                &bounds,
-                &storage,
-            )
-        } else {
-            let Some(package) = package_projection else {
-                return Err(internal_generate_settlement(
-                    GenerateInvariant::CheckedPackageLostAdmittedInputs,
-                ));
-            };
-            lower_driver_request_with(
-                &checked,
-                &packed_items,
-                &partition,
-                &bounds,
-                &storage,
-                || {
-                    project_package_requirements(
-                        &checked,
-                        &packed_items,
-                        &partition,
-                        &package.requirement_rows(&bounds, &storage),
-                    )
-                },
-            )
-        }
-        .map_err(driver_refusal_settlement)?;
+        let (packed_items, partition, lowered) = prepare_codegen_inputs(
+            &checked,
+            &selected_items,
+            &request_indexes,
+            requirement_map.as_ref(),
+            package_projection.as_deref().map(Box::as_ref),
+            &bounds,
+            &storage,
+        )?;
         let named_backends = request_indexes
             .iter()
             .map(|index| {
@@ -375,6 +389,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 function_claims,
                 bounds,
                 storage,
+                monitor_digest,
             },
             selections,
             registry_entries.clone(),
@@ -391,6 +406,9 @@ impl GenerateExecutor for GenerateDriver<'_> {
         backend: &str,
         claim: &GenerateClaimContext,
     ) -> GenerateExecution {
+        if item.target == GenerateTarget::RuntimeMonitor {
+            return generate_runtime_monitor(prepared, request_index, item, claim);
+        }
         if item.target != GenerateTarget::ProofHarness {
             return GenerateExecution {
                 settlement: selected_unsupported_diagnostic(
@@ -775,6 +793,16 @@ fn select_source_generate_items(
                     .unwrap_or(filament_exact::CancelCause::Requested),
             ));
         }
+        if item.target == GenerateTarget::RuntimeMonitor {
+            selections.push(if item.backend.is_some() {
+                GenerateSelection::Settled(invalid_monitor_backend_settlement(request_index, item))
+            } else {
+                GenerateSelection::Selected {
+                    backend: "runtime-monitor".to_owned(),
+                }
+            });
+            continue;
+        }
         let claim = match rows.claim_context(&item.claim) {
             Ok(claim) => claim,
             Err(error) => {
@@ -923,6 +951,17 @@ impl GenerateDriver<'_> {
                         .unwrap_or(filament_exact::CancelCause::Requested),
                 ));
             }
+            if item.target == GenerateTarget::RuntimeMonitor {
+                items.push(None);
+                selections.push(if item.backend.is_some() {
+                    GenerateSelection::Settled(invalid_monitor_backend_settlement(index, item))
+                } else {
+                    GenerateSelection::Selected {
+                        backend: "runtime-monitor".to_owned(),
+                    }
+                });
+                continue;
+            }
             let rows = package.requirement_rows(bounds, storage);
             let (claim, claim_error) = match rows.claim_context(&item.claim) {
                 Ok(claim) => (Some(claim), None),
@@ -1021,7 +1060,8 @@ impl GenerateDriver<'_> {
         cancel: &Cancel,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<(Arc<CheckedPackageV2>, RequirementMap), GenerateSettlement> {
+        needs_monitor_digest: bool,
+    ) -> Result<(Arc<CheckedPackageV2>, RequirementMap, Option<String>), GenerateSettlement> {
         let parsed = match source.take_parsed_program() {
             Some(Ok(parsed)) => parsed,
             Some(Err(failure)) => return Err(front_end_failure_settlement(failure)),
@@ -1095,6 +1135,8 @@ impl GenerateDriver<'_> {
         )
         .map_err(front_end_failure_settlement)?
         .into_value();
+        let monitor_digest = needs_monitor_digest
+            .then(|| crate::monitor::emit::package_digest(emitted.package().bytes()));
         let strict = handoff(
             &FslCg,
             &models,
@@ -1107,7 +1149,7 @@ impl GenerateDriver<'_> {
         )
         .map_err(driver_refusal_settlement)?;
         let requirements = checked.package().checker_record().requirements().clone();
-        Ok((Arc::new(strict), requirements))
+        Ok((Arc::new(strict), requirements, monitor_digest))
     }
 }
 
@@ -1171,7 +1213,7 @@ fn contract_model_refusal_settlement(
                 Err(stop) => {
                     return Ok(driver_refusal_settlement(DriverRefusal::LoweringStopped(
                         stop,
-                    )))
+                    )));
                 }
             };
             detail.insert("limit_kind".to_owned(), serde_json::json!(limit_kind));
@@ -1878,5 +1920,159 @@ mod generation_error_tests {
             GenerateItemResult::Refusal,
             "invalid-request",
         );
+    }
+}
+
+fn prepare_codegen_inputs(
+    checked: &CheckedPackageV2,
+    selected_items: &[Option<RequirementItem>],
+    request_indexes: &[usize],
+    requirement_map: Option<&RequirementMap>,
+    package_projection: Option<&GeneratePackageInputs>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(Vec<RequirementItem>, ExportPartition, LoweredDriverRequest), GenerateSettlement> {
+    let mut packed_items = Vec::with_capacity(request_indexes.len());
+    for (packed_index, request_index) in request_indexes.iter().enumerate() {
+        let Some(selected) = selected_items[*request_index].as_ref() else {
+            return Err(internal_generate_settlement(
+                GenerateInvariant::SelectedRequestIndexLost,
+            ));
+        };
+        let mut parts = selected
+            .parts(bounds, storage)
+            .map_err(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)))?;
+        parts.index = fsl_foundation::RequestIndex::new(packed_index);
+        packed_items.push(RequirementItem::from_parts(
+            parts,
+            selected.candidates().clone(),
+        ));
+    }
+    let partition = ExportPartition {
+        bound_indices: (0..packed_items.len()).collect(),
+        item_refusals: Vec::new(),
+    };
+    let lowered = if let Some(requirement_map) = requirement_map {
+        lower_driver_request(
+            checked,
+            &packed_items,
+            &partition,
+            requirement_map,
+            bounds,
+            storage,
+        )
+    } else {
+        let Some(package) = package_projection else {
+            return Err(internal_generate_settlement(
+                GenerateInvariant::CheckedPackageLostAdmittedInputs,
+            ));
+        };
+        lower_driver_request_with(checked, &packed_items, &partition, bounds, storage, || {
+            project_package_requirements(
+                checked,
+                &packed_items,
+                &partition,
+                &package.requirement_rows(bounds, storage),
+            )
+        })
+    }
+    .map_err(driver_refusal_settlement)?;
+    Ok((packed_items, partition, lowered))
+}
+
+#[implements("FSpec-FR-834-AC-28", "FSpec-FR-834-AC-29", "FSpec-FR-834-AC-31")]
+fn generate_runtime_monitor(
+    prepared: &GeneratePreparedState,
+    request_index: usize,
+    item: &GenerateRequestItem,
+    claim: &GenerateClaimContext,
+) -> GenerateExecution {
+    if item.backend.is_some() {
+        return GenerateExecution {
+            settlement: invalid_monitor_backend_settlement(request_index, item),
+            artifacts: Vec::new(),
+        };
+    }
+    let node_id = match resolve_checked_node(
+        checked_node_keys(&prepared.checked),
+        claim.occurrence().node(),
+        request_index,
+    ) {
+        Ok(node_id) => node_id.clone(),
+        Err(_) => {
+            return internal_generate_execution(
+                GenerateInvariant::SelectedRequirementNodeAbsentStrictPackage,
+            );
+        }
+    };
+    let Some(digest) = prepared.monitor_digest.as_deref() else {
+        return internal_generate_execution(GenerateInvariant::FslStageFault(
+            "a selected runtime monitor has no checked-package digest".to_owned(),
+        ));
+    };
+    let bytes = match crate::monitor::emit::emit(
+        &prepared.checked,
+        &node_id,
+        &item.claim,
+        digest,
+        &prepared.bounds,
+        &prepared.storage,
+    ) {
+        Ok(bytes) => bytes,
+        Err(crate::monitor::emit::EmitError::Unsupported(message)) => {
+            let message = format!(
+                "the code generator cannot emit claim `{}` for target `runtime-monitor` because it uses {message}",
+                item.claim
+            );
+            return GenerateExecution {
+                settlement: selected_unsupported_diagnostic(
+                    request_index,
+                    item,
+                    claim,
+                    "runtime-monitor",
+                    &message,
+                    &prepared.bounds,
+                    &prepared.storage,
+                )
+                .map(GenerateSettlement::unsupported)
+                .unwrap_or_else(|stop| {
+                    driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+                }),
+                artifacts: Vec::new(),
+            };
+        }
+        Err(crate::monitor::emit::EmitError::Stopped(stop)) => {
+            return caller_generation_refusal(
+                request_index,
+                item,
+                claim.occurrence(),
+                DriverRefusal::LoweringStopped(stop),
+            );
+        }
+    };
+    let source_map = match GenerateSourceMapEntry::whole_artifact(
+        claim.occurrence(),
+        bytes.len(),
+        &prepared.bounds,
+        &prepared.storage,
+    ) {
+        Ok(entry) => vec![entry],
+        Err(stop) => {
+            return caller_generation_refusal(
+                request_index,
+                item,
+                claim.occurrence(),
+                DriverRefusal::LoweringStopped(stop),
+            );
+        }
+    };
+    GenerateExecution {
+        settlement: GenerateSettlement::generated("runtime-monitor"),
+        artifacts: vec![GenerateArtifact {
+            kind: "runtime-monitor".to_owned(),
+            identity: format!("runtime-monitor-{request_index}.rs"),
+            bytes,
+            source_map,
+        }],
     }
 }

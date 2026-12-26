@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::fs::File;
+
 use super::*;
+use crate::provider_config::ProviderArguments;
 
 #[implements(
     "FR-004-AC-1",

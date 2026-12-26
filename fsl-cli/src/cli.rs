@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -42,18 +41,20 @@ use ix_trace_rs::implements;
 use crate::extension_set;
 use crate::native_text;
 use crate::options::{self, Scan, Scanned};
-use crate::provider_config::{OptionRefusal, ProviderArguments};
+use crate::provider_config::OptionRefusal;
 use crate::usage_error::UsageError;
 
 #[path = "cli/commands.rs"]
 mod commands;
+#[path = "cli/monitor.rs"]
+mod monitor;
 use commands::{
-    analyze, check_source, compile, export, format_source, generate, load_provider_config,
-    option_refusal, parse_source, prove, replay, run, source_preflight, with_started_providers,
-    GenerateOptions, RequestOptions,
+    analyze, check_source, compile, export, format_source, generate, option_refusal, parse_source,
+    prove, replay, run, source_preflight, GenerateOptions, RequestOptions,
 };
 #[cfg(test)]
 use commands::{read_source, start_providers, ProviderStartFailure, StartedProviders};
+use monitor::{monitor_event_text, monitor_summary_text, MonitorOptions};
 
 /// Pass FSL's category result through the kit without converting it to an `Outcome`.
 fn process_exit_code(category: Category) -> ExitCode {
@@ -253,7 +254,9 @@ impl Verb {
             Self::Run => {
                 "Runs a native-run/1 request file; needs <request-file>. Output is text by default; --format json selects JSON."
             }
-            Self::Analyze => "Executes a native-analyze/1 request, or analyzes a Quire flow report with --flow-report; --format json or text.",
+            Self::Analyze => {
+                "Executes a native-analyze/1 request, or analyzes a Quire flow report with --flow-report; --format json or text."
+            }
             Self::Monitor => {
                 "Executes a native-monitor/1 request over a record stream; --format json or text."
             }
@@ -1691,283 +1694,6 @@ fn compact_json(value: &serde_json::Value) -> String {
     ix_cli_kit::json::encode_canonical(value, false).unwrap_or_else(|_| value.to_string())
 }
 
-/// The operands of `fsl monitor` (FR-025): one `native-monitor/1` request file
-/// and the record stream's source, `--input <file>` or standard input.
-struct MonitorOptions {
-    path: PathBuf,
-    input: Option<PathBuf>,
-    /// Each `--limit name=value` (FR-003).
-    limits: LimitOverrides,
-    /// `--provider-config` and `--provider-limit`, as every provider-routing
-    /// verb takes them (FSL FR-287, FR-644).
-    providers: ProviderArguments,
-}
-
-impl MonitorOptions {
-    fn from_scanned(scanned: &Scanned) -> Result<Self, OptionRefusal> {
-        let input = scanned.value(options::INPUT).map(PathBuf::from);
-        let mut providers = ProviderArguments::default();
-        providers.take_all(scanned)?;
-        let limit_operands = limit_operands(scanned)?;
-        let limits = LimitOverrides::parse(&limit_operands).map_err(|error| {
-            limit_usage_message(
-                &error,
-                "monitor",
-                &command_setting_names(&base_command_limits(Verb::Monitor)),
-            )
-        })?;
-        let [path] = scanned.positionals.as_slice() else {
-            return Err(entry_usage(Verb::Monitor).into());
-        };
-        Ok(Self {
-            path: PathBuf::from(path),
-            input,
-            limits,
-            providers,
-        })
-    }
-}
-
-/// Writes monitor lines to standard output as they arrive. A closed pipe ends
-/// the writing quietly; any other failure is kept for the exit code.
-struct MonitorOutput {
-    format: OutputFormat,
-    closed: bool,
-    failure: Option<io::Error>,
-}
-
-impl MonitorOutput {
-    fn line(&mut self, value: &serde_json::Value, text: impl FnOnce() -> String) {
-        if self.closed || self.failure.is_some() {
-            return;
-        }
-        let mut line = if self.format == OutputFormat::Json {
-            match ix_cli_kit::json::encode_canonical(value, false) {
-                Ok(encoded) => encoded,
-                Err(error) => {
-                    self.failure = Some(io::Error::other(error.to_string()));
-                    return;
-                }
-            }
-        } else {
-            text()
-        };
-        line.push('\n');
-        match streams::write_primary_stdout(line.as_bytes()) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => self.closed = true,
-            Err(error) => self.failure = Some(error),
-        }
-    }
-}
-
-fn monitor_status(settled: &serde_json::Value) -> &'static str {
-    if settled == &serde_json::Value::Bool(true) {
-        "settled"
-    } else {
-        "pending"
-    }
-}
-
-#[implements("FR-025-AC-8", "FR-002-AC-42")]
-fn monitor_event_text(event: &serde_json::Value) -> String {
-    format!(
-        "{} {} {} {}",
-        event["record"],
-        event["clause"].as_str().unwrap_or("-"),
-        event["category"].as_str().unwrap_or("-"),
-        monitor_status(&event["settled"]),
-    )
-}
-
-#[implements("FR-025-AC-8", "FR-002-AC-42")]
-fn monitor_summary_text(summary: &serde_json::Value) -> String {
-    let mut lines: Vec<String> = summary["clauses"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|clause| {
-            format!(
-                "{} {} {}",
-                clause["clause"].as_str().unwrap_or("-"),
-                clause["category"].as_str().unwrap_or("-"),
-                monitor_status(&clause["settled"]),
-            )
-        })
-        .collect();
-    lines.push(format!(
-        "records {} refused {}",
-        summary["records"], summary["refused"]
-    ));
-    lines.join("\n")
-}
-
-/// The monitor's record stream, read on its own thread so a cancelled run
-/// ends the stream without waiting for a blocked read (FR-025).
-struct CancellableRecords {
-    records: std::sync::mpsc::Receiver<io::Result<Vec<u8>>>,
-    cancel: Cancel,
-}
-
-impl CancellableRecords {
-    /// How often a waiting read looks at the cancellation handle.
-    const POLL: std::time::Duration = std::time::Duration::from_millis(20);
-
-    fn new(reader: Box<dyn io::BufRead + Send>, cancel: Cancel) -> Self {
-        let (sender, records) = std::sync::mpsc::sync_channel(1);
-        // The reader thread ends at end of stream, or when the receiver is
-        // gone; a read still blocked then ends with the process.
-        let _ = std::thread::Builder::new()
-            .name("fsl-monitor-records".to_owned())
-            .spawn(move || {
-                for record in io::BufRead::split(reader, b'\n') {
-                    if sender.send(record).is_err() {
-                        break;
-                    }
-                }
-            });
-        Self { records, cancel }
-    }
-
-    #[implements("FR-025-AC-9")]
-    fn next_with(
-        &self,
-        mut receive: impl FnMut() -> Result<io::Result<Vec<u8>>, std::sync::mpsc::RecvTimeoutError>,
-    ) -> Option<io::Result<Vec<u8>>> {
-        loop {
-            if self.cancel.cause().is_some() {
-                return None;
-            }
-            match receive() {
-                Ok(record) if self.cancel.cause().is_none() => return Some(record),
-                Ok(_) => return None,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
-            }
-        }
-    }
-}
-
-impl Iterator for CancellableRecords {
-    type Item = io::Result<Vec<u8>>;
-
-    #[implements("FR-025-AC-9")]
-    fn next(&mut self) -> Option<Self::Item> {
-        self.next_with(|| self.records.recv_timeout(Self::POLL))
-    }
-}
-
-/// Run the `native-monitor/1` request over its record stream, writing each
-/// event to standard output before the next record is read, then the summary.
-/// The exit code is FSL's. A refusal before any record is read is the
-/// command-error envelope.
-#[implements("FR-025-AC-1", "FR-025-AC-2", "FR-025-AC-9")]
-fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
-    let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Monitor)) {
-        Ok(limits) => limits,
-        Err(message) => return CommandResult::input_refusal(Operation::Monitor, message),
-    };
-    let reader: Box<dyn io::BufRead + Send> = match &options.input {
-        Some(path) => match File::open(path) {
-            Ok(file) => Box::new(io::BufReader::new(file)),
-            Err(error) => {
-                return CommandResult::input_refusal(
-                    Operation::Monitor,
-                    format!("could not open --input `{}`: {error}", path.display()),
-                );
-            }
-        },
-        None => Box::new(io::BufReader::new(io::stdin())),
-    };
-    let config = match load_provider_config(&options.providers) {
-        Ok(config) => config,
-        Err(refusal) => return *refusal,
-    };
-    let path = options.path.clone();
-    // The run is one signal-reporting session: SIGINT or SIGTERM cancels the
-    // handle with cause `requested`, the record stream ends at once even
-    // while a read blocks, and FSL retains the cancelled prefix's summary and exit.
-    // The configured providers start inside it and FSL routes the request's
-    // `items` to them before the first record (FSL FR-644, FR-635).
-    let ran = with_started_providers(
-        config,
-        &options.providers,
-        true,
-        move |negotiation, engines, provider_options, cancel, _signals| {
-            let mut output = MonitorOutput {
-                format,
-                closed: false,
-                failure: None,
-            };
-            let records = CancellableRecords::new(reader, cancel.clone());
-            let summary = command::monitor(
-                &path,
-                records,
-                &mut |event| output.line(event.as_value(), || monitor_event_text(event.as_value())),
-                command::MonitorProviders {
-                    negotiate: negotiation,
-                    providers: engines,
-                    options: provider_options,
-                },
-                RunLimits::default(),
-                &caller,
-                cancel,
-            );
-            (summary, output)
-        },
-    );
-    let (summary, mut output) = match ran {
-        Ok(Ok(ran)) => ran,
-        Ok(Err(failure)) => return failure.into_result(Operation::Monitor),
-        Err(error) => {
-            return CommandResult::failure(
-                Category::InternalFailure,
-                format!("could not initialize process signal handling: {error}"),
-            );
-        }
-    };
-    let summary = match summary {
-        Ok(summary) => summary,
-        Err(error) => {
-            return CommandResult::document(error.outcome_document());
-        }
-    };
-    output.line(summary.as_value(), || {
-        monitor_summary_text(summary.as_value())
-    });
-    if let Some(error) = output.failure {
-        return CommandResult::failure(
-            Category::InternalFailure,
-            format!("could not write the monitor stream: {error}"),
-        );
-    }
-    let Some(category) = Category::ALL
-        .into_iter()
-        .find(|category| category.exit_code() == summary.exit_code)
-    else {
-        return CommandResult::failure(
-            Category::InternalFailure,
-            format!(
-                "the monitor exit code {} names no category",
-                summary.exit_code
-            ),
-        );
-    };
-    CommandResult {
-        category,
-        document: None,
-        document_bytes: None,
-        diagnostic: None,
-        diagnostic_on_stderr: false,
-        output: CommandOutput::Primary,
-        text_output: None,
-        analyze_document: None,
-        render_sources: None,
-        streamed: true,
-        publication_deadline: None,
-    }
-}
-
 /// Dispatch the root verb while preserving its FSL-owned result category.
 ///
 /// FR-002 decides a verb's invocation in order: the root `--format` checks
@@ -2013,7 +1739,7 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
             Err(error) => option_refusal(operation, &error),
         },
         Verb::Monitor => match MonitorOptions::from_scanned(&scanned) {
-            Ok(options) => monitor(&options, format),
+            Ok(options) => monitor::run(&options, format),
             Err(error) => option_refusal(operation, &error),
         },
         Verb::Run => match RunOptions::from_scanned(&scanned) {

@@ -15,6 +15,8 @@ use filament_exact::{Cancel, NodeKey};
 use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
 use ix_trace_rs::trace;
 
+#[path = "common/dependency_fixtures.rs"]
+mod dependency_fixtures;
 #[path = "common/units.rs"]
 mod units;
 use serde_json::{json, Value};
@@ -32,6 +34,16 @@ fn temporal_registry(
     identity: &str,
     origin: fsl_route::ProviderOrigin,
 ) -> filament_driver::LinkedProviders<'static> {
+    let mut linked = build_linked_providers(&[]).expect("empty linked provider set");
+    register_temporal_provider(&mut linked, identity, origin);
+    linked
+}
+
+fn register_temporal_provider(
+    linked: &mut filament_driver::LinkedProviders<'static>,
+    identity: &str,
+    origin: fsl_route::ProviderOrigin,
+) {
     let fairness = [
         fsl_route::FairnessLabel::Text("weak"),
         fsl_route::FairnessLabel::Text("strong"),
@@ -68,11 +80,9 @@ fn temporal_registry(
         fairness_kinds: Some(vec!["weak".to_owned(), "strong".to_owned()]),
         wire: Some(Arc::<[u8]>::from(wire)),
     };
-    let mut linked = build_linked_providers(&[]).expect("empty linked provider set");
     linked
         .register_admitted([(descriptor, manifest)])
         .expect("the linked temporal descriptor is admitted");
-    linked
 }
 
 #[test]
@@ -507,20 +517,30 @@ fn assert_ac6_diagnostic(item: &Value, kind: &str, backend: Option<&str>, target
 
 /// package route reads, then remove the source so a hidden recompile fails.
 fn compile_handoff(directory: &std::path::Path) {
-    std::fs::write(directory.join("unit.native"), UNIT).expect("write source unit");
-    let compile_request = json!({"format":"native-compile/1","request":{
+    compile_monitor_handoff(
+        directory,
+        UNIT,
+        Some(json!({"events":{"kind":"event_position","sequence_authority":"events"}})),
+    );
+    std::fs::remove_file(directory.join("unit.native")).expect("remove source file");
+}
+
+fn compile_monitor_handoff(directory: &std::path::Path, unit: &str, clocks: Option<Value>) {
+    std::fs::write(directory.join("unit.native"), unit).expect("write source unit");
+    let mut compile_request = json!({"format":"native-compile/1","request":{
         "models":[],
         "program":{"source":source_reference()},
-        "clocks":{"events":{"kind":"event_position","sequence_authority":"events"}},
         "handoff":{"directory":"handoff","package_name":"qsl4100:generate-route",
             "native_join":{"storage":16777216_u64}}
     }});
+    if let Some(clocks) = clocks {
+        compile_request["request"]["clocks"] = clocks;
+    }
     let compile_path = directory.join("compile.json");
     std::fs::write(&compile_path, serde_json::to_vec(&compile_request).unwrap())
         .expect("write compile request");
     command::compile(&command::CompileRequest::new(&compile_path))
         .expect("source compiles to strict handoff");
-    std::fs::remove_file(directory.join("unit.native")).expect("remove source file");
 }
 
 fn package_request(target: &str, backend: Option<&str>) -> Value {
@@ -717,11 +737,10 @@ fn assert_runtime_monitor_refusal(
     assert_eq!(std::fs::read_dir(output).expect("read output").count(), 0);
 }
 
-/// A runtime-monitor item whose FR-290 candidate set is empty names no
-/// backend and is located at the claim.
+/// A windowed clause is refused by the built-in generator with an empty registry.
 #[trace("FSpec-FR-834-AC-6", "FSpec-FR-834-AC-14")]
 #[test]
-fn runtime_monitor_with_no_candidate_settles_the_located_refusal() {
+fn runtime_monitor_with_empty_registry_names_the_unsupported_window() {
     let directory = TestDirectory::new();
     compile_handoff(directory.path());
     let locus = unused_claim_locus(directory.path());
@@ -733,17 +752,19 @@ fn runtime_monitor_with_no_candidate_settles_the_located_refusal() {
     let registry = build_registry(&[]).expect("empty admitted provider registry");
     let output = directory.path().join("out");
     let result = generate_to(&path, &registry, Some(&output));
-    assert_runtime_monitor_refusal(&result, &output, None, &locus);
+    assert_runtime_monitor_refusal(&result, &output, Some("runtime-monitor"), &locus);
+    assert!(result.outcome.items()[0]["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("temporal window"));
 }
 
-/// A runtime-monitor item on a selected backend that cannot emit the target
-/// names that backend and is located at the claim.
-#[trace("FSpec-FR-834-AC-6", "FSpec-FR-834-AC-14")]
+/// An explicit proof backend is a refusal at the runtime-monitor item member.
+#[trace("FSpec-FR-834-AC-28", "FR-033-AC-1")]
 #[test]
-fn runtime_monitor_on_a_selected_backend_settles_the_located_refusal() {
+fn runtime_monitor_refuses_an_explicit_backend() {
     let directory = TestDirectory::new();
     compile_handoff(directory.path());
-    let locus = unused_claim_locus(directory.path());
     let path = request_path(
         directory.path(),
         "monitor-selected-backend.json",
@@ -752,16 +773,20 @@ fn runtime_monitor_on_a_selected_backend_settles_the_located_refusal() {
     let linked = kani_registry();
     let output = directory.path().join("out");
     let result = generate_to(&path, linked.registry(), Some(&output));
-    assert_runtime_monitor_refusal(&result, &output, Some("kani"), &locus);
+    let item = &result.outcome.items()[0];
+    assert_eq!(result.exit_code, 20, "{item}");
+    assert_eq!(item["result"], "invalid-request", "{item}");
+    assert_eq!(
+        item["diagnostics"][0]["locus"]["pointer"], "/items/0/backend",
+        "{item}"
+    );
+    assert!(item["artifacts"].as_array().unwrap().is_empty(), "{item}");
 }
 
-/// A request that names no backend, with one eligible non-Kani process
-/// provider: FR-290 selects that provider, its generator has no
-/// runtime-monitor arm, and the refusal names the backend FR-290 selected,
-/// not the request's absent one.
+/// A compatible process provider does not serve a built-in monitor target.
 #[trace("FSpec-FR-834-AC-6", "FSpec-FR-834-AC-14")]
 #[test]
-fn runtime_monitor_on_an_unnamed_selected_backend_names_that_backend() {
+fn runtime_monitor_uses_the_builtin_with_an_eligible_process_provider() {
     let directory = TestDirectory::new();
     compile_handoff(directory.path());
     let locus = unused_claim_locus(directory.path());
@@ -776,7 +801,337 @@ fn runtime_monitor_on_an_unnamed_selected_backend_names_that_backend() {
     );
     let output = directory.path().join("out");
     let result = generate_to(&path, linked.registry(), Some(&output));
-    assert_runtime_monitor_refusal(&result, &output, Some("agent-ix/provider/monitor"), &locus);
+    assert_runtime_monitor_refusal(&result, &output, Some("runtime-monitor"), &locus);
+}
+
+const MONITOR_UNIT: &str = r#"language "ix:native" edition "1-draft";
+profile inf = "filament.temporal.infinite-trace/v1";
+enum Mode { IDLE, RUN }
+record Reading { rpm: Int[0, 65535]; offset: Int[-3, 3]; brake: Boolean; operating: Mode; gen: Boolean; }
+temporal BrakeAt18 using inf over (r: Reading) clock "readings" on origin {
+    always holds((r.rpm + r.offset >= 18 and r.operating = Mode::RUN and r.gen) implies r.brake)
+}
+"#;
+
+#[trace("FSpec-FR-834-AC-28", "FSpec-FR-834-AC-29", "FSpec-FR-834-AC-30")]
+#[trace("FR-033-AC-1", "FR-033-AC-2", "FR-033-AC-3")]
+#[test]
+fn runtime_monitor_emits_the_same_working_module_from_source_and_handoff() {
+    use sha2::{Digest, Sha256};
+    const ARTIFACT_FILE: &str = "item-000000/artifact-000000";
+
+    let directory = TestDirectory::new();
+    let root = directory.path();
+    compile_monitor_handoff(root, MONITOR_UNIT, None);
+    let selected =
+        json!([{"claim":"BrakeAt18","kind":"temporal-satisfaction","target":"runtime-monitor"}]);
+    let source = request_path(
+        root,
+        "monitor-source.json",
+        json!({
+            "models":[], "program":{"source":source_reference()}, "items":selected,
+        }),
+    );
+    let handoff = request_path(
+        root,
+        "monitor-handoff.json",
+        json!({
+            "models":[], "package":{"directory":"handoff"}, "items":selected,
+        }),
+    );
+    let empty = build_registry(&[]).expect("empty admitted provider registry");
+    let source_output = root.join("source-out");
+    let first = generate_to(&source, &empty, Some(&source_output));
+    let repeated = generate(&source, &empty);
+    std::fs::remove_file(root.join("unit.native")).expect("the handoff admits its own source");
+    let package_output = root.join("package-out");
+    let packaged = generate_to(&handoff, &empty, Some(&package_output));
+    for result in [&first, &repeated, &packaged] {
+        assert_eq!(
+            result.exit_code,
+            0,
+            "{}",
+            result.outcome.items()[0]["diagnostics"][0]["message"]
+        );
+        let item = &result.outcome.items()[0];
+        assert_eq!(item["result"], "generated", "{item}");
+        assert_eq!(item["record"]["backend"], "runtime-monitor", "{item}");
+        assert_eq!(item["artifacts"].as_array().unwrap().len(), 1, "{item}");
+        assert_eq!(item["artifacts"][0]["kind"], "runtime-monitor", "{item}");
+        assert_eq!(
+            item["artifacts"][0]["source_map"].as_array().unwrap().len(),
+            1,
+            "{item}"
+        );
+    }
+    let artifact = &first.outcome.items()[0]["artifacts"][0];
+    assert_eq!(artifact, &repeated.outcome.items()[0]["artifacts"][0]);
+    assert_eq!(artifact, &packaged.outcome.items()[0]["artifacts"][0]);
+    let generated =
+        std::fs::read(source_output.join(ARTIFACT_FILE)).expect("the written Rust module");
+    assert_eq!(
+        generated,
+        std::fs::read(package_output.join(ARTIFACT_FILE)).unwrap()
+    );
+    let package = std::fs::read(root.join("handoff/checked-package.json")).unwrap();
+    let digest = format!("{:x}", Sha256::digest(package));
+    assert!(std::str::from_utf8(&generated).unwrap().contains(&digest));
+
+    let no_std = source_output.join("no_std.rs");
+    std::fs::write(
+        &no_std,
+        format!("#![no_std]\n#[path = {ARTIFACT_FILE:?}]\npub mod generated;\n"),
+    )
+    .unwrap();
+    let compiled = std::process::Command::new("rustc")
+        .args(["--edition=2024", "--crate-type=lib", "-D", "warnings"])
+        .arg(&no_std)
+        .arg("-o")
+        .arg(root.join("monitor.rlib"))
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+
+    let cases = source_output.join("cases.rs");
+    std::fs::write(
+        &cases,
+        format!("#[path = {ARTIFACT_FILE:?}]\npub mod generated;\n{MONITOR_CASES}"),
+    )
+    .unwrap();
+    let binary = root.join("monitor-cases");
+    let compiled = std::process::Command::new("rustc")
+        .args(["--edition=2024", "-D", "warnings"])
+        .arg(&cases)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let checked = std::process::Command::new(binary).output().unwrap();
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+}
+
+const MONITOR_CASES: &str = r#"
+use generated::{Mode, Monitor, Reading, Verdict};
+
+fn main() {
+    let mut monitor = Monitor::new();
+    let mut position = 0;
+    for rpm in [0, 17, 18, 19, 65535] {
+        for offset in [-3, 0, 3] {
+            for brake in [false, true] {
+                for mode in [Mode::IDLE, Mode::RUN] {
+                    let expected = if i32::from(rpm) + i32::from(offset) >= 18
+                        && mode == Mode::RUN && !brake
+                    {
+                        Verdict::Breach { position }
+                    } else {
+                        Verdict::Ok
+                    };
+                    assert_eq!(monitor.observe(&Reading { rpm, offset, brake, operating: mode, r#gen: true }), expected);
+                    position += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(monitor.observe(&Reading { rpm: 18, offset: 4, brake: false, operating: Mode::RUN, r#gen: true }),
+        Verdict::Refused);
+    assert_eq!(monitor.observe(&Reading { rpm: 18, offset: 0, brake: false, operating: Mode::RUN, r#gen: true }),
+        Verdict::Breach { position });
+    assert_eq!(monitor.observe(&Reading { rpm: 18, offset: 0, brake: false, operating: Mode::RUN, r#gen: false }),
+        Verdict::Ok);
+}
+"#;
+
+#[trace("FSpec-FR-834-AC-28", "FR-033-AC-1")]
+#[test]
+fn builtin_monitor_and_an_explicit_backend_refusal_preserve_sibling_selection() {
+    let directory = TestDirectory::new();
+    let root = directory.path();
+    let (header, monitor) = MONITOR_UNIT.split_once("enum Mode").unwrap();
+    let (types, rule) = monitor.split_once("temporal BrakeAt18").unwrap();
+    let (_, windowed) = UNIT.split_once("record Sample").unwrap();
+    std::fs::write(
+        root.join("unit.native"),
+        format!(
+            "{header}profile ep = \"filament.temporal.event-position.false-extension/v1\";\n\
+             enum Mode{types}\nrecord Sample{windowed}\ntemporal BrakeAt18{rule}"
+        ),
+    )
+    .unwrap();
+    let request = request_path(
+        root,
+        "mixed.json",
+        json!({
+            "models":[], "program":{"source":source_reference()},
+            "clocks":{"events":{"kind":"event_position","sequence_authority":"events"}},
+            "items":[
+                {"claim":"BrakeAt18","kind":"temporal-satisfaction","target":"runtime-monitor"},
+                {"claim":"Unused","kind":"temporal-satisfaction","target":"aot-crate"},
+                {"claim":"BrakeAt18","kind":"temporal-satisfaction","target":"runtime-monitor","backend":"agent-ix/provider/first"}
+            ]
+        }),
+    );
+    let origin = fsl_route::ProviderOrigin::Process;
+    let mut linked = temporal_registry("agent-ix/provider/first", origin);
+    register_temporal_provider(&mut linked, "agent-ix/provider/second", origin);
+    let result = generate(&request, linked.registry());
+    let items = result.outcome.items();
+    let [builtin, ordinary, invalid] = items else {
+        panic!("{items:?}")
+    };
+    assert_eq!(builtin["result"], "generated", "{builtin}");
+    assert_eq!(builtin["artifacts"][0]["request_index"], 0, "{builtin}");
+    assert_eq!(ordinary["request_index"], 1, "{ordinary}");
+    assert_eq!(
+        ordinary["diagnostics"][0]["cause"], "ambiguous-backend",
+        "{ordinary}"
+    );
+    assert_eq!(invalid["result"], "invalid-request", "{invalid}");
+    assert_eq!(
+        invalid["diagnostics"][0]["locus"]["pointer"], "/items/2/backend",
+        "{invalid}"
+    );
+}
+
+#[trace("FSpec-FR-834-AC-31", "FR-033-AC-4")]
+#[test]
+fn runtime_monitor_names_unsupported_constructs_and_preserves_the_supported_sibling() {
+    const DECLARATIONS: &str = r#"
+profile v = "filament.value.complete/v1";
+profile e = "filament.temporal.event-position.false-extension/v1";
+profile t = "filament.temporal.timed/v1";
+dimension Time;
+unit ms : Time = rational(1, 1);
+record Small { level: Int[0, 9]; }
+record Big { n: Int[0, 170141183460469231731687303715884105727]; }
+function below using v(n: Int[0, 9]): Boolean pure { n < 4 }
+"#;
+    let cases = [
+        (
+            "temporal Rejected using inf over (r: Small) clock \"steps\" on origin { always eventually holds(r.level < 4) }",
+            "nested temporal operators",
+        ),
+        (
+            "temporal Rejected using inf over (r: Small) clock \"steps\" on origin { once holds(r.level < 4) }",
+            "past operator",
+        ),
+        (
+            "temporal Rejected using e over (r: Small) clock \"events\" on origin { always[0, 2] holds(r.level < 4) }",
+            "temporal window",
+        ),
+        (
+            "temporal Rejected using t over (r: Small) clock \"wall\" on origin { always holds(r.level < 4) }",
+            "timed profile",
+        ),
+        (
+            "temporal Rejected using e over (r: Small) clock \"events\" on each (q: Small) { holds(r.level < 4) }",
+            "on each activation",
+        ),
+        (
+            "temporal Rejected using inf over (r: Small) clock \"steps\" on origin { capture start: Int[0, 9] = r.level; always holds(r.level >= start) }",
+            "captures",
+        ),
+        (
+            "temporal Rejected using inf over (r: Small) clock \"steps\" on origin { always holds(below(r.level)) }",
+            "helper call",
+        ),
+        (
+            "temporal Rejected using inf over (r: Big) clock \"steps\" on origin { always holds(r.n * 2 <= 9) }",
+            "overflow i128",
+        ),
+        (
+            "temporal Rejected using inf over (c: M::ConfigVersion) clock \"model-steps\" on origin { always holds(c.versionNumber >= 0) }",
+            "model-object",
+        ),
+    ];
+    let empty = build_registry(&[]).expect("empty admitted provider registry");
+    for (clause, reason) in cases {
+        let directory = TestDirectory::new();
+        let root = directory.path();
+        let (header, monitor) = MONITOR_UNIT.split_once("enum Mode").unwrap();
+        let mut payload = json!({
+            "models":[], "program":{"source":source_reference()},
+            "items":[
+                {"claim":"Rejected","kind":"temporal-satisfaction","target":"runtime-monitor"},
+                {"claim":"BrakeAt18","kind":"temporal-satisfaction","target":"runtime-monitor"}
+            ]
+        });
+        if reason == "timed profile" {
+            payload["clocks"] = json!({"wall":{"kind":"timed","unit":"ms"}});
+        } else if clause.contains("clock \"events\"") {
+            payload["clocks"] =
+                json!({"events":{"kind":"event_position","sequence_authority":"events"}});
+        }
+        let mut declarations = DECLARATIONS.to_owned();
+        if reason == "model-object" {
+            let model = std::fs::read(dependency_fixtures::fsl_example(
+                "config-version/model.semantic-ir.json",
+            ))
+            .unwrap();
+            let document: Value = serde_json::from_slice(&model).unwrap();
+            let identity = document["package"]["identity"].as_str().unwrap();
+            let (profiles, declarations_and_types) =
+                DECLARATIONS.split_once("dimension Time").unwrap();
+            declarations = format!(
+                "{profiles}model M = {identity:?};\ndimension Time{declarations_and_types}"
+            );
+            std::fs::write(root.join("model.json"), model).unwrap();
+            payload["models"] = json!([{"format":"semantic-ir/2.0.0","source":{
+                "file":"model.json", "authority":"agent-ix", "identity":"test:monitor:model",
+                "document":"ConfigVersion", "formal_revision":1
+            }}]);
+        }
+        std::fs::write(
+            root.join("unit.native"),
+            format!("{header}{declarations}\nenum Mode{monitor}\n{clause}\n"),
+        )
+        .unwrap();
+        let request = request_path(root, "monitor.json", payload);
+        let output = root.join("out");
+        let result = generate_to(&request, &empty, Some(&output));
+        let items = result.outcome.items();
+        let [rejected, generated] = items else {
+            panic!("{reason}: expected two items")
+        };
+        assert_eq!(
+            result.exit_code, 21,
+            "{reason}: {} / {}",
+            rejected["diagnostics"][0]["message"], generated["diagnostics"][0]["message"]
+        );
+        assert_eq!(rejected["result"], "unsupported", "{rejected}");
+        assert!(
+            rejected["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains(reason),
+            "{rejected}"
+        );
+        assert_eq!(
+            rejected["diagnostics"][0]["locus"]["kind"], "occurrence",
+            "{rejected}"
+        );
+        assert!(
+            rejected["artifacts"].as_array().unwrap().is_empty(),
+            "{rejected}"
+        );
+        assert_eq!(generated["result"], "generated", "{generated}");
+        assert_eq!(generated["artifacts"][0]["request_index"], 1, "{generated}");
+        let artifacts = std::fs::read_dir(output).unwrap().count();
+        assert_eq!(artifacts, 1, "{items:?}");
+    }
 }
 
 /// A Boolean function with a clause body, a non-Boolean function and a Boolean

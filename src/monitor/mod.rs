@@ -6,6 +6,7 @@
 
 mod budget;
 mod closure;
+pub(crate) mod emit;
 mod error;
 mod final_subject;
 mod layout;

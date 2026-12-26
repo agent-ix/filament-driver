@@ -83,6 +83,7 @@ consumed, not re-raised.
   the request names resolve against the request file's folder.
 - `--input <file>`: the record stream, JSON Lines (FSL FR-644). Without it the
   stream is standard input. At most once.
+- `--alerts <path>`: a file or FIFO for alert lines. At most once.
 - `--format json` or `--format text`.
 - `--provider-config <file>` and `--provider-limit <name>=<value>`, as FR-006
   states for every provider-routing verb.
@@ -99,7 +100,8 @@ consumed, not re-raised.
   hands them over, then one line for the summary.
 - Text mode: one line per event, `<record> <clause> <category> settled\|pending`,
   then one line per clause, `<clause> <category> settled\|pending`, and
-  `records <n> refused <m>`.
+  `records <n> refused <m>`. A temporal summary ends with
+  `checked <n> violations <v> gaps <g>` from the corresponding FSL members.
 - The exit code of the summary (FR-285). A request refused before any record is
   read writes the command-error outcome document (machine mode) or its
   selected text rendering (text mode) to stdout, and exits 20; neither mode
@@ -115,10 +117,17 @@ consumed, not re-raised.
 - The driver SHALL write each event to standard output and flush it before it
   reads the next record, so a consumer sees a status change while the stream is
   still open.
+- With `--alerts`, the driver SHALL open the path in append mode before reading
+  any record. It SHALL append the same line it renders for stdout, including the
+  newline, for each event with `settled: true` and category `violation` or
+  `incomplete`, and flush the alert before it reads the next record. A closed
+  stdout pipe does not stop alert delivery. An alert write or flush failure ends
+  the stream with `internal-failure`, exit 30.
 - The driver SHALL add no event, no member and no reordering to what FSL hands
   it; a malformed record is FSL's `refusal` event and the stream continues.
 - A missing or extra operand, an unknown option, `--input` repeated or without
-  a path, an `--input` file that cannot be opened, and a `--provider-config` or
+  a path, an `--input` file that cannot be opened, `--alerts` repeated or without
+  a path, an alert path that cannot be opened, and a `--provider-config` or
   `--provider-limit` that FR-006 refuses SHALL refuse with exit 20 before
   any record is read.
 - The driver SHALL accept `--provider-config` and `--provider-limit` on
@@ -155,9 +164,12 @@ clauses `Reaches` (`eventually holds(r.level = 2)`) and `Never`
 | FR-025-AC-5 | A record with an unknown member between good records gives one `refusal` event naming that record, the summary counts it, the stream continues and the output equals `command::monitor`'s. | Test (TC-039) |
 | FR-025-AC-6 | With standard input held open, the event that settles `Never` is on standard output before the next record is sent or the input is closed. | Test (TC-039) |
 | FR-025-AC-7 | `--input <file>` gives the same bytes and exit code as the same records on standard input; an unopenable `--input` file refuses with exit 20, and stdout holds the command-error document in machine mode or its selected text rendering in text mode, with no stderr output. | Test (TC-039) |
-| FR-025-AC-8 | In text mode, over AC-1's fixture and records, stdout holds one event line `<record> <clause> <category> settled\|pending` per event, then one `<clause> <category> settled\|pending` line per clause and the line `records <n> refused <m>`, and the exit is 10. | Test (TC-039) |
+| FR-025-AC-8 | In text mode, over AC-1's fixture and records, stdout holds one event line `<record> <clause> <category> settled\|pending` per event, then one `<clause> <category> settled\|pending` line per clause, `records 5 refused 0`, and `checked 4 violations 1 gaps 0`, and the exit is 10. | Test (TC-039) |
 | FR-025-AC-9 | SIGTERM or SIGINT while standard input is still open ends the run with no further record read: the driver retains the events already emitted and writes FSL's original monitor summary of the admitted prefix, including its actual `requested` cancellation cause, as the final machine-mode line; text mode renders that same summary, stderr remains empty, and the process exits with the summary's original code. Over `Never`, a pending prefix at level 0 retains one record and exits 22; a prefix at levels 0 and 2 retains both records and the admitted violation, and exits 10. | Test (TC-039) |
 | FR-025-AC-10 | With an AC-1 request and no `target`, target-plan preparation is not run and the stream matches AC-1. With a valid FR-644 target whose `max_event_rate` is `null`, `--limit monitor.max_activations=8` supplies activation capacity 8 separately; preparation precedes record reading and uses the default event rate. A size or storage bound reached during preparation returns FSL's unchanged typed `stage_limit_exceeded` outcome with its kind, bound, needed value and setting, exit 22, before records are read. An invalid target returns FSL's unchanged `invalid-request` document, naming `target`, exit 20, before records are read. | Test (TC-039, TC-050) |
+| FR-025-AC-11 | Over `Never` with levels 0, 2, 3, 1 and 4, `--alerts <path>` appends exactly the three violation event lines, byte-equal to the corresponding stdout lines. The first alert is readable before the caller sends the third record or closes stdin. A FIFO receives the same text alert line with stdout closed. | Test (TC-039) |
+| FR-025-AC-12 | While stdin is still open, an unopenable alert path refuses with exit 20 before reading a record. A write failure on the first alert exits 30, naming `--alerts`, without waiting for another record. | Test (TC-039) |
+| FR-025-AC-13 | A retained-position limit of two on FSL FR-643-AC-5's `Recent` over levels 0, 1 and 0 appends one settled `incomplete` alert identical to its stdout line. The summary marks `Recent`'s `breaches_complete` false. | Test (TC-039) |
 
 ## Dependencies
 

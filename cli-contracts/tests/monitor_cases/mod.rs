@@ -297,6 +297,10 @@ fn text_mode_renders_every_event_then_every_clause_and_final_record_counts() -> 
             }),
     );
     expected.push("records 5 refused 0".to_owned());
+    expected.push(format!(
+        "checked {} violations {} gaps {}",
+        summary["checked"], summary["violations"], summary["gaps"]
+    ));
     let expected = (expected.join("\n") + "\n").into_bytes();
     for args in [
         vec!["monitor", "inputs/monitor.json"],
