@@ -15,6 +15,8 @@ use filament_exact::{Cancel, NodeKey};
 use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
 use ix_trace_rs::trace;
 
+#[path = "common/dependency_fixtures.rs"]
+mod dependency_fixtures;
 #[path = "common/units.rs"]
 mod units;
 use serde_json::{json, Value};
@@ -1050,17 +1052,16 @@ function below using v(n: Int[0, 9]): Boolean pure { n < 4 }
             "temporal Rejected using inf over (r: Big) clock \"steps\" on origin { always holds(r.n * 2 <= 9) }",
             "overflow i128",
         ),
+        (
+            "temporal Rejected using inf over (c: M::ConfigVersion) clock \"steps\" on origin { always holds(c.versionNumber >= 0) }",
+            "model-object",
+        ),
     ];
     let empty = build_registry(&[]).expect("empty admitted provider registry");
     for (clause, reason) in cases {
         let directory = TestDirectory::new();
         let root = directory.path();
         let (header, monitor) = MONITOR_UNIT.split_once("enum Mode").unwrap();
-        std::fs::write(
-            root.join("unit.native"),
-            format!("{header}{DECLARATIONS}\nenum Mode{monitor}\n{clause}\n"),
-        )
-        .unwrap();
         let mut payload = json!({
             "models":[], "program":{"source":source_reference()},
             "items":[
@@ -1071,6 +1072,30 @@ function below using v(n: Int[0, 9]): Boolean pure { n < 4 }
         if reason == "timed profile" {
             payload["clocks"] = json!({"wall":{"kind":"timed","unit":"ms"}});
         }
+        let mut declarations = DECLARATIONS.to_owned();
+        if reason == "model-object" {
+            let model = std::fs::read(dependency_fixtures::fsl_example(
+                "config-version/model.semantic-ir.json",
+            ))
+            .unwrap();
+            let document: Value = serde_json::from_slice(&model).unwrap();
+            let identity = document["package"]["identity"].as_str().unwrap();
+            let (profiles, declarations_and_types) =
+                DECLARATIONS.split_once("dimension Time").unwrap();
+            declarations = format!(
+                "{profiles}model M = {identity:?};\ndimension Time{declarations_and_types}"
+            );
+            std::fs::write(root.join("model.json"), model).unwrap();
+            payload["models"] = json!([{"format":"semantic-ir/2.0.0","source":{
+                "file":"model.json", "authority":"agent-ix", "identity":"test:monitor:model",
+                "document":"ConfigVersion", "formal_revision":1
+            }}]);
+        }
+        std::fs::write(
+            root.join("unit.native"),
+            format!("{header}{declarations}\nenum Mode{monitor}\n{clause}\n"),
+        )
+        .unwrap();
         let request = request_path(root, "monitor.json", payload);
         let output = root.join("out");
         let result = generate_to(&request, &empty, Some(&output));
