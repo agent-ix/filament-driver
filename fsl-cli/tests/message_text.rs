@@ -676,11 +676,22 @@ fn counter_claim_occurrence(directory: &Path, claim: &str) -> String {
         &owner.bounds,
         &owner.storage,
     );
-    rows.claim_context(claim)
-        .expect("the claim resolves in the package")
-        .occurrence()
-        .render(&owner.bounds, &owner.storage)
-        .expect("the owner renders the exact occurrence")
+    let context = rows
+        .claim_context(claim)
+        .expect("the claim resolves in the package");
+    let occurrence = context.occurrence();
+    let node = fsl_foundation::node_wire::node_key_to_json(
+        occurrence.node(),
+        &owner.bounds,
+        &owner.storage,
+    )
+    .expect("the checked node fits the request bounds");
+    json!({
+        "node": node.to_string(),
+        "role": occurrence.origin().role().as_str(),
+        "ordinal": occurrence.origin().ordinal(),
+    })
+    .to_string()
 }
 
 /// Every string a JSON document holds, one per line.
