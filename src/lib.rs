@@ -58,12 +58,12 @@ pub mod monitor;
 pub mod monitor_refusal;
 pub mod outcome;
 mod process_provider;
-pub mod review_evidence;
-pub mod review_evidence_sources;
 pub mod provider;
 pub mod qualification;
 mod refusal;
 mod registry;
+pub mod review_evidence;
+pub mod review_evidence_sources;
 mod upstream;
 
 /// The version of this crate, the tool version the linked Kani manifest reports.

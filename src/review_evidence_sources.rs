@@ -62,7 +62,8 @@ impl EvidenceSource for GitHubActionsRunSource {
         }
 
         let runs = read_workflow_runs(&binding.repository, &binding.revision)?;
-        let complete = runs.total_count == u64::try_from(runs.workflow_runs.len()).unwrap_or(u64::MAX)
+        let complete = runs.total_count
+            == u64::try_from(runs.workflow_runs.len()).unwrap_or(u64::MAX)
             && runs.workflow_runs.len() < 100;
         let mut observations = Vec::new();
         for run in runs.workflow_runs {
@@ -82,7 +83,11 @@ impl EvidenceSource for GitHubActionsRunSource {
                     claim: SourceClaim {
                         actor: run.actor.map(|actor| actor.login),
                         kind: ClaimKind::BuildOutcome,
-                        value: format!("{}:{}", run.status, run.conclusion.as_deref().unwrap_or("none")),
+                        value: format!(
+                            "{}:{}",
+                            run.status,
+                            run.conclusion.as_deref().unwrap_or("none")
+                        ),
                     },
                     event_time: Some(run.updated_at),
                     order: SourceOrder {
@@ -170,7 +175,9 @@ struct Actor {
 
 impl WorkflowRun {
     fn repository(&self) -> Option<&str> {
-        self.repository.as_ref().map(|repository| repository.full_name.as_str())
+        self.repository
+            .as_ref()
+            .map(|repository| repository.full_name.as_str())
     }
 }
 

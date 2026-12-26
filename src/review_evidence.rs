@@ -298,7 +298,10 @@ pub fn execute_observations(
         .iter()
         .flat_map(|read| read.observations.iter().cloned())
         .collect();
-    if observations.iter().any(|observation| observation.binding != *expected) {
+    if observations
+        .iter()
+        .any(|observation| observation.binding != *expected)
+    {
         return Ok(CombinedEvidence {
             analyze: None,
             temporal: None,
@@ -324,7 +327,9 @@ pub fn execute_observations(
             complete_empty,
         });
     }
-    let encoded = encoder.encode(expected, &observations).map_err(|_| request_refusal())?;
+    let encoded = encoder
+        .encode(expected, &observations)
+        .map_err(|_| request_refusal())?;
     if encoded.binding != *expected || encoded.observations != observations {
         return Ok(CombinedEvidence {
             analyze: None,
@@ -601,7 +606,11 @@ pub fn qualify(
             || required_sources.is_empty()
             || required_sources.iter().any(|source| {
                 coverages.get(source) != Some(&SourceCoverage::Complete)
-                    || evidence.source_reads.iter().filter(|read| read.authority == *source).count()
+                    || evidence
+                        .source_reads
+                        .iter()
+                        .filter(|read| read.authority == *source)
+                        .count()
                         != 1
             }))
     {
@@ -689,13 +698,15 @@ mod tests {
             binding: binding(),
             content_digest: Some(ContentDigest("sha256:fixture".into())),
             claim: SourceClaim {
-                actor: Some(match authority {
-                    SourceAuthority::GitHub => "reviewer@example.test",
-                    SourceAuthority::Linear => "ticket-assignee@example.test",
-                    SourceAuthority::Relay => "relay-daemon",
-                    SourceAuthority::Ci => "ci-runner",
-                }
-                .into()),
+                actor: Some(
+                    match authority {
+                        SourceAuthority::GitHub => "reviewer@example.test",
+                        SourceAuthority::Linear => "ticket-assignee@example.test",
+                        SourceAuthority::Relay => "relay-daemon",
+                        SourceAuthority::Ci => "ci-runner",
+                    }
+                    .into(),
+                ),
                 kind: match authority {
                     SourceAuthority::GitHub => ClaimKind::Review,
                     SourceAuthority::Linear => ClaimKind::Assignment,
@@ -895,8 +906,7 @@ mod tests {
     #[test]
     fn actor_mismatch_and_source_order_collision_remain_indeterminate() {
         let mut record = evidence();
-        record.source_reads[0].observations[0].claim.actor =
-            Some("another@example.test".into());
+        record.source_reads[0].observations[0].claim.actor = Some("another@example.test".into());
         assert_eq!(
             qualify(&binding(), &SOURCES, Some("reviewer@example.test"), &record).cause,
             Some(IndeterminateCause::ActorMismatch)
