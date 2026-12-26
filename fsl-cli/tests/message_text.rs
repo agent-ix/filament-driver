@@ -237,7 +237,7 @@ temporal BrakeAt18 using t over (r: Reading) clock "readings" on origin {
     assert_eq!(artifact["kind"], "runtime-monitor", "{artifact}");
     assert_eq!(artifact["identity"], "runtime-monitor-0.rs", "{artifact}");
     let module =
-        std::fs::read_to_string(directory.path().join("out/runtime-monitor-0.rs")).unwrap();
+        std::fs::read_to_string(directory.path().join("out/item-000000/artifact-000000")).unwrap();
     assert!(module.contains("pub struct Monitor"), "{module}");
     assert!(module.contains("pub const CLAUSE"), "{module}");
     assert!(module.contains("\"BrakeAt18\""), "{module}");
