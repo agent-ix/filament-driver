@@ -1182,6 +1182,26 @@ temporal WindowLimit using e over (r: Reading) clock "events" on origin {{
     );
     let (code, compiled) = cli("compile", "compile.json", None);
     assert_eq!(code, Some(0), "{compiled}");
+    let handoff = fsl_command::checked_handoff::compile(&folder.path("handoff")).unwrap();
+    let package = handoff.admitted();
+    let bounds = filament_exact::Bounds::new(
+        fsl_foundation::setting::default_value_limits(),
+        filament_exact::Cancel::new(),
+    );
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 16_777_216);
+    let rows =
+        fsl_command::command::GeneratePackageRequirementRows::new(package, &bounds, &storage);
+    let claim_identity = |name: &str| {
+        let named = package
+            .temporal_clause_names()
+            .unwrap()
+            .iter()
+            .find(|row| row.name.as_ref() == name)
+            .unwrap();
+        let node = rows.node_key(&named.declaration).unwrap().unwrap();
+        (node, named.occurrence)
+    };
 
     let item =
         |claim| json!({"claim":claim,"kind":"temporal-satisfaction","target":"runtime-monitor"});
@@ -1222,6 +1242,16 @@ temporal WindowLimit using e over (r: Reading) clock "events" on origin {{
         .as_str()
         .unwrap()
         .contains("temporal window"));
+    let (window_node, window_ordinal) = claim_identity("WindowLimit");
+    let window_node =
+        fsl_foundation::node_wire::node_key_to_json(&window_node, &bounds, &storage).unwrap();
+    let window_occurrence =
+        json!({"node":window_node.to_string(), "role":"claim", "ordinal":window_ordinal});
+    assert_eq!(
+        refused_item["diagnostics"][0]["locus"],
+        json!({"kind":"occurrence", "occurrence":window_occurrence.to_string()}),
+        "{refused_item}"
+    );
     assert!(!folder.path(&format!("window/{ARTIFACT}")).exists());
     std::fs::rename(folder.path("source.saved"), folder.path("unit.native")).unwrap();
 
@@ -1251,10 +1281,14 @@ temporal WindowLimit using e over (r: Reading) clock "events" on origin {{
     };
     assert_eq!(map["start"], 0);
     assert_eq!(map["end"], generated.len());
-    assert!(map["node"].as_str().is_some_and(|node| !node.is_empty()));
-    assert!(map["occurrence"]
-        .as_str()
-        .is_some_and(|key| !key.is_empty()));
+    let (record_node, record_ordinal) = claim_identity("RecordLimit");
+    let record_node = record_node.to_identity_text(&bounds, &storage).unwrap();
+    assert_eq!(map["node"], record_node.as_str(), "{map}");
+    assert_eq!(
+        map["occurrence"],
+        format!("({}, claim, {record_ordinal})", record_node.as_str()),
+        "{map}"
+    );
 
     let checked = std::fs::read(folder.path("handoff/checked-package.json")).unwrap();
     let digest = format!("{:x}", Sha256::digest(checked));
