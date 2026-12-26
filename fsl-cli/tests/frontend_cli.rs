@@ -2968,10 +2968,10 @@ fn linked_smt_config_refusal_preserves_each_verb_preflight_streams() {
                 Some(refusal_code()),
                 "{verb}: {output:?}"
             );
-            assert!(
-                output.stdout.is_empty() && output.stderr.is_empty(),
-                "{verb}: {output:?}"
-            );
+            assert!(output.stdout.is_empty(), "{verb}: {output:?}");
+            let diagnostic = String::from_utf8_lossy(&output.stderr);
+            assert!(diagnostic.contains(config_path), "{verb}: {diagnostic}");
+            assert!(diagnostic.contains("linked_smt"), "{verb}: {diagnostic}");
         } else {
             let stdout = assert_refused_quietly(&output, verb);
             assert!(stdout.contains(config_path), "{verb}: {stdout}");
