@@ -56,7 +56,7 @@ fn run_in_session(
             Ok(selected) => selected,
             Err(error) => return run_result(Err(error)),
         };
-    let config = match load_provider_config(&options.providers) {
+    let config = match load_provider_config(&options.providers, Operation::Execute) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
@@ -729,7 +729,7 @@ pub(super) fn read_source(path: impl AsRef<Path>, source_limit: usize) -> std::i
 /// `--provider-config` file and the `--provider-limit` set. The request
 /// document carries every analysis or replay setting (FSL FR-620, FR-862);
 /// the provider configuration names the process providers registered beside
-/// FSL's engines (FSL FR-287, FR-635; FSpec FR-561).
+/// FSL's engines and the optional linked SMT provider (FSpec FR-561).
 pub(super) struct RequestOptions {
     path: PathBuf,
     flow_report: bool,
@@ -826,14 +826,16 @@ pub(super) fn option_refusal(operation: Operation, error: &OptionRefusal) -> Com
 /// goes to stdout in the selected mode (FSpec FR-561; FR-006).
 pub(super) fn load_provider_config(
     arguments: &ProviderArguments,
+    operation: Operation,
 ) -> Result<crate::provider_config::ProviderConfig, Box<CommandResult>> {
     let Some(path) = arguments.config.as_deref() else {
         return Ok(crate::provider_config::ProviderConfig {
             format: crate::provider_config::FORMAT.to_owned(),
             providers: Vec::new(),
+            linked_smt: None,
         });
     };
-    crate::provider_config::load(path).map_err(|error| {
+    crate::provider_config::load(path, operation).map_err(|error| {
         let message = match error {
             crate::provider_config::ProviderConfigError::UnsupportedFormat { .. } => {
                 format!("unknown_wire/unsupported-wire: {error}")
@@ -850,8 +852,9 @@ pub(super) fn load_provider_config(
 #[implements("FR-006-AC-24", "FSpec-FR-833-AC-17", "FSpec-FR-561-AC-2")]
 fn load_routed_provider_config(
     arguments: &ProviderArguments,
+    operation: Operation,
 ) -> Result<crate::provider_config::ProviderConfig, Box<CommandResult>> {
-    load_provider_config(arguments).map_err(|mut refusal| {
+    load_provider_config(arguments, operation).map_err(|mut refusal| {
         refusal.output = CommandOutput::ConfigurationPreflight;
         refusal
     })
@@ -1211,7 +1214,7 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
         Ok(limits) => limits,
         Err(message) => return CommandResult::input_refusal(Operation::Analyze, message),
     };
-    let config = match load_provider_config(&options.providers) {
+    let config = match load_provider_config(&options.providers, Operation::Analyze) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
@@ -1277,7 +1280,7 @@ fn analyze_flow_report_file(options: &RequestOptions, format: OutputFormat) -> C
             format!("flow report exceeds the {max_report_bytes}-byte intake limit"),
         );
     }
-    let config = match load_provider_config(&options.providers) {
+    let config = match load_provider_config(&options.providers, Operation::Analyze) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
@@ -1333,7 +1336,7 @@ pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandRe
         Ok(limits) => limits,
         Err(message) => return CommandResult::input_refusal(Operation::Prove, message),
     };
-    let config = match load_routed_provider_config(&options.providers) {
+    let config = match load_routed_provider_config(&options.providers, Operation::Prove) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
@@ -1621,7 +1624,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
             );
         }
     };
-    let config = match load_provider_config(&options.providers) {
+    let config = match load_provider_config(&options.providers, Operation::Replay) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
@@ -2056,7 +2059,7 @@ pub(super) fn generate(options: &GenerateOptions, format: OutputFormat) -> Comma
             );
         }
     };
-    let config = match load_routed_provider_config(&options.providers) {
+    let config = match load_routed_provider_config(&options.providers, Operation::Generate) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };

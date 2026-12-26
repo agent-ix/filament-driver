@@ -2917,6 +2917,69 @@ fn analyze_provider_config_refuses_an_invalid_file() {
     }
 }
 
+#[trace("TC-028", "FR-006-AC-24", "FSpec-FR-561-AC-2", "FSpec-FR-561-AC-5")]
+#[test]
+fn linked_smt_config_refusal_preserves_each_verb_preflight_streams() {
+    let directory = tempfile::tempdir().expect("provider config directory");
+    let config = directory.path().join("providers.json");
+    let config_path = config.to_str().expect("configuration path");
+    let document = |selection| {
+        serde_json::json!({
+            "format": "filament.provider-config/v1",
+            "providers": [{"path": "absent-plugin"}],
+            "linked_smt": selection,
+        })
+        .to_string()
+    };
+    std::fs::write(&config, document(serde_json::json!({"cvc5_path": null})))
+        .expect("invalid linked solver selection");
+    let outcome = fsl(&[
+        "analyze",
+        ANALYZE_REQUEST,
+        "--provider-config",
+        config_path,
+        "--format",
+        "json",
+    ]);
+    let stdout = assert_refused_quietly(&outcome, "malformed linked analyze configuration");
+    assert!(stdout.contains(config_path), "{stdout}");
+    assert!(stdout.contains("cvc5_path"), "{stdout}");
+
+    std::fs::write(&config, document(serde_json::json!({"cvc5_path": "cvc5"})))
+        .expect("valid linked solver selection");
+    for (verb, path) in [
+        ("run", RUN_REQUEST),
+        ("replay", MISSING_SOURCE),
+        ("monitor", MISSING_SOURCE),
+        ("prove", MISSING_SOURCE),
+        ("generate", MISSING_SOURCE),
+    ] {
+        let output = fsl(&[
+            verb,
+            path,
+            "--provider-config",
+            config_path,
+            "--format",
+            "json",
+        ]);
+        if matches!(verb, "prove" | "generate") {
+            assert_eq!(
+                output.status.code(),
+                Some(refusal_code()),
+                "{verb}: {output:?}"
+            );
+            assert!(
+                output.stdout.is_empty() && output.stderr.is_empty(),
+                "{verb}: {output:?}"
+            );
+        } else {
+            let stdout = assert_refused_quietly(&output, verb);
+            assert!(stdout.contains(config_path), "{verb}: {stdout}");
+            assert!(stdout.contains("linked_smt"), "{verb}: {stdout}");
+        }
+    }
+}
+
 /// FSL FR-287, FR-964: `--provider-limit deadline_ms` reaches the FR-331
 /// request FSL sends the provider, and a malformed limit refuses naming
 /// the option and argument, exit 20 with empty stdout, before any provider
