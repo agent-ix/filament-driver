@@ -44,7 +44,7 @@ FR-002-AC-30, FR-002-AC-31, FR-002-AC-32, FR-002-AC-33, FR-002-AC-34.
 5. Scan `fsl-cli`'s parsing source for string literals that start with `-`
    outside the table definition.
 6. Check that the `check` entry holds `--integer-division`, `--markdown`,
-   `--fences`, `--root`, `--alias`, repeatable `--module-root` and
+   `--fences`, `--root`, `--alias`, `--output <file>`, repeatable `--module-root` and
    `--limit name=value`; the `analyze`, `monitor` and `replay` entries also
    hold repeatable `--limit name=value`; check that
    the `parse` and `check` entries hold `--extensions <file>`, the `run`
