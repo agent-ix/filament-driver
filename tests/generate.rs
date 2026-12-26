@@ -963,6 +963,9 @@ fn builtin_monitor_and_an_explicit_backend_refusal_preserve_sibling_selection() 
     let root = directory.path();
     let (header, monitor) = MONITOR_UNIT.split_once("enum Mode").unwrap();
     let (types, rule) = monitor.split_once("temporal BrakeAt18").unwrap();
+    let rule = rule
+        .replace("using inf", "using ep")
+        .replace("clock \"readings\"", "clock \"events\"");
     let (_, windowed) = UNIT.split_once("record Sample").unwrap();
     std::fs::write(
         root.join("unit.native"),

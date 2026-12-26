@@ -9,9 +9,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use filament_exact::Cancel;
-use fsl_command::command::{monitor, CommandLimits, MonitorPreparationLimits, RunLimits};
+use fsl_command::command::{CommandLimits, MonitorPreparationLimits, RunLimits, monitor};
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[path = "common/test_provider_path.rs"]
 mod test_provider_path;
@@ -394,9 +394,11 @@ fn a_recorded_trace_streams_events_then_the_summary_with_the_verdict_exit() {
     let (summary, events) = lines.split_last().expect("lines");
     assert_eq!(summary["format"], "filament.monitor-summary/1", "{summary}");
     assert!(!events.is_empty());
-    assert!(events
-        .iter()
-        .all(|event| event["format"] == "filament.monitor-event/1"));
+    assert!(
+        events
+            .iter()
+            .all(|event| event["format"] == "filament.monitor-event/1")
+    );
     assert!(
         events.iter().any(|event| event["clause"] == "Never"
             && event["record"] == 2
@@ -547,9 +549,11 @@ fn provider_config_routes_the_request_items_to_the_started_plugin() {
                 .any(|row| row["backend"] == PROVIDER_BACKEND)),
         "{summary}"
     );
-    assert!(!std::fs::read_to_string(&log)
-        .expect("the plugin logged its request")
-        .is_empty());
+    assert!(
+        !std::fs::read_to_string(&log)
+            .expect("the plugin logged its request")
+            .is_empty()
+    );
 
     std::fs::remove_file(&log).expect("the request log");
     let limited = run(
@@ -704,11 +708,13 @@ fn a_fifo_receives_a_text_alert_with_stdout_closed() {
     let folder = Folder::new("alerts-fifo");
     let request = folder.request("request.json", &["Never"]);
     let path = folder.path("alerts.fifo");
-    assert!(Command::new("mkfifo")
-        .arg(&path)
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
     let fifo = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -769,6 +775,8 @@ fn an_alert_write_failure_ends_the_open_stream() {
         String::from_utf8_lossy(&output.stderr).contains("--alerts"),
         "{output:?}"
     );
+    let lines = json_lines(&output);
+    assert_eq!(lines[0]["category"], "violation", "{lines:?}");
 }
 
 #[trace("TC-039", "FR-025-AC-13")]
@@ -776,14 +784,20 @@ fn an_alert_write_failure_ends_the_open_stream() {
 fn a_retention_limit_writes_an_incomplete_alert() {
     let folder = Folder::new("alerts-incomplete");
     let source = folder.path("unit.native");
-    let mut unit = std::fs::read_to_string(&source).unwrap();
-    unit.push_str(
-        "\nprofile e = \"filament.temporal.event-position.false-extension/v1\";\n\
+    std::fs::write(
+        source,
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile e = \"filament.temporal.event-position.false-extension/v1\";\n\
+         record Reading { level: Int[0, 9]; }\n\
          temporal Recent using e over (r: Reading) clock \"events\" on origin {\
          always[0,9] (count where holds(r.level = 2) over past[0, 3] min_count 0 <= 1) }\n",
-    );
-    std::fs::write(&source, unit).unwrap();
+    )
+    .unwrap();
     let request = folder.request("request.json", &["Recent"]);
+    let mut wire: Value = serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
+    wire["request"]["clocks"] =
+        json!({"events":{"kind":"event_position","sequence_authority":"events"}});
+    std::fs::write(&request, wire.to_string()).unwrap();
     let alerts = folder.path("alerts.jsonl");
     let output = fsl_with_stdin(
         &[

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use filament_driver::{
-    build_linked_providers, ExecutionEngine, LimitOverrides, ProcessProvider,
-    ProcessProviderLimits, ProcessProviderRequest, ProviderResults,
+    ExecutionEngine, LimitOverrides, ProcessProvider, ProcessProviderLimits,
+    ProcessProviderRequest, ProviderResults, build_linked_providers,
 };
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
@@ -19,7 +19,7 @@ use fsl_command::command::{
     self, CommandLimits, ExportSelection, MonitorPreparationLimits, RunLimits,
 };
 use fsl_command::outcome_format::outcome_document_bytes;
-use fsl_cst::format::{format_with_limits, FormatLimits, FormatRefusal};
+use fsl_cst::format::{FormatLimits, FormatRefusal, format_with_limits};
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::diagnostic::Staged;
 use fsl_foundation::source::{SourceReadCause, SourceReadError, SourceReadRefusal};
@@ -31,11 +31,11 @@ use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
 use fsl_replay_base::outcome::label::Operation;
 use fsl_replay_spine::spine::front_end_report::cancelled_diagnostic;
 use fsl_replay_spine::spine::{
-    check_native_fences, parse, parse_selecting_extensions, CheckLimits, CompileRefusal,
-    DependencyInput, NativeFenceRequest, ParseRequest, ProfileCatalogInput,
+    CheckLimits, CompileRefusal, DependencyInput, NativeFenceRequest, ParseRequest,
+    ProfileCatalogInput, check_native_fences, parse, parse_selecting_extensions,
 };
 use fsl_semantics_library::library::bundle::ResolvedPackageLimits;
-use ix_cli_kit::exit::{caller_exit_code, RESERVED_COMMAND_NOT_FOUND};
+use ix_cli_kit::exit::{RESERVED_COMMAND_NOT_FOUND, caller_exit_code};
 use ix_cli_kit::streams::{self, Diagnostics};
 use ix_trace_rs::implements;
 
@@ -48,12 +48,12 @@ use crate::usage_error::UsageError;
 #[path = "cli/commands.rs"]
 mod commands;
 use commands::{
-    analyze, check_source, compile, export, format_source, generate, load_provider_config,
-    option_refusal, parse_source, prove, replay, run, source_preflight, with_started_providers,
-    GenerateOptions, RequestOptions,
+    GenerateOptions, RequestOptions, analyze, check_source, compile, export, format_source,
+    generate, load_provider_config, option_refusal, parse_source, prove, replay, run,
+    source_preflight, with_started_providers,
 };
 #[cfg(test)]
-use commands::{read_source, start_providers, ProviderStartFailure, StartedProviders};
+use commands::{ProviderStartFailure, StartedProviders, read_source, start_providers};
 
 /// Pass FSL's category result through the kit without converting it to an `Outcome`.
 fn process_exit_code(category: Category) -> ExitCode {
@@ -253,7 +253,9 @@ impl Verb {
             Self::Run => {
                 "Runs a native-run/1 request file; needs <request-file>. Output is text by default; --format json selects JSON."
             }
-            Self::Analyze => "Executes a native-analyze/1 request, or analyzes a Quire flow report with --flow-report; --format json or text.",
+            Self::Analyze => {
+                "Executes a native-analyze/1 request, or analyzes a Quire flow report with --flow-report; --format json or text."
+            }
             Self::Monitor => {
                 "Executes a native-monitor/1 request over a record stream; --format json or text."
             }
@@ -1767,22 +1769,20 @@ impl MonitorOutput {
             text()
         };
         line.push('\n');
+        if stdout {
+            match streams::write_primary_stdout(line.as_bytes()) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => self.closed = true,
+                Err(error) => self.failure = Some(error),
+            }
+        }
         if let Some(output) = alert {
             if let Err(error) = output
                 .write_all(line.as_bytes())
                 .and_then(|()| output.flush())
             {
                 self.alert_failure = Some(error);
-                return;
             }
-        }
-        if !stdout {
-            return;
-        }
-        match streams::write_primary_stdout(line.as_bytes()) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => self.closed = true,
-            Err(error) => self.failure = Some(error),
         }
     }
 }
@@ -2450,7 +2450,7 @@ fn unrouted_verb(verb: Verb, format: OutputFormat) -> CommandResult {
     reason = "a failed assertion is the test failure report"
 )]
 mod generate_registry_tests {
-    use super::{generate_text, Category};
+    use super::{Category, generate_text};
 
     /// `--format text` names each generate item's index, target and result,
     /// the artifact count and the item's diagnostics, not analyze's
@@ -2789,8 +2789,8 @@ mod outcome_tests {
     use fsl_replay_base::outcome::label::Operation;
 
     use super::{
-        process_exit_code, write_diagnostic, write_result_diagnostics, CliProviderError,
-        CommandResult, ProviderStartFailure,
+        CliProviderError, CommandResult, ProviderStartFailure, process_exit_code, write_diagnostic,
+        write_result_diagnostics,
     };
 
     /// Startup failures remain typed until the caller renders the refusal.
@@ -2907,7 +2907,7 @@ mod outcome_tests {
     #[trace("FR-002-AC-18")]
     #[test]
     fn finalize_never_leaves_a_failed_result_without_an_outcome() {
-        use super::{finalize, OutputFormat, Verb};
+        use super::{OutputFormat, Verb, finalize};
         for format in [OutputFormat::Text, OutputFormat::Json] {
             for category in [
                 Category::Violation,
@@ -2953,8 +2953,8 @@ mod outcome_tests {
     }
 
     use super::{
-        analyze_text, apply_command_limits, base_command_limits, unusable_counterexample_line,
-        LimitOverrides, UnusableCounterexample, Verb as LimitVerb,
+        LimitOverrides, UnusableCounterexample, Verb as LimitVerb, analyze_text,
+        apply_command_limits, base_command_limits, unusable_counterexample_line,
     };
     use fsl_command::command::{CommandLimits, MonitorPreparationLimits};
     use fsl_foundation::Setting;
