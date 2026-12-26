@@ -154,7 +154,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 (
                     prepared.checked,
                     None,
-                    Some(package.as_ref()),
+                    Some(package),
                     prepared.items,
                     prepared.selections,
                     digest,
@@ -208,7 +208,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             &selected_items,
             &request_indexes,
             requirement_map.as_ref(),
-            package_projection,
+            package_projection.as_deref().map(Box::as_ref),
             &bounds,
             &storage,
         )?;
