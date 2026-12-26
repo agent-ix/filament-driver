@@ -10,14 +10,14 @@
 
 use std::sync::Arc;
 
-use filament_driver::{GenerateDriver, ProviderManifest, build_linked_providers, build_registry};
+use filament_driver::{build_linked_providers, build_registry, GenerateDriver, ProviderManifest};
 use filament_exact::{Cancel, NodeKey};
 use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
 use ix_trace_rs::trace;
 
 #[path = "common/units.rs"]
 mod units;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// A linked Kani descriptor that advertises temporal satisfaction.
 fn kani_registry() -> filament_driver::LinkedProviders<'static> {
@@ -636,11 +636,9 @@ fn selected_backend_without_a_generator_for_target_settles_unsupported_without_a
     assert_ac6_diagnostic(item, "temporal-satisfaction", Some("kani"), "aot-crate");
     assert!(item["artifacts"].as_array().unwrap().is_empty());
     let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
-    assert!(
-        occurrence["node"]
-            .as_str()
-            .is_some_and(|node| !node.is_empty())
-    );
+    assert!(occurrence["node"]
+        .as_str()
+        .is_some_and(|node| !node.is_empty()));
     assert_eq!(occurrence["role"], "claim");
     assert_eq!(occurrence["ordinal"], 0);
 }
@@ -663,11 +661,9 @@ fn empty_candidate_settlement_retains_the_authenticated_claim_occurrence() {
     assert_eq!(item["result"], "unsupported");
     assert_ac6_diagnostic(item, "temporal-satisfaction", None, "proof-harness");
     let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
-    assert!(
-        occurrence["node"]
-            .as_str()
-            .is_some_and(|node| !node.is_empty())
-    );
+    assert!(occurrence["node"]
+        .as_str()
+        .is_some_and(|node| !node.is_empty()));
     assert_eq!(occurrence["role"], "claim");
     assert_eq!(occurrence["ordinal"], 0);
 }
@@ -755,12 +751,10 @@ fn runtime_monitor_with_empty_registry_names_the_unsupported_window() {
     let output = directory.path().join("out");
     let result = generate_to(&path, &registry, Some(&output));
     assert_runtime_monitor_refusal(&result, &output, Some("runtime-monitor"), &locus);
-    assert!(
-        result.outcome.items()[0]["diagnostics"][0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("temporal window")
-    );
+    assert!(result.outcome.items()[0]["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("temporal window"));
 }
 
 /// An explicit proof backend is a refusal at the runtime-monitor item member.

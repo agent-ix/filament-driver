@@ -11,7 +11,7 @@ use filament_contract_model::{
 };
 use filament_exact::{Bounds, LimitKind, Stop, StorageBudget};
 use fsl_package_read::checked_views::{
-    ActivationArgument, FormulaOperation, OperatorDirection, temporal_subject,
+    temporal_subject, ActivationArgument, FormulaOperation, OperatorDirection,
 };
 use ix_trace_rs::implements;
 use proc_macro2::{Ident, Literal, TokenStream};
