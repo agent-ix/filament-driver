@@ -1311,7 +1311,11 @@ temporal WindowLimit using e over (r: Reading) clock "events" on origin {{
     assert_eq!(finite["refused"], 1, "{finite}");
     assert_eq!(finite["clauses"][0]["category"], "violation", "{finite}");
     let first = &finite["clauses"][0]["settlement"];
-    assert_eq!(first["position"], "0", "{finite}");
+    assert_eq!(
+        finite["clauses"][0]["disposition"]["temporal"]["position"], 0,
+        "{finite}"
+    );
+    assert_eq!(first["position"], "1", "{finite}");
     assert_eq!(first["horizon"], "1", "{finite}");
 
     let progressed = json!({"kind":"progressed","lower_boundary":"authoritative-origin",
