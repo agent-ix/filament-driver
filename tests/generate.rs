@@ -818,6 +818,7 @@ temporal BrakeAt18 using inf over (r: Reading) clock "readings" on origin {
 #[test]
 fn runtime_monitor_emits_the_same_working_module_from_source_and_handoff() {
     use sha2::{Digest, Sha256};
+    const ARTIFACT_FILE: &str = "item-000000/artifact-000000";
 
     let directory = TestDirectory::new();
     let root = directory.path();
@@ -866,11 +867,11 @@ fn runtime_monitor_emits_the_same_working_module_from_source_and_handoff() {
     let artifact = &first.outcome.items()[0]["artifacts"][0];
     assert_eq!(artifact, &repeated.outcome.items()[0]["artifacts"][0]);
     assert_eq!(artifact, &packaged.outcome.items()[0]["artifacts"][0]);
-    let identity = artifact["identity"].as_str().unwrap();
-    let generated = std::fs::read(source_output.join(identity)).expect("the written Rust module");
+    let generated =
+        std::fs::read(source_output.join(ARTIFACT_FILE)).expect("the written Rust module");
     assert_eq!(
         generated,
-        std::fs::read(package_output.join(identity)).unwrap()
+        std::fs::read(package_output.join(ARTIFACT_FILE)).unwrap()
     );
     let package = std::fs::read(root.join("handoff/checked-package.json")).unwrap();
     let digest = format!("{:x}", Sha256::digest(package));
@@ -879,7 +880,7 @@ fn runtime_monitor_emits_the_same_working_module_from_source_and_handoff() {
     let no_std = source_output.join("no_std.rs");
     std::fs::write(
         &no_std,
-        format!("#![no_std]\n#[path = {identity:?}]\npub mod generated;\n"),
+        format!("#![no_std]\n#[path = {ARTIFACT_FILE:?}]\npub mod generated;\n"),
     )
     .unwrap();
     let compiled = std::process::Command::new("rustc")
@@ -898,7 +899,7 @@ fn runtime_monitor_emits_the_same_working_module_from_source_and_handoff() {
     let cases = source_output.join("cases.rs");
     std::fs::write(
         &cases,
-        format!("#[path = {identity:?}]\npub mod generated;\n{MONITOR_CASES}"),
+        format!("#[path = {ARTIFACT_FILE:?}]\npub mod generated;\n{MONITOR_CASES}"),
     )
     .unwrap();
     let binary = root.join("monitor-cases");
@@ -1022,7 +1023,7 @@ function below using v(n: Int[0, 9]): Boolean pure { n < 4 }
             "nested temporal operators",
         ),
         (
-            "temporal Rejected using e over (r: Small) clock \"events\" on origin { once[0, 2] holds(r.level < 4) }",
+            "temporal Rejected using inf over (r: Small) clock \"steps\" on origin { once holds(r.level < 4) }",
             "past operator",
         ),
         (
@@ -1068,6 +1069,9 @@ function below using v(n: Int[0, 9]): Boolean pure { n < 4 }
         });
         if reason == "timed profile" {
             payload["clocks"] = json!({"wall":{"kind":"timed","unit":"ms"}});
+        } else if clause.contains("clock \"events\"") {
+            payload["clocks"] =
+                json!({"events":{"kind":"event_position","sequence_authority":"events"}});
         }
         let mut declarations = DECLARATIONS.to_owned();
         if reason == "model-object" {
