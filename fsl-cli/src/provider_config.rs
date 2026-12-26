@@ -583,7 +583,7 @@ mod tests {
             r#"{"format":"filament.provider-config/v1","providers":[{"path":"bin/provider"}]}"#,
         )
         .expect("write config");
-        let config = load(&path).expect("load config");
+        let config = load(&path, Operation::Analyze).expect("load config");
         assert_eq!(
             config.providers[0].path,
             directory.path().join("bin/provider")
