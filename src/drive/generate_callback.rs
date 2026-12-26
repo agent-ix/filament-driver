@@ -2,7 +2,7 @@
 
 use super::*;
 
-use fsl_command::command::ClaimRoute;
+use fsl_command::command::{ClaimRoute, GeneratePackageInputs};
 use std::collections::BTreeSet;
 
 use filament_exact::{Bounds, Stop, StorageBudget, StorageClass, ValueLimits};
