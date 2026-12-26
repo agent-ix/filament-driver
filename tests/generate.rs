@@ -1053,7 +1053,7 @@ function below using v(n: Int[0, 9]): Boolean pure { n < 4 }
             "overflow i128",
         ),
         (
-            "temporal Rejected using inf over (c: M::ConfigVersion) clock \"steps\" on origin { always holds(c.versionNumber >= 0) }",
+            "temporal Rejected using inf over (c: M::ConfigVersion) clock \"model-steps\" on origin { always holds(c.versionNumber >= 0) }",
             "model-object",
         ),
     ];
