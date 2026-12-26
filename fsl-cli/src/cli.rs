@@ -753,7 +753,14 @@ fn check_fence_inventory(scanned: &Scanned) -> CommandResult {
     ) else {
         return usage();
     };
-    match command::check_fences(Path::new("."), root, alias, &modules, &artifacts) {
+    let output = match scanned.value(options::OUTPUT) {
+        Some(value) => match operand(value) {
+            Some(output) => Some(output),
+            None => return usage(),
+        },
+        None => None,
+    };
+    let checked = match command::check_fences(Path::new("."), root, alias, &modules, &artifacts) {
         Ok(result) => {
             let sources = fsl_command::render_sources(result.sources());
             match result.outcome {
@@ -769,6 +776,14 @@ fn check_fence_inventory(scanned: &Scanned) -> CommandResult {
             )
             .outcome_document(),
         ),
+    };
+    // The answer is the plain check's; the package is written only when it succeeded.
+    match output {
+        Some(output) if checked.category == Category::Success => {
+            commands::write_fence_package(root, alias, &modules, &artifacts, output)
+                .unwrap_or(checked)
+        }
+        _ => checked,
     }
 }
 

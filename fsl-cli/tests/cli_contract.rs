@@ -1528,7 +1528,7 @@ fn check_bad_option_json_refuses_on_stdout_only() {
     assert_eq!(document["operation"], "check", "{document}");
     assert_eq!(
         document["diagnostics"][0]["message"],
-        "unknown check option `--bogus`; check accepts --markdown, --fences, --root, --alias, --module-root, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
+        "unknown check option `--bogus`; check accepts --markdown, --fences, --root, --alias, --module-root, --output, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
         "{document}"
     );
 }
@@ -2015,7 +2015,7 @@ fn implemented_verb_argument_refusals_use_the_selected_operation() {
         (
             "check",
             Operation::Check,
-            "unknown check option `--unknown`; check accepts --markdown, --fences, --root, --alias, --module-root, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
+            "unknown check option `--unknown`; check accepts --markdown, --fences, --root, --alias, --module-root, --output, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format",
         ),
         (
             "compile",
