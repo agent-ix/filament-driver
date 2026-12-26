@@ -805,9 +805,9 @@ fn runtime_monitor_uses_the_builtin_with_an_eligible_process_provider() {
 const MONITOR_UNIT: &str = r#"language "ix:native" edition "1-draft";
 profile inf = "filament.temporal.infinite-trace/v1";
 enum Mode { IDLE, RUN }
-record Reading { rpm: Int[0, 65535]; offset: Int[-3, 3]; brake: Boolean; mode: Mode; }
+record Reading { rpm: Int[0, 65535]; offset: Int[-3, 3]; brake: Boolean; operating: Mode; }
 temporal BrakeAt18 using inf over (r: Reading) clock "readings" on origin {
-    always holds((r.rpm + r.offset >= 18 and r.mode = Mode::RUN) implies r.brake)
+    always holds((r.rpm + r.offset >= 18 and r.operating = Mode::RUN) implies r.brake)
 }
 "#;
 
@@ -847,7 +847,7 @@ fn runtime_monitor_emits_the_same_working_module_from_source_and_handoff() {
         assert_eq!(result.exit_code, 0, "{:?}", result.outcome.items());
         let item = &result.outcome.items()[0];
         assert_eq!(item["result"], "generated", "{item}");
-        assert_eq!(item["backend"], "runtime-monitor", "{item}");
+        assert_eq!(item["record"]["backend"], "runtime-monitor", "{item}");
         assert_eq!(item["artifacts"].as_array().unwrap().len(), 1, "{item}");
         assert_eq!(item["artifacts"][0]["kind"], "runtime-monitor", "{item}");
         assert_eq!(
@@ -932,15 +932,15 @@ fn main() {
                     } else {
                         Verdict::Ok
                     };
-                    assert_eq!(monitor.observe(&Reading { rpm, offset, brake, mode }), expected);
+                    assert_eq!(monitor.observe(&Reading { rpm, offset, brake, operating: mode }), expected);
                     position += 1;
                 }
             }
         }
     }
-    assert_eq!(monitor.observe(&Reading { rpm: 18, offset: 4, brake: false, mode: Mode::RUN }),
+    assert_eq!(monitor.observe(&Reading { rpm: 18, offset: 4, brake: false, operating: Mode::RUN }),
         Verdict::Refused);
-    assert_eq!(monitor.observe(&Reading { rpm: 18, offset: 0, brake: false, mode: Mode::RUN }),
+    assert_eq!(monitor.observe(&Reading { rpm: 18, offset: 0, brake: false, operating: Mode::RUN }),
         Verdict::Breach { position });
 }
 "#;
@@ -1047,17 +1047,17 @@ function below using v(n: Int[0, 9]): Boolean pure { n < 4 }
             format!("{MONITOR_UNIT}\n{DECLARATIONS}\n{clause}\n"),
         )
         .unwrap();
-        let request = request_path(
-            root,
-            "monitor.json",
-            json!({
-                "models":[], "program":{"source":source_reference()},
-                "items":[
-                    {"claim":"Rejected","kind":"temporal-satisfaction","target":"runtime-monitor"},
-                    {"claim":"BrakeAt18","kind":"temporal-satisfaction","target":"runtime-monitor"}
-                ]
-            }),
-        );
+        let mut payload = json!({
+            "models":[], "program":{"source":source_reference()},
+            "items":[
+                {"claim":"Rejected","kind":"temporal-satisfaction","target":"runtime-monitor"},
+                {"claim":"BrakeAt18","kind":"temporal-satisfaction","target":"runtime-monitor"}
+            ]
+        });
+        if reason == "timed profile" {
+            payload["clocks"] = json!({"wall":{"kind":"timed","unit":"ms"}});
+        }
+        let request = request_path(root, "monitor.json", payload);
         let output = root.join("out");
         let result = generate_to(&request, &empty, Some(&output));
         let items = result.outcome.items();
