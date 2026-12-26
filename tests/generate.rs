@@ -778,3 +778,74 @@ fn runtime_monitor_on_an_unnamed_selected_backend_names_that_backend() {
     let result = generate_to(&path, linked.registry(), Some(&output));
     assert_runtime_monitor_refusal(&result, &output, Some("agent-ix/provider/monitor"), &locus);
 }
+
+/// A Boolean function with a clause body, a non-Boolean function and a Boolean
+/// function with a literal body.
+const FUNCTIONS: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    profile v = \"filament.value.complete/v1\";\n\
+    function Small using v(n: Int[0, 9]): Boolean pure { n <= 9 }\n\
+    function negate using v(n: Int[0, 9]): Int[-9, 0] pure { 0 - n }\n\
+    function Truth using v(n: Int[0, 9]): Boolean pure { true }\n";
+
+/// Over the registry the `fsl` binary ships, a `value-validity` proof-harness
+/// item naming any function settles `unsupported` for Kani with no artifact:
+/// no clause harness exists for a function claim.
+#[test]
+#[trace(
+    "FSpec-FR-834-AC-6",
+    "FSpec-FR-834-AC-23",
+    "FSpec-FR-834-AC-24",
+    "FSpec-FR-834-AC-25"
+)]
+fn a_function_claim_on_the_shipped_registry_settles_unsupported() {
+    let directory = tempfile::tempdir().expect("a scratch directory");
+    std::fs::write(directory.path().join("unit.native"), FUNCTIONS).expect("write the unit");
+    let compile = directory.path().join("compile.json");
+    std::fs::write(
+        &compile,
+        json!({"format":"native-compile/1","request":{
+            "models":[],
+            "program":{"source":{"file":"unit.native","authority":"agent-ix",
+                "identity":"test:claims","document":"Claims","formal_revision":1}},
+            "handoff":{"directory":"handoff","package_name":"test:claims",
+                "native_join":{"storage":16777216_u64}}
+        }})
+        .to_string(),
+    )
+    .expect("write the compile request");
+    command::compile(&command::CompileRequest::new(&compile))
+        .expect("the strict package fixture emits");
+    let claims = ["Small", "negate", "Truth"];
+    let items: Vec<_> = claims
+        .iter()
+        .map(|claim| {
+            json!({"claim":claim,"kind":"value-validity","backend":"kani","target":"proof-harness"})
+        })
+        .collect();
+    let path = request_path(
+        directory.path(),
+        "generate.json",
+        json!({
+            "models":[],
+            "package":{"directory":"handoff"},
+            "kani":{"memory_bytes":1048576,"wall_clock_ms":0,
+                "subject_path":"crate::subject","unwind":1},
+            "items":items
+        }),
+    );
+    let linked = filament_driver::linked_set()
+        .expect("the shipped providers register")
+        .into_generation();
+    let output = directory.path().join("out");
+    let result = generate_to(&path, linked.registry(), Some(&output));
+
+    let items = result.outcome.items();
+    assert_eq!(items.len(), claims.len(), "{items:?}");
+    for (item, claim) in items.iter().zip(claims) {
+        assert_eq!(item["result"], "unsupported", "{claim}: {item}");
+        assert_ac6_diagnostic(item, "value-validity", Some("kani"), "proof-harness");
+        assert!(item["artifacts"].as_array().unwrap().is_empty(), "{item}");
+    }
+    assert_eq!(result.exit_code, 21, "{items:?}");
+    assert_eq!(std::fs::read_dir(&output).expect("read output").count(), 0);
+}
