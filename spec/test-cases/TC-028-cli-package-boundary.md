@@ -34,7 +34,7 @@ the configured-run composition boundary rather than one binary-process test.
 
 Scope: FR-002-AC-3, FR-002-AC-7, FR-004-AC-13, FR-006-AC-1, FR-006-AC-3..FR-006-AC-4,
 FR-006-AC-8, FR-006-AC-28,
-FR-006-AC-24..FR-006-AC-27, FR-013-AC-11,
+FR-006-AC-24..FR-006-AC-27, FR-006-AC-36, FR-013-AC-11,
 FR-013-AC-14..FR-013-AC-15,
 FR-014-AC-1, FR-014-AC-2, FR-014-AC-4..FR-014-AC-7.
 FR-013-AC-14 is listed to record deferral to IR-674; TC-028 does not verify
@@ -90,7 +90,7 @@ kill-on-close in this PR.
    members; a missing `format` or `providers`; another `format`; an entry with
    no or a blank `path`; `arguments` that are not strings; and unknown members
    at the top level and in an entry, including `deadline_ms` and `limits`,
-   which the plugins-only document does not hold. Verify each refusal is the
+   which the document does not hold. Verify each refusal is the
    one FR-006-AC-24 states, exit 20, writes its refusal outcome to stdout in
    the selected format and writes nothing to stderr. Repeat with no
    `--format` to verify the default text rendering. `--provider-limit` parsing
@@ -168,6 +168,22 @@ kill-on-close in this PR.
     `cargo test --locked -p fsl-cli --test frontend_cli analyze_provider_config_settles_an_item_on_the_process_provider`,
     and `cargo test --locked -p fsl-cli --test monitor_cli provider_config_routes_the_request_items_to_the_started_plugin`.
     Confirm each test starts the built test-provider executable and passes.
+19. With a valid `analyze` request and a configuration in a separate directory,
+    exercise `linked_smt` with relative cvc5 and Z3 paths. Check both resolved
+    paths, the one caller-owned limit set and unchanged application of the
+    process-provider configuration in the same document. Omit `linked_smt`
+    and verify the registry and selection are unchanged. For missing cvc5
+    at the resolved path, require the item's supported disposition and typed
+    `tool-unavailable` outcome. TC-051
+    covers the cvc5 outcome when `z3_path` is absent.
+20. With the same `analyze` route, supply null or another non-object value for
+    `linked_smt`, omit `cvc5_path`, supply null, non-string or blank values
+    for either path, and provide an unknown member in the selection. Require
+    exit 20, the file and offending member in the selected-format refusal on
+    stdout, empty stderr and no provider start. Repeat with a routed verb
+    other than `analyze` using a valid `linked_smt` object. For routed `prove`
+    or `generate`, require the empty stdout preflight behavior. For `run`,
+    `monitor` and `replay`, require the selected-format refusal on stdout.
 
 The signal guarantee covers Linux/macOS handled SIGINT/SIGTERM only; it does
 not cover Windows console control events, an uncatchable host kill on Unix, or
@@ -205,7 +221,7 @@ Linux/macOS runners provide the signal evidence in step 13.
 - The parser definitions and binary entry point have the specified
   `fsl-cli` locations, and the `filament-driver` package's `src/lib.rs` does
   not export a `cli` module.
-- `fsl run --provider-config <path>` reads only the named plugins-only
+- `fsl run --provider-config <path>` reads only the named provider
   document; malformed or unknown configuration fails before spawn; each
   configured provider's path and arguments, and the run's one limit set from
   `--provider-limit`, reach the selected process-provider dispatch unchanged;
@@ -217,6 +233,10 @@ Linux/macOS runners provide the signal evidence in step 13.
   for another `format`), exit 20; its outcome goes to stdout in the selected
   mode and stderr remains empty. A `deadline_ms` or `limits` entry member is
   unknown and rejected before spawn.
+- `analyze` resolves solver paths relative to the named configuration and
+  sends a configured missing executable to linked probe settlement.
+  Malformed `linked_smt` and its use on another routed verb refuse before
+  any provider starts, using the verb's established preflight streams.
 - With two configured providers, both hellos are admitted before negotiation;
   the second provider can be selected and receives only its routed request,
   with its exact path and arguments and the run's limits and `deadline_ms`. The hello

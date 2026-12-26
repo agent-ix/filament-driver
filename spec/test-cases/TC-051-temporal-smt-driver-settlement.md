@@ -3,6 +3,8 @@ id: TC-051
 title: "Settle temporal SMT results with checker evidence through the driver"
 type: TC
 relationships:
+  - target: ix://agent-ix/filament-driver/FR-005
+    type: verifies
   - target: ix://agent-ix/filament-driver/FR-009
     type: verifies
 ---
@@ -10,21 +12,46 @@ relationships:
 
 ## Description
 
-Verify that the driver's temporal SMT path forwards a certificate-bearing
-codegen outcome to FSL's production settlement writer and emits the accepted
-checker result through the driver CLI.
+Verify native `analyze` registration and settlement through the linked SMT
+provider. Exercise the certified `Counter` bounded case independently of the
+unlimited `Int` invariant and the native-replayed refutation.
 
 ## Test Procedure
 
-Invoke the driver CLI on the temporal SMT example using its existing source and
-request files at their repository paths. Do not copy either file. The `Counter`
-item carries FR-314-AC-1's accepted `BoundedComplete{depth: 3}` certificate.
-Read the emitted outcome document and inspect that item's record and certificate.
+1. Invoke `fsl analyze` on the checked-in event-position false-extension
+   `Counter` request and source in place. Select the item carrying
+   FR-314-AC-1's accepted `BoundedComplete{depth: 3}` certificate. Inspect
+   the emitted outcome for the selected item and its certificate.
+2. On a host with the production memory enforcement, configure real cvc5
+   and Z3 in the caller-named provider document. Analyze the infinite-trace
+   invariant `always holds(c.value >= 0)` over a model with unlimited
+   `value: Int`, initial value `0` and an increment transition. Use one
+   named instance and an increment with no arguments or result. Explicitly
+   select `smt` for the item. Check the single `smt` negotiation descriptor
+   and its linked engine, their first-party registration and identical
+   ownership of the exact capabilities and `obligation_forms`. The adapter
+   tool identity is `filament-contract-codegen` at the adapter version.
+   Verify same-query invocations for both base and step using the owning
+   Codegen check. Read the CLI outcome's basis, cross-check and FSL
+   certification. Repeat with the Z3 path omitted and check the existing
+   absent-cross-check warning and cvc5 settlement.
+3. Select the refutable infinite-trace control `always holds(c.value >= 1)`
+   on that model. Check the refutation and original locus, and reproduce the
+   violation against the retained native evidence.
+4. Explicitly select `smt` on an item whose checked form that registration
+   does not advertise. Verify the typed unsupported result names the form,
+   with no solver start and no fallback to a different engine. Omit
+   `linked_smt` and compare the registry and selection with the previous
+   command behavior. The optional Z3 executable has no separate descriptor
+   in any case.
 
 ## Expected Results
 
-The CLI emits the outcome document produced by FSL's writer. The `Counter` item
-is `proved`, its record certification is `certified`, and its certificate has
-`checker` `smt-proof` and `accepted` `true`, matching FR-314's `Verified` result.
-The source and request files used by the invocation are the existing repository
-files; the test creates no copied example files.
+- The normal CLI publishes FSL's outcome. The `Counter` item is `proved`,
+  with record certification `certified` and certificate `checker`
+  `smt-proof` and `accepted` `true`, matching FR-314's `Verified` result.
+- The unlimited `Int` item is `proved` with an inductive basis and
+  `cross_check` tool `z3`, verdict `proved`. FSL determines certification.
+- The falsified item is `refuted` with an authentic, native-replayed
+  counterexample at its original locus.
+- The form-refusal control settles unsupported without launching a solver.

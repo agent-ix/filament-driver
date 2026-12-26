@@ -23,6 +23,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-350
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-349
+    type: depends_on
   - target: ix://agent-ix/filament-specification/FR-290
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-353
@@ -207,6 +209,22 @@ is specified in Behavior. The linked Verus provider uses FSL's typed
   package requests, with the same admitted option context and FR-331
   settlement in both paths.
 
+### Linked SMT provider
+
+- When `analyze` receives an admitted FR-561 `linked_smt` selection, the
+  driver SHALL include the same single `Linked` first-party `smt`
+  registration in its negotiation descriptors and FSL provider engines.
+  It SHALL retain the Codegen adapter's FR-331 descriptor with its exact
+  advertisements, declared `obligation_forms` and linked tool identity.
+  The configured executable paths select cvc5 and its optional Z3
+  cross-check inside that provider. Registry selection remains unchanged
+  when `linked_smt` is absent.
+- The driver SHALL use the normal `analyze` entry with the existing
+  checked request, provider limits and cancellation handle. FSL owns
+  item admission and settlement under FR-349. Codegen owns solver
+  probing and execution. The driver SHALL preserve the typed outcome
+  for the selected item and the settlements for other items.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -236,6 +254,7 @@ is specified in Behavior. The linked Verus provider uses FSL's typed
 | FR-005-AC-23 | When a linked provider's FR-331 manifest carries a `fairness_kinds` list (`ProviderManifest.fairness_kinds` is `Some`, including the empty list), the driver passes that list, in manifest order and unchanged, to FSL descriptor admission as the `fairness_kinds` member (`FairnessKindsMember::List` of string labels), and writes it to the retained canonical linked wire; a manifest without the member (`None`) supplies no member, writes none, and keeps FSL's existing refusal for a `temporal-satisfaction` backend (`invalid-fairness-kinds`, cause `absent`). The `fsl-cli` process adapter fills the retained carrier from the hello's `fairness_kinds` member. The driver does not validate, default, reorder or deduplicate the labels; FSL owns every fairness-kinds refusal. | Test (TC-012; `src/registry.rs::linked_temporal_manifest_with_an_empty_fairness_list_registers`, `src/registry.rs::linked_temporal_manifest_without_fairness_kinds_keeps_the_absent_refusal`, `src/registry.rs::linked_manifest_carries_fairness_kinds_to_the_descriptor_and_wire`, `fsl-cli/src/backend_provider.rs::process_hello_fairness_kinds_fill_the_retained_carrier`; FSpec FR-331, FSL FR-134) |
 | FR-005-AC-24 | The `prove` negotiation and engine set both include one `Linked` `verus` registration from `linked_set()`. It advertises only `operation-contract` in `unbounded` mode, omits `domains`, and declares `crate` and `toolchain` option metadata. An explicitly named Verus prove item can reach the adapter. An unnamed prove item, with or without Verus option strings, and an analyze item each retain their candidate set from the registry without Verus. | Test |
 | FR-005-AC-25 | A source and an admitted handoff selection of ConfigVersion's `VersionAdvances` each dispatch the exact selected postcondition to CG. The adapter forwards admitted options, resolved paths and run controls. A successful item passes its own generated artifact to verification. An item with an option, binding, target resolution or representation refusal keeps its typed stage and locus, reaches no verification and leaves valid sibling settlements intact. The Rust loop exclusion is exercised at the direct typed generation entry. | Test |
+| FR-005-AC-26 | Configured `analyze` negotiation and dispatch share one `Linked` first-party `smt` registration. Its retained manifest matches the adapter's admitted pairs and `obligation_forms` and has tool name `filament-contract-codegen` and the adapter package version. A selected checked item reaches the matching FSL engine under the run's caller limits and cancellation handle. Z3 is an optional cross-check within that engine. An explicitly selected item outside the exact advertised forms keeps FSL's typed unsupported outcome without solver launch. | Test (TC-051) |
 
 Current implementation status: the linked Kani adapter is the only `Provider`
 execution adapter; the shared result carriers accept provider-specific typed
