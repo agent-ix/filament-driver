@@ -8,7 +8,7 @@ fn a_public_compile_handoff_is_analyzed_without_reopening_source() -> Result<(),
     let (case, mut request) = setup()?;
     let compile = json!({"format":"native-compile/1","request":{
         "program":request["request"]["program"],"models":request["request"]["models"],
-        "handoff":{"directory":"selected","package_name":"queue-workflow","native_join":{"work_units":1_000_000,"storage":1_000_000}}
+        "handoff":{"directory":"selected","package_name":"queue-workflow","native_join":{"storage":1_000_000}}
     }});
     case.write("data/compile.json", &serde_json::to_vec(&compile)?)?;
     let output = case.run(&["compile", "data/compile.json", "--format", "json"])?;

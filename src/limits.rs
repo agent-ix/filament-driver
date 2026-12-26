@@ -238,6 +238,20 @@ impl LimitOverrides {
         Ok(())
     }
 
+    /// FSL's default value limits with each supplied `value.*` setting applied.
+    /// Stage settings do not affect the result.
+    #[ix_trace_rs::implements("FR-003-AC-10")]
+    #[must_use]
+    pub fn value_limits(&self) -> filament_exact::ValueLimits {
+        let mut limits = fsl_foundation::setting::default_value_limits();
+        for (setting, value) in &self.0 {
+            if let Some(bound) = fsl_foundation::setting::value_limit_field(&mut limits, *setting) {
+                *bound = *value;
+            }
+        }
+        limits
+    }
+
     /// The parsed FSL settings, for caller inspection.
     pub fn values(&self) -> &[(Setting, u64)] {
         &self.0
@@ -355,6 +369,18 @@ mod tests {
         );
         assert_eq!(request.accounting.integer_bits, 3);
         assert_eq!(request.limits, SpineLimits::default());
+    }
+
+    #[ix_trace_rs::trace("TC-010", "FR-003-AC-10")]
+    #[test]
+    fn value_limits_change_only_the_named_value_setting() {
+        let limits =
+            LimitOverrides::parse(&["value.integer_bits=3".to_owned(), "s1.nodes=7".to_owned()])
+                .expect("parse setting names");
+        let mut expected = fsl_foundation::setting::default_value_limits();
+        assert_eq!(LimitOverrides::default().value_limits(), expected);
+        expected.integer_bits = 3;
+        assert_eq!(limits.value_limits(), expected);
     }
 
     #[ix_trace_rs::trace("TC-010", "FR-003-AC-5")]

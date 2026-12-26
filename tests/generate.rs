@@ -156,6 +156,20 @@ fn package_route_result_to(
     claims: &[&str],
     output: Option<&std::path::Path>,
 ) -> (command::GenerateResult, tempfile::TempDir) {
+    package_route_result_with(
+        claims,
+        output,
+        fsl_foundation::setting::default_value_limits(),
+    )
+}
+
+/// As [`package_route_result_to`], with the driver callback bounded by
+/// `value_limits`. FSL's own admission keeps its defaults.
+fn package_route_result_with(
+    claims: &[&str],
+    output: Option<&std::path::Path>,
+    value_limits: filament_exact::ValueLimits,
+) -> (command::GenerateResult, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(
         directory.path().join("unit.native"),
@@ -199,7 +213,8 @@ fn package_route_result_to(
     )
     .expect("write the generate request");
     let linked = value_validity_registry();
-    let mut executor = GenerateDriver::new(linked.registry(), &CommandLimits::generate());
+    let mut executor = GenerateDriver::new(linked.registry(), &CommandLimits::generate())
+        .with_value_limits(value_limits);
     let result = command::generate_from_path(
         &request,
         output,
@@ -210,6 +225,21 @@ fn package_route_result_to(
     )
     .expect("a typed outcome");
     (result, directory)
+}
+
+/// The caller's value limits bound the driver's own part of `generate`. FSL
+/// admits the request under its defaults here, so only the callback can stop.
+#[test]
+#[trace("TC-010", "FR-003-AC-10")]
+fn caller_value_limits_stop_the_generate_callback_as_incomplete() {
+    let mut limits = fsl_foundation::setting::default_value_limits();
+    limits.text_input_bytes = 0;
+    limits.text_scalars = 0;
+    limits.value_occurrences = 0;
+    let (result, _directory) = package_route_result_with(&["Small"], None, limits);
+    let item = &result.outcome.items()[0];
+    assert_eq!(item["result"], "incomplete", "{item}");
+    assert!(result.outcome.artifacts().is_empty());
 }
 
 /// Each item's first diagnostic cause for `package_route_result`.

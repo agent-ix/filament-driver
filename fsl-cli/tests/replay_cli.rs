@@ -1192,6 +1192,18 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
         "CLI preserves original input"
     );
 
+    // The caller's deadline is a command setting, not a retained-replay grant.
+    let limited = fsl(&[
+        "replay",
+        path.to_str().expect("a UTF-8 path"),
+        "--limit",
+        "evaluation.deadline_ms=59000",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(limited.status.code(), Some(10), "{limited:?}");
+    assert_eq!(document(&limited)["category"], "violation", "{limited:?}");
+
     let (refused_pair, _, _) =
         frame_capture::forbidden_pair(&harness.identity, &transcript, decode_limits)
             .expect("same current producer builds the typed-refusal input");

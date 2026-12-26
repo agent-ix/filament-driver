@@ -2,7 +2,7 @@
 
 use super::*;
 
-use filament_exact::{Bounds, Stop, StorageBudget, StorageClass};
+use filament_exact::{Bounds, Stop, StorageBudget, StorageClass, ValueLimits};
 use fsl_foundation::{Setting, SettingLimits};
 
 /// Driver implementation of FSL's native-generate lifecycle callback.
@@ -13,6 +13,7 @@ use fsl_foundation::{Setting, SettingLimits};
 pub struct GenerateDriver<'a> {
     registry: &'a AdmittedRegistry,
     generation_storage_limit: u64,
+    value_limits: ValueLimits,
 }
 
 impl<'a> GenerateDriver<'a> {
@@ -31,7 +32,18 @@ impl<'a> GenerateDriver<'a> {
         Self {
             registry,
             generation_storage_limit: bound(Setting::I2NativeJoinStorage),
+            value_limits: fsl_foundation::setting::default_value_limits(),
         }
+    }
+
+    /// Bound this invocation's selection, lowering, negotiation and generation
+    /// by the caller's value limits. `CommandLimits::bounds` does not list
+    /// `value.*` settings, so the caller supplies them here.
+    #[must_use]
+    #[implements("FR-003-AC-10")]
+    pub fn with_value_limits(mut self, value_limits: ValueLimits) -> Self {
+        self.value_limits = value_limits;
+        self
     }
 }
 
@@ -71,10 +83,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         requested: &[GenerateRequestItem],
         cancel: &Cancel,
     ) -> GeneratePreparation<Self::Prepared> {
-        let bounds = Bounds::new(
-            fsl_foundation::setting::default_value_limits(),
-            cancel.clone(),
-        );
+        let bounds = Bounds::new(self.value_limits, cancel.clone());
         let storage = StorageBudget::new(StorageClass::Workspace, self.generation_storage_limit);
         let registry_entries = registry_entries(self.registry)?;
         let (checked, requirement_map, package_projection, mut selected_items, mut selections) =
@@ -697,12 +706,8 @@ fn caller_generation_refusal(
         ("claim".to_owned(), serde_json::json!(item.claim)),
         ("target".to_owned(), serde_json::json!(item.target.as_str())),
         (
-            "occurrence".to_owned(),
-            serde_json::json!(format!("{occurrence:?}")),
-        ),
-        (
-            "typed_stop".to_owned(),
-            serde_json::json!(format!("{refusal:?}")),
+            "reason".to_owned(),
+            serde_json::json!(format!("{refusal:?} at {occurrence:?}")),
         ),
     ])));
     GenerateExecution {
@@ -1697,6 +1702,9 @@ mod generation_error_tests {
         assert_eq!(execution.settlement.result(), expected_result);
         let rendered = format!("{:?}", execution.settlement);
         assert!(rendered.contains(expected_code), "{rendered}");
+        // FSL's outcome schema closes a generate diagnostic's details.
+        assert!(!rendered.contains("typed_stop"), "{rendered}");
+        assert!(rendered.contains("\"reason\""), "{rendered}");
         assert!(
             rendered.contains("inc"),
             "the selected claim is retained: {rendered}"

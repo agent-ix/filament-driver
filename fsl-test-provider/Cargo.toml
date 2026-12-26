@@ -12,7 +12,7 @@ test = false
 doc = false
 
 [dependencies]
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 
 [lints]
 workspace = true

@@ -17,7 +17,7 @@ fn handoff(directory: &str) -> Result<CliCase, ContractError> {
     case.write("reserve.fsl", SOURCE.as_bytes())?;
     case.write("compile.json",&serde_json::to_vec(&json!({"format":"native-compile/1","request":{
         "models":[],"program":{"source":{"file":"reserve.fsl","authority":"contracts","identity":"reserve-rule","document":"ReserveRule","formal_revision":1}},
-        "handoff":{"directory":directory,"package_name":"reserve-rule","native_join":{"work_units":1_000_000,"storage":1_000_000}}
+        "handoff":{"directory":directory,"package_name":"reserve-rule","native_join":{"storage":1_000_000}}
     }}))?)?;
     let output = case.run(&["compile", "compile.json", "--format", "json"])?;
     assert_eq!(

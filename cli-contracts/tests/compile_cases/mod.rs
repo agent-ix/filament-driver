@@ -170,7 +170,7 @@ fn native_source_emits_a_package_that_the_public_handoff_reader_verifies() -> Te
     let case = parcel()?;
     let mut input = request(source("parcel.fsl", "parcel"));
     input["request"]["handoff"] = json!({"directory":"handoff","package_name":"parcel-contract",
-        "native_join":{"work_units":100000,"storage":100000}});
+        "native_join":{"storage":100000}});
     write_request(&case, "inputs/compile.json", &input)?;
     success(&case.run(&[
         "compile",
@@ -682,13 +682,8 @@ fn invalid_arguments_name_the_operand_and_do_not_create_outputs() -> TestResult 
             "s1.nodes",
         ),
         (
-            vec![
-                "compile",
-                "missing.json",
-                "--limit",
-                "admission.work_units=5",
-            ],
-            "admission.work_units",
+            vec!["compile", "missing.json", "--limit", "admission.steps=5"],
+            "admission.steps",
         ),
         (
             vec!["compile", "missing.json", "--integer-division", "floor"],

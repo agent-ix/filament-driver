@@ -81,15 +81,15 @@ fn an_unknown_engine_lists_the_engines() -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-const SPINE_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage, read_storage_bytes); progress (covered_positions); emit (output_bytes, use_location_work_units, use_location_storage)";
-const COMMAND_COMMON_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, work_units, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, work_units, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps, work_units); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, work_units, native_join_storage, read_storage_bytes)";
-const ACCOUNTING_SETTINGS: &str = "accounting (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences, work_units, result_units, projection_bytes)";
-const LIBRARY_ADMISSION_SETTINGS: &str = "library (definitions, dependency_edges, artifact_bytes, single_artifact_bytes); admission (population_members, work_units, ancestor_steps)";
-const EXPORT_EXTRA_SETTINGS: &str = "; export (output_bytes, nodes, work_units)";
+const SPINE_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, steps, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, steps, native_join_storage, read_storage_bytes); progress (covered_positions); emit (output_bytes, use_location_steps, use_location_storage); output (projected_nodes)";
+const COMMAND_COMMON_SETTINGS: &str = "s1 (input_bytes, tokens, nodes, work_units, diagnostics); model (declaration_records, derivation_facts, effective_declarations, dispatch_candidates, ancestor_steps, family_steps, sequence_maximum); intake (input_bytes); s3 (nodes, input_bytes, rational_bits, decimal_scale, decimal_literal_scale, decimal_literal_scale_total); dependency (libraries, import_edges, source_bytes); environment (ancestor_steps); identity (input_bytes); i2 (input_bytes, nodes, edges, occurrences, diagnostics, native_join_storage, read_storage_bytes)";
+const VALUE_SETTINGS: &str = "value (integer_bits, decimal_digits, scale_expansion, text_input_bytes, text_scalars, normalized_scalars, unit_edges, value_occurrences)";
+const LIBRARY_ADMISSION_SETTINGS: &str = "library (definitions, dependency_edges, artifact_bytes, single_artifact_bytes); admission (population_members, ancestor_steps)";
+const EXPORT_EXTRA_SETTINGS: &str = "; export (output_bytes, nodes, steps)";
 
 fn replay_settings() -> String {
     format!(
-        "{COMMAND_COMMON_SETTINGS}; emit (output_bytes, use_location_work_units, use_location_storage); {LIBRARY_ADMISSION_SETTINGS}; observation (input_bytes, objects, values); replay (input_bytes); model_check (max_states, max_transitions, max_automaton_states); {ACCOUNTING_SETTINGS}"
+        "{COMMAND_COMMON_SETTINGS}; emit (output_bytes, use_location_storage); {LIBRARY_ADMISSION_SETTINGS}; observation (input_bytes, objects, values); replay (input_bytes); model_check (max_states, max_transitions, max_automaton_states); evaluation (deadline_ms); {VALUE_SETTINGS}"
     )
 }
 
@@ -137,11 +137,9 @@ fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
 // and `monitor`, written out by hand from that section at the selected cohort,
 // one stage per row. The section gives no
 // listing order, so the listing is compared as a set. `smt.*` is left out: the
-// section says neither verb accepts it yet.
-// The cohort also lacks the declared spill-memory caller setting (QSL-4752).
+// section says neither verb accepts it yet. The spill-memory ceiling has no
+// published bound, so only `run` names it before the caller sets it.
 // These exact listings cover the implemented surface, not all FR-255 coverage.
-// `projection_bytes` is the eleventh shared accounting counter (FR-100-AC-13),
-// resolved through the same accounting interface as the other ten.
 //
 // One rule for both verbs: the listing names every setting the section gives the
 // request ("The listing of the settings `analyze` and `monitor` accept names
@@ -152,18 +150,19 @@ fn an_unknown_limit_setting_lists_only_what_the_verb_accepts(
 // required caller value with no published default, and the section does not say
 // how a listing names it before the caller sets it.
 
-/// The source, package, admission, evidence and accounting settings both
+/// The source, package, admission, evidence and value settings both
 /// verbs accept.
 const SHARED_BY_ANALYZE_AND_MONITOR: &[(&str, &str)] = &[
     ("s1", "input_bytes tokens nodes work_units diagnostics"),
-    ("s3", "nodes input_bytes work_units rational_bits decimal_scale decimal_literal_scale decimal_literal_scale_total"),
-    ("environment", "ancestor_steps work_units"),
-    ("model", "declaration_records sequence_maximum derivation_facts effective_declarations dispatch_candidates work_units ancestor_steps family_steps"),
-    ("admission", "population_members work_units ancestor_steps"),
+    ("s3", "nodes input_bytes rational_bits decimal_scale decimal_literal_scale decimal_literal_scale_total"),
+    ("environment", "ancestor_steps"),
+    ("model", "declaration_records sequence_maximum derivation_facts effective_declarations dispatch_candidates ancestor_steps family_steps"),
+    ("admission", "population_members ancestor_steps"),
     ("observation", "input_bytes objects values"),
     ("identity", "input_bytes"),
-    ("i2", "input_bytes nodes edges occurrences diagnostics work_units native_join_storage read_storage_bytes"),
-    ("accounting", "integer_bits decimal_digits scale_expansion text_input_bytes text_scalars normalized_scalars unit_edges value_occurrences work_units result_units projection_bytes"),
+    ("i2", "input_bytes nodes edges occurrences diagnostics native_join_storage read_storage_bytes"),
+    ("value", "integer_bits decimal_digits scale_expansion text_input_bytes text_scalars normalized_scalars unit_edges value_occurrences"),
+    ("evaluation", "deadline_ms"),
     ("dependency", "libraries import_edges source_bytes"),
     ("library", "definitions dependency_edges artifact_bytes single_artifact_bytes"),
     ("intake", "input_bytes"),
@@ -171,13 +170,14 @@ const SHARED_BY_ANALYZE_AND_MONITOR: &[(&str, &str)] = &[
 
 /// The settings analysis items consume.
 const ANALYSIS_ITEM_SETTINGS: &[(&str, &str)] = &[
-    ("emit", "output_bytes use_location_work_units use_location_storage"),
+    ("emit", "output_bytes use_location_storage"),
     ("expansion", "max_candidates"),
     ("simulation", "max_steps"),
     ("model_check", "max_states max_transitions max_automaton_states witness_samples max_walk_steps max_witness_set max_relation_tuples max_live_instances max_store_buffer max_messages"),
-    ("exact_prob", "max_states max_transitions max_automaton_states max_iterations precision_bits max_precision_bits max_rational_bits max_policy_iterations max_witness_paths max_clocks max_clock_scale max_clock_cap"),
+    ("exact_prob", "max_states max_transitions max_automaton_states max_iterations precision_bits max_precision_bits max_rational_bits max_policy_iterations max_witness_paths max_state_edge_visits max_clocks max_clock_scale max_clock_cap"),
     ("statistical", "max_samples max_draws max_cycle_steps max_sample_steps"),
     ("zone_check", "max_symbolic_states max_symbolic_transitions max_automaton_states max_zone_bytes max_check_work"),
+    ("task_product", "max_steps"),
     ("analysis", "retained_bytes"),
     ("schedule", "max_demand_points"),
     ("hybrid", "max_solver_steps max_solver_time"),
@@ -190,7 +190,7 @@ const ANALYZE_OWN_SETTINGS: &[(&str, &str)] = &[("replay", "input_bytes")];
 const MONITOR_OWN_SETTINGS: &[(&str, &str)] = &[
     (
         "monitor",
-        "max_window_values retained_positions retained_identities preparation_work_units preparation_storage",
+        "max_window_values retained_positions retained_identities preparation_storage",
     ),
     ("progress", "covered_positions"),
 ];
@@ -199,12 +199,18 @@ const MONITOR_OWN_SETTINGS: &[(&str, &str)] = &[
 // monitor's caller-required activation bound, without granting them to other
 // routes. Preparation belongs only to a JIT source call.
 const RUN_ADDITIONAL_SETTINGS: &[(&str, &str)] = &[
-    ("export", "output_bytes nodes work_units"),
+    ("export", "output_bytes nodes steps"),
     (
         "export_evidence",
         "max_wall_time max_memory max_output max_artifact",
     ),
-    ("monitor", "max_activations"),
+    ("monitor", "max_activations preparation_steps"),
+    ("model", "steps"),
+    ("i2", "steps"),
+    ("admission", "steps"),
+    ("emit", "use_location_steps"),
+    ("output", "projected_nodes"),
+    ("model_check", "spill_memory_ceiling_bytes"),
 ];
 
 fn run_lists_every_supported_setting() -> Result<(), Box<dyn std::error::Error>> {
@@ -307,19 +313,19 @@ fn a_setting_the_verb_cannot_apply_is_named_with_the_settings_it_accepts(
         (
             "check",
             "a.fsl",
-            "admission.work_units",
+            "admission.steps",
             SPINE_SETTINGS.to_owned(),
         ),
         (
             "compile",
             "r.json",
-            "admission.work_units",
+            "admission.steps",
             SPINE_SETTINGS.to_owned(),
         ),
         (
             "export",
             "r.json",
-            "admission.work_units",
+            "admission.steps",
             format!("{SPINE_SETTINGS}{EXPORT_EXTRA_SETTINGS}"),
         ),
         (
@@ -345,11 +351,11 @@ fn a_setting_the_verb_cannot_apply_is_named_with_the_settings_it_accepts(
             "run",
             "r.json",
             "--limit",
-            "prepare.compile_work_units=5",
+            "prepare.compile_steps=5",
             "--format",
             "json"
         ])?),
-        "limit setting `prepare.compile_work_units` is unavailable for the `run` operation"
+        "limit setting `prepare.compile_steps` is unavailable for the `run` operation"
     );
     run_lists_every_supported_setting()?;
     Ok(())
