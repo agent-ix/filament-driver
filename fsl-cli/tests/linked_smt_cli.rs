@@ -46,6 +46,33 @@ fn analyze(request: &str, cvc5: &Path, z3: Option<&Path>) -> (Option<i32>, Value
     (output.status.code(), outcome)
 }
 
+#[trace("TC-051", "FR-006-AC-36")]
+#[test]
+fn linked_smt_requests_remain_unregistered_without_configuration() {
+    for request in ["analyze-smt-bounded.json", "analyze-smt-unlimited.json"] {
+        let output = Command::new(FSL)
+            .arg("analyze")
+            .arg(Path::new(FIXTURES).join(request))
+            .args(["--format", "json"])
+            .output()
+            .expect("analyze without provider configuration");
+        let outcome: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{request}: {error}: {output:?}"));
+        assert_eq!(output.status.code(), Some(20), "{request}: {outcome}");
+        let items = outcome["items"]
+            .as_array()
+            .expect("per-item backend refusals");
+        assert!(!items.is_empty(), "{request}: {outcome}");
+        for item in items {
+            assert_eq!(item["request"]["backend"], "smt", "{request}: {item}");
+            assert_eq!(
+                item["record"]["diagnostic"]["cause"], "unknown-backend",
+                "{request}: {item}"
+            );
+        }
+    }
+}
+
 #[trace("TC-051", "FR-009-AC-27")]
 #[test]
 #[ignore = "requires FILAMENT_CVC5_BIN and a host with solver memory enforcement"]
