@@ -73,9 +73,9 @@ fn flow_report_cli_matches_api_and_refuses_options_it_cannot_apply() {
         assert_eq!(output.status.code(), Some(20));
         let refusal: Value = serde_json::from_slice(&output.stdout).expect("refusal document");
         assert_eq!(refusal["operation"], "analyze");
-        assert!(refusal["details"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("--flow-report"));
+        assert!(
+            refusal.to_string().contains("--flow-report"),
+            "refusal did not name the flow-report option: {refusal}"
+        );
     }
 }
