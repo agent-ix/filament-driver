@@ -860,9 +860,8 @@ fn load_routed_provider_config(
     })
 }
 
-/// The started process providers of one run: FSL's engines over them, the
-/// sessions the driver shuts down after the run, and their admitted
-/// descriptors for the driver's negotiation.
+/// The configured providers of one run: FSL's engines, the process sessions
+/// the driver shuts down after the run, and their admitted descriptors.
 pub(super) struct StartedProviders {
     pub(super) engines: Vec<fsl_analyze::analyze::Engine>,
     sessions: Vec<crate::analyze_provider::SharedSession>,
@@ -981,7 +980,7 @@ impl StartedProviders {
 /// validity nor unbounded temporal satisfaction, fails registration;
 /// the providers already started are shut down. Every
 /// session works under the run's one limit set (FSpec FR-777).
-#[implements("FR-006-AC-25", "FR-006-AC-27", "FR-022-AC-15")]
+#[implements("FR-005-AC-26", "FR-006-AC-25", "FR-006-AC-27", "FR-022-AC-15")]
 pub(super) fn start_providers(
     config: crate::provider_config::ProviderConfig,
     limits: &fsl_analyze::provider::ProviderLimits,
@@ -989,6 +988,17 @@ pub(super) fn start_providers(
     signals: &crate::signals::SignalContext,
     cancel: &Cancel,
 ) -> Result<StartedProviders, ProviderStartFailure> {
+    let smt = config
+        .linked_smt
+        .map(|selection| {
+            let (descriptor, engine) =
+                filament_driver::linked_smt_engine(selection.cvc5_path, selection.z3_path)
+                    .map_err(|error| ProviderStartFailure::Registration(error.to_string()))?;
+            let manifest = crate::backend_provider::retain_linked_manifest(&engine)
+                .map_err(|error| ProviderStartFailure::Registration(error.to_string()))?;
+            Ok::<_, ProviderStartFailure>((descriptor, engine, manifest))
+        })
+        .transpose()?;
     let mut started: Vec<CliProviderSession> = Vec::new();
     let shut = |started: Vec<CliProviderSession>| {
         for session in started {
@@ -1041,12 +1051,18 @@ pub(super) fn start_providers(
             "configured process providers repeat admitted identity `{identity}`"
         )));
     }
-    let admissions = started.iter().map(|session| {
-        (
-            filament_driver::ProcessProviderSession::descriptor(session).clone(),
-            filament_driver::ProcessProviderSession::manifest(session).clone(),
-        )
-    });
+    let admissions = started
+        .iter()
+        .map(|session| {
+            (
+                filament_driver::ProcessProviderSession::descriptor(session).clone(),
+                filament_driver::ProcessProviderSession::manifest(session).clone(),
+            )
+        })
+        .chain(
+            smt.as_ref()
+                .map(|(descriptor, _, manifest)| (descriptor.clone(), manifest.clone())),
+        );
     let registered = build_linked_providers(&[])
         .map_err(|error| driver_refusal_message(&error))
         .and_then(|mut linked| {
@@ -1060,7 +1076,7 @@ pub(super) fn start_providers(
         Err(error) => {
             shut(started);
             return Err(ProviderStartFailure::Registration(format!(
-                "configured process providers did not register: {error}"
+                "configured providers did not register: {error}"
             )));
         }
     };
@@ -1070,6 +1086,10 @@ pub(super) fn start_providers(
         descriptors: Vec::new(),
         manifests: manifest.to_vec(),
     };
+    if let Some((descriptor, engine, _)) = smt {
+        providers.engines.push(engine);
+        providers.descriptors.push(descriptor);
+    }
     let mut refusal = None;
     for session in started {
         let descriptor = filament_driver::ProcessProviderSession::descriptor(&session).clone();

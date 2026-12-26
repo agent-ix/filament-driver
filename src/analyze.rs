@@ -75,8 +75,8 @@ impl AnalyzeNegotiation {
     }
 
     /// The negotiation over the manifest of FSL's engines and the caller's
-    /// configured process providers, `descriptors` their admitted `Process`
-    /// descriptors (FSL FR-635): the same registry FSL builds when the
+    /// configured providers, `descriptors` their admitted descriptors:
+    /// the same registry FSL builds when the
     /// engines of [`run_engines`] are handed to `analyze_with_providers`.
     ///
     /// # Errors

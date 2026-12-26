@@ -1994,6 +1994,100 @@ fn analyze_with_config(request: &AnalyzeRequest, config: &std::path::Path) -> Ou
         .expect("run fsl analyze --provider-config")
 }
 
+#[trace("TC-051", "FR-005-AC-26", "FR-006-AC-5")]
+#[test]
+fn linked_smt_retains_the_engine_manifest_in_a_mixed_provider_request() {
+    let request = AnalyzeRequest::new(
+        "smt-mixed-manifest",
+        serde_json::json!([{"claim":"Even", "kind":"value-validity", "backend":PROVIDER_BACKEND}]),
+        serde_json::json!({}),
+    )
+    .with_file("/request/program/source/file", "even.fsl", &even_program());
+    let request_log = request.directory.0.join("request.json");
+    let log_path = request_log.to_str().expect("provider request log path");
+    let config_path = provider_config(
+        &request,
+        &[PROVIDER_BACKEND, "unbounded", "proved", log_path],
+    );
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&config_path).expect("read the plugin selection"))
+            .expect("provider configuration JSON");
+    config["linked_smt"] = serde_json::json!({"cvc5_path": "no-cvc5"});
+    std::fs::write(&config_path, config.to_string())
+        .expect("write the mixed provider configuration");
+    let output = analyze_with_config(&request, &config_path);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let wire: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(request_log).expect("the selected plugin ran"))
+            .expect("the plugin received the provider request");
+    let manifest = wire["manifest"]
+        .as_array()
+        .expect("shared manifest snapshot");
+    let linked_entries = manifest
+        .iter()
+        .filter(|entry| entry["backend"] == "smt")
+        .collect::<Vec<_>>();
+    let [entry] = linked_entries.as_slice() else {
+        panic!("the snapshot has exactly one linked SMT entry: {wire}");
+    };
+    let (_, engine) = filament_driver::linked_smt_engine(request.directory.0.join("no-cvc5"), None)
+        .expect("construct linked SMT without probing the absent executable");
+    assert_eq!(*entry, &engine.manifest_wire(), "{wire}");
+    assert_eq!(entry["tool"]["name"], "filament-contract-codegen", "{wire}");
+    assert!(entry["obligation_forms"].is_array(), "{wire}");
+    assert!(
+        manifest
+            .iter()
+            .any(|entry| entry["backend"] == PROVIDER_BACKEND),
+        "{wire}"
+    );
+    assert!(
+        manifest.iter().all(|entry| entry["backend"] != "z3"),
+        "{wire}"
+    );
+}
+
+#[trace("TC-051", "FR-005-AC-26", "FSpec-FR-349-AC-2")]
+#[test]
+fn linked_smt_refuses_an_infinite_liveness_formula_before_probing() {
+    let request = AnalyzeRequest::new(
+        "smt-refuses-liveness",
+        serde_json::json!([{"claim":"Bounded", "kind":"temporal-satisfaction", "backend":"smt"}]),
+        serde_json::json!({}),
+    )
+    .with_file(
+        "/request/program/source/file",
+        "liveness.fsl",
+        &include_str!("fixtures/analyze-counter.fsl").replace(
+            "always holds(c.value <= 3)",
+            "eventually holds(c.value = 3)",
+        ),
+    );
+    let config = request.directory.0.join("providers.json");
+    std::fs::write(
+        &config,
+        serde_json::json!({
+            "format": "filament.provider-config/v1",
+            "providers": [],
+            "linked_smt": {"cvc5_path": "no-cvc5"},
+        })
+        .to_string(),
+    )
+    .expect("configure an absent solver to distinguish refusal from probing");
+    let output = analyze_with_config(&request, &config);
+    let outcome: serde_json::Value = serde_json::from_slice(&output.stdout).expect("typed outcome");
+    assert_eq!(output.status.code(), Some(21), "{outcome}");
+    let item = &outcome["items"][0];
+    assert_eq!(item["request"]["backend"], "smt", "{outcome}");
+    assert_eq!(item["record"]["result"], "unsupported", "{outcome}");
+    let diagnostic = &item["record"]["diagnostic"];
+    assert_eq!(diagnostic["code"], "unsupported_projection", "{outcome}");
+    assert_eq!(
+        diagnostic["cause"], "unsupported-requested-capability",
+        "{outcome}"
+    );
+}
+
 /// A valid plugin decline retains its native code through settlement.
 #[trace("FR-006-AC-14", "FR-006-AC-16")]
 #[test]

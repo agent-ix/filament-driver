@@ -91,6 +91,22 @@ fn linked_smt_certifies_bounded_counter_through_analyze() {
     assert_eq!(item["record"]["basis"]["depth"], 3, "{outcome}");
     assert_eq!(item["certificate"]["checker"], "smt-proof", "{outcome}");
     assert_eq!(item["certificate"]["accepted"], true, "{outcome}");
+
+    let directory = tempfile::tempdir().expect("directory without a cvc5 executable");
+    let (code, absent) = analyze(
+        "analyze-smt-bounded.json",
+        &directory.path().join("missing-cvc5"),
+        None,
+    );
+    assert_eq!(code, Some(21), "{absent}");
+    let item = &absent["items"][0];
+    assert_eq!(item["record"]["settled_by"], "result", "{absent}");
+    assert_eq!(item["record"]["backend"], "smt", "{absent}");
+    assert_eq!(item["record"]["result"], "unsupported", "{absent}");
+    assert_eq!(
+        item["record"]["diagnostic"]["cause"], "tool-unavailable",
+        "{absent}"
+    );
 }
 
 #[trace("TC-051", "FR-009-AC-33", "FR-009-AC-34", "FR-006-AC-36")]
