@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The linked SMT provider and its FSL settlement through the public CLI.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use ix_trace_rs::trace;
+use serde_json::{json, Value};
+
+const FSL: &str = env!("CARGO_BIN_EXE_fsl");
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+
+fn executable(variable: &str) -> PathBuf {
+    let value = std::env::var_os(variable)
+        .unwrap_or_else(|| panic!("set {variable} to run the live SMT test"));
+    std::path::absolute(value).expect("resolve solver executable")
+}
+
+fn analyze(request: &str, cvc5: &Path, z3: Option<&Path>) -> (Option<i32>, Value) {
+    let directory = tempfile::tempdir().expect("provider config directory");
+    let path = directory.path().join("providers.json");
+    let mut selection = json!({"cvc5_path": cvc5});
+    if let Some(z3) = z3 {
+        selection["z3_path"] = json!(z3);
+    }
+    std::fs::write(
+        &path,
+        json!({
+            "format": "filament.provider-config/v1",
+            "providers": [],
+            "linked_smt": selection,
+        })
+        .to_string(),
+    )
+    .expect("write the named provider configuration");
+    let output = Command::new(FSL)
+        .arg("analyze")
+        .arg(Path::new(FIXTURES).join(request))
+        .arg("--provider-config")
+        .arg(path)
+        .args(["--format", "json"])
+        .output()
+        .expect("run public analyze");
+    let outcome = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {output:?}"));
+    (output.status.code(), outcome)
+}
+
+#[trace("TC-051", "FR-009-AC-27")]
+#[test]
+#[ignore = "requires FILAMENT_CVC5_BIN and a host with solver memory enforcement"]
+fn linked_smt_certifies_bounded_counter_through_analyze() {
+    let cvc5 = executable("FILAMENT_CVC5_BIN");
+    let (code, outcome) = analyze("analyze-smt-bounded.json", &cvc5, None);
+    assert_eq!(code, Some(0), "{outcome}");
+    let item = &outcome["items"][0];
+    assert_eq!(item["record"]["backend"], "smt", "{outcome}");
+    assert_eq!(item["record"]["result"], "proved", "{outcome}");
+    assert_eq!(item["record"]["certification"], "certified", "{outcome}");
+    assert_eq!(
+        item["record"]["basis"]["type"], "bounded-complete",
+        "{outcome}"
+    );
+    assert_eq!(item["record"]["basis"]["depth"], 3, "{outcome}");
+    assert_eq!(item["certificate"]["checker"], "smt-proof", "{outcome}");
+    assert_eq!(item["certificate"]["accepted"], true, "{outcome}");
+}
+
+#[trace("TC-051", "FR-009-AC-33", "FR-009-AC-34", "FR-006-AC-36")]
+#[test]
+#[ignore = "requires FILAMENT_CVC5_BIN, FILAMENT_Z3_BIN and a host with solver memory enforcement"]
+fn linked_smt_checks_unlimited_integer_invariant_and_replays_refutation() {
+    let cvc5 = executable("FILAMENT_CVC5_BIN");
+    let z3 = executable("FILAMENT_Z3_BIN");
+    let (code, outcome) = analyze("analyze-smt-unlimited.json", &cvc5, Some(&z3));
+    assert_eq!(code, Some(10), "{outcome}");
+    let proved = &outcome["items"][0];
+    assert_eq!(proved["record"]["backend"], "smt", "{outcome}");
+    assert_eq!(proved["record"]["result"], "proved", "{outcome}");
+    assert_eq!(proved["record"]["basis"]["type"], "inductive", "{outcome}");
+    assert_eq!(
+        proved["record"]["cross_check"],
+        json!({"tool": "z3", "verdict": "proved"}),
+        "{outcome}"
+    );
+    let refuted = &outcome["items"][1];
+    assert_eq!(refuted["record"]["backend"], "smt", "{outcome}");
+    assert_eq!(refuted["record"]["result"], "refuted", "{outcome}");
+    assert!(refuted["counterexample"].is_object(), "{outcome}");
+    assert_eq!(refuted["replay"]["reproduced"], true, "{outcome}");
+    let target = refuted["replay"]["target"]["state_clause"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a replay target for the Positive declaration: {refuted}"));
+    assert!(target.ends_with("Positive"), "{target}");
+
+    let (code, primary_only) = analyze("analyze-smt-unlimited.json", &cvc5, None);
+    assert_eq!(code, Some(10), "{primary_only}");
+    let proved = &primary_only["items"][0];
+    assert_eq!(proved["record"]["result"], "proved", "{primary_only}");
+    assert!(
+        proved["record"]["warnings"].as_array().is_some_and(
+            |warnings| warnings.contains(&json!({"code": "cross-check-absent", "tool": "z3"}))
+        ),
+        "{primary_only}"
+    );
+}
