@@ -726,8 +726,13 @@ fn native_integer(range: Interval) -> (TokenStream, i128, Option<i128>) {
 }
 
 fn rust_name(name: &str, fallback: &str, index: usize, used: &mut BTreeSet<String>) -> Ident {
-    let ident =
-        syn::parse_str::<Ident>(name).or_else(|_| syn::parse_str::<Ident>(&format!("r#{name}")));
+    let raw = || syn::parse_str::<Ident>(&format!("r#{name}"));
+    // syn's identifier parser does not reserve the Rust 2024 keyword gen.
+    let ident = if name == "gen" {
+        raw()
+    } else {
+        syn::parse_str::<Ident>(name).or_else(|_| raw())
+    };
     if let Ok(ident) = ident {
         let key = ident.to_string();
         if used.insert(key.strip_prefix("r#").unwrap_or(&key).to_owned()) {

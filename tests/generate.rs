@@ -807,9 +807,9 @@ fn runtime_monitor_uses_the_builtin_with_an_eligible_process_provider() {
 const MONITOR_UNIT: &str = r#"language "ix:native" edition "1-draft";
 profile inf = "filament.temporal.infinite-trace/v1";
 enum Mode { IDLE, RUN }
-record Reading { rpm: Int[0, 65535]; offset: Int[-3, 3]; brake: Boolean; operating: Mode; }
+record Reading { rpm: Int[0, 65535]; offset: Int[-3, 3]; brake: Boolean; operating: Mode; gen: Boolean; }
 temporal BrakeAt18 using inf over (r: Reading) clock "readings" on origin {
-    always holds((r.rpm + r.offset >= 18 and r.operating = Mode::RUN) implies r.brake)
+    always holds((r.rpm + r.offset >= 18 and r.operating = Mode::RUN and r.gen) implies r.brake)
 }
 "#;
 
@@ -884,7 +884,7 @@ fn runtime_monitor_emits_the_same_working_module_from_source_and_handoff() {
     )
     .unwrap();
     let compiled = std::process::Command::new("rustc")
-        .args(["--edition=2021", "--crate-type=lib", "-D", "warnings"])
+        .args(["--edition=2024", "--crate-type=lib", "-D", "warnings"])
         .arg(&no_std)
         .arg("-o")
         .arg(root.join("monitor.rlib"))
@@ -904,7 +904,7 @@ fn runtime_monitor_emits_the_same_working_module_from_source_and_handoff() {
     .unwrap();
     let binary = root.join("monitor-cases");
     let compiled = std::process::Command::new("rustc")
-        .args(["--edition=2021", "-D", "warnings"])
+        .args(["--edition=2024", "-D", "warnings"])
         .arg(&cases)
         .arg("-o")
         .arg(&binary)
@@ -940,16 +940,18 @@ fn main() {
                     } else {
                         Verdict::Ok
                     };
-                    assert_eq!(monitor.observe(&Reading { rpm, offset, brake, operating: mode }), expected);
+                    assert_eq!(monitor.observe(&Reading { rpm, offset, brake, operating: mode, r#gen: true }), expected);
                     position += 1;
                 }
             }
         }
     }
-    assert_eq!(monitor.observe(&Reading { rpm: 18, offset: 4, brake: false, operating: Mode::RUN }),
+    assert_eq!(monitor.observe(&Reading { rpm: 18, offset: 4, brake: false, operating: Mode::RUN, r#gen: true }),
         Verdict::Refused);
-    assert_eq!(monitor.observe(&Reading { rpm: 18, offset: 0, brake: false, operating: Mode::RUN }),
+    assert_eq!(monitor.observe(&Reading { rpm: 18, offset: 0, brake: false, operating: Mode::RUN, r#gen: true }),
         Verdict::Breach { position });
+    assert_eq!(monitor.observe(&Reading { rpm: 18, offset: 0, brake: false, operating: Mode::RUN, r#gen: false }),
+        Verdict::Ok);
 }
 "#;
 

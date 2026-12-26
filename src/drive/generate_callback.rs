@@ -203,58 +203,15 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 registry_entries,
             ));
         }
-        let mut packed_items = Vec::with_capacity(request_indexes.len());
-        for (packed_index, request_index) in request_indexes.iter().enumerate() {
-            let Some(selected) = selected_items[*request_index].as_ref() else {
-                return Err(internal_generate_settlement(
-                    GenerateInvariant::SelectedRequestIndexLost,
-                ));
-            };
-            let mut parts = selected
-                .parts(&bounds, &storage)
-                .map_err(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)))?;
-            parts.index = fsl_foundation::RequestIndex::new(packed_index);
-            packed_items.push(RequirementItem::from_parts(
-                parts,
-                selected.candidates().clone(),
-            ));
-        }
-        let partition = ExportPartition {
-            bound_indices: (0..packed_items.len()).collect(),
-            item_refusals: Vec::new(),
-        };
-        let lowered = if let Some(requirement_map) = requirement_map.as_ref() {
-            lower_driver_request(
-                &checked,
-                &packed_items,
-                &partition,
-                requirement_map,
-                &bounds,
-                &storage,
-            )
-        } else {
-            let Some(package) = package_projection else {
-                return Err(internal_generate_settlement(
-                    GenerateInvariant::CheckedPackageLostAdmittedInputs,
-                ));
-            };
-            lower_driver_request_with(
-                &checked,
-                &packed_items,
-                &partition,
-                &bounds,
-                &storage,
-                || {
-                    project_package_requirements(
-                        &checked,
-                        &packed_items,
-                        &partition,
-                        &package.requirement_rows(&bounds, &storage),
-                    )
-                },
-            )
-        }
-        .map_err(driver_refusal_settlement)?;
+        let (packed_items, partition, lowered) = prepare_codegen_inputs(
+            &checked,
+            &selected_items,
+            &request_indexes,
+            requirement_map.as_ref(),
+            package_projection.as_deref(),
+            &bounds,
+            &storage,
+        )?;
         let named_backends = request_indexes
             .iter()
             .map(|index| {
@@ -450,94 +407,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         claim: &GenerateClaimContext,
     ) -> GenerateExecution {
         if item.target == GenerateTarget::RuntimeMonitor {
-            if item.backend.is_some() {
-                return GenerateExecution {
-                    settlement: invalid_monitor_backend_settlement(request_index, item),
-                    artifacts: Vec::new(),
-                };
-            }
-            let node_id = match resolve_checked_node(
-                checked_node_keys(&prepared.checked),
-                claim.occurrence().node(),
-                request_index,
-            ) {
-                Ok(node_id) => node_id.clone(),
-                Err(_) => {
-                    return internal_generate_execution(
-                        GenerateInvariant::SelectedRequirementNodeAbsentStrictPackage,
-                    );
-                }
-            };
-            let Some(digest) = prepared.monitor_digest.as_deref() else {
-                return internal_generate_execution(GenerateInvariant::FslStageFault(
-                    "a selected runtime monitor has no checked-package digest".to_owned(),
-                ));
-            };
-            let bytes = match crate::monitor::emit::emit(
-                &prepared.checked,
-                &node_id,
-                &item.claim,
-                digest,
-                &prepared.bounds,
-                &prepared.storage,
-            ) {
-                Ok(bytes) => bytes,
-                Err(crate::monitor::emit::EmitError::Unsupported(message)) => {
-                    let message = format!(
-                        "the code generator cannot emit claim `{}` for target `runtime-monitor` because it uses {message}",
-                        item.claim
-                    );
-                    return GenerateExecution {
-                        settlement: selected_unsupported_diagnostic(
-                            request_index,
-                            item,
-                            claim,
-                            "runtime-monitor",
-                            &message,
-                            &prepared.bounds,
-                            &prepared.storage,
-                        )
-                        .map(GenerateSettlement::unsupported)
-                        .unwrap_or_else(|stop| {
-                            driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
-                        }),
-                        artifacts: Vec::new(),
-                    };
-                }
-                Err(crate::monitor::emit::EmitError::Stopped(stop)) => {
-                    return caller_generation_refusal(
-                        request_index,
-                        item,
-                        claim.occurrence(),
-                        DriverRefusal::LoweringStopped(stop),
-                    );
-                }
-            };
-            let source_map = match GenerateSourceMapEntry::whole_artifact(
-                claim.occurrence(),
-                bytes.len(),
-                &prepared.bounds,
-                &prepared.storage,
-            ) {
-                Ok(entry) => vec![entry],
-                Err(stop) => {
-                    return caller_generation_refusal(
-                        request_index,
-                        item,
-                        claim.occurrence(),
-                        DriverRefusal::LoweringStopped(stop),
-                    );
-                }
-            };
-            return GenerateExecution {
-                settlement: GenerateSettlement::generated("runtime-monitor"),
-                artifacts: vec![GenerateArtifact {
-                    kind: "runtime-monitor".to_owned(),
-                    identity: format!("runtime-monitor-{request_index}.rs"),
-                    bytes,
-                    source_map,
-                }],
-            };
+            return generate_runtime_monitor(prepared, request_index, item, claim);
         }
         if item.target != GenerateTarget::ProofHarness {
             return GenerateExecution {
@@ -2050,5 +1920,159 @@ mod generation_error_tests {
             GenerateItemResult::Refusal,
             "invalid-request",
         );
+    }
+}
+
+fn prepare_codegen_inputs(
+    checked: &CheckedPackageV2,
+    selected_items: &[Option<RequirementItem>],
+    request_indexes: &[usize],
+    requirement_map: Option<&RequirementMap>,
+    package_projection: Option<&GeneratePackageInputs>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(Vec<RequirementItem>, ExportPartition, LoweredDriverRequest), GenerateSettlement> {
+    let mut packed_items = Vec::with_capacity(request_indexes.len());
+    for (packed_index, request_index) in request_indexes.iter().enumerate() {
+        let Some(selected) = selected_items[*request_index].as_ref() else {
+            return Err(internal_generate_settlement(
+                GenerateInvariant::SelectedRequestIndexLost,
+            ));
+        };
+        let mut parts = selected
+            .parts(bounds, storage)
+            .map_err(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)))?;
+        parts.index = fsl_foundation::RequestIndex::new(packed_index);
+        packed_items.push(RequirementItem::from_parts(
+            parts,
+            selected.candidates().clone(),
+        ));
+    }
+    let partition = ExportPartition {
+        bound_indices: (0..packed_items.len()).collect(),
+        item_refusals: Vec::new(),
+    };
+    let lowered = if let Some(requirement_map) = requirement_map {
+        lower_driver_request(
+            checked,
+            &packed_items,
+            &partition,
+            requirement_map,
+            bounds,
+            storage,
+        )
+    } else {
+        let Some(package) = package_projection else {
+            return Err(internal_generate_settlement(
+                GenerateInvariant::CheckedPackageLostAdmittedInputs,
+            ));
+        };
+        lower_driver_request_with(checked, &packed_items, &partition, bounds, storage, || {
+            project_package_requirements(
+                checked,
+                &packed_items,
+                &partition,
+                &package.requirement_rows(bounds, storage),
+            )
+        })
+    }
+    .map_err(driver_refusal_settlement)?;
+    Ok((packed_items, partition, lowered))
+}
+
+#[implements("FSpec-FR-834-AC-28", "FSpec-FR-834-AC-29", "FSpec-FR-834-AC-31")]
+fn generate_runtime_monitor(
+    prepared: &GeneratePreparedState,
+    request_index: usize,
+    item: &GenerateRequestItem,
+    claim: &GenerateClaimContext,
+) -> GenerateExecution {
+    if item.backend.is_some() {
+        return GenerateExecution {
+            settlement: invalid_monitor_backend_settlement(request_index, item),
+            artifacts: Vec::new(),
+        };
+    }
+    let node_id = match resolve_checked_node(
+        checked_node_keys(&prepared.checked),
+        claim.occurrence().node(),
+        request_index,
+    ) {
+        Ok(node_id) => node_id.clone(),
+        Err(_) => {
+            return internal_generate_execution(
+                GenerateInvariant::SelectedRequirementNodeAbsentStrictPackage,
+            );
+        }
+    };
+    let Some(digest) = prepared.monitor_digest.as_deref() else {
+        return internal_generate_execution(GenerateInvariant::FslStageFault(
+            "a selected runtime monitor has no checked-package digest".to_owned(),
+        ));
+    };
+    let bytes = match crate::monitor::emit::emit(
+        &prepared.checked,
+        &node_id,
+        &item.claim,
+        digest,
+        &prepared.bounds,
+        &prepared.storage,
+    ) {
+        Ok(bytes) => bytes,
+        Err(crate::monitor::emit::EmitError::Unsupported(message)) => {
+            let message = format!(
+                "the code generator cannot emit claim `{}` for target `runtime-monitor` because it uses {message}",
+                item.claim
+            );
+            return GenerateExecution {
+                settlement: selected_unsupported_diagnostic(
+                    request_index,
+                    item,
+                    claim,
+                    "runtime-monitor",
+                    &message,
+                    &prepared.bounds,
+                    &prepared.storage,
+                )
+                .map(GenerateSettlement::unsupported)
+                .unwrap_or_else(|stop| {
+                    driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+                }),
+                artifacts: Vec::new(),
+            };
+        }
+        Err(crate::monitor::emit::EmitError::Stopped(stop)) => {
+            return caller_generation_refusal(
+                request_index,
+                item,
+                claim.occurrence(),
+                DriverRefusal::LoweringStopped(stop),
+            );
+        }
+    };
+    let source_map = match GenerateSourceMapEntry::whole_artifact(
+        claim.occurrence(),
+        bytes.len(),
+        &prepared.bounds,
+        &prepared.storage,
+    ) {
+        Ok(entry) => vec![entry],
+        Err(stop) => {
+            return caller_generation_refusal(
+                request_index,
+                item,
+                claim.occurrence(),
+                DriverRefusal::LoweringStopped(stop),
+            );
+        }
+    };
+    GenerateExecution {
+        settlement: GenerateSettlement::generated("runtime-monitor"),
+        artifacts: vec![GenerateArtifact {
+            kind: "runtime-monitor".to_owned(),
+            identity: format!("runtime-monitor-{request_index}.rs"),
+            bytes,
+            source_map,
+        }],
     }
 }

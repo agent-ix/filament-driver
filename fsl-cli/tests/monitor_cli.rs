@@ -741,6 +741,76 @@ fn a_fifo_receives_a_text_alert_with_stdout_closed() {
 }
 
 #[cfg(target_os = "linux")]
+#[trace("TC-039", "FR-025-AC-9")]
+#[test]
+fn a_signal_ends_an_open_stream_while_its_alert_fifo_is_full() {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let folder = Folder::new("full-alert-fifo");
+    let request = folder.request("request.json", &["Never"]);
+    let fifo_path = folder.path("alerts.fifo");
+    assert!(Command::new("mkfifo")
+        .arg(&fifo_path)
+        .status()
+        .unwrap()
+        .success());
+    let mut fifo = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&fifo_path)
+        .unwrap();
+    for block in [&[0; 4096][..], &[0][..]] {
+        loop {
+            match fifo.write(block) {
+                Ok(0) => panic!("FIFO accepted no bytes"),
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) => panic!("prefill the FIFO: {error}"),
+            }
+        }
+    }
+    let mut child = Command::new(FSL)
+        .arg("monitor")
+        .arg(request)
+        .args(["--format", "json", "--alerts"])
+        .arg(fifo_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn fsl");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    writeln!(stdin, "{}", level(2)).expect("send the breach");
+    let mut event = String::new();
+    stdout.read_line(&mut event).expect("read the violation");
+    assert_eq!(
+        serde_json::from_str::<Value>(&event).unwrap()["category"],
+        "violation"
+    );
+    assert!(Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap()
+        .success());
+    let output = output_with_stdin_open(child);
+    drop(stdin);
+    assert_eq!(output.status.code(), Some(10), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let mut summary = String::new();
+    stdout
+        .read_to_string(&mut summary)
+        .expect("read the cancelled summary");
+    let summary: Value = serde_json::from_str(&summary).unwrap();
+    assert_eq!(summary["format"], "filament.monitor-summary/1");
+    assert_eq!(summary["cancelled"], "requested");
+    assert_eq!(summary["records"], 1);
+    assert_eq!(summary["violations"], 1);
+}
+
+#[cfg(target_os = "linux")]
 #[trace("TC-039", "FR-025-AC-12")]
 #[test]
 fn an_alert_write_failure_ends_the_open_stream() {
