@@ -14,18 +14,20 @@ relationships:
 
 Verify native `analyze` registration and settlement through the linked SMT
 provider. Exercise the certified `Counter` bounded case independently of the
-unlimited `Int` invariant and the native-replayed refutation.
+unlimited `Integer` invariant and the native-replayed refutation.
 
 ## Test Procedure
 
 1. Invoke `fsl analyze` on the checked-in event-position false-extension
-   `Counter` request and source in place. Select the item carrying
-   FR-314-AC-1's accepted `BoundedComplete{depth: 3}` certificate. Inspect
-   the emitted outcome for the selected item and its certificate.
+   `Counter` request and source in place, with the caller-named linked SMT
+   configuration admitted. The item explicitly selects backend `smt`.
+   Codegen supplies the bounded outcome with the FR-314-AC-1
+   `BoundedComplete{depth: 3}` certificate through the normal route.
+   Inspect the emitted outcome for the selected item and its certificate.
 2. On a host with the production memory enforcement, configure real cvc5
    and Z3 in the caller-named provider document. Analyze the infinite-trace
    invariant `always holds(c.value >= 0)` over a model with unlimited
-   `value: Int`, initial value `0` and an increment transition. Use one
+   `value: Integer`, initial value `0` and an increment transition. Use one
    named instance and an increment with no arguments or result. Explicitly
    select `smt` for the item. Check the single `smt` negotiation descriptor
    and its linked engine, their first-party registration and identical
@@ -50,7 +52,7 @@ unlimited `Int` invariant and the native-replayed refutation.
 - The normal CLI publishes FSL's outcome. The `Counter` item is `proved`,
   with record certification `certified` and certificate `checker`
   `smt-proof` and `accepted` `true`, matching FR-314's `Verified` result.
-- The unlimited `Int` item is `proved` with an inductive basis and
+- The unlimited `Integer` item is `proved` with an inductive basis and
   `cross_check` tool `z3`, verdict `proved`. FSL determines certification.
 - The falsified item is `refuted` with an authentic, native-replayed
   counterexample at its original locus.
