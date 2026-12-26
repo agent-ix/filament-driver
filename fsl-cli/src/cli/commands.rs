@@ -1255,7 +1255,8 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
 /// Provider and run-limit options are refused by `RequestOptions` because
 /// this API uses the native analyze defaults and has no provider inputs.
 fn analyze_flow_report_file(options: &RequestOptions, format: OutputFormat) -> CommandResult {
-    let report = match std::fs::read(&options.path) {
+    let max_report_bytes = fsl_cst::SyntaxLimits::default().source_bytes;
+    let report = match read_source(&options.path, max_report_bytes) {
         Ok(report) => report,
         Err(error) => {
             return CommandResult::input_refusal(
@@ -1267,6 +1268,12 @@ fn analyze_flow_report_file(options: &RequestOptions, format: OutputFormat) -> C
             );
         }
     };
+    if report.len() > max_report_bytes {
+        return CommandResult::input_refusal(
+            Operation::Analyze,
+            format!("flow report exceeds the {max_report_bytes}-byte intake limit"),
+        );
+    }
     let config = match load_provider_config(&options.providers) {
         Ok(config) => config,
         Err(refusal) => return *refusal,

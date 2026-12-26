@@ -78,4 +78,23 @@ fn flow_report_cli_matches_api_and_refuses_options_it_cannot_apply() {
             "refusal did not name the flow-report option: {refusal}"
         );
     }
+
+    let oversized_path = directory.path().join("oversized-flow-report.json");
+    let oversized = std::fs::File::create(&oversized_path).expect("create oversized report");
+    let max_report_bytes = fsl_cst::SyntaxLimits::default().source_bytes;
+    oversized
+        .set_len(u64::try_from(max_report_bytes).unwrap() + 1)
+        .expect("make report exceed the intake limit");
+    let output = Command::new(FSL)
+        .args(["analyze", "--flow-report"])
+        .arg(&oversized_path)
+        .args(["--format", "json"])
+        .output()
+        .expect("run oversized flow-report refusal");
+    assert_eq!(output.status.code(), Some(20));
+    let refusal: Value = serde_json::from_slice(&output.stdout).expect("refusal document");
+    assert!(
+        refusal.to_string().contains("flow report exceeds"),
+        "oversized report refusal was not bounded: {refusal}"
+    );
 }
