@@ -14,7 +14,8 @@ Verify that `fsl monitor` writes FSL's events as records arrive, then the
 summary, exits with the summary's code, and refuses a bad request, a bad
 option and a bad record as FR-025 states.
 
-Scope: FR-025-AC-1 through FR-025-AC-10 except FR-025-AC-4 (TC-044). Ticket: QSL-2313, the driver half of QSL-1977.
+Scope: FR-025-AC-1 through FR-025-AC-13 except FR-025-AC-4 (TC-044).
+Tickets: QSL-2313 and QSL-5044.
 
 ## Test Procedure
 
@@ -48,6 +49,16 @@ Scope: FR-025-AC-1 through FR-025-AC-10 except FR-025-AC-4 (TC-044). Ticket: QSL
     give `target` an unknown member and verify the invalid-target request
     refusal in JSON and text mode against FSL's `monitor` result (AC-10;
     TC-050).
+12. Start with an existing alert file. Over `Never`, send levels 0 and 2, read
+    the first alert while stdin is open, then send levels 3, 1 and 4. Compare
+    the three appended alerts with the exact violation lines on stdout (AC-11).
+    On Linux, attach a reader to a FIFO, close stdout, send the first breach
+    and read its text alert before closing stdin.
+13. Give an unopenable alert path with stdin held open. On Linux, give
+    `/dev/full`, send the first breach and keep stdin open (AC-12).
+14. Over FSL FR-643-AC-5's `Recent`, set `monitor.retained_positions` to two.
+    Compare the incomplete alert to its stdout line and check the summary's
+    breach completeness (AC-13).
 
 ## Expected Results
 
@@ -62,3 +73,7 @@ Scope: FR-025-AC-1 through FR-025-AC-10 except FR-025-AC-4 (TC-044). Ticket: QSL
   Without `target`, target-plan preparation is not invoked. The invalid-target
   refusal exits 20 and is byte-equal to FSL's document in JSON mode and to
   FSL's text rendering in text mode, with stdout only.
+- The first alert is published before another input record and all three appended
+  lines match stdout. The unopenable path exits 20, and the failed write exits
+  30 without waiting for stream closure. The retained-position stop writes an
+  incomplete alert and marks the clause's breach count incomplete.

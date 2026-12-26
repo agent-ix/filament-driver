@@ -4,9 +4,9 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use filament_exact::Cancel;
 use fsl_command::command::{monitor, CommandLimits, MonitorPreparationLimits, RunLimits};
@@ -101,6 +101,21 @@ fn json_lines(output: &Output) -> Vec<Value> {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {line}")))
         .collect()
+}
+
+fn output_with_stdin_open(mut child: Child) -> Output {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while child.try_wait().expect("check fsl status").is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!(
+                "fsl did not exit while stdin was open: {:?}",
+                child.wait_with_output()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child.wait_with_output().expect("fsl output")
 }
 
 /// The events and summary `command::monitor` gives in process, canonically encoded.
@@ -588,13 +603,18 @@ fn a_bad_record_becomes_a_refusal_event_and_the_stream_continues() {
     assert_eq!(stdout_lines(&output), expected);
 }
 
-#[trace("TC-039", "FR-025-AC-6")]
+#[trace("TC-039", "FR-025-AC-6", "FR-025-AC-11")]
 #[test]
 fn each_event_is_written_before_the_next_record_is_sent() {
     let folder = Folder::new("live");
     let request = folder.request("request.json", &["Never"]);
+    let alerts = folder.path("alerts.jsonl");
+    let existing = "existing log entry\n";
+    std::fs::write(&alerts, existing).expect("pre-existing alert file");
     let mut child = Command::new(FSL)
         .args(["monitor", request.to_str().unwrap(), "--format", "json"])
+        .arg("--alerts")
+        .arg(&alerts)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -615,21 +635,185 @@ fn each_event_is_written_before_the_next_record_is_sent() {
     for line in [level(0), level(2)] {
         writeln!(stdin, "{line}").expect("send a record");
     }
-    let mut settled = None;
-    while settled.is_none() {
+    let first_alert = loop {
         let line = receiver
             .recv_timeout(wait)
             .expect("an event before stdin closes");
         let event: Value = serde_json::from_str(&line).expect("an event line");
         if event["clause"] == "Never" && event["settled"] == true {
-            settled = Some(event);
+            assert_eq!(event["category"], "violation");
+            break line;
         }
+    };
+    let mut expected = format!("{existing}{first_alert}\n");
+    assert_eq!(std::fs::read_to_string(&alerts).unwrap(), expected);
+
+    for level in [level(3), level(1), level(4)] {
+        writeln!(stdin, "{level}").expect("send a later record");
     }
     drop(stdin);
-    let summary: Value =
-        serde_json::from_str(&receiver.recv_timeout(wait).expect("the summary")).expect("json");
-    assert_eq!(summary["format"], "filament.monitor-summary/1");
+    loop {
+        let line = receiver
+            .recv_timeout(wait)
+            .expect("an event or the summary");
+        let document: Value = serde_json::from_str(&line).expect("a JSON line");
+        if document["format"] == "filament.monitor-summary/1" {
+            assert_eq!(document["checked"], 5);
+            assert_eq!(document["violations"], 3);
+            assert_eq!(document["gaps"], 0);
+            break;
+        }
+        if document["settled"] == true && document["category"] == "violation" {
+            expected.push_str(&line);
+            expected.push('\n');
+        }
+    }
     assert_eq!(child.wait().expect("exit").code(), Some(10));
+    assert_eq!(expected.lines().count(), 4);
+    assert_eq!(std::fs::read_to_string(&alerts).unwrap(), expected);
+}
+
+#[trace("TC-039", "FR-025-AC-12")]
+#[test]
+fn an_unopenable_alerts_path_refuses_while_stdin_is_open() {
+    let folder = Folder::new("alerts-open");
+    let request = folder.request("request.json", &["Never"]);
+    let mut child = Command::new(FSL)
+        .args(["monitor", request.to_str().unwrap(), "--format", "json"])
+        .arg("--alerts")
+        .arg(folder.path("missing/alerts"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn fsl");
+    let stdin = child.stdin.take().expect("stdin");
+    let output = output_with_stdin_open(child);
+    drop(stdin);
+    assert_eq!(output.status.code(), Some(20), "{output:?}");
+    let lines = json_lines(&output);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["category"], "refusal");
+    assert!(lines[0].to_string().contains("--alerts"), "{lines:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[trace("TC-039", "FR-025-AC-11")]
+#[test]
+fn a_fifo_receives_a_text_alert_with_stdout_closed() {
+    let folder = Folder::new("alerts-fifo");
+    let request = folder.request("request.json", &["Never"]);
+    let path = folder.path("alerts.fifo");
+    assert!(Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
+    let fifo = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .expect("open both ends of the test FIFO");
+    let mut child = Command::new(FSL)
+        .args(["monitor", request.to_str().unwrap(), "--alerts"])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn fsl");
+    drop(child.stdout.take());
+    let mut stdin = child.stdin.take().expect("stdin");
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let result = BufReader::new(fifo).read_line(&mut line).map(|_| line);
+        let _ = send.send(result);
+    });
+    writeln!(stdin, "{}", level(2)).expect("send the breach");
+    let line = receive
+        .recv_timeout(Duration::from_secs(60))
+        .expect("alert while stdin is open")
+        .expect("read the alert");
+    assert_eq!(line, "0 Never violation settled\n");
+    drop(stdin);
+    assert_eq!(child.wait_with_output().unwrap().status.code(), Some(10));
+}
+
+#[cfg(target_os = "linux")]
+#[trace("TC-039", "FR-025-AC-12")]
+#[test]
+fn an_alert_write_failure_ends_the_open_stream() {
+    let folder = Folder::new("alerts-write");
+    let request = folder.request("request.json", &["Never"]);
+    let mut child = Command::new(FSL)
+        .args([
+            "monitor",
+            request.to_str().unwrap(),
+            "--format",
+            "json",
+            "--alerts",
+            "/dev/full",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn fsl");
+    let mut stdin = child.stdin.take().expect("stdin");
+    writeln!(stdin, "{}", level(2)).expect("send the breach");
+    let output = output_with_stdin_open(child);
+    drop(stdin);
+    assert_eq!(output.status.code(), Some(30), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("--alerts"),
+        "{output:?}"
+    );
+}
+
+#[trace("TC-039", "FR-025-AC-13")]
+#[test]
+fn a_retention_limit_writes_an_incomplete_alert() {
+    let folder = Folder::new("alerts-incomplete");
+    let source = folder.path("unit.native");
+    let mut unit = std::fs::read_to_string(&source).unwrap();
+    unit.push_str(
+        "\nprofile e = \"filament.temporal.event-position/v1\";\n\
+         temporal Recent using e over (r: Reading) clock \"events\" on origin {\
+         always[0,9] (count where holds(r.level = 2) over past[0, 3] min_count 0 <= 1) }\n",
+    );
+    std::fs::write(&source, unit).unwrap();
+    let request = folder.request("request.json", &["Recent"]);
+    let alerts = folder.path("alerts.jsonl");
+    let output = fsl_with_stdin(
+        &[
+            "monitor",
+            request.to_str().unwrap(),
+            "--format",
+            "json",
+            "--alerts",
+            alerts.to_str().unwrap(),
+            "--limit",
+            "monitor.retained_positions=2",
+        ],
+        &records(&[0, 1, 0]).join("\n"),
+    );
+    assert_eq!(output.status.code(), Some(22), "{output:?}");
+    let lines = json_lines(&output);
+    let summary = lines.last().unwrap();
+    assert_eq!(
+        summary["clauses"][0]["breaches_complete"], false,
+        "{summary}"
+    );
+    let alert = lines
+        .iter()
+        .find(|line| line["category"] == "incomplete")
+        .unwrap();
+    assert_eq!(alert["settled"], true, "{alert}");
+    assert_eq!(
+        std::fs::read_to_string(alerts).unwrap(),
+        canonical(alert) + "\n"
+    );
 }
 
 #[trace("TC-039", "FR-025-AC-7")]
@@ -711,6 +895,7 @@ fn text_mode_writes_event_lines_then_clause_lines_and_the_counts() {
             "Reaches success settled",
             "Never violation settled",
             "records 5 refused 0",
+            "checked 4 violations 1 gaps 0",
         ]
     );
 }
@@ -781,9 +966,17 @@ fn a_signal_in_text_mode_appends_the_original_summary_after_the_events() {
                 lines.iter().all(|line| !line.starts_with("monitor: ")),
                 "{signal}: {lines:?}"
             );
+            let observed = levels.len();
+            assert_eq!(
+                lines[lines.len() - 2],
+                format!("records {observed} refused 0")
+            );
+            let violations = usize::from(exit == 10);
             assert_eq!(
                 lines.last(),
-                Some(&format!("records {} refused 0", levels.len())),
+                Some(&format!(
+                    "checked {observed} violations {violations} gaps 0"
+                )),
                 "{signal}: {lines:?}"
             );
         }

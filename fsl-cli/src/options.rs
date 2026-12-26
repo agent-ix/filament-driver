@@ -63,6 +63,8 @@ pub const PROVIDER_LIMIT: &str = "--provider-limit";
 pub const REQUIRE_CERTIFIED: &str = "--require-certified";
 /// `monitor --input <file>`.
 pub const INPUT: &str = "--input";
+/// `monitor --alerts <path>`.
+pub const ALERTS: &str = "--alerts";
 /// `<request verb> --example`: print a minimal valid request (FR-028).
 pub const EXAMPLE: &str = "--example";
 /// `export --example-evidence`: print a minimal valid evidence request (FR-028).
@@ -371,6 +373,7 @@ fn build() -> Vec<VerbEntry> {
             usage: vec!["monitor [options] <request-file>"],
             options: vec![
                 OptionSpec::valued(INPUT, "<file>", PATH),
+                OptionSpec::valued(ALERTS, "<path>", PATH),
                 limit(),
                 provider_config(),
                 provider_limit(),

@@ -44,7 +44,9 @@ fn cancellation_during_receive_preserves_the_original_monitor_prefix() {
     ] {
         let cancel = Cancel::new();
         let (_sender, receiver) = std::sync::mpsc::channel();
+        let (read_next, _requests) = std::sync::mpsc::channel();
         let records = super::CancellableRecords {
+            read_next,
             records: receiver,
             cancel: cancel.clone(),
         };

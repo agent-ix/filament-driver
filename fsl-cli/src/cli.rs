@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -1696,6 +1696,7 @@ fn compact_json(value: &serde_json::Value) -> String {
 struct MonitorOptions {
     path: PathBuf,
     input: Option<PathBuf>,
+    alerts: Option<PathBuf>,
     /// Each `--limit name=value` (FR-003).
     limits: LimitOverrides,
     /// `--provider-config` and `--provider-limit`, as every provider-routing
@@ -1706,6 +1707,7 @@ struct MonitorOptions {
 impl MonitorOptions {
     fn from_scanned(scanned: &Scanned) -> Result<Self, OptionRefusal> {
         let input = scanned.value(options::INPUT).map(PathBuf::from);
+        let alerts = scanned.value(options::ALERTS).map(PathBuf::from);
         let mut providers = ProviderArguments::default();
         providers.take_all(scanned)?;
         let limit_operands = limit_operands(scanned)?;
@@ -1722,23 +1724,35 @@ impl MonitorOptions {
         Ok(Self {
             path: PathBuf::from(path),
             input,
+            alerts,
             limits,
             providers,
         })
     }
 }
 
-/// Writes monitor lines to standard output as they arrive. A closed pipe ends
-/// the writing quietly; any other failure is kept for the exit code.
+/// Writes each encoded line to stdout and, for settled alerts, to the alert
+/// sink. Each sink keeps its own write status.
 struct MonitorOutput {
     format: OutputFormat,
     closed: bool,
     failure: Option<io::Error>,
+    alerts: Option<File>,
+    alert_failure: Option<io::Error>,
 }
 
 impl MonitorOutput {
-    fn line(&mut self, value: &serde_json::Value, text: impl FnOnce() -> String) {
-        if self.closed || self.failure.is_some() {
+    #[implements("FR-025-AC-11", "FR-025-AC-12")]
+    fn event(&mut self, event: &serde_json::Value) {
+        let alert = event["settled"].as_bool() == Some(true)
+            && matches!(event["category"].as_str(), Some("violation" | "incomplete"));
+        self.line(event, alert, || monitor_event_text(event));
+    }
+
+    fn line(&mut self, value: &serde_json::Value, alert: bool, text: impl FnOnce() -> String) {
+        let stdout = !self.closed && self.failure.is_none();
+        let alert = if alert { self.alerts.as_mut() } else { None };
+        if self.alert_failure.is_some() || (!stdout && alert.is_none()) {
             return;
         }
         let mut line = if self.format == OutputFormat::Json {
@@ -1753,6 +1767,18 @@ impl MonitorOutput {
             text()
         };
         line.push('\n');
+        if let Some(output) = alert {
+            if let Err(error) = output
+                .write_all(line.as_bytes())
+                .and_then(|()| output.flush())
+            {
+                self.alert_failure = Some(error);
+                return;
+            }
+        }
+        if !stdout {
+            return;
+        }
         match streams::write_primary_stdout(line.as_bytes()) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => self.closed = true,
@@ -1799,12 +1825,22 @@ fn monitor_summary_text(summary: &serde_json::Value) -> String {
         "records {} refused {}",
         summary["records"], summary["refused"]
     ));
+    if let (Some(checked), Some(violations), Some(gaps)) = (
+        summary["checked"].as_u64(),
+        summary["violations"].as_u64(),
+        summary["gaps"].as_u64(),
+    ) {
+        lines.push(format!(
+            "checked {checked} violations {violations} gaps {gaps}"
+        ));
+    }
     lines.join("\n")
 }
 
 /// The monitor's record stream, read on its own thread so a cancelled run
 /// ends the stream without waiting for a blocked read (FR-025).
 struct CancellableRecords {
+    read_next: std::sync::mpsc::Sender<()>,
     records: std::sync::mpsc::Receiver<io::Result<Vec<u8>>>,
     cancel: Cancel,
 }
@@ -1814,19 +1850,28 @@ impl CancellableRecords {
     const POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
     fn new(reader: Box<dyn io::BufRead + Send>, cancel: Cancel) -> Self {
+        let (read_next, requests) = std::sync::mpsc::channel();
         let (sender, records) = std::sync::mpsc::sync_channel(1);
-        // The reader thread ends at end of stream, or when the receiver is
-        // gone; a read still blocked then ends with the process.
+        // A request starts exactly one record read. The run can publish and
+        // flush its events before requesting another record.
         let _ = std::thread::Builder::new()
             .name("fsl-monitor-records".to_owned())
             .spawn(move || {
-                for record in io::BufRead::split(reader, b'\n') {
+                let mut lines = io::BufRead::split(reader, b'\n');
+                while requests.recv().is_ok() {
+                    let Some(record) = lines.next() else {
+                        break;
+                    };
                     if sender.send(record).is_err() {
                         break;
                     }
                 }
             });
-        Self { records, cancel }
+        Self {
+            read_next,
+            records,
+            cancel,
+        }
     }
 
     #[implements("FR-025-AC-9")]
@@ -1853,6 +1898,9 @@ impl Iterator for CancellableRecords {
 
     #[implements("FR-025-AC-9")]
     fn next(&mut self) -> Option<Self::Item> {
+        if self.cancel.cause().is_some() || self.read_next.send(()).is_err() {
+            return None;
+        }
         self.next_with(|| self.records.recv_timeout(Self::POLL))
     }
 }
@@ -1866,6 +1914,18 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Monitor)) {
         Ok(limits) => limits,
         Err(message) => return CommandResult::input_refusal(Operation::Monitor, message),
+    };
+    let alerts = match &options.alerts {
+        Some(path) => match OpenOptions::new().create(true).append(true).open(path) {
+            Ok(file) => Some(file),
+            Err(error) => {
+                return CommandResult::input_refusal(
+                    Operation::Monitor,
+                    format!("could not open --alerts `{}`: {error}", path.display()),
+                );
+            }
+        },
+        None => None,
     };
     let reader: Box<dyn io::BufRead + Send> = match &options.input {
         Some(path) => match File::open(path) {
@@ -1898,12 +1958,19 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
                 format,
                 closed: false,
                 failure: None,
+                alerts,
+                alert_failure: None,
             };
             let records = CancellableRecords::new(reader, cancel.clone());
             let summary = command::monitor(
                 &path,
                 records,
-                &mut |event| output.line(event.as_value(), || monitor_event_text(event.as_value())),
+                &mut |event| {
+                    output.event(event.as_value());
+                    if output.alert_failure.is_some() {
+                        cancel.cancel(filament_exact::CancelCause::Requested);
+                    }
+                },
                 command::MonitorProviders {
                     negotiate: negotiation,
                     providers: engines,
@@ -1926,13 +1993,19 @@ fn monitor(options: &MonitorOptions, format: OutputFormat) -> CommandResult {
             );
         }
     };
+    if let Some(error) = output.alert_failure {
+        return CommandResult::failure(
+            Category::InternalFailure,
+            format!("could not write --alerts: {error}"),
+        );
+    }
     let summary = match summary {
         Ok(summary) => summary,
         Err(error) => {
             return CommandResult::document(error.outcome_document());
         }
     };
-    output.line(summary.as_value(), || {
+    output.line(summary.as_value(), false, || {
         monitor_summary_text(summary.as_value())
     });
     if let Some(error) = output.failure {
