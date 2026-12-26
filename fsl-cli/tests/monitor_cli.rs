@@ -1114,3 +1114,315 @@ fn signalled_stream(
         (status.code(), lines, stderr)
     }
 }
+
+#[trace(
+    "FR-033-AC-2",
+    "FR-033-AC-3",
+    "FSpec-FR-834-AC-29",
+    "FSpec-FR-834-AC-30",
+    "FSpec-FR-834-AC-31"
+)]
+#[test]
+fn event_position_monitor_generation_and_host_streams_agree() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use sha2::{Digest, Sha256};
+
+    const PROFILE: &str = "filament.temporal.event-position.false-extension/v1";
+    const ARTIFACT: &str = "item-000000/artifact-000000";
+    let folder = Folder::new("event-position-generated");
+    std::fs::write(
+        folder.path("unit.native"),
+        format!(
+            r#"language "ix:native" edition "1-draft";
+profile e = "{PROFILE}";
+record Reading {{ level: Int[0, 9]; }}
+temporal RecordLimit using e over (r: Reading) clock "events" on origin {{
+    always holds(r.level <= 2)
+}}
+temporal WindowLimit using e over (r: Reading) clock "events" on origin {{
+    always[0,3] holds(r.level <= 2)
+}}
+"#
+        ),
+    )
+    .unwrap();
+    let program = json!({"source":{"file":"unit.native","authority":"agent-ix",
+        "identity":"test:event-position-generated","document":"EventPosition",
+        "formal_revision":1}});
+    let clock = json!({"kind":"event_position","sequence_authority":"events"});
+    let clocks = json!({"events":clock});
+    let write_request = |name: &str, format: &str, request: Value| {
+        std::fs::write(
+            folder.path(name),
+            json!({"format":format,"request":request}).to_string(),
+        )
+        .unwrap();
+    };
+    let cli = |verb: &str, request: &str, destination: Option<&str>| {
+        let mut command = Command::new(FSL);
+        command
+            .current_dir(&folder.0)
+            .args([verb, request, "--format", "json"]);
+        if let Some(destination) = destination {
+            command.args(["--output", destination]);
+        }
+        let output = command.output().expect("run fsl");
+        let document: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{error}: {output:?}"));
+        (output.status.code(), document)
+    };
+    write_request(
+        "compile.json",
+        "native-compile/1",
+        json!({
+            "models":[], "program":program, "clocks":clocks,
+            "handoff":{"directory":"handoff","package_name":"test:event-position-generated",
+                       "native_join":{"storage":16777216_u64}}
+        }),
+    );
+    let (code, compiled) = cli("compile", "compile.json", None);
+    assert_eq!(code, Some(0), "{compiled}");
+    let handoff = fsl_command::checked_handoff::compile(&folder.path("handoff")).unwrap();
+    let package = handoff.admitted();
+    let bounds = filament_exact::Bounds::new(
+        fsl_foundation::setting::default_value_limits(),
+        filament_exact::Cancel::new(),
+    );
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 16_777_216);
+    let rows =
+        fsl_command::command::GeneratePackageRequirementRows::new(package, &bounds, &storage);
+    let claim_identity = |name: &str| {
+        let named = package
+            .temporal_clause_names()
+            .unwrap()
+            .iter()
+            .find(|row| row.name.as_ref() == name)
+            .unwrap();
+        let node = rows.node_key(&named.declaration).unwrap().unwrap();
+        (node, named.occurrence)
+    };
+
+    let item =
+        |claim| json!({"claim":claim,"kind":"temporal-satisfaction","target":"runtime-monitor"});
+    let generate = |name, request, destination| {
+        write_request(name, "native-generate/1", request);
+        cli("generate", name, Some(destination))
+    };
+    let (code, from_source) = generate(
+        "generate-source.json",
+        json!({
+            "models":[], "program":program, "clocks":clocks, "items":[item("RecordLimit")]
+        }),
+        "source",
+    );
+    assert_eq!(code, Some(0), "{from_source}");
+    // Make both package requests prove that the handoff supplies their source.
+    std::fs::rename(folder.path("unit.native"), folder.path("source.saved")).unwrap();
+    let (code, from_package) = generate(
+        "generate-package.json",
+        json!({
+            "models":[], "package":{"directory":"handoff"}, "items":[item("RecordLimit")]
+        }),
+        "package",
+    );
+    assert_eq!(code, Some(0), "{from_package}");
+    let (code, explicit_window) = generate(
+        "generate-window.json",
+        json!({
+            "models":[], "package":{"directory":"handoff"}, "items":[item("WindowLimit")]
+        }),
+        "window",
+    );
+    assert_eq!(code, Some(21), "{explicit_window}");
+    let refused_item = &explicit_window["items"][0];
+    assert_eq!(refused_item["result"], "unsupported", "{refused_item}");
+    assert_eq!(refused_item["artifacts"], json!([]), "{refused_item}");
+    assert!(refused_item["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("temporal window"));
+    let (window_node, window_ordinal) = claim_identity("WindowLimit");
+    let window_node =
+        fsl_foundation::node_wire::node_key_to_json(&window_node, &bounds, &storage).unwrap();
+    let window_occurrence =
+        json!({"node":window_node.to_string(), "role":"claim", "ordinal":window_ordinal});
+    assert_eq!(
+        refused_item["diagnostics"][0]["locus"],
+        json!({"kind":"occurrence", "occurrence":window_occurrence.to_string()}),
+        "{refused_item}"
+    );
+    assert!(!folder.path(&format!("window/{ARTIFACT}")).exists());
+    std::fs::rename(folder.path("source.saved"), folder.path("unit.native")).unwrap();
+
+    let [artifact] = from_source["items"][0]["artifacts"]
+        .as_array()
+        .unwrap()
+        .as_slice()
+    else {
+        panic!("source must emit one artifact: {from_source}");
+    };
+    assert_eq!(from_package["items"][0]["artifacts"], json!([artifact]));
+    assert_eq!(artifact["identity"], "runtime-monitor-0.rs");
+    assert_eq!(artifact["kind"], "runtime-monitor");
+    let generated = std::fs::read(folder.path(&format!("source/{ARTIFACT}"))).unwrap();
+    assert_eq!(
+        generated,
+        std::fs::read(folder.path(&format!("package/{ARTIFACT}"))).unwrap()
+    );
+    assert_eq!(
+        generated,
+        URL_SAFE_NO_PAD
+            .decode(artifact["bytes"].as_str().unwrap())
+            .unwrap()
+    );
+    let [map] = artifact["source_map"].as_array().unwrap().as_slice() else {
+        panic!("one whole-module source map: {artifact}");
+    };
+    assert_eq!(map["start"], 0);
+    assert_eq!(map["end"], generated.len());
+    let (record_node, record_ordinal) = claim_identity("RecordLimit");
+    let record_node = record_node.to_identity_text(&bounds, &storage).unwrap();
+    assert_eq!(map["node"], record_node.as_str(), "{map}");
+    assert_eq!(
+        map["occurrence"],
+        format!("({}, claim, {record_ordinal})", record_node.as_str()),
+        "{map}"
+    );
+
+    let checked = std::fs::read(folder.path("handoff/checked-package.json")).unwrap();
+    let digest = format!("{:x}", Sha256::digest(checked));
+    let executable = folder.path("generated-monitor");
+    let harness = folder.path("source/cases.rs");
+    std::fs::write(
+        &harness,
+        format!("#[path = {ARTIFACT:?}]\nmod generated;\n{EVENT_POSITION_MONITOR_CASES}"),
+    )
+    .unwrap();
+    let output = Command::new("rustc")
+        .args(["--edition=2024", "-D", "warnings"])
+        .arg(&harness)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let output = Command::new(executable).arg(digest).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let embedded: Vec<u64> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(embedded, [1, 2, 3]);
+
+    let run = |name: &str, trace: Value, state: Option<&str>, lines: &[String]| {
+        let mut request = json!({
+            "models":[], "program":program, "clocks":clocks,
+            "clauses":[{"name":"RecordLimit"}], "trace":trace
+        });
+        if let Some(state) = state {
+            request["state"] = json!(state);
+        }
+        write_request(name, "native-monitor/1", request);
+        let path = folder.path(name);
+        let output = fsl_with_stdin(
+            &["monitor", path.to_str().unwrap(), "--format", "json"],
+            &lines.join("\n"),
+        );
+        let mut events = json_lines(&output);
+        let summary = events.pop().unwrap_or_else(|| panic!("{output:?}"));
+        let positions = events
+            .iter()
+            .filter(|event| event["settled"] == true && event["category"] == "violation")
+            .map(|event| event["position"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        (summary, positions)
+    };
+    let (finite, positions) = run(
+        "finite.json",
+        json!({"kind":"finite"}),
+        None,
+        &records(&[1, 3, 4, 10, 5]),
+    );
+    assert_eq!(positions, embedded);
+    assert_eq!(finite["refused"], 1, "{finite}");
+    assert_eq!(finite["clauses"][0]["category"], "violation", "{finite}");
+    let first = &finite["clauses"][0]["settlement"];
+    assert_eq!(
+        finite["clauses"][0]["disposition"]["temporal"]["position"], 0,
+        "{finite}"
+    );
+    assert_eq!(first["position"], "1", "{finite}");
+    assert_eq!(first["horizon"], "1", "{finite}");
+
+    let progressed = json!({"kind":"progressed","lower_boundary":"authoritative-origin",
+        "binding":{"profile":PROFILE,"clock":"events","parameters":clock}});
+    let progress = |through, scope| {
+        json!({"progress":{
+            "watermark":through, "completeness":{"complete":{"through":through}},
+            "scope":scope, "execution":scope
+        }})
+        .to_string()
+    };
+    let (prefix, positions) = run(
+        "prefix.json",
+        progressed.clone(),
+        None,
+        &[
+            level(1),
+            level(3),
+            level(4),
+            progress(2, "open"),
+            json!({"checkpoint":"saved.json"}).to_string(),
+        ],
+    );
+    assert_eq!(positions, embedded[..2]);
+    assert_eq!(prefix["refused"], 0, "{prefix}");
+    assert!(folder.path("saved.json").is_file());
+    let (suffix, positions) = run(
+        "suffix.json",
+        progressed.clone(),
+        Some("saved.json"),
+        &[
+            level(10),
+            level(5),
+            progress(3, "closed"),
+            json!({"end":true}).to_string(),
+        ],
+    );
+    assert_eq!(positions, embedded[2..]);
+    assert_eq!(suffix["refused"], 1, "{suffix}");
+    assert_eq!(suffix["clauses"][0]["category"], "violation", "{suffix}");
+    assert_eq!(
+        suffix["clauses"][0]["settlement"], prefix["clauses"][0]["settlement"],
+        "{suffix}"
+    );
+
+    for (scope, expected) in [("open", "pending"), ("closed", "success")] {
+        let (summary, positions) = run(
+            "all-true.json",
+            progressed.clone(),
+            None,
+            &[level(1), level(2), progress(1, scope)],
+        );
+        assert!(positions.is_empty());
+        assert_eq!(summary["refused"], 0, "{summary}");
+        assert_eq!(summary["clauses"][0]["category"], expected, "{summary}");
+    }
+}
+
+const EVENT_POSITION_MONITOR_CASES: &str = r#"
+use generated::{Monitor, Reading, Verdict};
+
+fn main() {
+    assert_eq!(generated::CLAUSE, "RecordLimit");
+    assert_eq!(generated::PACKAGE_DIGEST, std::env::args().nth(1).unwrap());
+    let mut monitor = Monitor::new();
+    let mut positions = Vec::new();
+    for level in [1, 3, 4, 10, 5] {
+        match (level, monitor.observe(&Reading { level })) {
+            (1, Verdict::Ok) | (10, Verdict::Refused) => {}
+            (_, Verdict::Breach { position }) if level != 1 && level != 10 => positions.push(position),
+            (_, other) => panic!("unexpected verdict for {level}: {other:?}"),
+        }
+    }
+    println!("{positions:?}");
+}
+"#;
