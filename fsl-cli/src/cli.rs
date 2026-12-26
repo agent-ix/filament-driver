@@ -1473,27 +1473,25 @@ fn native_result_with_category(document: serde_json::Value, category: Category) 
     }
 }
 
-/// The CLI result of an accepted analyze request: the document's category
-/// must be the one FSL's exit code names (FR-285), or the result is an
-/// internal failure rather than a guessed exit.
-fn analyze_result(
-    document: serde_json::Value,
-    exit_code: u8,
-    format: OutputFormat,
-) -> CommandResult {
-    lifecycle_result(document, exit_code, format, "analyze")
-}
-
 /// Validate a lifecycle document's category/exit pair and select its JSON or
 /// text projection without changing the FSL document.
-#[implements("FSpec-FR-833-AC-20")]
+#[implements("FSpec-FR-833-AC-20", "FR-865-AC-27")]
 fn lifecycle_result(
     document: serde_json::Value,
     exit_code: u8,
     format: OutputFormat,
     operation: &str,
+    sources: &fsl_command::Sources,
 ) -> CommandResult {
-    lifecycle_result_with(document, exit_code, format, operation, analyze_text)
+    lifecycle_result_with(
+        document,
+        exit_code,
+        format,
+        operation,
+        |document, category| {
+            analyze_text(document, category, &fsl_command::render_sources(sources))
+        },
+    )
 }
 
 /// [`lifecycle_result`] with the operation's own text projection.
@@ -1503,7 +1501,7 @@ fn lifecycle_result_with(
     exit_code: u8,
     format: OutputFormat,
     operation: &str,
-    text: fn(&serde_json::Value, Category) -> String,
+    text: impl FnOnce(&serde_json::Value, Category) -> String,
 ) -> CommandResult {
     let label = document["category"].as_str().unwrap_or_default();
     let Some(category) = Category::ALL
@@ -1535,8 +1533,12 @@ fn lifecycle_result_with(
 /// `<request_index> <claim_name> <record label>` and the record's cause or
 /// proof basis when it has one, the composition lines of a natively settled
 /// composition item, then the document category.
-#[implements("FR-865-AC-26")]
-fn analyze_text(document: &serde_json::Value, category: Category) -> String {
+#[implements("FR-865-AC-26", "FR-865-AC-27")]
+fn analyze_text(
+    document: &serde_json::Value,
+    category: Category,
+    sources: &fsl_inspect::RenderSources,
+) -> String {
     let mut text = String::new();
     let items = document["items"].as_array().map_or(&[][..], Vec::as_slice);
     for item in items {
@@ -1588,7 +1590,8 @@ fn analyze_text(document: &serde_json::Value, category: Category) -> String {
             }
         }
         if item["request"]["kind"] != "composition" {
-            for line in fsl_inspect::counterexample_lines(&item["counterexample"])
+            for line in sources
+                .counterexample_lines(&item["counterexample"])
                 .into_iter()
                 .flatten()
             {
@@ -2996,7 +2999,11 @@ mod outcome_tests {
                 "diagnostics": [diagnostic]
             }]});
             assert_eq!(
-                analyze_text(&document, Category::Inconclusive),
+                analyze_text(
+                    &document,
+                    Category::Inconclusive,
+                    &fsl_inspect::RenderSources::from_sources([]),
+                ),
                 format!("0 Three inconclusive replay-parity\n{expected}\ninconclusive\n")
             );
         }

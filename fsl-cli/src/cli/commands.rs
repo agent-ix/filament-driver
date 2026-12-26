@@ -1188,7 +1188,7 @@ fn start_configured_provider(
 /// The run is one signal-reporting session: SIGINT or SIGTERM cancels FSL's
 /// handle with cause `requested`, and the verb writes the outcome FSL settles
 /// for it (FSL FR-624 `cancelled`, exit 22) rather than dying by the signal.
-#[implements("FR-022-AC-6", "FSL-FR-567-AC-9")]
+#[implements("FR-022-AC-6", "FSL-FR-567-AC-9", "FR-865-AC-27")]
 pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Analyze)) {
         Ok(limits) => limits,
@@ -1226,7 +1226,13 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
         }
     };
     match written {
-        Ok(result) => analyze_result(result.value.as_value().clone(), result.exit_code, format),
+        Ok(result) => lifecycle_result(
+            result.value.as_value().clone(),
+            result.exit_code,
+            format,
+            "analyze",
+            result.sources(),
+        ),
         Err(error) => CommandResult::document(error.outcome_document()),
     }
 }
@@ -1239,7 +1245,8 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
     "FSpec-FR-833-AC-6",
     "FSpec-FR-833-AC-7",
     "FSpec-FR-833-AC-14",
-    "FSpec-FR-833-AC-16"
+    "FSpec-FR-833-AC-16",
+    "FR-865-AC-27"
 )]
 pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Prove)) {
@@ -1282,7 +1289,13 @@ pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandRe
         }
     };
     match written {
-        Ok(result) => lifecycle_result(result.outcome.as_json(), result.exit_code, format, "prove"),
+        Ok(result) => lifecycle_result(
+            result.outcome.as_json(),
+            result.exit_code,
+            format,
+            "prove",
+            &result.sources,
+        ),
         Err(error) => CommandResult::document(error.outcome_document()),
     }
 }
