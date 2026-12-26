@@ -182,8 +182,9 @@ kill-on-close in this PR.
     exit 20, the file and offending member in the selected-format refusal on
     stdout, empty stderr and no provider start. Repeat with a routed verb
     other than `analyze` using a valid `linked_smt` object. For routed `prove`
-    or `generate`, require the empty stdout preflight behavior. For `run`,
-    `monitor` and `replay`, require the selected-format refusal on stdout.
+    and `generate`, require empty stdout and the diagnostic naming the file
+    and `linked_smt` on stderr. For `run`, `monitor` and `replay`, require
+    the selected-format refusal on stdout and empty stderr.
 
 The signal guarantee covers Linux/macOS handled SIGINT/SIGTERM only; it does
 not cover Windows console control events, an uncatchable host kill on Unix, or

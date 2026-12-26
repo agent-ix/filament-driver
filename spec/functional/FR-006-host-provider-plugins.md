@@ -94,9 +94,7 @@ settlement path used for first-party providers.
   Until then, FR-002's unrouted refusal remains applicable; this requirement
   does not assert that either route already exists. For routed `prove` and
   `generate`, configuration preflight refusals use FSpec FR-561's exit `20`
-  and empty stdout before any plugin starts. This is the prove/generate
-  exception to this document's selected-format configuration refusal rule;
-  other verbs retain their existing rule.
+  with a diagnostic on stderr and empty stdout before any plugin starts.
 - The configuration file SHALL be FSpec FR-561's
   `filament.provider-config/v1` document: a closed JSON object with required
   `format` (the string `filament.provider-config/v1`) and `providers` (an
@@ -121,10 +119,11 @@ settlement path used for first-party providers.
   `linked_smt`, `cvc5_path` or `z3_path` is a wrong-type member. The
   `linked_smt` selection on a routed verb other than `analyze` refuses at
   configuration admission. Another `format` refuses
-  `unknown_wire`/`unsupported-wire`. Each refusal exits 20 with empty stderr
-  and starts no provider. `analyze`, `monitor`, `run` and `replay` write the
-  refusal on stdout in FR-002's selected format, falling back to text when no
-  valid format is selected. Routed `prove` and `generate` leave stdout empty.
+  `unknown_wire`/`unsupported-wire`. Each refusal exits 20 and starts no
+  provider. `analyze`, `monitor`, `run` and `replay` write the refusal on stdout
+  in FR-002's selected format, falling back to text when no valid format is
+  selected, and leave stderr empty. Routed `prove` and `generate` write the
+  diagnostic on stderr and leave stdout empty.
 - `--provider-limit` SHALL set one limit of the run's limit set by FSL
   FR-287's names, units and defaults, may be given once per name, and is
   accepted with or without `--provider-config`. The composition SHALL read
@@ -302,7 +301,7 @@ settlement path used for first-party providers.
 | FR-006-AC-21 | For a preserved non-canonical-package response, the driver's shared settlement path maps each failed routed item to FSL `TerminalValue::Failed`. | Test (TC-013; `a_failed_process_body_refusal_preserves_its_diagnostic`) |
 | FR-006-AC-22 | For non-canonical-package responses, the driver's shared settlement path carries each typed FR-272 diagnostic separately in FSL `OutcomeDiagnostic`. The package-id mismatch case is retired with AC-17/AC-20. | Test (TC-013; `a_failed_process_body_refusal_preserves_its_diagnostic` checks the exact FR-272 details independently of the failed terminal) |
 | FR-006-AC-23 | Settling a failed process-provider response leaves unrelated provider results unchanged. | Test (TC-013; `a_failed_process_body_refusal_preserves_its_diagnostic` compares the unrelated item with the same run without the process provider) |
-| FR-006-AC-24 | The `--provider-config` file admits the closed FSpec FR-561 `filament.provider-config/v1` shape, including its optional `linked_smt` selection on `analyze`. A missing or unreadable file names the path. Invalid JSON, missing or wrongly typed required fields, unknown members, malformed plugin entries, missing plugin executables, malformed `linked_smt` members, and `linked_smt` on another routed verb refuse `invalid-request` naming the file and, for a member refusal, the member. An explicit null or wrong type for `linked_smt`, `cvc5_path` or `z3_path`, a missing `cvc5_path`, and a blank solver path each refuse. `format` `filament.provider-config/v2` refuses `unknown_wire`/`unsupported-wire`. Each refusal exits 20 with empty stderr before a provider starts. `analyze`, `monitor`, `run` and `replay` write the selected-format refusal to stdout, falling back to text when no valid output mode is selected. Routed `prove` and `generate` leave stdout empty. | Test (TC-028) |
+| FR-006-AC-24 | The `--provider-config` file admits the closed FSpec FR-561 `filament.provider-config/v1` shape, including its optional `linked_smt` selection on `analyze`. A missing or unreadable file names the path. Invalid JSON, missing or wrongly typed required fields, unknown members, malformed plugin entries, missing plugin executables, malformed `linked_smt` members, and `linked_smt` on another routed verb refuse `invalid-request` naming the file and, for a member refusal, the member. An explicit null or wrong type for `linked_smt`, `cvc5_path` or `z3_path`, a missing `cvc5_path`, and a blank solver path each refuse. `format` `filament.provider-config/v2` refuses `unknown_wire`/`unsupported-wire`. Each refusal exits 20 before a provider starts. `analyze`, `monitor`, `run` and `replay` write the selected-format refusal to stdout, falling back to text when no valid output mode is selected, and leave stderr empty. Routed `prove` and `generate` write the diagnostic on stderr and leave stdout empty. | Test (TC-028) |
 | FR-006-AC-25 | The `fsl-cli` composition starts each configured process plugin and admits its hello before negotiation. It uses the admitted hello descriptor as the sole identity for subsequent selection and dispatch of that plugin. The linked SMT adapter probes its configured executables after FSL admits and routes the item. | Partial (TC-028; selected-provider production dispatch is tested; later-start/hello failure cleanup remains untested) |
 | FR-006-AC-26 | If distinct configured sessions return the same admitted identity, the composition begins no negotiation and closes all sessions; it preserves a FSL registration refusal, or returns the existing CLI `InvalidRequest` input refusal when FSL treats repeated identical admission as idempotent. | Test (TC-028; idempotent duplicate admission path) |
 | FR-006-AC-27 | If a configured process plugin fails to start or its hello fails admission, the composition stops before negotiation, closes all earlier active process-plugin sessions, and preserves the original typed host failure. After routing to linked SMT, the FR-331 run lifecycle governs solver probe and execution failures. | Test (TC-028; native later launch/hello failure closes the first session without a request; `provider_start_failure_retains_the_original_host_error` checks native error preservation) |
