@@ -107,7 +107,8 @@ fsl format example yes yes.fsl
 `check` takes the path alone or the two labels and the path. Pass each imported
 model with `--model <identity>=<file>` and each library with
 `--library <identity>=<file>`. `check --fences` checks the FSL fences in
-Markdown artifacts.
+Markdown artifacts; with `--output <file>` a successful check also writes the
+checked package that `fsl run` reads as `program.inventory.package`.
 
 Request verbs take a JSON request file, whose `format` member names its kind.
 `inspect` takes a handoff directory:

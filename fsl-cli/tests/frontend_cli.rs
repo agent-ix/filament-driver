@@ -3888,11 +3888,8 @@ fn diagnostic_codes(output: &Output) -> Vec<(String, String)> {
         .collect()
 }
 
-#[test]
-#[trace("TC-049", "FR-002-AC-34")]
-fn check_fences_preserves_the_shared_outcome() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = tempfile::tempdir()?;
-    let cwd = dir.path();
+/// The module and bundle the `check --fences` tests inventory, under `cwd`.
+fn write_fence_fixture(cwd: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(cwd.join("bundle/spec"))?;
     std::fs::create_dir_all(cwd.join("module/schemas"))?;
     std::fs::write(
@@ -3951,6 +3948,15 @@ object_types:
         cwd.join("bundle/spec/spec.md"),
         "---\norg: fixture\nname: domain\ntitle: Accounts\n---\n# Accounts\n",
     )?;
+    Ok(())
+}
+
+#[test]
+#[trace("TC-049", "FR-002-AC-34")]
+fn check_fences_preserves_the_shared_outcome() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let cwd = dir.path();
+    write_fence_fixture(cwd)?;
     let account = cwd.join("bundle/spec/account.md");
     let paths = ["spec/spec.md", "spec/account.md"];
     for (clause, success) in [("self.account_id > 0", true), ("self.unknown > 0", false)] {
@@ -3987,6 +3993,202 @@ object_types:
         if success {
             assert_eq!(document["items"][0]["clause"], "positive");
         }
+    }
+    Ok(())
+}
+
+const FENCE_ARTIFACTS: [&str; 3] = [
+    "spec/spec.md",
+    "spec/functional/account.md",
+    "spec/functional/accounts.md",
+];
+
+/// The fixture plus the entity's `display` clause and the population its snapshots fill.
+fn write_runnable_fence_bundle(cwd: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    write_fence_fixture(cwd)?;
+    std::fs::create_dir_all(cwd.join("bundle/spec/functional"))?;
+    std::fs::write(
+        cwd.join("bundle/spec/functional/account.md"),
+        "---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n\n## Invariants\n\n### display\n\n```filament\nself.account_id > 0\n```\n",
+    )?;
+    std::fs::write(
+        cwd.join("bundle/spec/functional/accounts.md"),
+        "---\nid: accounts\ntitle: Accounts\nobject: population\ntype: population\nextent: closed\n---\n# Accounts\n\n## Members\n\n| Type |\n|------|\n| Account |\n",
+    )?;
+    Ok(())
+}
+
+fn check_fences_args<'a>(extra: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
+        "check",
+        "--fences",
+        "--alias",
+        "Accounts",
+        "--root",
+        "bundle",
+        "--module-root",
+        "module",
+        "--format",
+        "json",
+    ];
+    args.extend(extra);
+    args.extend(FENCE_ARTIFACTS);
+    args
+}
+
+/// A `native-run/1` request, written into the bundle directory beside its snapshot, that runs the
+/// entity's `display` clause with `inventory` naming the checked package.
+fn run_request_for(
+    bundle: &std::path::Path,
+    inventory: serde_json::Value,
+    account_id: i64,
+) -> std::path::PathBuf {
+    let population = "ix://fixture/domain/accounts";
+    std::fs::write(
+        bundle.join("snapshot.json"),
+        serde_json::json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": "t", "identity": "t:accounts"},
+            "observation": "current",
+            "anchor": {"kind": "handler", "name": "validate"},
+            "model": {"identity": "fixture/domain"},
+            "populations": [{
+                "population": population,
+                "complete": true,
+                "objects": [{
+                    "key": "a",
+                    "type": "ix://fixture/domain/account",
+                    "fields": {"account_id": {"integer": account_id.to_string()}}
+                }]
+            }]
+        })
+        .to_string(),
+    )
+    .expect("snapshot");
+    let request = serde_json::json!({
+        "format": "native-run/1",
+        "request": {
+            "models": [],
+            "program": {
+                "source": {
+                    "file": "spec/functional/account.md",
+                    "authority": "t", "identity": "t:account",
+                    "document": "Account", "formal_revision": 1
+                },
+                "extraction": {"body": {
+                    "authority": "t", "identity": "t:account#display", "document": "display"
+                }},
+                "clauses": [{"clause": "display", "package": "fixture/domain"}],
+                "inventory": inventory
+            },
+            "clause": {
+                "selection": {"clause": {
+                    "name": "display",
+                    "observation": "current",
+                    "self": {"population": population, "key": "a"},
+                    "anchor": {"kind": "handler", "name": "validate"}
+                }},
+                "observations": {"current": "snapshot.json"}
+            }
+        }
+    });
+    let path = bundle.join("run.json");
+    std::fs::write(&path, request.to_string()).expect("request");
+    path
+}
+
+/// `check --fences --output` writes the checked package and writes the same stdout and exit
+/// status as the same check without it, in text and in JSON. A check that does not succeed
+/// writes no file, and an existing file is left unchanged.
+#[test]
+#[trace("TC-049", "FR-002-AC-34")]
+fn check_fences_output_writes_the_package_beside_the_same_outcome(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let cwd = dir.path();
+    write_runnable_fence_bundle(cwd)?;
+    let run = |format: &str, output: &[&str]| {
+        let mut args = check_fences_args(output);
+        for arg in &mut args {
+            if *arg == "json" {
+                *arg = format;
+            }
+        }
+        Command::new(FSL).current_dir(cwd).args(args).output()
+    };
+    for format in ["json", "text"] {
+        let file = format!("{format}-package.json");
+        let plain = run(format, &[])?;
+        assert!(plain.status.success(), "{plain:?}");
+        let written = run(format, &["--output", &file])?;
+        assert_eq!(written, plain, "{format}");
+        let package: serde_json::Value = serde_json::from_slice(&std::fs::read(cwd.join(&file))?)?;
+        assert_eq!(package["format"], "fsl.fence-package/1");
+        assert!(package["documents"]
+            .as_array()
+            .is_some_and(|documents| !documents.is_empty()));
+    }
+
+    std::fs::write(cwd.join("kept.json"), "kept")?;
+    let refused = run("json", &["--output", "kept.json"])?;
+    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(std::fs::read_to_string(cwd.join("kept.json"))?, "kept");
+
+    let account = cwd.join("bundle/spec/functional/account.md");
+    let source = std::fs::read_to_string(&account)?.replace("self.account_id", "self.unknown");
+    std::fs::write(&account, source)?;
+    let plain = run("json", &[])?;
+    assert!(!plain.status.success(), "{plain:?}");
+    let failed = run("json", &["--output", "failed.json"])?;
+    assert_eq!(failed, plain);
+    assert!(!cwd.join("failed.json").exists());
+    Ok(())
+}
+
+/// `fsl run` reads `program.inventory` through the driver: the package file `check --fences
+/// --output` wrote and the inline inventory name the same bundle, so the same request answers
+/// the same outcome document with either.
+#[test]
+#[trace("TC-049", "FR-002-AC-34")]
+fn run_answers_the_same_from_the_package_file_and_from_the_inline_inventory(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let cwd = dir.path();
+    write_runnable_fence_bundle(cwd)?;
+    let bundle = cwd.join("bundle");
+    let check = Command::new(FSL)
+        .current_dir(cwd)
+        .args(check_fences_args(&["--output", "bundle/package.json"]))
+        .output()?;
+    assert!(check.status.success(), "{check:?}");
+    let module = cwd.join("module").to_string_lossy().into_owned();
+    let inline = serde_json::json!({
+        "root": ".",
+        "alias": "Accounts",
+        "module_roots": [module],
+        "artifacts": FENCE_ARTIFACTS,
+    });
+    let from_file = serde_json::json!({"alias": "Accounts", "package": "package.json"});
+    for account_id in [5, -1] {
+        let mut answers = Vec::new();
+        for inventory in [&from_file, &inline] {
+            let request = run_request_for(&bundle, inventory.clone(), account_id);
+            let output = Command::new(FSL)
+                .current_dir(&bundle)
+                .args(["run", "--format", "json"])
+                .arg(&request)
+                .output()?;
+            let document: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+            assert_eq!(document["format"], "filament-outcome/1", "{document}");
+            assert!(
+                document["items"]
+                    .as_array()
+                    .is_some_and(|items| items.len() == 1),
+                "the run reaches its clause item: {document}"
+            );
+            answers.push((output.status.code(), document));
+        }
+        assert_eq!(answers[0], answers[1], "account_id {account_id}");
     }
     Ok(())
 }

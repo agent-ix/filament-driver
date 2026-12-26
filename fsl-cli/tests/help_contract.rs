@@ -62,6 +62,7 @@ fn text(output: &Output) -> String {
 fn sample(value: &str) -> &'static str {
     match value {
         "<bytes>" => "4096",
+        "<N>" => "1",
         "name=value" => "s1.input_bytes=1024",
         form if form.starts_with("name=value (JIT ") => "s1.nodes=50000",
         "euclidean|floor|truncating" => "floor",
@@ -226,6 +227,7 @@ fn verb_help_writes_its_section() {
         "  --root <directory>\n",
         "  --alias <name>\n",
         "  --module-root <directory> (repeatable)\n",
+        "  --output <file>\n",
         "  --model <identity>=<file> (repeatable)\n",
         "  --library <identity>=<file> (repeatable)\n",
         "  --dependent-bytes <bytes>\n",

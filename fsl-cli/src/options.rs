@@ -26,7 +26,7 @@ pub const ALIAS: &str = "--alias";
 /// An installed module directory for the inventory.
 pub const MODULE_ROOT: &str = "--module-root";
 /// Options that cannot be used by an ordinary source check.
-pub const FENCE_OPTIONS: [&str; 4] = [FENCES, ROOT, ALIAS, MODULE_ROOT];
+pub const FENCE_OPTIONS: [&str; 5] = [FENCES, ROOT, ALIAS, MODULE_ROOT, OUTPUT];
 /// `check --model <identity>=<file>` (FSL FR-866).
 pub const MODEL: &str = "--model";
 /// `check --library <identity>=<file>` (FSL FR-866).
@@ -291,6 +291,7 @@ fn build() -> Vec<VerbEntry> {
                 OptionSpec::valued(ROOT, "<directory>", PATH),
                 OptionSpec::valued(ALIAS, "<name>", "a name"),
                 OptionSpec::valued(MODULE_ROOT, "<directory>", PATH).repeated(),
+                OptionSpec::valued(OUTPUT, "<file>", PATH),
                 OptionSpec::valued(MODEL, "<identity>=<file>", "<identity>=<file>").repeated(),
                 OptionSpec::valued(LIBRARY, "<identity>=<file>", "<identity>=<file>").repeated(),
                 bytes(DEPENDENT_BYTES),

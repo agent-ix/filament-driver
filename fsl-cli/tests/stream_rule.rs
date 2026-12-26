@@ -17,7 +17,7 @@ use serde_json::Value;
 
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
-const CHECK_UNKNOWN_BOGUS: &str = "unknown check option `--bogus`; check accepts --markdown, --fences, --root, --alias, --module-root, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format";
+const CHECK_UNKNOWN_BOGUS: &str = "unknown check option `--bogus`; check accepts --markdown, --fences, --root, --alias, --module-root, --output, --model, --library, --dependent-bytes, --limit, --integer-division, --extensions, --format";
 
 fn fsl_in(directory: &Path, arguments: &[&str]) -> Output {
     Command::new(FSL)

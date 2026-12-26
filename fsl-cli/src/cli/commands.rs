@@ -148,6 +148,87 @@ fn run_result(result: Result<command::RunResult, Box<command::RunError>>) -> Com
     }
 }
 
+/// `check --fences ... --output <file>`, after the check succeeded: have FSL write the checked
+/// package a later `fsl run` reads through `program.inventory.package`. Only FSL's
+/// argument-document form of the command writes it. The paths are made absolute because FSL
+/// resolves them against the document's own directory, which is the system temporary directory.
+/// Returns the refusal to answer with when the file was not written.
+#[implements("FR-002-AC-34")]
+pub(super) fn write_fence_package(
+    root: &str,
+    alias: &str,
+    module_roots: &[&str],
+    artifacts: &[&str],
+    output: &str,
+) -> Option<CommandResult> {
+    let request = match fence_package_request(root, alias, module_roots, artifacts, output) {
+        Ok(request) => request,
+        Err(error) => {
+            return Some(CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not write the check request: {error}"),
+            ));
+        }
+    };
+    let mut negotiation = match filament_driver::AnalyzeNegotiation::fsl() {
+        Ok(negotiation) => negotiation,
+        Err(error) => {
+            return Some(CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize FSL engine negotiation: {error:?}"),
+            ));
+        }
+    };
+    let result = command::run(&mut command::RunRequest::new(
+        request.path(),
+        &mut negotiation,
+    ));
+    match result {
+        Ok(written) if written.exit_code == 0 => None,
+        refused => Some(run_result(refused)),
+    }
+}
+
+/// The argument document for [`write_fence_package`], removed when dropped.
+fn fence_package_request(
+    root: &str,
+    alias: &str,
+    module_roots: &[&str],
+    artifacts: &[&str],
+    output: &str,
+) -> std::io::Result<tempfile::NamedTempFile> {
+    let working = std::env::current_dir()?;
+    let absolute = |path: &str| {
+        working
+            .join(path)
+            .into_os_string()
+            .into_string()
+            .map_err(|_| std::io::Error::other("the working directory is not UTF-8"))
+    };
+    let mut argv = vec![
+        "check".to_owned(),
+        "--fences".to_owned(),
+        "--root".to_owned(),
+        absolute(root)?,
+        "--alias".to_owned(),
+        alias.to_owned(),
+        "--output".to_owned(),
+        absolute(output)?,
+    ];
+    for module in module_roots {
+        argv.push("--module-root".to_owned());
+        argv.push(absolute(module)?);
+    }
+    argv.push("--".to_owned());
+    argv.extend(artifacts.iter().map(|artifact| (*artifact).to_owned()));
+    let request = tempfile::NamedTempFile::new()?;
+    std::fs::write(
+        request.path(),
+        serde_json::json!({ "argv": argv }).to_string(),
+    )?;
+    Ok(request)
+}
+
 /// Run FSL's checked-package exporter, emit its outcome, and write target
 /// text only after the request assembled successfully.
 #[implements("FR-002-AC-3", "FR-027-AC-1", "FR-004-AC-13")]
