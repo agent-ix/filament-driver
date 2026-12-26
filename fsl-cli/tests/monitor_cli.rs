@@ -765,12 +765,17 @@ fn an_alert_write_failure_ends_the_open_stream() {
     let output = output_with_stdin_open(child);
     drop(stdin);
     assert_eq!(output.status.code(), Some(30), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("--alerts"),
-        "{output:?}"
-    );
+    assert!(output.stderr.is_empty(), "{output:?}");
     let lines = json_lines(&output);
+    assert_eq!(lines.len(), 2, "{lines:?}");
     assert_eq!(lines[0]["category"], "violation", "{lines:?}");
+    assert_eq!(lines[1]["category"], "internal-failure", "{lines:?}");
+    assert!(
+        lines[1]["diagnostics"][0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("--alerts")),
+        "{lines:?}"
+    );
 }
 
 #[trace("TC-039", "FR-025-AC-13")]
