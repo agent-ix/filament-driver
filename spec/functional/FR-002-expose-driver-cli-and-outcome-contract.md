@@ -242,8 +242,10 @@ document exists remains on the existing outcome path.
   explicit root, alias, module directories and relative artifact paths to
   FSL FR-355's shared fence command and render its typed outcome.
 - When `check --fences` is given `--output <file>` and the check succeeds, the
-  CLI SHALL have FSL write its checked-package file there and SHALL leave the
-  check's stdout and exit status unchanged; it SHALL NOT replace a file.
+  CLI SHALL have FSL write its checked-package file there.
+- When `check --fences --output` writes its file, the CLI SHALL answer with the
+  plain check's stdout and exit status.
+- The CLI SHALL NOT replace an existing file named by `check --fences --output`.
 - The CLI SHALL refuse an incomplete inventory or a mix of inventory and
   source options before reading files.
 - The CLI SHALL take the source values for `RenderSources` from the admitted
