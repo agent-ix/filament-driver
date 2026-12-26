@@ -1310,10 +1310,9 @@ temporal WindowLimit using e over (r: Reading) clock "events" on origin {{
     assert_eq!(positions, embedded);
     assert_eq!(finite["refused"], 1, "{finite}");
     assert_eq!(finite["clauses"][0]["category"], "violation", "{finite}");
-    assert_eq!(
-        finite["clauses"][0]["settlement"]["position"], "1",
-        "{finite}"
-    );
+    let first = &finite["clauses"][0]["settlement"];
+    assert_eq!(first["position"], "0", "{finite}");
+    assert_eq!(first["horizon"], "1", "{finite}");
 
     let progressed = json!({"kind":"progressed","lower_boundary":"authoritative-origin",
         "binding":{"profile":PROFILE,"clock":"events","parameters":clock}});
@@ -1353,6 +1352,10 @@ temporal WindowLimit using e over (r: Reading) clock "events" on origin {{
     assert_eq!(positions, embedded[2..]);
     assert_eq!(suffix["refused"], 1, "{suffix}");
     assert_eq!(suffix["clauses"][0]["category"], "violation", "{suffix}");
+    assert_eq!(
+        suffix["clauses"][0]["settlement"], prefix["clauses"][0]["settlement"],
+        "{suffix}"
+    );
 
     for (scope, expected) in [("open", "pending"), ("closed", "success")] {
         let (summary, positions) = run(
