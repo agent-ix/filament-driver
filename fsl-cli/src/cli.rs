@@ -253,7 +253,7 @@ impl Verb {
             Self::Run => {
                 "Runs a native-run/1 request file; needs <request-file>. Output is text by default; --format json selects JSON."
             }
-            Self::Analyze => "Executes a native-analyze/1 request; --format json or text.",
+            Self::Analyze => "Executes a native-analyze/1 request, or analyzes a Quire flow report with --flow-report; --format json or text.",
             Self::Monitor => {
                 "Executes a native-monitor/1 request over a record stream; --format json or text."
             }
