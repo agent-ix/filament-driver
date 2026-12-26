@@ -1265,8 +1265,8 @@ impl GenerateDriver<'_> {
         )
         .map_err(front_end_failure_settlement)?
         .into_value();
-        let monitor_digest =
-            needs_monitor_digest.then(|| crate::monitor::emit::package_digest(emitted.bytes()));
+        let monitor_digest = needs_monitor_digest
+            .then(|| crate::monitor::emit::package_digest(emitted.package().bytes()));
         let strict = handoff(
             &FslCg,
             &models,

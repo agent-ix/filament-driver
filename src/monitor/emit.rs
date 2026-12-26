@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     BoundedDomainForm, CheckedApplicationOperation, CheckedLiteralValue, CheckedNodeId,
-    CheckedNodeKind, CheckedPackageV2, CheckedTerm, CompositeTypeForm,
+    CheckedNodeKind, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, CompositeTypeForm,
     ExactTypeProjectionBoundedError, ScalarTypeForm, SelectedExactIdentities,
 };
 use filament_exact::{Bounds, LimitKind, Stop, StorageBudget, ValueType};
@@ -87,8 +87,7 @@ pub(crate) fn emit(
     let [predicate] = view.predicate_leaves() else {
         return Err(Unsupported("a formula without one checked state predicate"));
     };
-    let record = &package
-        .node(view.over())
+    let record = &checked_node(package, view.over())
         .ok_or(Unsupported("an unresolved subject binder"))?
         .semantic_type;
     if package.node_kind(record) != Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Record))
@@ -212,8 +211,8 @@ impl<'a> Emitter<'a> {
                     return Err(Unsupported("unresolved integer bounds"));
                 };
                 Ok(Kind::Integer(Interval {
-                    min: in_i128(range.lower())?,
-                    max: in_i128(range.upper())?,
+                    min: in_i128(range.lower(), self.bounds, self.storage)?,
+                    max: in_i128(range.upper(), self.bounds, self.storage)?,
                 }))
             }
             _ => Err(Unsupported(
@@ -226,10 +225,7 @@ impl<'a> Emitter<'a> {
         if let Some(index) = self.enums.iter().position(|entry| entry.id == id) {
             return Ok(index);
         }
-        let node = self
-            .package
-            .node(id)
-            .ok_or(Unsupported("an unresolved enum type"))?;
+        let node = checked_node(self.package, id).ok_or(Unsupported("an unresolved enum type"))?;
         let CheckedTerm::NominalBody(body) = &node.body else {
             return Err(Unsupported("an enum without checked cases"));
         };
@@ -380,7 +376,7 @@ impl<'a> Emitter<'a> {
         match literal.value {
             CheckedLiteralValue::Boolean(value) => Ok((Kind::Boolean, quote!(#value))),
             CheckedLiteralValue::Integer(value) => {
-                let value = in_i128(&value)?;
+                let value = in_i128(&value, self.bounds, self.storage)?;
                 Ok((
                     Kind::Integer(Interval {
                         min: value,
@@ -638,11 +634,33 @@ fn checked(value: Option<i128>) -> Result<i128, EmitError> {
     ))
 }
 
-fn in_i128(value: &filament_exact::Integer) -> Result<i128, EmitError> {
+fn checked_node<'a>(
+    package: &'a CheckedPackageV2,
+    id: &CheckedNodeId,
+) -> Option<&'a CheckedSemanticNodeV2> {
+    let resolved = package.structural_key(id)?;
+    let position = package
+        .structural_keys()
+        .iter()
+        .position(|key| std::ptr::eq(key.as_ref(), resolved))?;
+    package.resolved_graph().nodes.get(position)
+}
+
+fn in_i128(
+    value: &filament_exact::Integer,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<i128, EmitError> {
     if value.magnitude_bits() > 128 {
         return checked(None);
     }
-    checked(value.to_string().parse().ok())
+    checked(
+        value
+            .to_decimal_text(bounds, storage)?
+            .as_str()
+            .parse()
+            .ok(),
+    )
 }
 
 fn integer(value: i128) -> TokenStream {
