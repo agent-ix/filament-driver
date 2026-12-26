@@ -10,14 +10,14 @@
 
 use std::sync::Arc;
 
-use filament_driver::{build_linked_providers, build_registry, GenerateDriver, ProviderManifest};
+use filament_driver::{GenerateDriver, ProviderManifest, build_linked_providers, build_registry};
 use filament_exact::{Cancel, NodeKey};
 use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
 use ix_trace_rs::trace;
 
 #[path = "common/units.rs"]
 mod units;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// A linked Kani descriptor that advertises temporal satisfaction.
 fn kani_registry() -> filament_driver::LinkedProviders<'static> {
@@ -636,9 +636,11 @@ fn selected_backend_without_a_generator_for_target_settles_unsupported_without_a
     assert_ac6_diagnostic(item, "temporal-satisfaction", Some("kani"), "aot-crate");
     assert!(item["artifacts"].as_array().unwrap().is_empty());
     let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
-    assert!(occurrence["node"]
-        .as_str()
-        .is_some_and(|node| !node.is_empty()));
+    assert!(
+        occurrence["node"]
+            .as_str()
+            .is_some_and(|node| !node.is_empty())
+    );
     assert_eq!(occurrence["role"], "claim");
     assert_eq!(occurrence["ordinal"], 0);
 }
@@ -661,9 +663,11 @@ fn empty_candidate_settlement_retains_the_authenticated_claim_occurrence() {
     assert_eq!(item["result"], "unsupported");
     assert_ac6_diagnostic(item, "temporal-satisfaction", None, "proof-harness");
     let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
-    assert!(occurrence["node"]
-        .as_str()
-        .is_some_and(|node| !node.is_empty()));
+    assert!(
+        occurrence["node"]
+            .as_str()
+            .is_some_and(|node| !node.is_empty())
+    );
     assert_eq!(occurrence["role"], "claim");
     assert_eq!(occurrence["ordinal"], 0);
 }
@@ -751,10 +755,12 @@ fn runtime_monitor_with_empty_registry_names_the_unsupported_window() {
     let output = directory.path().join("out");
     let result = generate_to(&path, &registry, Some(&output));
     assert_runtime_monitor_refusal(&result, &output, Some("runtime-monitor"), &locus);
-    assert!(result.outcome.items()[0]["diagnostics"][0]["message"]
-        .as_str()
-        .unwrap()
-        .contains("temporal window"));
+    assert!(
+        result.outcome.items()[0]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("temporal window")
+    );
 }
 
 /// An explicit proof backend is a refusal at the runtime-monitor item member.
@@ -844,7 +850,12 @@ fn runtime_monitor_emits_the_same_working_module_from_source_and_handoff() {
     let package_output = root.join("package-out");
     let packaged = generate_to(&handoff, &empty, Some(&package_output));
     for result in [&first, &repeated, &packaged] {
-        assert_eq!(result.exit_code, 0, "{:?}", result.outcome.items());
+        assert_eq!(
+            result.exit_code,
+            0,
+            "{}",
+            result.outcome.items()[0]["diagnostics"][0]["message"]
+        );
         let item = &result.outcome.items()[0];
         assert_eq!(item["result"], "generated", "{item}");
         assert_eq!(item["record"]["backend"], "runtime-monitor", "{item}");
@@ -950,10 +961,15 @@ fn main() {
 fn builtin_monitor_and_an_explicit_backend_refusal_preserve_sibling_selection() {
     let directory = TestDirectory::new();
     let root = directory.path();
-    let (_, windowed_clause) = UNIT.split_once('\n').unwrap();
+    let (header, monitor) = MONITOR_UNIT.split_once("enum Mode").unwrap();
+    let (types, rule) = monitor.split_once("temporal BrakeAt18").unwrap();
+    let (_, windowed) = UNIT.split_once("record Sample").unwrap();
     std::fs::write(
         root.join("unit.native"),
-        format!("{MONITOR_UNIT}\n{windowed_clause}"),
+        format!(
+            "{header}profile ep = \"filament.temporal.event-position.false-extension/v1\";\n\
+             enum Mode{types}\nrecord Sample{windowed}\ntemporal BrakeAt18{rule}"
+        ),
     )
     .unwrap();
     let request = request_path(
@@ -1042,9 +1058,10 @@ function below using v(n: Int[0, 9]): Boolean pure { n < 4 }
     for (clause, reason) in cases {
         let directory = TestDirectory::new();
         let root = directory.path();
+        let (header, monitor) = MONITOR_UNIT.split_once("enum Mode").unwrap();
         std::fs::write(
             root.join("unit.native"),
-            format!("{MONITOR_UNIT}\n{DECLARATIONS}\n{clause}\n"),
+            format!("{header}{DECLARATIONS}\nenum Mode{monitor}\n{clause}\n"),
         )
         .unwrap();
         let mut payload = json!({
@@ -1061,10 +1078,14 @@ function below using v(n: Int[0, 9]): Boolean pure { n < 4 }
         let output = root.join("out");
         let result = generate_to(&request, &empty, Some(&output));
         let items = result.outcome.items();
-        assert_eq!(result.exit_code, 21, "{reason}: {items:?}");
         let [rejected, generated] = items else {
-            panic!("{reason}: {items:?}")
+            panic!("{reason}: expected two items")
         };
+        assert_eq!(
+            result.exit_code, 21,
+            "{reason}: {} / {}",
+            rejected["diagnostics"][0]["message"], generated["diagnostics"][0]["message"]
+        );
         assert_eq!(rejected["result"], "unsupported", "{rejected}");
         assert!(
             rejected["diagnostics"][0]["message"]

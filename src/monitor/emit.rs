@@ -7,11 +7,11 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     BoundedDomainForm, CheckedApplicationOperation, CheckedLiteralValue, CheckedNodeId,
     CheckedNodeKind, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, CompositeTypeForm,
-    ExactTypeProjectionBoundedError, ScalarTypeForm, SelectedExactIdentities,
+    ScalarTypeForm,
 };
-use filament_exact::{Bounds, LimitKind, Stop, StorageBudget, ValueType};
+use filament_exact::{Bounds, LimitKind, Stop, StorageBudget};
 use fsl_package_read::checked_views::{
-    temporal_subject, ActivationArgument, FormulaOperation, OperatorDirection,
+    ActivationArgument, FormulaOperation, OperatorDirection, temporal_subject,
 };
 use ix_trace_rs::implements;
 use proc_macro2::{Ident, Literal, TokenStream};
@@ -193,32 +193,37 @@ impl<'a> Emitter<'a> {
                 self.enumeration(id).map(Kind::Enum)
             }
             Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange)) => {
-                let projected = self
-                    .package
-                    .project_exact_type_bounded(
-                        id,
-                        &SelectedExactIdentities::default(),
-                        self.bounds,
-                        self.storage,
-                    )
-                    .map_err(|error| match error {
-                        ExactTypeProjectionBoundedError::Stopped(stop) => EmitError::Stopped(stop),
-                        ExactTypeProjectionBoundedError::Refused(_) => {
-                            Unsupported("unresolved integer bounds")
-                        }
-                    })?;
-                let ValueType::Int(range) = projected.value_type() else {
+                let Some(CheckedTerm::Aggregate { members, .. }) = self.package.term(id) else {
+                    return Err(Unsupported("unresolved integer bounds"));
+                };
+                let [min, max] = members.as_slice() else {
                     return Err(Unsupported("unresolved integer bounds"));
                 };
                 Ok(Kind::Integer(Interval {
-                    min: in_i128(range.lower(), self.bounds, self.storage)?,
-                    max: in_i128(range.upper(), self.bounds, self.storage)?,
+                    min: self.integer_bound(min, "min")?,
+                    max: self.integer_bound(max, "max")?,
                 }))
             }
             _ => Err(Unsupported(
                 "a field other than Boolean, bounded integer or enum",
             )),
         }
+    }
+
+    fn integer_bound(&self, term: &CheckedTerm, endpoint: &str) -> Result<i128, EmitError> {
+        let CheckedTerm::Binding { name, value, .. } = term else {
+            return Err(Unsupported("unresolved integer bounds"));
+        };
+        if name.as_ref() != endpoint {
+            return Err(Unsupported("unresolved integer bounds"));
+        }
+        let Some(literal) = value.literal_read(self.bounds, self.storage)? else {
+            return Err(Unsupported("unresolved integer bounds"));
+        };
+        let CheckedLiteralValue::Integer(value) = literal.value else {
+            return Err(Unsupported("unresolved integer bounds"));
+        };
+        in_i128(&value, self.bounds, self.storage)
     }
 
     fn enumeration(&mut self, id: &'a CheckedNodeId) -> Result<usize, EmitError> {
@@ -522,7 +527,7 @@ impl Operator {
             _ => {
                 return Err(Unsupported(
                     "an operator outside the embedded state predicate fragment",
-                ))
+                ));
             }
         })
     }
