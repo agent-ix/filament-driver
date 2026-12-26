@@ -2,6 +2,9 @@
 
 use super::*;
 
+use fsl_command::command::ClaimRoute;
+use std::collections::BTreeSet;
+
 use filament_exact::{Bounds, Stop, StorageBudget, StorageClass, ValueLimits};
 use fsl_foundation::{Setting, SettingLimits};
 
@@ -54,6 +57,8 @@ pub struct GeneratePreparedState {
     descriptors: Vec<cg::NegotiationDescriptor>,
     items: Vec<RequirementItem>,
     request_indexes: Vec<usize>,
+    /// Request indexes of the items whose claim names a function.
+    function_claims: BTreeSet<usize>,
     bounds: Bounds,
     storage: StorageBudget,
 }
@@ -62,6 +67,7 @@ struct PreparedPackageItems {
     checked: Arc<CheckedPackageV2>,
     items: Vec<Option<RequirementItem>>,
     selections: Vec<GenerateSelection>,
+    function_claims: BTreeSet<usize>,
 }
 
 impl GeneratePrepared for GeneratePreparedState {
@@ -86,6 +92,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let bounds = Bounds::new(self.value_limits, cancel.clone());
         let storage = StorageBudget::new(StorageClass::Workspace, self.generation_storage_limit);
         let registry_entries = registry_entries(self.registry)?;
+        let mut function_claims = BTreeSet::new();
         let (checked, requirement_map, package_projection, mut selected_items, mut selections) =
             match inputs {
                 GenerateAdmittedInputs::Source(source) => {
@@ -104,6 +111,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 GenerateAdmittedInputs::Package(package) => {
                     let prepared =
                         self.prepare_package_items(package, requested, cancel, &bounds, &storage)?;
+                    function_claims = prepared.function_claims;
                     (
                         prepared.checked,
                         None,
@@ -200,7 +208,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             })
             .collect::<Vec<_>>();
         let manifests = self.registry.manifest_snapshot();
-        let prepared_envelope = envelope(
+        let mut prepared_envelope = envelope(
             self.registry,
             manifests,
             &checked,
@@ -210,6 +218,17 @@ impl GenerateExecutor for GenerateDriver<'_> {
             &lowered,
         )
         .map_err(driver_refusal_settlement)?;
+        // CG has no harness for a function claim, so its Kani form is not
+        // preflighted: FR-290 selects over the candidates alone, and
+        // `generate_item` settles the selected item unsupported.
+        for (request_index, envelope_item) in request_indexes
+            .iter()
+            .zip(&mut prepared_envelope.envelope.items)
+        {
+            if function_claims.contains(request_index) {
+                envelope_item.kani_input = Some(cg::KaniRequestInput::CheckedRuleByLinkedProvider);
+            }
+        }
         let kinds = convert_backends(
             &FslCg,
             self.registry,
@@ -353,6 +372,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 descriptors: prepared_envelope.generation_descriptors,
                 items: packed_items,
                 request_indexes,
+                function_claims,
                 bounds,
                 storage,
             },
@@ -379,6 +399,24 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     claim,
                     backend,
                     "the selected backend has no generator arm for this target",
+                    &prepared.bounds,
+                    &prepared.storage,
+                )
+                .map(GenerateSettlement::unsupported)
+                .unwrap_or_else(|stop| {
+                    driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+                }),
+                artifacts: Vec::new(),
+            };
+        }
+        if prepared.function_claims.contains(&request_index) {
+            return GenerateExecution {
+                settlement: selected_unsupported_diagnostic(
+                    request_index,
+                    item,
+                    claim,
+                    backend,
+                    "no harness is generated for a function claim",
                     &prepared.bounds,
                     &prepared.storage,
                 )
@@ -876,6 +914,7 @@ impl GenerateDriver<'_> {
         let mut items = Vec::with_capacity(requested.len());
         let mut selections = Vec::with_capacity(requested.len());
         let subject = package.subject().clone();
+        let mut function_claims = BTreeSet::new();
         for (index, item) in requested.iter().enumerate() {
             if cancel.poll() {
                 return Err(incomplete_settlement(
@@ -919,6 +958,9 @@ impl GenerateDriver<'_> {
                     continue;
                 }
             };
+            if matches!(route, ClaimRoute::FunctionClause(_)) {
+                function_claims.insert(index);
+            }
             let named = match item.backend.as_deref() {
                 Some(name) => match BackendId::from_wire(name) {
                     Ok(backend) => Some(backend),
@@ -968,6 +1010,7 @@ impl GenerateDriver<'_> {
             checked,
             items,
             selections,
+            function_claims,
         })
     }
 
