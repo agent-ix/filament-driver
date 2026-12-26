@@ -729,6 +729,7 @@ pub(super) fn read_source(path: impl AsRef<Path>, source_limit: usize) -> std::i
 /// FSL's engines (FSL FR-287, FR-635; FSpec FR-561).
 pub(super) struct RequestOptions {
     path: PathBuf,
+    flow_report: bool,
     providers: ProviderArguments,
     /// Each `--limit name=value` (FR-003).
     limits: LimitOverrides,
@@ -741,6 +742,13 @@ impl RequestOptions {
     pub(super) fn from_scanned(verb: Verb, scanned: &Scanned) -> Result<Self, OptionRefusal> {
         let mut providers = ProviderArguments::default();
         providers.take_all(scanned)?;
+        let flow_report = scanned.value(options::FLOW_REPORT);
+        if flow_report.is_some() && (providers.given() || scanned.has(options::LIMIT)) {
+            return Err(OptionRefusal::Usage(format!(
+                "{} cannot be combined with --provider-config, --provider-limit or --limit",
+                options::FLOW_REPORT
+            )));
+        }
         let limit_operands = limit_operands(scanned)?;
         let limits = LimitOverrides::parse(&limit_operands).map_err(|error| {
             limit_usage_message(
@@ -749,11 +757,14 @@ impl RequestOptions {
                 &command_setting_names(&base_command_limits(verb)),
             )
         })?;
-        let [path] = scanned.positionals.as_slice() else {
-            return Err(entry_usage(verb).into());
+        let path = match (flow_report, scanned.positionals.as_slice()) {
+            (Some(path), []) => path,
+            (None, [path]) => path,
+            _ => return Err(entry_usage(verb).into()),
         };
         Ok(Self {
             path: PathBuf::from(path),
+            flow_report: scanned.has(options::FLOW_REPORT),
             providers,
             limits,
             require_certified: verb == Verb::Prove && scanned.has(options::REQUIRE_CERTIFIED),
@@ -1190,6 +1201,9 @@ fn start_configured_provider(
 /// for it (FSL FR-624 `cancelled`, exit 22) rather than dying by the signal.
 #[implements("FR-022-AC-6", "FSL-FR-567-AC-9", "FR-865-AC-27")]
 pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> CommandResult {
+    if options.flow_report {
+        return analyze_flow_report_file(options, format);
+    }
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Analyze)) {
         Ok(limits) => limits,
         Err(message) => return CommandResult::input_refusal(Operation::Analyze, message),
@@ -1234,6 +1248,69 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
             result.sources(),
         ),
         Err(error) => CommandResult::document(error.outcome_document()),
+    }
+}
+
+/// Read and analyze a Quire flow report through the existing FSL flow API.
+/// Provider and run-limit options are refused by `RequestOptions` because
+/// this API uses the native analyze defaults and has no provider inputs.
+fn analyze_flow_report_file(options: &RequestOptions, format: OutputFormat) -> CommandResult {
+    let max_report_bytes = fsl_cst::SyntaxLimits::default().source_bytes;
+    let report = match read_source(&options.path, max_report_bytes) {
+        Ok(report) => report,
+        Err(error) => {
+            return CommandResult::input_refusal(
+                Operation::Analyze,
+                format!(
+                    "could not read flow report {}: {error}",
+                    options.path.display()
+                ),
+            );
+        }
+    };
+    if report.len() > max_report_bytes {
+        return CommandResult::input_refusal(
+            Operation::Analyze,
+            format!("flow report exceeds the {max_report_bytes}-byte intake limit"),
+        );
+    }
+    let config = match load_provider_config(&options.providers) {
+        Ok(config) => config,
+        Err(refusal) => return *refusal,
+    };
+    let ran = with_started_providers(
+        config,
+        &options.providers,
+        true,
+        move |negotiation, _engines, _provider_options, cancel, _signals| {
+            command::analyze_flow_report(&report, negotiation, cancel)
+        },
+    );
+    let written = match ran {
+        Ok(Ok(written)) => written,
+        Ok(Err(failure)) => return failure.into_result(Operation::Analyze),
+        Err(error) => {
+            return CommandResult::failure(
+                Category::InternalFailure,
+                format!("could not initialize process signal handling: {error}"),
+            );
+        }
+    };
+    match written {
+        Ok(result) => lifecycle_result(
+            result.value.as_value().clone(),
+            result.exit_code,
+            format,
+            "analyze",
+            result.sources(),
+        ),
+        Err(command::FlowAnalyzeError::Native(error)) => {
+            CommandResult::document(error.outcome_document())
+        }
+        Err(command::FlowAnalyzeError::Io(error)) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("could not prepare flow analysis: {error}"),
+        ),
     }
 }
 

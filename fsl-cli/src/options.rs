@@ -37,6 +37,8 @@ pub const DEPENDENT_BYTES: &str = "--dependent-bytes";
 pub const REQUEST_BYTES: &str = "--request-bytes";
 /// `--limit name=value`.
 pub const LIMIT: &str = "--limit";
+/// `analyze --flow-report <file>` accepts a Quire flow report.
+pub const FLOW_REPORT: &str = "--flow-report";
 /// `check --integer-division <law>`.
 pub const INTEGER_DIVISION: &str = "--integer-division";
 /// `parse` and `check` `--extensions <file>` (FSpec FR-562).
@@ -351,8 +353,12 @@ fn build() -> Vec<VerbEntry> {
         },
         VerbEntry {
             verb: "analyze",
-            usage: vec!["analyze [options] <request-file>"],
+            usage: vec![
+                "analyze [options] <request-file>",
+                "analyze --flow-report <report-file> [--format text|json]",
+            ],
             options: vec![
+                OptionSpec::valued(FLOW_REPORT, "<report-file>", PATH),
                 limit(),
                 provider_config(),
                 provider_limit(),

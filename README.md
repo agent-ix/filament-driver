@@ -118,7 +118,7 @@ Request verbs take a JSON request file, whose `format` member names its kind.
 | `compile` | `native-compile/1` | Check the program and build its checked package. |
 | `run` | `native-run/1` | Call one function and print its outcome. |
 | `export` | `native-run/1` with `export` | Export the named obligations in an export profile. |
-| `analyze` | `native-analyze/1` | Analyze the program and print FSL's result. |
+| `analyze` | `native-analyze/1` or `--flow-report <file>` | Analyze a native request or a Quire flow report and print FSL's result. |
 | `monitor` | `native-monitor/1` | Evaluate clauses over a stream of observation records. |
 | `prove` | `native-prove/1` | Settle each requested item; return per-item settlements. |
 | `replay` | `native-replay/1` | Replay a request over a checked package. |
@@ -129,6 +129,11 @@ Request verbs take a JSON request file, whose `format` member names its kind.
 `export`, `analyze`, `monitor` and `replay`. `fsl <verb> --help` shows the
 options of one verb. Output is text by default; `--format json` selects the
 outcome document.
+
+`fsl analyze --flow-report report.json` runs a Quire `quire.flow-report/v1`
+document through FSL's flow-analysis API. This mode uses FSL's native analyze
+defaults and does not accept `--provider-config`, `--provider-limit` or
+`--limit`.
 
 `compile` writes a handoff directory for `inspect --handoff` when its request
 has a `handoff` member. The member names a new directory, the package name and
