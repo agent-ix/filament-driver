@@ -588,10 +588,9 @@ fn check_markdown_limit_message_carries_no_debug() {
 }
 
 /// `fsl generate` for target `runtime-monitor` with the built-in registry:
-/// the temporal claim has no FR-290 candidate, so the item settles FSpec
-/// FR-834-AC-6's refusal naming kind and target and no backend, located at
-/// the claim's checked node, exit 21, with no artifact and an empty output
-/// directory; neither rendering names a requirement id.
+/// the generator refuses the checked window, naming kind, target and its
+/// built-in producer at the claim's checked node. It exits 21 and leaves an
+/// empty output directory. Neither rendering names a requirement id.
 #[trace("FSpec-FR-834-AC-6", "FSpec-FR-834-AC-14")]
 #[test]
 fn generate_runtime_monitor_refusal_is_located_at_the_claim() {
@@ -632,7 +631,10 @@ fn generate_runtime_monitor_refusal_is_located_at_the_claim() {
         diagnostic["details"]["kind"], "temporal-satisfaction",
         "{document}"
     );
-    assert_eq!(diagnostic["details"]["backend"], Value::Null, "{document}");
+    assert_eq!(
+        diagnostic["details"]["backend"], "runtime-monitor",
+        "{document}"
+    );
     let bounded = counter_claim_occurrence(directory.path(), "Bounded");
     let below_three = counter_claim_occurrence(directory.path(), "BelowThree");
     assert_ne!(bounded, below_three);
