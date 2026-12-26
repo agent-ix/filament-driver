@@ -42,7 +42,7 @@ pub struct SourceEventId {
 /// Normalized event semantics, preserving who made the claim and what kind it is.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceClaim {
-    pub actor: String,
+    pub actor: Option<String>,
     pub kind: ClaimKind,
     pub value: String,
 }
@@ -111,8 +111,26 @@ pub struct SourceRead {
 pub trait EvidenceSource {
     type Error;
 
+    /// Authority represented by this reader.
+    fn authority(&self) -> SourceAuthority;
+
     /// Read the requested scope. Implementations must not mutate the source.
     fn read(&self, binding: &EvidenceBinding) -> Result<SourceRead, Self::Error>;
+}
+
+/// Convert a failed or denied source read into explicit unavailable coverage.
+/// The error value is discarded so credentials and raw provider messages do
+/// not enter the evidence record.
+pub fn read_source(source: &impl EvidenceSource, binding: &EvidenceBinding) -> SourceRead {
+    match source.read(binding) {
+        Ok(read) if read.authority == source.authority() => read,
+        Ok(_) | Err(_) => SourceRead {
+            authority: source.authority(),
+            coverage: SourceCoverage::Unavailable,
+            observations: Vec::new(),
+            correlated_events: BTreeSet::new(),
+        },
+    }
 }
 
 /// A source without a case-scoped read endpoint. This is the current relay
@@ -132,6 +150,10 @@ impl UnboundSource {
 
 impl EvidenceSource for UnboundSource {
     type Error = std::convert::Infallible;
+
+    fn authority(&self) -> SourceAuthority {
+        self.authority
+    }
 
     fn read(&self, _binding: &EvidenceBinding) -> Result<SourceRead, Self::Error> {
         Ok(SourceRead {
@@ -213,17 +235,156 @@ pub struct CombinedEvidence {
     pub analyze: Option<AnalyzeCertificate>,
     pub temporal: Option<TemporalResult>,
     pub source_reads: Vec<SourceRead>,
+    request_binding_verified: bool,
+    complete_empty: bool,
 }
 
-/// Execute the two native FSL channels over caller-authored request files and
-/// retain their actual outcome summaries alongside normalized source reads.
-/// `analyze_request` must name the extracted protocol body; `run_request` must
-/// contain the normalized event trace. The caller owns request construction
-/// and temporary-file cleanup.
-pub fn execute_native_requests(
+/// Output of the typed request encoder. It binds the generated request bytes to
+/// the exact inputs consumed by the encoder; its constructor keeps the event
+/// sequence and binding together for the execution boundary.
+pub struct EncodedNativeRequests {
+    binding: EvidenceBinding,
+    observations: Vec<Observation>,
+    files: BTreeMap<String, Vec<u8>>,
+    analyze_request: String,
+    run_request: String,
+    extracted_body_file: String,
+    model_identity: String,
+}
+
+impl EncodedNativeRequests {
+    /// Construct an encoded pair with all dependent files needed by FSL.
+    /// File names are relative and must not contain path traversal components.
+    pub fn new(
+        binding: &EvidenceBinding,
+        observations: &[Observation],
+        files: BTreeMap<String, Vec<u8>>,
+        analyze_request: impl Into<String>,
+        run_request: impl Into<String>,
+        extracted_body_file: impl Into<String>,
+        model_identity: impl Into<String>,
+    ) -> Self {
+        Self {
+            binding: binding.clone(),
+            observations: observations.to_vec(),
+            files,
+            analyze_request: analyze_request.into(),
+            run_request: run_request.into(),
+            extracted_body_file: extracted_body_file.into(),
+            model_identity: model_identity.into(),
+        }
+    }
+}
+
+/// Build native-analyze/body and native-run/trace files from the same typed
+/// binding and source observations.
+pub trait NativeRequestEncoder {
+    /// Build request files without retaining source credentials or raw payloads.
+    fn encode(
+        &self,
+        binding: &EvidenceBinding,
+        observations: &[Observation],
+    ) -> Result<EncodedNativeRequests, String>;
+}
+
+/// Build, validate, and execute both FSL channels from normalized observations.
+pub fn execute_observations(
     expected: &EvidenceBinding,
-    analyze_request: &Path,
-    run_request: &Path,
+    required_sources: &[SourceAuthority],
+    source_reads: Vec<SourceRead>,
+    encoder: &impl NativeRequestEncoder,
+) -> Result<CombinedEvidence, Box<fsl_command::command::RunError>> {
+    let observations: Vec<_> = source_reads
+        .iter()
+        .flat_map(|read| read.observations.iter().cloned())
+        .collect();
+    if observations.iter().any(|observation| observation.binding != *expected) {
+        return Ok(CombinedEvidence {
+            analyze: None,
+            temporal: None,
+            source_reads,
+            request_binding_verified: false,
+            complete_empty: false,
+        });
+    }
+    if observations.is_empty() {
+        let complete_empty = !required_sources.is_empty()
+            && required_sources.iter().all(|authority| {
+                source_reads.iter().any(|read| {
+                    read.authority == *authority
+                        && read.coverage == SourceCoverage::Complete
+                        && read.observations.is_empty()
+                })
+            });
+        return Ok(CombinedEvidence {
+            analyze: None,
+            temporal: None,
+            source_reads,
+            request_binding_verified: true,
+            complete_empty,
+        });
+    }
+    let encoded = encoder.encode(expected, &observations).map_err(|_| request_refusal())?;
+    if encoded.binding != *expected || encoded.observations != observations {
+        return Ok(CombinedEvidence {
+            analyze: None,
+            temporal: None,
+            source_reads,
+            request_binding_verified: false,
+            complete_empty: false,
+        });
+    }
+    if !safe_relative_name(&encoded.analyze_request)
+        || !safe_relative_name(&encoded.run_request)
+        || !safe_relative_name(&encoded.extracted_body_file)
+        || !encoded.files.contains_key(&encoded.analyze_request)
+        || !encoded.files.contains_key(&encoded.run_request)
+        || encoded.files.contains_key(&encoded.extracted_body_file)
+        || encoded.files.keys().any(|name| !safe_relative_name(name))
+    {
+        return Ok(CombinedEvidence {
+            analyze: None,
+            temporal: None,
+            source_reads,
+            request_binding_verified: false,
+            complete_empty: false,
+        });
+    }
+    if !request_pair_is_bound(
+        expected,
+        &observations,
+        &encoded,
+        &encoded.files[&encoded.analyze_request],
+        &encoded.files[&encoded.run_request],
+    ) {
+        return Ok(CombinedEvidence {
+            analyze: None,
+            temporal: None,
+            source_reads,
+            request_binding_verified: false,
+            complete_empty: false,
+        });
+    }
+    let directory = tempfile::Builder::new()
+        .prefix("filament-driver-review-")
+        .tempdir()
+        .map_err(|_| request_refusal())?;
+    for (name, bytes) in &encoded.files {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(directory.path().join(name))
+            .map_err(|_| request_refusal())?;
+        use std::io::Write;
+        file.write_all(bytes).map_err(|_| request_refusal())?;
+    }
+    execute_native_files(expected, &encoded, directory.path(), source_reads)
+}
+
+fn execute_native_files(
+    expected: &EvidenceBinding,
+    encoded: &EncodedNativeRequests,
+    directory: &Path,
     source_reads: Vec<SourceRead>,
 ) -> Result<CombinedEvidence, Box<fsl_command::command::RunError>> {
     use fsl_command::command::{CommandLimits, RequestOverrides, RunLimits};
@@ -239,19 +400,47 @@ pub fn execute_native_requests(
     let engines = crate::run_engines(Vec::new()).map_err(registration_fault)?;
     let options = fsl_analyze::provider::ProviderOptions::default();
     let cancel = Cancel::new();
-    let analyze = crate::analyze(
-        analyze_request,
+    let temporal = fsl_command::command::run_with_providers_and_limits_and_overrides(
+        &directory.join(&encoded.run_request),
         RunLimits::default(),
-        &CommandLimits::analyze(),
+        &RequestOverrides::default(),
         &negotiation,
-        engines.clone(),
+        engines,
         &options,
         &cancel,
     )?;
-    let temporal = fsl_command::command::run_with_providers_and_limits_and_overrides(
-        run_request,
+    let temporal_document = temporal.value.as_value().clone();
+    let body = match extracted_body(&temporal_document) {
+        Some(body) if body_contains_binding(&body, expected) => body,
+        _ => {
+            return Ok(CombinedEvidence {
+                analyze: None,
+                temporal: Some(TemporalResult {
+                    binding: expected.clone(),
+                    passed: false,
+                    trace_id: "fsl-native-run".into(),
+                    exit_code: temporal.exit_code,
+                    document: temporal_document,
+                }),
+                source_reads,
+                request_binding_verified: false,
+                complete_empty: false,
+            });
+        }
+    };
+    let mut body_file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(directory.join(&encoded.extracted_body_file))
+        .map_err(|_| request_refusal())?;
+    use std::io::Write;
+    body_file.write_all(&body).map_err(|_| request_refusal())?;
+    drop(body_file);
+    let analyze_request = directory.join(&encoded.analyze_request);
+    let analyze = crate::analyze(
+        &analyze_request,
         RunLimits::default(),
-        &RequestOverrides::default(),
+        &CommandLimits::analyze(),
         &negotiation,
         engines,
         &options,
@@ -282,16 +471,33 @@ pub fn execute_native_requests(
                     == Some("true"),
             trace_id: "fsl-native-run".into(),
             exit_code: temporal.exit_code,
-            document: temporal.value.as_value().clone(),
+            document: temporal_document,
         }),
         source_reads,
+        request_binding_verified: true,
+        complete_empty: false,
     })
+}
+
+fn request_refusal() -> Box<fsl_command::command::RunError> {
+    Box::new(fsl_command::command::RunError {
+        cause: fsl_command::command::RunCause::AnalyzeFault,
+        sources: fsl_command::Sources::default(),
+    })
+}
+
+fn safe_relative_name(name: &str) -> bool {
+    let path = Path::new(name);
+    let mut components = path.components();
+    matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none()
 }
 
 /// Qualification never treats missing, conflicting, or unbound data as success.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Qualification {
     Accepted,
+    CompleteEmpty,
     Indeterminate,
     Rejected,
 }
@@ -332,6 +538,9 @@ pub fn qualify(
     let mut order_slots: BTreeMap<(SourceAuthority, String, u64), SourceEventId> = BTreeMap::new();
 
     let mut cause = None;
+    if !evidence.request_binding_verified {
+        cause.get_or_insert(IndeterminateCause::BindingMismatch);
+    }
     for read in &evidence.source_reads {
         if coverages.insert(read.authority, read.coverage).is_some() {
             cause.get_or_insert(IndeterminateCause::DuplicateSource);
@@ -351,7 +560,8 @@ pub fn qualify(
             if matches!(
                 observation.claim.kind,
                 ClaimKind::Review | ClaimKind::InterimReview | ClaimKind::FinalDisposition
-            ) && expected_reviewer.is_some_and(|actor| observation.claim.actor != actor)
+            ) && expected_reviewer
+                .is_some_and(|actor| observation.claim.actor.as_deref() != Some(actor))
             {
                 cause.get_or_insert(IndeterminateCause::ActorMismatch);
             }
@@ -378,12 +588,26 @@ pub fn qualify(
         }
     }
 
+    if required_sources.is_empty() {
+        cause.get_or_insert(IndeterminateCause::IncompleteCoverage);
+    }
     for source in required_sources {
         if coverages.get(source) != Some(&SourceCoverage::Complete) {
             cause.get_or_insert(IndeterminateCause::IncompleteCoverage);
         }
     }
-    if evidence.analyze.is_none() || evidence.temporal.is_none() {
+    if evidence.complete_empty
+        && (!events.is_empty()
+            || required_sources.is_empty()
+            || required_sources.iter().any(|source| {
+                coverages.get(source) != Some(&SourceCoverage::Complete)
+                    || evidence.source_reads.iter().filter(|read| read.authority == *source).count()
+                        != 1
+            }))
+    {
+        cause.get_or_insert(IndeterminateCause::IncompleteCoverage);
+    }
+    if !evidence.complete_empty && (evidence.analyze.is_none() || evidence.temporal.is_none()) {
         cause.get_or_insert(IndeterminateCause::MissingProtocolResult);
     }
     if evidence
@@ -400,6 +624,8 @@ pub fn qualify(
 
     let qualification = if cause.is_some() {
         Qualification::Indeterminate
+    } else if evidence.complete_empty {
+        Qualification::CompleteEmpty
     } else if evidence
         .analyze
         .as_ref()
@@ -463,13 +689,13 @@ mod tests {
             binding: binding(),
             content_digest: Some(ContentDigest("sha256:fixture".into())),
             claim: SourceClaim {
-                actor: match authority {
+                actor: Some(match authority {
                     SourceAuthority::GitHub => "reviewer@example.test",
                     SourceAuthority::Linear => "ticket-assignee@example.test",
                     SourceAuthority::Relay => "relay-daemon",
                     SourceAuthority::Ci => "ci-runner",
                 }
-                .into(),
+                .into()),
                 kind: match authority {
                     SourceAuthority::GitHub => ClaimKind::Review,
                     SourceAuthority::Linear => ClaimKind::Assignment,
@@ -531,6 +757,8 @@ mod tests {
                     observation(SourceAuthority::Ci, "ci-1", 1),
                 ),
             ],
+            request_binding_verified: true,
+            complete_empty: false,
         }
     }
 
@@ -540,6 +768,18 @@ mod tests {
         SourceAuthority::Relay,
         SourceAuthority::Ci,
     ];
+
+    struct NoopEncoder;
+
+    impl NativeRequestEncoder for NoopEncoder {
+        fn encode(
+            &self,
+            _binding: &EvidenceBinding,
+            _observations: &[Observation],
+        ) -> Result<EncodedNativeRequests, String> {
+            Err("empty event set must skip request construction".into())
+        }
+    }
 
     #[test]
     fn all_source_boundaries_preserve_source_event_actor_and_claim_kind() {
@@ -597,6 +837,35 @@ mod tests {
     }
 
     #[test]
+    fn complete_empty_requires_every_required_source_and_skips_temporal_run() {
+        let reads: Vec<_> = SOURCES
+            .iter()
+            .map(|authority| SourceRead {
+                authority: *authority,
+                coverage: SourceCoverage::Complete,
+                observations: Vec::new(),
+                correlated_events: BTreeSet::new(),
+            })
+            .collect();
+        let empty = execute_observations(&binding(), &SOURCES, reads, &NoopEncoder)
+            .expect("complete-empty does not launch FSL");
+        assert_eq!(
+            qualify(&binding(), &SOURCES, None, &empty).qualification,
+            Qualification::CompleteEmpty
+        );
+        assert!(empty.temporal.is_none());
+
+        let mut partial = empty.source_reads.clone();
+        partial[2].coverage = SourceCoverage::Partial;
+        let indeterminate = execute_observations(&binding(), &SOURCES, partial, &NoopEncoder)
+            .expect("partial empty scope does not launch FSL");
+        assert_eq!(
+            qualify(&binding(), &SOURCES, None, &indeterminate).qualification,
+            Qualification::Indeterminate
+        );
+    }
+
+    #[test]
     fn incomplete_or_unavailable_source_is_unknown_not_empty_success() {
         let mut record = evidence();
         record.source_reads[0].coverage = SourceCoverage::Unavailable;
@@ -626,7 +895,8 @@ mod tests {
     #[test]
     fn actor_mismatch_and_source_order_collision_remain_indeterminate() {
         let mut record = evidence();
-        record.source_reads[0].observations[0].claim.actor = "another@example.test".into();
+        record.source_reads[0].observations[0].claim.actor =
+            Some("another@example.test".into());
         assert_eq!(
             qualify(&binding(), &SOURCES, Some("reviewer@example.test"), &record).cause,
             Some(IndeterminateCause::ActorMismatch)
