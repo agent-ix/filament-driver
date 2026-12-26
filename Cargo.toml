@@ -91,6 +91,11 @@ filament-exact = { version = "0.3.0", git = "https://github.com/agent-ix/filamen
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 thiserror = "=2.0.20"
+prettyplease = "0.2.37"
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+sha2 = "0.10.9"
+syn = { version = "2.0.119", features = ["full", "parsing"] }
 
 [dev-dependencies]
 arch-lint = { git = "https://github.com/agent-ix/filament-spec-language", rev = "bd2af70df1065db5388bac40f91cf291cd9aa17c" }

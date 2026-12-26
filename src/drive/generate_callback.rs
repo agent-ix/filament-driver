@@ -87,7 +87,7 @@ pub struct GeneratePreparedState {
     function_claims: BTreeSet<usize>,
     bounds: Bounds,
     storage: StorageBudget,
-    monitor_digest: String,
+    monitor_digest: Option<String>,
 }
 
 struct PreparedPackageItems {
@@ -119,6 +119,9 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let bounds = Bounds::new(self.value_limits, cancel.clone());
         let storage = StorageBudget::new(StorageClass::Workspace, self.generation_storage_limit);
         let registry_entries = registry_entries(self.registry)?;
+        let needs_monitor_digest = requested
+            .iter()
+            .any(|item| item.target == GenerateTarget::RuntimeMonitor && item.backend.is_none());
         let mut function_claims = BTreeSet::new();
         let (
             checked,
@@ -130,7 +133,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         ) = match inputs {
             GenerateAdmittedInputs::Source(source) => {
                 let (checked, requirements, digest) =
-                    self.prepare_source(source, cancel, &bounds, &storage)?;
+                    self.prepare_source(source, cancel, &bounds, &storage, needs_monitor_digest)?;
                 (
                     checked,
                     Some(requirements),
@@ -145,7 +148,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
             GenerateAdmittedInputs::Package(package) => {
                 let prepared =
                     self.prepare_package_items(package, requested, cancel, &bounds, &storage)?;
-                let digest = crate::monitor::emit::package_digest(package.package_bytes());
+                let digest = needs_monitor_digest
+                    .then(|| crate::monitor::emit::package_digest(package.package_bytes()));
                 function_claims = prepared.function_claims;
                 (
                     prepared.checked,
@@ -464,23 +468,32 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     );
                 }
             };
+            let Some(digest) = prepared.monitor_digest.as_deref() else {
+                return internal_generate_execution(GenerateInvariant::FslStageFault(
+                    "a selected runtime monitor has no checked-package digest".to_owned(),
+                ));
+            };
             let bytes = match crate::monitor::emit::emit(
                 &prepared.checked,
                 &node_id,
                 &item.claim,
-                &prepared.monitor_digest,
+                digest,
                 &prepared.bounds,
                 &prepared.storage,
             ) {
                 Ok(bytes) => bytes,
                 Err(crate::monitor::emit::EmitError::Unsupported(message)) => {
+                    let message = format!(
+                        "the code generator cannot emit claim `{}` for target `runtime-monitor` because it uses {message}",
+                        item.claim
+                    );
                     return GenerateExecution {
                         settlement: selected_unsupported_diagnostic(
                             request_index,
                             item,
                             claim,
                             "runtime-monitor",
-                            message,
+                            &message,
                             &prepared.bounds,
                             &prepared.storage,
                         )
@@ -520,7 +533,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 settlement: GenerateSettlement::generated("runtime-monitor"),
                 artifacts: vec![GenerateArtifact {
                     kind: "runtime-monitor".to_owned(),
-                    identity: format!("{}.monitor.rs", item.claim),
+                    identity: format!("runtime-monitor-{request_index}.rs"),
                     bytes,
                     source_map,
                 }],
@@ -1177,7 +1190,8 @@ impl GenerateDriver<'_> {
         cancel: &Cancel,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<(Arc<CheckedPackageV2>, RequirementMap, String), GenerateSettlement> {
+        needs_monitor_digest: bool,
+    ) -> Result<(Arc<CheckedPackageV2>, RequirementMap, Option<String>), GenerateSettlement> {
         let parsed = match source.take_parsed_program() {
             Some(Ok(parsed)) => parsed,
             Some(Err(failure)) => return Err(front_end_failure_settlement(failure)),
@@ -1251,7 +1265,8 @@ impl GenerateDriver<'_> {
         )
         .map_err(front_end_failure_settlement)?
         .into_value();
-        let monitor_digest = crate::monitor::emit::package_digest(emitted.bytes());
+        let monitor_digest =
+            needs_monitor_digest.then(|| crate::monitor::emit::package_digest(emitted.bytes()));
         let strict = handoff(
             &FslCg,
             &models,
@@ -1467,8 +1482,8 @@ fn registry_entries(
 mod generate_registry_tests {
     use std::sync::Arc;
 
-    use super::{GenerateRegistryEntry, registry_entries};
-    use crate::{ProviderManifest, build_registry};
+    use super::{registry_entries, GenerateRegistryEntry};
+    use crate::{build_registry, ProviderManifest};
 
     /// The registry retains the admitted Kani manifest's tool object on its
     /// wire entry. No acceptance criterion is asserted here.
@@ -1540,8 +1555,8 @@ mod contract_model_refusal_tests {
         GenerateItemResult, GenerateRequestItem, GenerateSettlement, GenerateTarget,
         GenerateTerminal,
     };
-    use fsl_replay_base::outcome::OutcomeLocus;
     use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+    use fsl_replay_base::outcome::OutcomeLocus;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1713,7 +1728,7 @@ mod generation_error_tests {
     use fsl_replay_base::limits::spine_limits::SpineLimits;
 
     use super::*;
-    use crate::{ProviderManifest, build_registry};
+    use crate::{build_registry, ProviderManifest};
 
     struct Fixture {
         checked: Arc<CheckedPackageV2>,

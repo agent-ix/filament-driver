@@ -133,6 +133,7 @@ fn generate_hybrid_item_refusal_is_typed_not_internal() {
     let message = diagnostic["message"].as_str().expect("diagnostic message");
     assert!(message.contains("`AtMostFour`"), "{message}");
     assert!(message.contains("`runtime-monitor`"), "{message}");
+    assert!(message.contains("temporal window"), "{message}");
     let rendered = stdout(&text);
     assert!(
         rendered.starts_with("0 runtime-monitor unsupported\n"),
@@ -170,7 +171,7 @@ fn tank_generate_directory() -> tempfile::TempDir {
 }
 
 /// A hybrid temporal claim the code generator refuses for a runtime monitor
-/// before it chooses a backend: the message names the claim and target.
+/// when its checked temporal window is outside the built-in fragment.
 #[trace("FR-002-AC-37")]
 #[test]
 fn generate_refusal_carries_no_requirement_id() {
@@ -190,6 +191,56 @@ fn generate_refusal_carries_no_requirement_id() {
     assert!(diagnostic.contains("`runtime-monitor`"), "{rendered}");
     assert!(!names_requirement_id(&rendered), "{rendered}");
     assert!(!names_requirement_id(&stdout(&machine)), "{:?}", machine);
+}
+
+#[trace("FSpec-FR-834-AC-29", "FR-033-AC-2")]
+#[test]
+fn generate_runtime_monitor_writes_the_selected_rust_module() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    write(
+        directory.path(),
+        "unit.fsl",
+        r#"language "ix:native" edition "1-draft";
+profile t = "filament.temporal.infinite-trace/v1";
+record Reading { rpm: Int[0, 65535]; brake: Boolean; }
+temporal BrakeAt18 using t over (r: Reading) clock "readings" on origin {
+    always holds(r.rpm >= 18 implies r.brake)
+}
+"#,
+    );
+    write_json(
+        directory.path(),
+        "generate.json",
+        &json!({"format":"native-generate/1","request":{
+            "models":[],
+            "program":{"source":source("unit.fsl")},
+            "items":[{"claim":"BrakeAt18","kind":"temporal-satisfaction","target":"runtime-monitor"}]
+        }}),
+    );
+    let machine = fsl_in(
+        directory.path(),
+        &[
+            "generate",
+            "generate.json",
+            "--output",
+            "out",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(machine.status.code(), Some(0), "{machine:?}");
+    let document: Value = serde_json::from_slice(&machine.stdout).unwrap();
+    let artifacts = document["items"][0]["artifacts"].as_array().unwrap();
+    let [artifact] = artifacts.as_slice() else {
+        panic!("{document}")
+    };
+    assert_eq!(artifact["kind"], "runtime-monitor", "{artifact}");
+    assert_eq!(artifact["identity"], "runtime-monitor-0.rs", "{artifact}");
+    let module =
+        std::fs::read_to_string(directory.path().join("out/runtime-monitor-0.rs")).unwrap();
+    assert!(module.contains("pub struct Monitor"), "{module}");
+    assert!(module.contains("pub const CLAUSE"), "{module}");
+    assert!(module.contains("\"BrakeAt18\""), "{module}");
 }
 
 /// `fsl compile` text heads its output with the invoked command, as `run`
@@ -413,8 +464,8 @@ fn generate_disposition_carries_no_requirement_id() {
     assert_eq!(
         diagnostic,
         "  diagnostic: unsupported_projection/unsupported-requested-capability: \
-         the code generator settled claim `Bounded` for target `runtime-monitor` \
-         as unsupported-requested-capability",
+         the code generator cannot emit claim `Bounded` for target `runtime-monitor` \
+         because it uses a model-object or other non-record subject",
         "{rendered}"
     );
     assert!(!names_requirement_id(&rendered), "{rendered}");

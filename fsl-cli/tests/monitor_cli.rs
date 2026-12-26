@@ -778,7 +778,7 @@ fn a_retention_limit_writes_an_incomplete_alert() {
     let source = folder.path("unit.native");
     let mut unit = std::fs::read_to_string(&source).unwrap();
     unit.push_str(
-        "\nprofile e = \"filament.temporal.event-position/v1\";\n\
+        "\nprofile e = \"filament.temporal.event-position.false-extension/v1\";\n\
          temporal Recent using e over (r: Reading) clock \"events\" on origin {\
          always[0,9] (count where holds(r.level = 2) over past[0, 3] min_count 0 <= 1) }\n",
     );
