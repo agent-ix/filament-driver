@@ -23,7 +23,6 @@ pub(super) enum GenerateInvariant {
     DispositionMissingTypedDiagnostic,
     CheckedPackageRouteMissingSourceLowering,
     SelectedItemMissingPackedRequestPosition,
-    SelectedGenerateItemMissingLoweredRequirement,
     SelectedBackendAbsentManifest,
     ProofTargetMissingKaniContext,
     SelectedRequirementNodeAbsentStrictPackage,
@@ -72,9 +71,6 @@ impl GenerateInvariant {
             }
             Self::SelectedItemMissingPackedRequestPosition => {
                 "selected item has no packed request position"
-            }
-            Self::SelectedGenerateItemMissingLoweredRequirement => {
-                "selected generate item has no lowered requirement"
             }
             Self::SelectedBackendAbsentManifest => {
                 "selected backend is absent from the admitted manifest"
@@ -163,7 +159,6 @@ mod tests {
             I::DispositionMissingTypedDiagnostic,
             I::CheckedPackageRouteMissingSourceLowering,
             I::SelectedItemMissingPackedRequestPosition,
-            I::SelectedGenerateItemMissingLoweredRequirement,
             I::SelectedBackendAbsentManifest,
             I::ProofTargetMissingKaniContext,
             I::SelectedRequirementNodeAbsentStrictPackage,
@@ -195,7 +190,6 @@ mod tests {
                 | I::DispositionMissingTypedDiagnostic
                 | I::CheckedPackageRouteMissingSourceLowering
                 | I::SelectedItemMissingPackedRequestPosition
-                | I::SelectedGenerateItemMissingLoweredRequirement
                 | I::SelectedBackendAbsentManifest
                 | I::ProofTargetMissingKaniContext
                 | I::SelectedRequirementNodeAbsentStrictPackage

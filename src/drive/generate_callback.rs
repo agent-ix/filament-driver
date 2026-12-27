@@ -82,7 +82,6 @@ pub struct GeneratePreparedState {
     source_emission: Option<fsl_package_base::Emission>,
     lowered: Option<LoweredDriverRequest>,
     descriptors: Vec<cg::NegotiationDescriptor>,
-    items: Vec<RequirementItem>,
     request_indexes: Vec<usize>,
     /// Request indexes of the items whose claim names a function.
     function_claims: BTreeSet<usize>,
@@ -201,7 +200,6 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     source_emission,
                     lowered: None,
                     descriptors: Vec::new(),
-                    items: Vec::new(),
                     request_indexes,
                     function_claims,
                     bounds,
@@ -394,7 +392,6 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 source_emission,
                 lowered: Some(lowered),
                 descriptors: prepared_envelope.generation_descriptors,
-                items: packed_items,
                 request_indexes,
                 function_claims,
                 bounds,
@@ -469,11 +466,6 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 GenerateInvariant::SelectedItemMissingPackedRequestPosition,
             );
         };
-        let Some(request_item) = prepared.items.get(packed_index) else {
-            return internal_generate_execution(
-                GenerateInvariant::SelectedGenerateItemMissingLoweredRequirement,
-            );
-        };
         let Some(descriptor) = prepared
             .descriptors
             .iter()
@@ -484,17 +476,40 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let Some(kani) = item.kani.as_ref() else {
             return internal_generate_execution(GenerateInvariant::ProofTargetMissingKaniContext);
         };
-        let Some(node_id) = resolve_checked_node(
-            checked_node_keys(&prepared.checked),
-            request_item.node(),
-            packed_index,
-        )
-        .ok()
-        .cloned() else {
-            return internal_generate_execution(
-                GenerateInvariant::SelectedRequirementNodeAbsentStrictPackage,
-            );
+        let proof = match claim.prepare_proof(
+            filament_contract_model::CapabilityKind::ValueValidity,
+            &prepared.bounds,
+            &prepared.storage,
+        ) {
+            Ok(proof) => proof,
+            Err(fsl_package::ProofSelectionRefusal::Stopped(stop)) => {
+                return caller_generation_refusal(
+                    request_index,
+                    item,
+                    claim.occurrence(),
+                    DriverRefusal::LoweringStopped(stop),
+                );
+            }
+            Err(refusal) => {
+                return GenerateExecution {
+                    settlement: selected_unsupported_diagnostic(
+                        request_index,
+                        item,
+                        claim,
+                        backend,
+                        &refusal.to_string(),
+                        &prepared.bounds,
+                        &prepared.storage,
+                    )
+                    .map(GenerateSettlement::unsupported)
+                    .unwrap_or_else(|stop| {
+                        driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+                    }),
+                    artifacts: Vec::new(),
+                };
+            }
         };
+        let node_id = proof.job().node().clone();
         let routed = match cg::RoutedGenerationItem::from_descriptor(
             packed_index,
             node_id,
@@ -1370,8 +1385,8 @@ fn registry_entries(
 mod generate_registry_tests {
     use std::sync::Arc;
 
-    use super::{registry_entries, GenerateRegistryEntry};
-    use crate::{build_registry, ProviderManifest};
+    use super::{GenerateRegistryEntry, registry_entries};
+    use crate::{ProviderManifest, build_registry};
 
     /// The registry retains the admitted Kani manifest's tool object on its
     /// wire entry. No acceptance criterion is asserted here.
@@ -1443,8 +1458,8 @@ mod contract_model_refusal_tests {
         GenerateItemResult, GenerateRequestItem, GenerateSettlement, GenerateTarget,
         GenerateTerminal,
     };
-    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
     use fsl_replay_base::outcome::OutcomeLocus;
+    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1616,7 +1631,7 @@ mod generation_error_tests {
     use fsl_replay_base::limits::spine_limits::SpineLimits;
 
     use super::*;
-    use crate::{build_registry, ProviderManifest};
+    use crate::{ProviderManifest, build_registry};
 
     struct Fixture {
         checked: Arc<CheckedPackageV2>,
