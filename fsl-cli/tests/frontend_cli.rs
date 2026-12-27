@@ -2147,7 +2147,7 @@ fn linked_smt_refuses_an_infinite_liveness_formula_before_probing() {
         "{outcome}"
     );
     assert!(
-        diagnostic["details"]["form"]
+        diagnostic["detail"]["form"]
             .as_str()
             .is_some_and(|form| form.contains("liveness")),
         "the warning identifies the refused form: {diagnostic}"

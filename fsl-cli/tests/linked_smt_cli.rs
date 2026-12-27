@@ -1,27 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The linked SMT provider and its FSL settlement through the public CLI.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
+#[cfg(unix)]
+use std::{os::unix::fs::symlink, path::PathBuf};
 
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+#[cfg(unix)]
+use serde_json::json;
+use serde_json::Value;
 
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 
+#[cfg(unix)]
 fn executable(variable: &str) -> PathBuf {
     let value = std::env::var_os(variable)
         .unwrap_or_else(|| panic!("set {variable} to run the live SMT test"));
     std::path::absolute(value).expect("resolve solver executable")
 }
 
+#[cfg(unix)]
 fn analyze(request: &str, cvc5: &Path, z3: Option<&Path>) -> (Option<i32>, Value) {
     let directory = tempfile::tempdir().expect("provider config directory");
     let path = directory.path().join("providers.json");
-    let mut selection = json!({"cvc5_path": cvc5});
+    std::fs::create_dir(directory.path().join("solvers")).expect("solver alias directory");
+    symlink(cvc5, directory.path().join("solvers/cvc5")).expect("create cvc5 alias");
+    let mut selection = json!({"cvc5_path": "solvers/cvc5"});
     if let Some(z3) = z3 {
-        selection["z3_path"] = json!(z3);
+        symlink(z3, directory.path().join("solvers/z3")).expect("create Z3 alias");
+        selection["z3_path"] = json!("solvers/z3");
     }
     std::fs::write(
         &path,
@@ -37,8 +46,10 @@ fn analyze(request: &str, cvc5: &Path, z3: Option<&Path>) -> (Option<i32>, Value
 }
 
 fn invoke_analyze(request: &str, config: Option<&Path>) -> (Option<i32>, Value) {
+    let cwd = tempfile::tempdir().expect("analyze working directory outside the config directory");
     let mut command = Command::new(FSL);
     command
+        .current_dir(cwd.path())
         .arg("analyze")
         .arg(Path::new(FIXTURES).join(request));
     if let Some(path) = config {
@@ -73,6 +84,7 @@ fn linked_smt_requests_remain_unregistered_without_configuration() {
     }
 }
 
+#[cfg(unix)]
 #[trace("TC-051", "FR-009-AC-27")]
 #[test]
 #[ignore = "requires FILAMENT_CVC5_BIN and a host with solver memory enforcement"]
@@ -109,6 +121,7 @@ fn linked_smt_certifies_bounded_counter_through_analyze() {
     );
 }
 
+#[cfg(unix)]
 #[trace("TC-051", "FR-009-AC-33", "FR-009-AC-34", "FR-006-AC-36")]
 #[test]
 #[ignore = "requires FILAMENT_CVC5_BIN, FILAMENT_Z3_BIN and a host with solver memory enforcement"]
