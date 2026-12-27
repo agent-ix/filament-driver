@@ -2069,7 +2069,7 @@ fn linked_smt_retains_the_engine_manifest_in_a_mixed_provider_request() {
     let output = run_plugin("proved");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let wire: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(request_log).expect("the selected plugin ran"))
+        serde_json::from_slice(&std::fs::read(&request_log).expect("the selected plugin ran"))
             .expect("the plugin received the provider request");
     let manifest = wire["manifest"]
         .as_array()
@@ -2125,10 +2125,12 @@ fn linked_smt_refuses_an_infinite_liveness_formula_before_probing() {
     .with_file(
         "/request/program/source/file",
         "liveness.fsl",
-        &include_str!("fixtures/analyze-counter.fsl").replace(
-            "always holds(c.value <= 3)",
-            "eventually holds(c.value = 3)",
-        ),
+        include_str!("fixtures/analyze-counter.fsl")
+            .replace(
+                "always holds(c.value <= 3)",
+                "eventually holds(c.value = 3)",
+            )
+            .as_bytes(),
     );
     let config_dir = request.directory.0.join("providers");
     let config = config_dir.join("providers.json");
