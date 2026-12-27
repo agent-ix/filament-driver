@@ -586,7 +586,7 @@ impl ScalarExecution<'_> {
 
     /// The exact caller call retained during binding and native execution.
     pub fn call(&self) -> &Call {
-        &self.call
+        self.call
     }
 
     /// Object environment retained during binding.
@@ -685,17 +685,7 @@ pub fn drive<'a>(
     let bounds = &owners.bounds;
     let storage = &owners.storage;
     // Steps 1 and 2: S1 to S4, then the E4 emitter.
-    let (checked_unit, models, emitted_unit) = upstream.compile(
-        input.source.clone(),
-        input.path,
-        input.bytes,
-        input.package_name,
-        input.packages,
-        input.limits,
-        &owners.cancel,
-        bounds,
-        storage,
-    )?;
+    let (checked_unit, models, emitted_unit) = upstream.compile(&input, bounds, storage)?;
     let emitted = emitted_unit.package().clone();
     // E5: IR admits the emitted bytes.
     let checked = Arc::new(handoff(
@@ -854,8 +844,7 @@ pub fn drive<'a>(
         &routed,
         generation_input,
         &lowered,
-        &bounds,
-        &storage,
+        &owners,
     )?;
 
     let scalar_executions = if let Some(scalar_input) = generation_input.scalar_execution {
@@ -864,9 +853,7 @@ pub fn drive<'a>(
             &checked_unit,
             &models,
             &checked,
-            &owners.cancel,
-            storage,
-            owners.scalar_bounds.as_ref(),
+            &owners,
             &items,
             scalar_input,
         )?
@@ -897,14 +884,16 @@ fn execute_scalar_items<'a>(
     checked_unit: &CheckedUnit,
     models: &AdmittedModels,
     admitted: &CheckedPackageV2,
-    cancel: &Cancel,
-    storage: &filament_exact::StorageBudget,
-    bounds: Option<&filament_exact::Bounds>,
+    owners: &RequestOwner,
     items: &[RequirementItem],
     scalar: ScalarExecutionInput<'a>,
 ) -> Result<Vec<ScalarExecution<'a>>, DriverRefusal> {
     let mut executions = Vec::new();
-    let scalar_bounds = bounds.expect("a scalar execution has request-owned scalar bounds");
+    let storage = &owners.storage;
+    let scalar_bounds = owners
+        .scalar_bounds
+        .as_ref()
+        .expect("a scalar execution has request-owned scalar bounds");
     let exec = fsl_foundation::exec::Exec::route_root(
         scalar_bounds,
         fsl_foundation::exec::StorageOwner::new(storage.clone(), "storage.builder_bytes"),
@@ -983,7 +972,7 @@ fn execute_scalar_items<'a>(
             request_index: generated.request_index,
             call: scalar.call,
             environment: scalar.environment.clone(),
-            cancel: cancel.clone(),
+            cancel: owners.cancel.clone(),
             replay_limits: scalar.replay_limits,
             storage_bytes: storage.bound(),
             occurrence,
@@ -1138,8 +1127,7 @@ fn generate(
     routed: &[Routed],
     generation: GenerationInput<'_>,
     lowered: &LoweredDriverRequest,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
+    owners: &RequestOwner,
 ) -> Result<RoutedGeneration, DriverRefusal> {
     if routed.is_empty() {
         return Ok(RoutedGeneration::default());
@@ -1196,7 +1184,7 @@ fn generate(
             requirement_records: &lowered.records,
         }),
     };
-    let mut context = cg::GenerationContext::new(bounds.clone(), storage.clone());
+    let mut context = cg::GenerationContext::new(owners.bounds.clone(), owners.storage.clone());
     upstream
         .generate(
             &mut context,

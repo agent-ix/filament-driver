@@ -135,7 +135,6 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     source.subject(),
                     &requirements,
                     requested,
-                    cancel,
                     &bounds,
                     &storage,
                 )?;
@@ -783,10 +782,10 @@ fn select_source_generate_items(
     subject: &SubjectSelection,
     requirement_map: &RequirementMap,
     requested: &[GenerateRequestItem],
-    cancel: &Cancel,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<PreparedPackageItems, GenerateSettlement> {
+    let cancel = bounds.cancel();
     let rows = GeneratePackageRequirementRows::new(&checked, bounds, storage);
     let mut identities = None;
     let mut items: Vec<_> = std::iter::repeat_with(|| None)
@@ -1005,7 +1004,9 @@ fn package_item_stopped_settlement(
     item: &GenerateRequestItem,
 ) -> GenerateSettlement {
     if let GeneratePackageItemError::Stopped(record) = &error {
-        return driver_refusal_settlement(DriverRefusal::PackageItemStopped(record.clone()));
+        return driver_refusal_settlement(DriverRefusal::PackageItemStopped(Box::new(
+            record.clone(),
+        )));
     }
     let stop = match &error {
         GeneratePackageItemError::NativeJoin { failure, .. } => failure.stop(),
@@ -1726,7 +1727,8 @@ mod generation_error_tests {
             fairness_kinds: None,
             wire: None,
         };
-        let registry = build_registry(&[provider.clone()]).expect("the Kani registry admits");
+        let registry =
+            build_registry(std::slice::from_ref(&provider)).expect("the Kani registry admits");
         let packages = fsl_model_intake::ModelPackageInput::new();
         let driven = crate::drive::drive(
             &FslCg,

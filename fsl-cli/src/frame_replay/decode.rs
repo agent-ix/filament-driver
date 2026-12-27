@@ -227,7 +227,7 @@ pub(crate) fn target(
     let segments = object
         .split('.')
         .map(|part| {
-            Identifier::construct(part.to_owned(), &bounds, &storage)
+            Identifier::construct(part.to_owned(), bounds, storage)
                 .map_err(IntakeError::BoundedStop)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -235,8 +235,8 @@ pub(crate) fn target(
         .map_err(|_| invalid(&path(&at, "object"), "empty qualified name"))?;
     let operation = Identifier::construct(
         text(member(frame, "operation", &at)?, &path(&at, "operation"))?.to_owned(),
-        &bounds,
-        &storage,
+        bounds,
+        storage,
     )
     .map_err(IntakeError::BoundedStop)?;
     Ok(ReplayTargetMembers::frame_operation(FrameOperation {
@@ -585,15 +585,13 @@ mod tests {
                 "value_occurrences": "0"
             })
         };
-        for member in ["unexpected"] {
-            let mut limits = zero();
-            limits[member] = serde_json::json!("0");
-            let expected = format!("/envelope/value_limits/{member}");
-            assert!(matches!(
-                value_limits(&limits, "/envelope/value_limits"),
-                Err(IntakeError::Shape { pointer, .. }) if pointer == expected
-            ));
-        }
+        let mut limits = zero();
+        limits["unexpected"] = serde_json::json!("0");
+        let expected = "/envelope/value_limits/unexpected";
+        assert!(matches!(
+            value_limits(&limits, "/envelope/value_limits"),
+            Err(IntakeError::Shape { pointer, .. }) if pointer == expected
+        ));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use filament_driver::{
     monitor::MonitorPreparationLimits,
     monitor_refusal::{copy_monitor_locus, MonitorLocusCopyError},
 };
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::CancelCause;
 use ix_trace_rs::trace;
 
 #[path = "common/units.rs"]

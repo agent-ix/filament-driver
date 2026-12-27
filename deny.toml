@@ -10,6 +10,12 @@ allow = [
     "MIT-0",
     # `ar_archive_writer`, a build dependency of `stacker` (FSL and IR dependencies).
     "Apache-2.0 WITH LLVM-exception",
+    # `bindgen`, a build dependency of `libproc` (FSL command).
+    "BSD-3-Clause",
+    # `libloading`, reached through `bindgen`.
+    "ISC",
+    # `xxhash-rust`, reached through `olean-export` (FSL export).
+    "BSL-1.0",
     # The agent-ix crates this driver depends on (FSL, CG, IR, RT and their
     # first-party closure). This crate is AGPL-3.0-or-later too.
     "AGPL-3.0-or-later",

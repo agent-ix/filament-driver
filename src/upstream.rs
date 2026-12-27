@@ -15,14 +15,11 @@ use filament_contract_model::{
     read_checked_package_bounded, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2, ContractPackageV1,
 };
-use filament_exact::{Bounds, Cancel, StorageBudget};
+use filament_exact::{Bounds, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::SourceIdentity;
-use fsl_model_intake::ModelPackageInput;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::export::{BoundItem, ExportRefusal};
-use fsl_replay_base::limits::spine_limits::SpineLimits;
 use fsl_replay_engine::spine::{check, package};
 use fsl_replay_spine::spine::{
     parse, refusal_or_fault, select, AdmittedModels, CheckedUnit, DependencyInput, EmittedUnit,
@@ -33,7 +30,7 @@ use fsl_route::Candidate;
 use fsl_semantics_check::check::RequirementMap;
 use ix_trace_rs::implements;
 
-use crate::{DriverFault, DriverRefusal};
+use crate::{CompileInput, DriverFault, DriverRefusal};
 
 #[derive(Clone, Copy, Debug)]
 enum LifecycleOperation {
@@ -93,17 +90,11 @@ pub trait Upstream {
     /// S1 to S4 and the E4 emitter, composed from FSL's typed lifecycle
     /// operations. The driver supplies no libraries (ADR-015 D-1): it does
     /// not yet support compiling a unit's `import`s against caller-supplied
-    /// library source. `cancel` is the caller's handle and is passed unchanged
-    /// to each FSL lifecycle call.
+    /// library source. `input.cancel` is the caller's handle and is passed
+    /// unchanged to each FSL lifecycle call.
     fn compile(
         &self,
-        source: SourceIdentity,
-        path: &str,
-        bytes: &[u8],
-        package_name: &str,
-        packages: &ModelPackageInput,
-        limits: SpineLimits,
-        cancel: &Cancel,
+        input: &CompileInput<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal>;
@@ -167,38 +158,32 @@ impl FslCg {
     /// E4 with a stage-entry observer: `on_stage_entry` runs immediately before each lifecycle
     /// function (parse, select, check, package) with the stage it is about to run, so a caller
     /// can act, for example cancel, exactly at a stage boundary.
-    #[allow(clippy::too_many_arguments)]
     pub fn compile_observed(
         &self,
-        source: SourceIdentity,
-        path: &str,
-        bytes: &[u8],
-        package_name: &str,
-        packages: &ModelPackageInput,
-        limits: SpineLimits,
-        cancel: &Cancel,
-        owner: (&Bounds, &StorageBudget),
+        input: &CompileInput<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         on_stage_entry: &mut dyn FnMut(SpineStage),
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
-        let (bounds, storage) = owner;
+        let (limits, cancel) = (input.limits, &input.cancel);
         let request = ParseRequest {
-            source: &source,
-            path,
-            bytes,
+            source: &input.source,
+            path: input.path,
+            bytes: input.bytes,
         };
         on_stage_entry(SpineStage::Source);
         let parsed = parse(&request, limits.source, cancel)
             .map_err(|failure| driver_refusal(failure, LifecycleOperation::Parse))?
             .into_value();
         on_stage_entry(SpineStage::Intake);
-        let models = select(&parsed, packages, limits.model, bounds, storage)
+        let models = select(&parsed, input.packages, limits.model, bounds, storage)
             .map_err(|failure| driver_refusal(failure, LifecycleOperation::Select))?
             .into_value();
         on_stage_entry(SpineStage::Check);
         let checked = check(
             &parsed,
             fsl_replay_spine::spine::UnitCheckOptions::new(
-                package_name.to_owned(),
+                input.package_name.to_owned(),
                 &models,
                 &DependencyInput::default(),
                 limits,
@@ -231,27 +216,11 @@ impl Upstream for FslCg {
     }
     fn compile(
         &self,
-        source: SourceIdentity,
-        path: &str,
-        bytes: &[u8],
-        package_name: &str,
-        packages: &ModelPackageInput,
-        limits: SpineLimits,
-        cancel: &Cancel,
+        input: &CompileInput<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
-        self.compile_observed(
-            source,
-            path,
-            bytes,
-            package_name,
-            packages,
-            limits,
-            cancel,
-            (bounds, storage),
-            &mut |_| {},
-        )
+        self.compile_observed(input, bounds, storage, &mut |_| {})
     }
 
     fn read_package(
@@ -323,27 +292,11 @@ impl Upstream for NativeRouteFslCg {
     }
     fn compile(
         &self,
-        source: SourceIdentity,
-        path: &str,
-        bytes: &[u8],
-        package_name: &str,
-        packages: &ModelPackageInput,
-        limits: SpineLimits,
-        cancel: &Cancel,
+        input: &CompileInput<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
-        FslCg.compile(
-            source,
-            path,
-            bytes,
-            package_name,
-            packages,
-            limits,
-            cancel,
-            bounds,
-            storage,
-        )
+        FslCg.compile(input, bounds, storage)
     }
     fn read_package(
         &self,

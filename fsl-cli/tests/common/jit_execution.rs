@@ -247,54 +247,53 @@ fn aot_toolchain_option_stops_before_inputs_and_providers() {
 #[test]
 fn run_jit_limit_overrides() {
     for configured in [false, true] {
-        for (setting, bound, raised, other, cause) in [(
+        let (setting, bound, raised, other, cause) = (
             "prepare.code_bytes",
             1,
             67108864,
             "s1.nodes=50000",
             "input-bytes-exceeded",
-        )] {
-            let directory = tempfile::tempdir().unwrap();
-            let root = directory.path();
-            write_input(root, &fixture(root, configured));
-            let limited = format!("{setting}={bound}");
-            let (refusal, _) = run_before_providers(
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        write_input(root, &fixture(root, configured));
+        let limited = format!("{setting}={bound}");
+        let (refusal, _) = run_before_providers(
+            root,
+            configured,
+            &["--engine", "interpreter", "--limit", &limited],
+            20,
+        );
+        let diagnostic = &refusal["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "invalid-request", "{refusal}");
+        assert!(
+            diagnostic["message"].as_str().unwrap().contains(setting),
+            "{refusal}"
+        );
+        let invoke = |operand: &str, exit| {
+            run(
                 root,
                 configured,
-                &["--engine", "interpreter", "--limit", &limited],
-                20,
-            );
-            let diagnostic = &refusal["diagnostics"][0];
-            assert_eq!(diagnostic["code"], "invalid-request", "{refusal}");
-            assert!(
-                diagnostic["message"].as_str().unwrap().contains(setting),
-                "{refusal}"
-            );
-            let invoke = |operand: &str, exit| {
-                run(
-                    root,
-                    configured,
-                    &["--engine", "jit", "--limit", operand, "--limit", other],
-                    exit,
-                )
-                .0
-            };
-            let incomplete = invoke(&limited, 22);
-            assert_eq!(incomplete["category"], "incomplete", "{incomplete}");
-            assert_eq!(incomplete.get("result"), Some(&Value::Null), "{incomplete}");
-            let diagnostic = &incomplete["diagnostics"][0];
-            assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{incomplete}");
-            assert_eq!(diagnostic["cause"], cause, "{incomplete}");
-            assert_eq!(diagnostic.get("locus"), Some(&Value::Null), "{incomplete}");
-            let details = &diagnostic["details"];
-            assert_eq!(details["kind"], cause);
-            assert_eq!(details["setting"], setting);
-            assert_eq!(details["bound"], bound.to_string());
-            assert!(details["actual"].as_str().unwrap().parse::<u64>().unwrap() > bound);
-            assert!(!root.join("sent").exists());
-            success(&invoke(&format!("{setting}={raised}"), 0), true);
-            assert_eq!(root.join("sent").is_file(), configured);
-        }
+                &["--engine", "jit", "--limit", operand, "--limit", other],
+                exit,
+            )
+            .0
+        };
+        let incomplete = invoke(&limited, 22);
+        assert_eq!(incomplete["category"], "incomplete", "{incomplete}");
+        assert_eq!(incomplete.get("result"), Some(&Value::Null), "{incomplete}");
+        let diagnostic = &incomplete["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{incomplete}");
+        assert_eq!(diagnostic["cause"], cause, "{incomplete}");
+        assert_eq!(diagnostic.get("locus"), Some(&Value::Null), "{incomplete}");
+        let details = &diagnostic["details"];
+        assert_eq!(details["kind"], cause);
+        assert_eq!(details["setting"], setting);
+        assert_eq!(details["bound"], bound.to_string());
+        assert!(details["actual"].as_str().unwrap().parse::<u64>().unwrap() > bound);
+        assert!(!root.join("sent").exists());
+        success(&invoke(&format!("{setting}={raised}"), 0), true);
+        assert_eq!(root.join("sent").is_file(), configured);
     }
 }
 

@@ -557,7 +557,7 @@ fn check_markdown_limit_message_carries_no_debug() {
         integer_division: None,
     };
     let owner = units::RequestOwner::generous();
-    let mut context = fsl_replay_spine::route::route_ctx_with_owner(
+    let context = fsl_replay_spine::route::route_ctx_with_owner(
         &owner.bounds,
         owner.storage.clone(),
         &owner.cancel,
@@ -565,7 +565,7 @@ fn check_markdown_limit_message_carries_no_debug() {
     let Err(failure) = check_native_fences::<fsl_package_write::UseEmissionBudget>(
         &request,
         CheckLimits::default(),
-        &mut context,
+        &context,
     ) else {
         panic!("the extraction line limit refuses the document");
     };

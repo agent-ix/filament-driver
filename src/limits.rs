@@ -603,15 +603,13 @@ mod tests {
     #[trace("FR-003-AC-9")]
     #[test]
     fn unknown_limit_setting_is_rejected() {
-        for setting in ["accounting.unknown=1"] {
-            assert!(matches!(
-                LimitOverrides::parse(&[setting.to_owned()]),
-                Err(UsageRefusal {
-                    cause: UsageCause::UnknownSetting,
-                    ..
-                })
-            ));
-        }
+        assert!(matches!(
+            LimitOverrides::parse(&["accounting.unknown=1".to_owned()]),
+            Err(UsageRefusal {
+                cause: UsageCause::UnknownSetting,
+                ..
+            })
+        ));
     }
 
     /// Trace: FR-003-AC-1, typed defaults are inherited when no override is supplied.
