@@ -125,6 +125,7 @@ fn limit_value(value: &str) -> Result<u64, &'static str> {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProviderConfig {
     pub format: String,
+    #[serde(deserialize_with = "provider_entries")]
     pub providers: Vec<ProviderEntry>,
     #[serde(default, deserialize_with = "linked_selection")]
     pub linked_smt: Option<LinkedSmtConfig>,
@@ -139,28 +140,43 @@ pub(crate) struct LinkedSmtConfig {
     pub z3_path: Option<PathBuf>,
 }
 
-fn linked_selection<'de, D>(deserializer: D) -> Result<Option<LinkedSmtConfig>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct SelectionVisitor;
+/// Keep Serde's object field handling while refusing its positional struct input.
+struct Object<T>(T);
 
-    impl<'de> serde::de::Visitor<'de> for SelectionVisitor {
-        type Value = LinkedSmtConfig;
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor<T>(std::marker::PhantomData<T>);
 
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a linked SMT selection object")
+        impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for ObjectVisitor<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a configuration object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<Object<T>, A::Error> {
+                T::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(Object)
+            }
         }
 
-        fn visit_map<A: serde::de::MapAccess<'de>>(
-            self,
-            map: A,
-        ) -> Result<LinkedSmtConfig, A::Error> {
-            LinkedSmtConfig::deserialize(serde::de::value::MapAccessDeserializer::new(map))
-        }
+        deserializer.deserialize_map(ObjectVisitor(std::marker::PhantomData))
     }
+}
 
-    deserializer.deserialize_map(SelectionVisitor).map(Some)
+fn linked_selection<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<LinkedSmtConfig>, D::Error> {
+    Object::<LinkedSmtConfig>::deserialize(deserializer).map(|Object(selection)| Some(selection))
+}
+
+fn provider_entries<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ProviderEntry>, D::Error> {
+    let entries = Vec::<Object<ProviderEntry>>::deserialize(deserializer)?;
+    Ok(entries.into_iter().map(|Object(entry)| entry).collect())
 }
 
 /// Deserialize an optional member as its concrete type whenever it is present.
@@ -237,7 +253,7 @@ pub(crate) fn load(
         source,
     })?;
     let mut deserializer = serde_json::Deserializer::from_str(&contents);
-    let mut config: ProviderConfig =
+    let Object(mut config): Object<ProviderConfig> =
         serde_path_to_error::deserialize(&mut deserializer).map_err(|error| {
             ProviderConfigError::Json {
                 path: display_path.clone(),
@@ -488,6 +504,42 @@ mod tests {
                 z3_path: None,
             }),
         );
+    }
+
+    #[trace("FR-006-AC-24", "FSpec-FR-561-AC-2")]
+    #[test]
+    fn provider_config_rejects_positional_objects_and_retains_member_errors() {
+        let directory = tempfile::tempdir().expect("create isolated config directory");
+        let path = directory.path().join("config.json");
+        for (document, expected) in [
+            (
+                r#"["filament.provider-config/v1",[]]"#,
+                "configuration object",
+            ),
+            (
+                r#"{"format":"filament.provider-config/v1","providers":[["plugin",[]]]}"#,
+                "providers[0]",
+            ),
+            (
+                r#"{"format":"filament.provider-config/v1","providers":[],"providers":[]}"#,
+                "duplicate field `providers`",
+            ),
+            (
+                r#"{"format":"filament.provider-config/v1","providers":[{"path":"plugin","path":"other"}]}"#,
+                "duplicate field `path`",
+            ),
+            (
+                r#"{"format":"filament.provider-config/v1","providers":[{"path":"plugin","extra":true}]}"#,
+                "unknown field `extra`",
+            ),
+        ] {
+            fs::write(&path, document).expect("write malformed provider configuration");
+            let error = load(&path, Operation::Analyze)
+                .expect_err("refuse the malformed provider configuration")
+                .to_string();
+            assert!(error.contains(&path.display().to_string()), "{error}");
+            assert!(error.contains(expected), "{document}: {error}");
+        }
     }
 
     fn take_limits(values: &[&str]) -> Result<ProviderArguments, OptionRefusal> {
