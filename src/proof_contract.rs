@@ -166,11 +166,13 @@ impl<'a> Live<'a, Prepared<'a>> {
     ) -> Result<Live<'a, Emitted<'a>>, TransitionRefusal<'a>> {
         let active = self.active()?;
         if scope.iter().any(|member| {
-            artifacts
+            let mut primary = artifacts
                 .iter()
-                .filter(|artifact| artifact.path == member.artifact)
-                .count()
-                != 1
+                .filter(|artifact| artifact.path == member.artifact);
+            !primary
+                .next()
+                .is_some_and(|artifact| artifact.contents == member.artifact_source)
+                || primary.next().is_some()
                 || member.contracts.iter().any(|contract| {
                     let mut matches = artifacts
                         .iter()
@@ -255,6 +257,7 @@ impl<'a> Live<'a, Running<'a>> {
             &mut LinkedInvocation<'a>,
             &[Artifact],
             &[cg::PreparedMember<'a>],
+            &'a cg::ProofBudget,
         )
             -> Result<(Event<'a>, Vec<LinkedMemberReport>), TransitionRefusal<'a>>,
     ) -> Result<Live<'a, Classified<'a>>, TransitionRefusal<'a>> {
@@ -287,7 +290,7 @@ impl<'a> Live<'a, Running<'a>> {
                 }));
             }
         };
-        let (event, proofs) = execute(&mut invocation, artifacts, &members)?;
+        let result = execute(&mut invocation, artifacts, &members, budget);
         if let Err(stop) = budget.poll() {
             return Err(TransitionRefusal::Stop(Live {
                 index,
@@ -296,6 +299,7 @@ impl<'a> Live<'a, Running<'a>> {
                 phase: Stopping(stop),
             }));
         }
+        let (event, proofs) = result?;
         match &event {
             Event::Kani(reports)
                 if backend.as_str() == "kani" && complete_reports(reports, required) => {}
