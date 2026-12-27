@@ -61,6 +61,14 @@ fn descendant(ready: &str, leaked: &str) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    if let Ok(path) = std::env::current_exe() {
+        if matches!(
+            path.file_stem().and_then(std::ffi::OsStr::to_str),
+            Some("cvc5-sentinel" | "z3-sentinel")
+        ) {
+            return std::fs::write(path.with_extension("started"), b"started");
+        }
+    }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if let [kind, ready, leaked] = arguments.as_slice() {
         if kind == "descendant" {

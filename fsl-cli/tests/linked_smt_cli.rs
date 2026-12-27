@@ -33,11 +33,18 @@ fn analyze(request: &str, cvc5: &Path, z3: Option<&Path>) -> (Option<i32>, Value
         .to_string(),
     )
     .expect("write the named provider configuration");
-    let output = Command::new(FSL)
+    invoke_analyze(request, Some(&path))
+}
+
+fn invoke_analyze(request: &str, config: Option<&Path>) -> (Option<i32>, Value) {
+    let mut command = Command::new(FSL);
+    command
         .arg("analyze")
-        .arg(Path::new(FIXTURES).join(request))
-        .arg("--provider-config")
-        .arg(path)
+        .arg(Path::new(FIXTURES).join(request));
+    if let Some(path) = config {
+        command.arg("--provider-config").arg(path);
+    }
+    let output = command
         .args(["--format", "json"])
         .output()
         .expect("run public analyze");
@@ -50,15 +57,8 @@ fn analyze(request: &str, cvc5: &Path, z3: Option<&Path>) -> (Option<i32>, Value
 #[test]
 fn linked_smt_requests_remain_unregistered_without_configuration() {
     for request in ["analyze-smt-bounded.json", "analyze-smt-unlimited.json"] {
-        let output = Command::new(FSL)
-            .arg("analyze")
-            .arg(Path::new(FIXTURES).join(request))
-            .args(["--format", "json"])
-            .output()
-            .expect("analyze without provider configuration");
-        let outcome: Value = serde_json::from_slice(&output.stdout)
-            .unwrap_or_else(|error| panic!("{request}: {error}: {output:?}"));
-        assert_eq!(output.status.code(), Some(20), "{request}: {outcome}");
+        let (code, outcome) = invoke_analyze(request, None);
+        assert_eq!(code, Some(20), "{request}: {outcome}");
         let items = outcome["items"]
             .as_array()
             .expect("per-item backend refusals");
@@ -135,6 +135,13 @@ fn linked_smt_checks_unlimited_integer_invariant_and_replays_refutation() {
         .as_str()
         .unwrap_or_else(|| panic!("a replay target for the Positive declaration: {refuted}"));
     assert!(target.ends_with("Positive"), "{target}");
+    let (_, original) = invoke_analyze("analyze-smt-unlimited.json", None);
+    let original_claim = &original["items"][1]["request"]["claim"];
+    assert!(
+        original_claim["node"].is_object() && original_claim["occurrence"].is_object(),
+        "{original}"
+    );
+    assert_eq!(&refuted["request"]["claim"], original_claim, "{refuted}");
 
     let (code, primary_only) = analyze("analyze-smt-unlimited.json", &cvc5, None);
     assert_eq!(code, Some(10), "{primary_only}");

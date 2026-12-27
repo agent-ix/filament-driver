@@ -1994,7 +1994,39 @@ fn analyze_with_config(request: &AnalyzeRequest, config: &std::path::Path) -> Ou
         .expect("run fsl analyze --provider-config")
 }
 
-#[trace("TC-051", "FR-005-AC-26", "FR-006-AC-5")]
+fn solver_sentinels(directory: &std::path::Path) -> [std::path::PathBuf; 2] {
+    std::fs::create_dir(directory).expect("separate provider config directory");
+    ["cvc5-sentinel", "z3-sentinel"].map(|stem| {
+        let path = directory.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX));
+        std::fs::copy(test_provider_path::executable(), &path).expect("install Rust test sentinel");
+        path
+    })
+}
+
+fn write_relative_solver_config(
+    path: &std::path::Path,
+    solvers: &[std::path::PathBuf; 2],
+    plugins: serde_json::Value,
+) {
+    let directory = path.parent().expect("config directory");
+    let [cvc5, z3] = solvers.each_ref().map(|solver| {
+        solver
+            .strip_prefix(directory)
+            .expect("solver relative to config file")
+    });
+    std::fs::write(
+        path,
+        serde_json::json!({
+            "format": "filament.provider-config/v1",
+            "providers": plugins,
+            "linked_smt": {"cvc5_path": cvc5, "z3_path": z3},
+        })
+        .to_string(),
+    )
+    .expect("write named provider configuration");
+}
+
+#[trace("TC-028", "TC-051", "FR-005-AC-26", "FR-006-AC-5", "FR-006-AC-36")]
 #[test]
 fn linked_smt_retains_the_engine_manifest_in_a_mixed_provider_request() {
     let request = AnalyzeRequest::new(
@@ -2005,17 +2037,36 @@ fn linked_smt_retains_the_engine_manifest_in_a_mixed_provider_request() {
     .with_file("/request/program/source/file", "even.fsl", &even_program());
     let request_log = request.directory.0.join("request.json");
     let log_path = request_log.to_str().expect("provider request log path");
-    let config_path = provider_config(
-        &request,
-        &[PROVIDER_BACKEND, "unbounded", "proved", log_path],
-    );
-    let mut config: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&config_path).expect("read the plugin selection"))
-            .expect("provider configuration JSON");
-    config["linked_smt"] = serde_json::json!({"cvc5_path": "no-cvc5"});
-    std::fs::write(&config_path, config.to_string())
-        .expect("write the mixed provider configuration");
-    let output = analyze_with_config(&request, &config_path);
+    let config_dir = request.directory.0.join("providers");
+    let config_path = config_dir.join("providers.json");
+    let solvers = solver_sentinels(&config_dir);
+    let run_plugin = |result| {
+        write_relative_solver_config(
+            &config_path,
+            &solvers,
+            serde_json::json!([{
+                "path": test_provider_path::executable(),
+                "arguments": [PROVIDER_BACKEND, "unbounded", result, log_path],
+            }]),
+        );
+        Command::new(FSL)
+            .current_dir(&request.directory.0)
+            .arg("analyze")
+            .arg(request.path())
+            .arg("--provider-config")
+            .arg(&config_path)
+            .args([
+                "--provider-limit",
+                "deadline_ms=5000",
+                "--provider-limit",
+                "max_frame_bytes=1048576",
+                "--format",
+                "json",
+            ])
+            .output()
+            .expect("run mixed analyze")
+    };
+    let output = run_plugin("proved");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let wire: serde_json::Value =
         serde_json::from_slice(&std::fs::read(request_log).expect("the selected plugin ran"))
@@ -2030,8 +2081,9 @@ fn linked_smt_retains_the_engine_manifest_in_a_mixed_provider_request() {
     let [entry] = linked_entries.as_slice() else {
         panic!("the snapshot has exactly one linked SMT entry: {wire}");
     };
-    let (_, engine) = filament_driver::linked_smt_engine(request.directory.0.join("no-cvc5"), None)
-        .expect("construct linked SMT without probing the absent executable");
+    let [cvc5, z3] = solvers.each_ref();
+    let (_, engine) = filament_driver::linked_smt_engine(cvc5.clone(), Some(z3.clone()))
+        .expect("construct linked SMT without probing the configured executables");
     assert_eq!(*entry, &engine.manifest_wire(), "{wire}");
     assert_eq!(entry["tool"]["name"], "filament-contract-codegen", "{wire}");
     assert!(entry["obligation_forms"].is_array(), "{wire}");
@@ -2045,6 +2097,21 @@ fn linked_smt_retains_the_engine_manifest_in_a_mixed_provider_request() {
         manifest.iter().all(|entry| entry["backend"] != "z3"),
         "{wire}"
     );
+    assert_eq!(wire["request"]["deadline_ms"], 5000, "{wire}");
+
+    let overflow = run_plugin("frame-overflow");
+    let outcome: serde_json::Value = serde_json::from_slice(&overflow.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {overflow:?}"));
+    assert_eq!(
+        outcome["items"][0]["record"]["cause"],
+        serde_json::json!({
+            "kind": "tool-failure", "defect": "frame-length", "limit": 1048576, "value": 1048577,
+        }),
+        "{outcome}"
+    );
+    for solver in solvers {
+        assert!(!solver.with_extension("started").exists(), "{solver:?}");
+    }
 }
 
 #[trace("TC-051", "FR-005-AC-26", "FSpec-FR-349-AC-2")]
@@ -2063,17 +2130,10 @@ fn linked_smt_refuses_an_infinite_liveness_formula_before_probing() {
             "eventually holds(c.value = 3)",
         ),
     );
-    let config = request.directory.0.join("providers.json");
-    std::fs::write(
-        &config,
-        serde_json::json!({
-            "format": "filament.provider-config/v1",
-            "providers": [],
-            "linked_smt": {"cvc5_path": "no-cvc5"},
-        })
-        .to_string(),
-    )
-    .expect("configure an absent solver to distinguish refusal from probing");
+    let config_dir = request.directory.0.join("providers");
+    let config = config_dir.join("providers.json");
+    let solvers = solver_sentinels(&config_dir);
+    write_relative_solver_config(&config, &solvers, serde_json::json!([]));
     let output = analyze_with_config(&request, &config);
     let outcome: serde_json::Value = serde_json::from_slice(&output.stdout).expect("typed outcome");
     assert_eq!(output.status.code(), Some(21), "{outcome}");
@@ -2086,6 +2146,15 @@ fn linked_smt_refuses_an_infinite_liveness_formula_before_probing() {
         diagnostic["cause"], "unsupported-requested-capability",
         "{outcome}"
     );
+    assert!(
+        diagnostic["details"]["form"]
+            .as_str()
+            .is_some_and(|form| form.contains("liveness")),
+        "the warning identifies the refused form: {diagnostic}"
+    );
+    for solver in solvers {
+        assert!(!solver.with_extension("started").exists(), "{solver:?}");
+    }
 }
 
 /// A valid plugin decline retains its native code through settlement.
