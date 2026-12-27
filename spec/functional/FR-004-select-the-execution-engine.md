@@ -126,7 +126,7 @@ document to FSL's existing snapshot admission.
   plain and provider-enabled runs, including calls carrying requirements.
 - The CLI SHALL accept `prepare.code_bytes` for JIT calls and pass its value
   to FSL. The CLI SHALL accept `prepare.code_bytes` and
-  `prepare.compile_work_units` for linked AOT and pass their exact settings
+  `prepare.compile_steps` for linked AOT and pass their exact settings
   to FSL. An interpreter selection refuses preparation settings.
 - When Linux or macOS delivers SIGINT or SIGTERM during function execution,
   the CLI SHALL cancel the request owner once, preserve the first cancellation
@@ -159,7 +159,7 @@ document to FSL's existing snapshot admission.
 | FR-004-AC-12 | On both run paths, exhausting the JIT preparation size limit reports FSL's typed bounded stop as `stage_limit_exceeded` (22), with its setting and bound. Raising that limit permits the call. Interpreter calls refuse the setting (20). | Test (TC-011) |
 | FR-004-AC-13 | During interpreter or JIT execution on either run path, SIGTERM gives one incomplete outcome (22) with `cancelled/requested`, null last stage and no result. A prior deadline retains `cancelled/deadline`. During settlement, SIGINT or SIGTERM preserves the completed function result, marks an open requirement incomplete with `cancelled/requested` and exits 22 after provider cleanup. | Test (TC-011, TC-028) |
 | FR-004-AC-14 | Linked AOT with one valid descriptor resolves both path bases as specified and passes the same toolchain and both caller preparation limits to FSL. Missing or repeated options, an unreadable descriptor, unknown or duplicate descriptor members, and a toolchain option on interpreter or JIT each refuse with exit 20 before run input or provider startup. Unlinked AOT returns exit 21 without inspecting an otherwise syntactically valid named descriptor. A host-incompatible target returns FSL's typed preparation failure with no engine substitution. | Test (TC-011) |
-| FR-004-AC-15 | A linked AOT run independently exhausts `prepare.compile_work_units` during actual translation and `prepare.code_bytes` during actual preparation. Each run returns the typed `stage_limit_exceeded` stop (22) with the exact setting, bound and needed count or byte size, and invokes no alternate engine. A repeat that raises only the reached limit to the required amount returns the expected evaluation. | Test (TC-011) |
+| FR-004-AC-15 | A linked AOT run independently exhausts `prepare.compile_steps` during actual translation and `prepare.code_bytes` during actual preparation. Each run returns the typed `stage_limit_exceeded` stop (22) with the exact setting, bound and needed count or byte size, and invokes no alternate engine. A repeat that raises only the reached limit to the required amount returns the expected evaluation. | Test (TC-011) |
 
 ## Dependencies
 

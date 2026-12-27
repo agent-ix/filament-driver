@@ -1083,6 +1083,7 @@ fn request_override_maps(overrides: &LimitOverrides) -> BTreeMap<Setting, u64> {
 
 impl RunOptions {
     #[implements("FR-004-AC-1", "FR-004-AC-2", "FR-004-AC-12")]
+    #[implements("FR-004-AC-14")]
     #[implements("FR-002-AC-31")]
     #[implements("FR-002-AC-45")]
     fn from_scanned(scanned: &Scanned) -> Result<Self, OptionRefusal> {
@@ -1108,6 +1109,11 @@ impl RunOptions {
             }
             None => ExecutionEngine::default(),
         };
+        // The unlinked AOT backend is refused by FSL preflight before any
+        // descriptor or request I/O. Other engines refuse the option here.
+        if engine != ExecutionEngine::Aot && scanned.has(options::AOT_TOOLCHAIN) {
+            return Err(format!("{} requires --engine aot", options::AOT_TOOLCHAIN).into());
+        }
         let clocks = scanned.value(options::CLOCKS).map(PathBuf::from);
         let stop_at_step = scanned
             .value(options::STOP_AT_STEP)
