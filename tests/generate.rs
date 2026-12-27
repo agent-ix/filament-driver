@@ -406,17 +406,17 @@ fn a_boolean_function_claim_writes_a_kani_harness_from_source_and_package() {
     let occurrence = expected
         .render(&owner.bounds, &owner.storage)
         .expect("the checked claim occurrence has a wire identity");
+    let node = expected
+        .node()
+        .to_identity_text(&owner.bounds, &owner.storage)
+        .expect("the checked node has a canonical text identity");
     for artifact in artifacts {
         let source_map = artifact["source_map"]
             .as_array()
             .expect("artifact source map");
         assert!(!source_map.is_empty(), "{artifact}");
         for range in source_map {
-            assert_eq!(
-                range["node"],
-                bounded_node_text(expected.node()),
-                "{artifact}"
-            );
+            assert_eq!(range["node"], node.as_str(), "{artifact}");
             assert_eq!(range["occurrence"], occurrence, "{artifact}");
         }
     }
