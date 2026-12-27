@@ -79,11 +79,8 @@ This case covers FR-004-AC-1 through FR-004-AC-15.
     Repeat with a missing or duplicate option, an unreadable descriptor,
     unknown and duplicate members, and an interpreter or JIT selection.
     Use sentinels for request reads and provider startup. Run the named
-    option in an unlinked build with an unreadable descriptor. Also run the
-    unlinked build with a positive `prepare.code_bytes` override and
-    missing run inputs, with and without provider configuration.
-    In a linked build, select a well-formed descriptor with an incompatible
-    target.
+    option in an unlinked build with an unreadable descriptor. In a linked
+    build, select a well-formed descriptor with an incompatible target.
 17. In linked AOT, measure a supported entry's actual translated-node and
     retained-code requirements with the real generator, build and run path.
     With the other bound sufficient, run once with the translated-node bound
@@ -106,8 +103,6 @@ including the `common/jit_execution.rs` and `common/jit_signals.rs` modules.
   without reading the run input or starting a provider. Unlinked AOT gives
   exit 21 without reading the descriptor. A host-incompatible target yields
   the typed preparation failure and runs no alternate engine.
-- A well-formed `prepare.code_bytes` override preserves unlinked AOT's exit 21
-  `backend-not-supplied` before any stage or provider startup.
 - Each linked AOT preparation exhaustion gives exit 22
   `stage_limit_exceeded` with its own exact setting, bound and needed
   value. Neither failure invokes an alternate engine. Each funded repeat

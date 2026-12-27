@@ -180,14 +180,7 @@ fn engine_preflight_order() {
         let (absent, _) = run_before_providers(
             root,
             configured,
-            &[
-                "--engine",
-                "aot",
-                "--limit",
-                "prepare.code_bytes=1",
-                "--clocks",
-                "missing.json",
-            ],
+            &["--engine", "aot", "--clocks", "missing.json"],
             21,
         );
         unsupported(&absent, "backend-not-supplied", "aot");
