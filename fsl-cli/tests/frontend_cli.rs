@@ -5717,13 +5717,14 @@ fn hybrid_process_refuses_nontrusted_plugin_certification() {
 
 const REVIEW_MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
     domain \"example/review\";\n\
-    enum Status { Planned, Ready, Blocked, InReview }\n\
+    enum Status { Planned, Blocked, InReview }\n\
     enum Image { First, Second }\n\
     object Incident identity (id) {\n\
       id: Int[0, 9];\n\
       status: Status;\n\
+      reviewed: Boolean;\n\
       operation to_blocked(): Boolean modifies self.status;\n\
-      operation retest(image: Image, passes: Boolean): Boolean modifies self.status;\n\
+      operation retest(image: Image, passes: Boolean): Boolean modifies self.status, self.reviewed;\n\
     }\n\
     population changes: Incident;\n";
 
@@ -5734,7 +5735,7 @@ const REVIEW_PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";\n\
     pre CanBlock using values on R::Incident::to_blocked { self.status = R::Status::Planned }\n\
     post Blocks using values on R::Incident::to_blocked { self.status = R::Status::Blocked }\n\
     pre CanReview using values on R::Incident::retest { self.status = R::Status::Blocked and image = R::Image::First and passes }\n\
-    post Reviews using values on R::Incident::retest { self.status = R::Status::InReview }\n\
+    post Reviews using values on R::Incident::retest { self.status = R::Status::InReview and self.reviewed }\n\
     temporal NeverInReview using paths over (c: R::Incident) clock \"model-steps\" on origin {\n\
       always holds(c.status != R::Status::InReview)\n\
     }\n";
@@ -5751,12 +5752,16 @@ const REVIEW_START: &str = r#"{
     "objects": [{
       "key": "incident",
       "type": "ix://example/review/Incident",
-      "fields": {"id": {"integer": "1"}, "status": {"variant": {"type": "ix://example/review/Status", "case": "Planned"}}}
+      "fields": {
+        "id": {"integer": "1"},
+        "reviewed": {"boolean": false},
+        "status": {"variant": {"type": "ix://example/review/Status", "case": "Planned"}}
+      }
     }]
   }]
 }"#;
 
-/// Prove text keeps counterexample step order and checked parameter names.
+/// Prove text prints the changed fields under each operation in replay order.
 #[trace("FR-865-AC-26", "FR-865-AC-27")]
 #[test]
 fn prove_text_of_a_refuted_claim_lists_the_counterexample_steps() {
@@ -5799,15 +5804,22 @@ fn assert_named_counterexample_steps(verb: &str) {
     let (_, steps) = text
         .split_once("counterexample:")
         .unwrap_or_else(|| panic!("{verb}: {text}"));
-    assert!(
-        steps.contains("Incident::retest(image = First, passes = true) on incident"),
+    let step_lines: Vec<_> = steps
+        .lines()
+        .skip(1)
+        .take_while(|line| line.starts_with("    "))
+        .collect();
+    assert_eq!(
+        step_lines,
+        [
+            "    step 1: Incident::to_blocked() on incident",
+            "      incident.id = 1",
+            "      incident.reviewed = false",
+            "      incident.status = Blocked",
+            "    step 2: Incident::retest(image = First, passes = true) on incident",
+            "      incident.reviewed = true",
+            "      incident.status = InReview",
+        ],
         "{verb}: {text}"
     );
-    let blocked = steps
-        .find("Blocked")
-        .unwrap_or_else(|| panic!("{verb}: {text}"));
-    let review = steps
-        .find("InReview")
-        .unwrap_or_else(|| panic!("{verb}: {text}"));
-    assert!(blocked < review, "{verb}: {text}");
 }
