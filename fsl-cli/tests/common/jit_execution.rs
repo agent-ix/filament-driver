@@ -204,6 +204,45 @@ fn engine_preflight_order() {
     }
 }
 
+#[trace("FR-004-AC-14")]
+#[test]
+fn aot_toolchain_option_stops_before_inputs_and_providers() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let toolchain = ["--aot-toolchain", "missing-toolchain.json"];
+
+    let (unlinked, _) = run_before_providers(
+        root,
+        true,
+        &[&["--engine", "aot"][..], &toolchain].concat(),
+        21,
+    );
+    unsupported(&unlinked, "backend-not-supplied", "aot");
+    assert_eq!(unlinked["last_stage"], Value::Null);
+
+    for engine in [None, Some("interpreter"), Some("jit"), Some("aot")] {
+        let mut arguments = Vec::new();
+        if let Some(engine) = engine {
+            arguments.extend(["--engine", engine]);
+        }
+        arguments.extend(toolchain);
+        if engine == Some("aot") {
+            arguments.extend(toolchain);
+        }
+        let (refusal, _) = run_before_providers(root, true, &arguments, 20);
+        assert_eq!(refusal["last_stage"], Value::Null, "{refusal}");
+        let diagnostic = &refusal["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "invalid-request", "{refusal}");
+        let message = diagnostic["message"].as_str().unwrap();
+        let expected = if engine == Some("aot") {
+            "--aot-toolchain may be supplied only once"
+        } else {
+            "--aot-toolchain requires --engine aot"
+        };
+        assert!(message.contains(expected), "{refusal}");
+    }
+}
+
 #[trace("FR-004-AC-12", "FR-003-AC-3")]
 #[test]
 fn run_jit_limit_overrides() {

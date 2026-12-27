@@ -55,6 +55,8 @@ pub const EVIDENCE: &str = "--evidence";
 pub const STOP_AT_STEP: &str = "--stop-at-step";
 /// `run --engine interpreter|aot|jit`.
 pub const ENGINE: &str = "--engine";
+/// `run --engine aot --aot-toolchain <path>` (FR-004-AC-14).
+pub const AOT_TOOLCHAIN: &str = "--aot-toolchain";
 /// `--provider-config <path>`.
 pub const PROVIDER_CONFIG: &str = "--provider-config";
 /// `--provider-limit name=value`.
@@ -330,6 +332,7 @@ fn build() -> Vec<VerbEntry> {
                 )
                 .repeated(),
                 OptionSpec::valued(ENGINE, "interpreter|aot|jit", "interpreter, aot, or jit"),
+                OptionSpec::valued(AOT_TOOLCHAIN, "<path> (AOT only)", PATH),
                 OptionSpec::valued(STOP_AT_STEP, "<N>", "a positive step number"),
                 provider_config(),
                 provider_limit(),
