@@ -31,6 +31,10 @@ pub(crate) struct MemberReport<'a, Report> {
 /// The original evidence owed to the FSL result owner.
 pub(crate) enum ReplayNeed<'a> {
     Inputs(&'a [NamedInput]),
+    Contract {
+        proof: &'a fsl_package::ContractProof<'a>,
+        inputs: &'a [NamedInput],
+    },
     Invoke {
         source: &'a cg::UserSourceSnapshot,
         function: &'a cg::ResolvedProofFunction,
@@ -401,6 +405,10 @@ impl<'a> Live<'a, Confirming<'a>> {
     pub(crate) fn owed_evidence(&self) -> (&Event<'a>, ReplayNeed<'_>, &AdmittedProofScope<'a>) {
         let need = match self.phase.classified.members[self.phase.member].invocation() {
             cg::Invocation::InputsOnly => ReplayNeed::Inputs(self.phase.inputs),
+            cg::Invocation::Contract(proof) => ReplayNeed::Contract {
+                proof,
+                inputs: self.phase.inputs,
+            },
             cg::Invocation::Call {
                 source, resolved, ..
             } => ReplayNeed::Invoke {
