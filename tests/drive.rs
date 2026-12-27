@@ -1280,6 +1280,7 @@ fn export_partition_withholds_b_and_preserves_a_and_c_indices() {
                         source: Some("fixture".to_owned()),
                         peak_resident_bytes: Some(16),
                         enforcement_error: None,
+                        proof_ceiling: None,
                     },
                     symbolic_arguments: Vec::new(),
                     kind: None,

@@ -79,9 +79,9 @@ impl<'a> GenerateDriver<'a> {
 /// Driver-owned lowering and negotiation state for FSL generation callbacks.
 pub struct GeneratePreparedState {
     checked: Arc<CheckedPackageV2>,
+    source_emission: Option<fsl_replay_spine::spine::EmittedUnit>,
     lowered: Option<LoweredDriverRequest>,
     descriptors: Vec<cg::NegotiationDescriptor>,
-    items: Vec<RequirementItem>,
     request_indexes: Vec<usize>,
     /// A function claim carries its checked callable when it has a clause.
     function_claims: BTreeMap<usize, Option<CheckedNodeId>>,
@@ -100,6 +100,10 @@ struct PreparedPackageItems {
 impl GeneratePrepared for GeneratePreparedState {
     fn checked_package(&self) -> &CheckedPackageV2 {
         &self.checked
+    }
+
+    fn source_emission(&self) -> Option<&fsl_package_base::Emission> {
+        self.source_emission.as_ref().map(|unit| unit.emission())
     }
 }
 
@@ -122,33 +126,34 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let needs_monitor_digest = requested
             .iter()
             .any(|item| item.target == GenerateTarget::RuntimeMonitor && item.backend.is_none());
-        let (prepared, requirement_map, package_projection, monitor_digest) = match inputs {
-            GenerateAdmittedInputs::Source(source) => {
-                let (checked, requirements, emitted) =
-                    self.prepare_source(source, cancel, &bounds, &storage)?;
-                let digest = needs_monitor_digest
-                    .then(|| crate::monitor::emit::package_digest(emitted.package().bytes()));
-                let prepared = select_source_generate_items(
-                    self.registry,
-                    checked,
-                    emitted.emission(),
-                    source.subject(),
-                    &requirements,
-                    requested,
-                    cancel,
-                    &bounds,
-                    &storage,
-                )?;
-                (prepared, Some(requirements), None, digest)
-            }
-            GenerateAdmittedInputs::Package(package) => {
-                let prepared =
-                    self.prepare_package_items(package, requested, cancel, &bounds, &storage)?;
-                let digest = needs_monitor_digest
-                    .then(|| crate::monitor::emit::package_digest(package.package_bytes()));
-                (prepared, None, Some(package), digest)
-            }
-        };
+        let (prepared, source_emission, requirement_map, package_projection, monitor_digest) =
+            match inputs {
+                GenerateAdmittedInputs::Source(source) => {
+                    let (checked, requirements, emitted) =
+                        self.prepare_source(source, cancel, &bounds, &storage)?;
+                    let digest = needs_monitor_digest
+                        .then(|| crate::monitor::emit::package_digest(emitted.package().bytes()));
+                    let prepared = select_source_generate_items(
+                        self.registry,
+                        checked,
+                        emitted.emission(),
+                        source.subject(),
+                        &requirements,
+                        requested,
+                        cancel,
+                        &bounds,
+                        &storage,
+                    )?;
+                    (prepared, Some(emitted), Some(requirements), None, digest)
+                }
+                GenerateAdmittedInputs::Package(package) => {
+                    let prepared =
+                        self.prepare_package_items(package, requested, cancel, &bounds, &storage)?;
+                    let digest = needs_monitor_digest
+                        .then(|| crate::monitor::emit::package_digest(package.package_bytes()));
+                    (prepared, None, None, Some(package), digest)
+                }
+            };
 
         if let Some(cause) = cancel.cause() {
             return Err(incomplete_settlement(cause));
@@ -171,9 +176,9 @@ impl GenerateExecutor for GenerateDriver<'_> {
             return Ok((
                 GeneratePreparedState {
                     checked,
+                    source_emission,
                     lowered: None,
                     descriptors: Vec::new(),
-                    items: Vec::new(),
                     request_indexes,
                     function_claims,
                     bounds,
@@ -366,9 +371,9 @@ impl GenerateExecutor for GenerateDriver<'_> {
         Ok((
             GeneratePreparedState {
                 checked,
+                source_emission,
                 lowered: Some(lowered),
                 descriptors: prepared_envelope.generation_descriptors,
-                items: packed_items,
                 request_indexes,
                 function_claims,
                 bounds,
@@ -385,7 +390,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
     #[implements("FSpec-FR-834-AC-23")]
     fn generate_item(
         &mut self,
-        prepared: &mut Self::Prepared,
+        prepared: &Self::Prepared,
         request_index: usize,
         item: &GenerateRequestItem,
         backend: &str,
@@ -445,11 +450,6 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 GenerateInvariant::SelectedItemMissingPackedRequestPosition,
             );
         };
-        let Some(request_item) = prepared.items.get(packed_index) else {
-            return internal_generate_execution(
-                GenerateInvariant::SelectedGenerateItemMissingLoweredRequirement,
-            );
-        };
         let Some(descriptor) = prepared
             .descriptors
             .iter()
@@ -460,17 +460,41 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let Some(kani) = item.kani.as_ref() else {
             return internal_generate_execution(GenerateInvariant::ProofTargetMissingKaniContext);
         };
-        let Some(node_id) = resolve_checked_node(
-            checked_node_keys(&prepared.checked),
-            request_item.node(),
-            packed_index,
-        )
-        .ok()
-        .cloned() else {
-            return internal_generate_execution(
-                GenerateInvariant::SelectedRequirementNodeAbsentStrictPackage,
-            );
+        let proof = match claim.prepare_proof(
+            filament_contract_model::CapabilityKind::ValueValidity,
+            &prepared.bounds,
+            &prepared.storage,
+        ) {
+            Ok(proof) => proof,
+            Err(fsl_package_read::export::ProofSelectionRefusal::Stopped(stop)) => {
+                return caller_generation_refusal(
+                    request_index,
+                    item,
+                    claim.occurrence(),
+                    DriverRefusal::LoweringStopped(stop),
+                );
+            }
+            Err(refusal) => {
+                return GenerateExecution {
+                    settlement: selected_unsupported_diagnostic(
+                        request_index,
+                        item,
+                        claim,
+                        backend,
+                        &refusal.to_string(),
+                        &prepared.bounds,
+                        &prepared.storage,
+                    )
+                    .map(GenerateSettlement::unsupported)
+                    .unwrap_or_else(|stop| {
+                        driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+                    }),
+                    artifacts: Vec::new(),
+                };
+            }
         };
+        let job = proof.job();
+        let node_id = job.node().clone();
         let routed = match cg::RoutedGenerationItem::from_descriptor(
             packed_index,
             node_id,
@@ -486,17 +510,16 @@ impl GenerateExecutor for GenerateDriver<'_> {
         };
         let routed = match function.and_then(Option::as_ref) {
             Some(declaration) => {
-                let obligation = match fsl_package_base::ObligationIdentity::from_claim_occurrence(
-                    claim.occurrence(),
+                if !matches!(
+                    job.target(),
+                    fsl_package_read::export::Target::Value { declaration: selected, .. }
+                        if *selected == declaration
                 ) {
-                    Ok(obligation) => obligation,
-                    Err(error) => {
-                        return internal_generate_execution(GenerateInvariant::FslStageFault(
-                            error.to_string(),
-                        ))
-                    }
-                };
-                routed.with_checked_value_clause(declaration.clone(), obligation)
+                    return internal_generate_execution(
+                        GenerateInvariant::AdmittedBackendRouteRejectedByCodegen,
+                    );
+                }
+                routed.with_checked_value_clause(declaration.clone(), job.obligation().clone())
             }
             None => routed.with_scalar_selection(
                 &lowered.contract_package,
@@ -1110,22 +1133,24 @@ impl GenerateDriver<'_> {
                 },
                 None => None,
             };
-            let (requirements, evidence, mut parts) =
-                match package.route_context_for(&route, index, &subject, bounds, storage) {
-                    Ok(context) => context,
-                    Err(error) => {
-                        items.push(None);
-                        selections.push(GenerateSelection::Settled(package_item_settlement(
-                            error,
-                            index,
-                            item,
-                            claim.as_ref(),
-                            bounds,
-                            storage,
-                        )));
-                        continue;
-                    }
-                };
+            let context = package.route_context_for(&route, index, &subject, bounds, storage);
+            let rows = package.requirement_rows(bounds, storage);
+            let claim = rows.claim_context(&item.claim).ok();
+            let (requirements, evidence, mut parts) = match context {
+                Ok(context) => context,
+                Err(error) => {
+                    items.push(None);
+                    selections.push(GenerateSelection::Settled(package_item_settlement(
+                        error,
+                        index,
+                        item,
+                        claim.as_ref(),
+                        bounds,
+                        storage,
+                    )));
+                    continue;
+                }
+            };
             parts.index = fsl_foundation::RequestIndex::new(index);
             let candidates =
                 route_candidates(&requirements, evidence, self.registry, named.as_ref());
@@ -1453,8 +1478,8 @@ fn registry_entries(
 mod generate_registry_tests {
     use std::sync::Arc;
 
-    use super::{registry_entries, GenerateRegistryEntry};
-    use crate::{build_registry, ProviderManifest};
+    use super::{GenerateRegistryEntry, registry_entries};
+    use crate::{ProviderManifest, build_registry};
 
     /// The registry retains the admitted Kani manifest's tool object on its
     /// wire entry. No acceptance criterion is asserted here.
@@ -1526,8 +1551,8 @@ mod contract_model_refusal_tests {
         GenerateItemResult, GenerateRequestItem, GenerateSettlement, GenerateTarget,
         GenerateTerminal,
     };
-    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
     use fsl_replay_base::outcome::OutcomeLocus;
+    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1699,7 +1724,7 @@ mod generation_error_tests {
     use fsl_replay_base::limits::spine_limits::SpineLimits;
 
     use super::*;
-    use crate::{build_registry, ProviderManifest};
+    use crate::{ProviderManifest, build_registry};
 
     struct Fixture {
         checked: Arc<CheckedPackageV2>,

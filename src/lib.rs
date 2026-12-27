@@ -58,6 +58,7 @@ pub mod monitor;
 pub mod monitor_refusal;
 pub mod outcome;
 mod process_provider;
+mod proof_contract;
 pub mod provider;
 pub mod qualification;
 mod refusal;
