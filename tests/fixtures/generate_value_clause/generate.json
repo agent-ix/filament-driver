@@ -1,0 +1,29 @@
+{
+  "format": "native-generate/1",
+  "request": {
+    "models": [],
+    "program": {
+      "source": {
+        "file": "unit.native",
+        "authority": "agent-ix",
+        "identity": "test:claims",
+        "document": "Claims",
+        "formal_revision": 1
+      }
+    },
+    "kani": {
+      "memory_bytes": 1048576,
+      "wall_clock_ms": 0,
+      "subject_path": "crate::subject",
+      "unwind": 1
+    },
+    "items": [
+      {
+        "claim": "Small",
+        "kind": "value-validity",
+        "backend": "kani",
+        "target": "proof-harness"
+      }
+    ]
+  }
+}

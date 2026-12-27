@@ -183,9 +183,7 @@ fn package_route_result_with(
     let directory = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(
         directory.path().join("unit.native"),
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.value.complete/v1\";\n\
-         function Small using v(n: Int[0, 9]): Boolean pure { n <= 9 }\n",
+        include_str!("fixtures/generate_value_clause/unit.native"),
     )
     .expect("write the unit");
     let compile = directory.path().join("compile.json");
@@ -363,24 +361,27 @@ fn source_route_selects_claim_kind_and_backend_with_original_request_indexes() {
     );
 }
 
-/// FR-834-AC-6, AC-14 and AC-23: a Boolean function claim on the Small
-/// package route settles as the typed `unsupported` outcome (exit 21), not
-/// `inconsistent-candidates` (exit 20). The item carries the AC-6 diagnostic,
-/// the `claim_route` occurrence, no artifact, and `--output` is an empty
-/// directory. The generator is not called: nothing is written.
+/// FR-834-AC-23: a Boolean function produces a Kani harness on the
+/// package route. The output bytes carry the exact checked claim occurrence.
 #[test]
-#[trace("FSpec-FR-834-AC-6", "FSpec-FR-834-AC-14", "FSpec-FR-834-AC-23")]
-fn a_boolean_function_claim_settles_unsupported_with_an_empty_output_directory() {
+#[trace("FSpec-FR-834-AC-23")]
+fn a_boolean_function_claim_writes_a_kani_harness_from_source_and_package() {
     let scratch = tempfile::tempdir().expect("a scratch directory");
     let output = scratch.path().join("out");
     let (result, package_directory) = package_route_result_to(&["Small"], Some(&output));
     let item = &result.outcome.items()[0];
-    assert_eq!(result.exit_code, 21, "{item}");
-    assert_ac6_diagnostic(item, "value-validity", Some("kani"), "proof-harness");
-    assert_eq!(item["result"], "unsupported", "{item}");
-    assert!(item["artifacts"].as_array().unwrap().is_empty(), "{item}");
-    assert!(result.outcome.artifacts().is_empty());
-    // The locus is the occurrence `claim_route` resolved for the name.
+    assert_eq!(result.exit_code, 0, "{item}");
+    assert_eq!(item["result"], "generated", "{item}");
+    assert_eq!(item["record"]["backend"], "kani", "{item}");
+    let artifacts = item["artifacts"].as_array().expect("generated artifacts");
+    let (index, harness) = artifacts
+        .iter()
+        .enumerate()
+        .find(|(_, artifact)| artifact["kind"] == "proof-harness")
+        .expect("generated Kani proof harness");
+    let written = std::fs::read_to_string(output.join(format!("item-000000/artifact-{index:06}")))
+        .expect("read the harness from --output");
+    assert!(written.contains("#[kani::proof]"), "{harness}");
     let admitted = fsl_command::checked_handoff::compile(&package_directory.path().join("handoff"))
         .expect("the emitted handoff strictly reads back");
     let owner = units::RequestOwner::generous();
@@ -402,20 +403,48 @@ fn a_boolean_function_claim_settles_unsupported_with_an_empty_output_directory()
         fsl_analyze::analyze::document::ValueClaim::Clause { claim, .. } => claim,
         other => panic!("the Small clause resolves as a clause: {other:?}"),
     };
-    let occurrence = &item["diagnostics"][0]["details"]["claim_occurrence"];
-    assert_eq!(
-        occurrence["node"],
-        bounded_node_text(expected.node()),
-        "{item}"
-    );
-    assert_eq!(
-        occurrence["role"],
-        expected.origin().role().as_str(),
-        "{item}"
-    );
-    assert_eq!(occurrence["ordinal"], expected.origin().ordinal(), "{item}");
-    assert!(output.is_dir(), "{item}");
-    assert_eq!(std::fs::read_dir(&output).expect("read output").count(), 0);
+    let occurrence = expected
+        .render(&owner.bounds, &owner.storage)
+        .expect("the checked claim occurrence has a wire identity");
+    for artifact in artifacts {
+        let source_map = artifact["source_map"]
+            .as_array()
+            .expect("artifact source map");
+        assert!(!source_map.is_empty(), "{artifact}");
+        for range in source_map {
+            assert_eq!(
+                range["node"],
+                bounded_node_text(expected.node()),
+                "{artifact}"
+            );
+            assert_eq!(range["occurrence"], occurrence, "{artifact}");
+        }
+    }
+    assert_eq!(harness["source_map"][0]["start"], 0, "{harness}");
+    assert_eq!(harness["source_map"][0]["end"], written.len(), "{harness}");
+
+    let source_request = package_directory.path().join("generate-source.json");
+    std::fs::write(
+        &source_request,
+        include_str!("fixtures/generate_value_clause/generate.json"),
+    )
+    .expect("write the end-to-end generation example");
+    let linked = value_validity_registry();
+    let source_output = scratch.path().join("source-out");
+    let source = generate_to(&source_request, linked.registry(), Some(&source_output));
+    let item = &source.outcome.items()[0];
+    assert_eq!(source.exit_code, 0, "{item}");
+    let (index, harness) = item["artifacts"]
+        .as_array()
+        .expect("source artifacts")
+        .iter()
+        .enumerate()
+        .find(|(_, artifact)| artifact["kind"] == "proof-harness")
+        .expect("the source request generated a Kani harness");
+    let source =
+        std::fs::read_to_string(source_output.join(format!("item-000000/artifact-{index:06}")))
+            .expect("read the source-route harness from --output");
+    assert!(source.contains("#[kani::proof]"), "{harness}");
 }
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -1142,9 +1171,8 @@ const FUNCTIONS: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function negate using v(n: Int[0, 9]): Int[-9, 0] pure { 0 - n }\n\
     function Truth using v(n: Int[0, 9]): Boolean pure { true }\n";
 
-/// Over the registry the `fsl` binary ships, a `value-validity` proof-harness
-/// item naming any function settles `unsupported` for Kani with no artifact:
-/// no clause harness exists for a function claim.
+/// The shipped registry generates a harness for the Boolean clause while
+/// preserving the adjacent non-Boolean and literal-body refusals.
 #[test]
 #[trace(
     "FSpec-FR-834-AC-6",
@@ -1152,7 +1180,7 @@ const FUNCTIONS: &str = "language \"ix:native\" edition \"1-draft\";\n\
     "FSpec-FR-834-AC-24",
     "FSpec-FR-834-AC-25"
 )]
-fn a_function_claim_on_the_shipped_registry_settles_unsupported() {
+fn a_boolean_clause_generates_alongside_unsupported_function_claims() {
     let directory = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(directory.path().join("unit.native"), FUNCTIONS).expect("write the unit");
     let compile = directory.path().join("compile.json");
@@ -1196,11 +1224,22 @@ fn a_function_claim_on_the_shipped_registry_settles_unsupported() {
 
     let items = result.outcome.items();
     assert_eq!(items.len(), claims.len(), "{items:?}");
-    for (item, claim) in items.iter().zip(claims) {
+    assert_eq!(items[0]["result"], "generated", "{items:?}");
+    assert!(
+        items[0]["artifacts"]
+            .as_array()
+            .expect("generated artifacts")
+            .iter()
+            .any(|artifact| artifact["kind"] == "proof-harness"),
+        "{items:?}"
+    );
+    for (item, claim) in items.iter().zip(claims).skip(1) {
         assert_eq!(item["result"], "unsupported", "{claim}: {item}");
         assert_ac6_diagnostic(item, "value-validity", Some("kani"), "proof-harness");
         assert!(item["artifacts"].as_array().unwrap().is_empty(), "{item}");
     }
     assert_eq!(result.exit_code, 21, "{items:?}");
-    assert_eq!(std::fs::read_dir(&output).expect("read output").count(), 0);
+    assert!(output.join("item-000000").is_dir(), "{items:?}");
+    assert!(!output.join("item-000001").exists(), "{items:?}");
+    assert!(!output.join("item-000002").exists(), "{items:?}");
 }
