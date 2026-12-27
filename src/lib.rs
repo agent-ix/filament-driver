@@ -74,8 +74,9 @@ pub use cache::{
     CachedRunError,
 };
 pub use drive::{
-    drive, CompileInput, Driven, GenerateDriver, GeneratePreparedState, GenerationInput,
-    ItemRefusal, KaniInput, Routed, ScalarExecution, ScalarExecutionInput, ScalarNativeInput,
+    drive, AdmittedAotFunction, AotInputRefusal, CompileInput, Driven, GenerateDriver,
+    GeneratePreparedState, GenerationInput, ItemRefusal, KaniInput, Routed, ScalarExecution,
+    ScalarExecutionInput, ScalarNativeInput,
 };
 pub use e9::{
     derive_state_clause_e9_request, prepare_retained_frame_e9, replay_frame_e9, replay_function_e9,
