@@ -189,10 +189,11 @@ kill-on-close in this PR.
 21. Run `analyze` on a value item selecting a managed process fixture whose
     admitted hello names backend `smt`. Have it return the same otherwise
     valid result twice, first with ordinary accounting and then with
-    `cross_check_tool` containing a schema-valid Z3 identity. Exercise the
-    process response validator directly for the injected response and confirm
-    its error names `/accounting/0/cross_check_tool`. Check the public CLI
-    reports the existing malformed-body host failure for the affected item.
+    `cross_check_tool` containing a schema-valid Z3 identity. Pass both
+    responses to `validate_fr331_response` and `convert_fr331_response`.
+    Confirm each accepts the ordinary accounting and refuses the injection
+    at `/accounting/0/cross_check_tool`. Check the public CLI reports the
+    existing malformed-body host failure for the affected item.
 
 The signal guarantee covers Linux/macOS handled SIGINT/SIGTERM only; it does
 not cover Windows console control events, an uncatchable host kill on Unix, or

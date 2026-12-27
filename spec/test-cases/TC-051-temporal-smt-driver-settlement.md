@@ -48,11 +48,14 @@ unlimited `Integer` invariant and the native-replayed refutation.
    `linked_smt` and compare the registry and selection with the previous
    command behavior. The optional Z3 executable has no separate descriptor
    in any case.
-5. Exercise the owning Codegen/FSL controls for an admitted alternate query
-   that never starts, a started alternate query that disagrees, and caller
-   interruption after alternate launch. Compare the retained accounting to
-   FR-331-AC-104 and settlement to FR-349. The CLI publishes the FSL result
-   through its ordinary outcome writer.
+5. Run an admitted alternate query that never starts, a started alternate
+   query that disagrees, and caller interruption after alternate launch
+   through ordinary CLI `analyze`. Use the checked solver-process controls
+   and publish FSL's settlement through the existing Driver outcome writer.
+   Assert that the emitted accounting omits the alternate member for the
+   unstarted query and retains the checked identity for disagreement and
+   interruption. Compare result settlement to FR-349. The owning Codegen/FSL
+   tests also exercise authentication and attempt association.
 
 ## Expected Results
 
