@@ -79,6 +79,7 @@ impl<'a> GenerateDriver<'a> {
 /// Driver-owned lowering and negotiation state for FSL generation callbacks.
 pub struct GeneratePreparedState {
     checked: Arc<CheckedPackageV2>,
+    source_emission: Option<fsl_package_base::Emission>,
     lowered: Option<LoweredDriverRequest>,
     descriptors: Vec<cg::NegotiationDescriptor>,
     items: Vec<RequirementItem>,
@@ -100,6 +101,10 @@ struct PreparedPackageItems {
 impl GeneratePrepared for GeneratePreparedState {
     fn checked_package(&self) -> &CheckedPackageV2 {
         &self.checked
+    }
+
+    fn source_emission(&self) -> Option<&fsl_package_base::Emission> {
+        self.source_emission.as_ref()
     }
 }
 
@@ -125,6 +130,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let mut function_claims = BTreeSet::new();
         let (
             checked,
+            source_emission,
             requirement_map,
             package_projection,
             mut selected_items,
@@ -132,10 +138,11 @@ impl GenerateExecutor for GenerateDriver<'_> {
             monitor_digest,
         ) = match inputs {
             GenerateAdmittedInputs::Source(source) => {
-                let (checked, requirements, digest) =
+                let (checked, emission, requirements, digest) =
                     self.prepare_source(source, cancel, &bounds, &storage, needs_monitor_digest)?;
                 (
                     checked,
+                    Some(emission),
                     Some(requirements),
                     None,
                     std::iter::repeat_with(|| None)
@@ -153,6 +160,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 function_claims = prepared.function_claims;
                 (
                     prepared.checked,
+                    None,
                     None,
                     Some(package),
                     prepared.items,
@@ -190,6 +198,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             return Ok((
                 GeneratePreparedState {
                     checked,
+                    source_emission,
                     lowered: None,
                     descriptors: Vec::new(),
                     items: Vec::new(),
@@ -382,6 +391,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         Ok((
             GeneratePreparedState {
                 checked,
+                source_emission,
                 lowered: Some(lowered),
                 descriptors: prepared_envelope.generation_descriptors,
                 items: packed_items,
@@ -400,7 +410,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
     #[implements("FSpec-FR-834-AC-6")]
     fn generate_item(
         &mut self,
-        prepared: &mut Self::Prepared,
+        prepared: &Self::Prepared,
         request_index: usize,
         item: &GenerateRequestItem,
         backend: &str,
@@ -1061,7 +1071,15 @@ impl GenerateDriver<'_> {
         bounds: &Bounds,
         storage: &StorageBudget,
         needs_monitor_digest: bool,
-    ) -> Result<(Arc<CheckedPackageV2>, RequirementMap, Option<String>), GenerateSettlement> {
+    ) -> Result<
+        (
+            Arc<CheckedPackageV2>,
+            fsl_package_base::Emission,
+            RequirementMap,
+            Option<String>,
+        ),
+        GenerateSettlement,
+    > {
         let parsed = match source.take_parsed_program() {
             Some(Ok(parsed)) => parsed,
             Some(Err(failure)) => return Err(front_end_failure_settlement(failure)),
@@ -1149,7 +1167,7 @@ impl GenerateDriver<'_> {
         )
         .map_err(driver_refusal_settlement)?;
         let requirements = checked.package().checker_record().requirements().clone();
-        Ok((Arc::new(strict), requirements, monitor_digest))
+        Ok((Arc::new(strict), emitted, requirements, monitor_digest))
     }
 }
 
