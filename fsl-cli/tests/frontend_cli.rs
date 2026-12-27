@@ -2698,6 +2698,41 @@ fn provider_result_failing_validation_settles_failed() {
     );
 }
 
+#[trace("TC-028", "FR-006-AC-37", "FSpec-FR-331-AC-104")]
+#[test]
+fn managed_smt_process_cannot_claim_alternate_tool_accounting() {
+    let request = AnalyzeRequest::new(
+        "smt-process-accounting",
+        serde_json::json!([{"claim":"Even", "kind":"value-validity", "backend":"smt"}]),
+        serde_json::json!({}),
+    )
+    .with_file("/request/program/source/file", "even.fsl", &even_program());
+    let run = |mode| {
+        let config = provider_config(&request, &["smt", "unbounded", mode]);
+        let output = analyze_with_config(&request, &config);
+        serde_json::from_slice::<serde_json::Value>(&output.stdout)
+            .unwrap_or_else(|error| panic!("{error}: {output:?}"))
+    };
+    let accepted = run("proved");
+    let record = &accepted["items"][0]["record"];
+    assert_eq!(record["backend"], "smt", "{accepted}");
+    assert_eq!(record["result"], "proved", "{accepted}");
+
+    let refused = run("cross-check-tool");
+    let item = &refused["items"][0];
+    assert_eq!(item["record"]["backend"], "smt", "{refused}");
+    assert_eq!(item["record"]["result"], "failed", "{refused}");
+    assert_eq!(
+        item["record"]["cause"],
+        serde_json::json!({"kind":"tool-failure","defect":"malformed-body"}),
+        "{refused}"
+    );
+    assert!(
+        item["accounting"].get("cross_check_tool").is_none(),
+        "{refused}"
+    );
+}
+
 /// A result for another capability kind than the routed item's settles
 /// `failed` `unadvertised-kind`.
 #[trace("FR-006-AC-32", "FSpec-FR-462-AC-4")]

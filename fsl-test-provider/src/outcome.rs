@@ -12,7 +12,7 @@ pub fn outcome(backend: &str, items: &[Value], mode: &str) -> Value {
     };
     let mut results: Vec<Value> = items.iter().enumerate().map(|(position, item)| {
         let result = match mode {
-            "wrong-kind" | "wrong-backend" | "unrouted" | "out-of-range" | "maximum-unrouted" | "missing-result" | "malformed-proof" | "supported-without-result" => "proved",
+            "wrong-kind" | "wrong-backend" | "unrouted" | "out-of-range" | "maximum-unrouted" | "missing-result" | "malformed-proof" | "supported-without-result" | "cross-check-tool" => "proved",
             "sparse-cause-replay-parity" => "inconclusive",
             "failed-body" => "failed",
             "unknown" | "undecided" => "inconclusive",
@@ -105,6 +105,9 @@ pub fn outcome(backend: &str, items: &[Value], mode: &str) -> Value {
         }))
         .collect();
     let mut response = json!({"contract_version":"filament.backend-provider/v1", "capability_vocabulary":"filament.capability-kind/v1", "results":results,"dispositions":dispositions,"accounting":accounting,"artifacts":[],"counterexamples":[]});
+    if mode == "cross-check-tool" {
+        response["accounting"][0]["cross_check_tool"] = json!({"name":"z3","version":"4.15.3"});
+    }
     if mode == "supported-without-result" {
         response["results"]
             .as_array_mut()
