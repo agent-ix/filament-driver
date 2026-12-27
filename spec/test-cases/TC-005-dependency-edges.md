@@ -36,6 +36,10 @@ FR-014-AC-2 and FR-014-AC-3.
    `fsl-semantics-check`, `fsl-semantics-library`, `fsl-semantics-model` and
    `fsl-semantics-value`. `fsl-replay` owns the default parser context; `fsl-analyze` is a normal edge
    ([FR-019](../functional/FR-019-prepare-the-complete-monitor-program-under-one-budget.md) Dependencies).
+   Repeat the Driver inventory check with the supported linked AOT
+   configuration. Its direct inventory adds exactly the `fsl-aot` product
+   edge. Inspect that build's closure for `xtask` and `fsl-conformance` and
+   verify both are absent. Check the unlinked build uses the base inventory.
 2. Traverse the complete normal/build dependency closure from `filament-driver`.
    Identify `filament-cache` and inspect its direct dependency edges. Existing
    `tests/dependency_edges.rs` coverage verifies the driver/cache boundary and

@@ -14,28 +14,39 @@ Verify that the driver dispatches an AOT-selected request to FSL's AOT
 backend with the checked package and settings from that request and preserves
 the backend's typed result.
 
-Scope: FR-008-AC-1 through FR-008-AC-2.
+Scope: FR-008-AC-1 through FR-008-AC-3.
 
 ## Test Procedure
 
-Use a recording AOT backend and submit a request with a checked package,
-selected entries, accounting and preparation limits, cancellation handle and
-named toolchain. Have the backend return a typed evaluation. Repeat with a
-typed preparation failure, and with the prepared executable unavailable
-before execution. In the last case the backend shall return a typed fault.
-Record all backend calls.
+1. Use a recording boundary for backend construction and invocation. Submit
+   a source request with selected entries, limits, a cancellation handle
+   and a named toolchain. Repeat with the strict handoff of the same
+   emitted package. Compare the observed generator input and backend
+   invocation with each request's admitted package and selected occurrences.
+2. Have the backend return a typed evaluation, a typed preparation failure,
+   and a fault for an unavailable prepared executable. Record all engine
+   calls. Attempt to supply a standalone provider artifact and observe the
+   build boundary.
+3. Run the Driver-host FR-567 qualification with the production linked
+   generator, an explicit toolchain, the selected FR-563 corpus and generated
+   units, and the interpreter reference. Check completed values, typed
+   refusals and logical stops. Run a controlled comparison that changes
+   exactly one generated evaluation.
 
 Test location: planned driver/AOT boundary tests.
 
 ## Expected Results
 
-- The AOT backend receives only the checked package and entries produced for
-  the current request, with its exact limits, cancellation handle and named
-  toolchain.
+- The AOT backend is constructed with the linked generator and the named
+  toolchain. The generator receives the exact admitted package bytes and
+  occurrence binding. The execution seam receives the current checked
+  package, entries, limits and cancellation input.
 - The driver's result equals the backend's typed evaluation or typed
   preparation failure, including the typed fault when the prepared
   executable is unavailable.
 - The driver makes no interpreter or alternate-engine call after either
   failure.
-- AOT/interpreter semantic parity is verified by the FSL ADR-029 EB-5
-  conformance evidence, not re-specified by this driver-boundary test.
+- A standalone provider artifact does not reach the build boundary.
+- The production comparison reports positive counts for corpus and generated
+  units and no findings. The control records the changed case and mismatch
+  under FR-563 and fails.
