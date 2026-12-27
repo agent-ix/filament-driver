@@ -4,11 +4,14 @@
 use filament_contract_codegen as cg;
 use filament_exact::{StopRecord, ValueLimits};
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_package::{AdmittedProofScope, EmittedMemberScope, PreparedProof, ProofSelectionRefusal};
+use fsl_package_read::export::{
+    AdmittedProofScope, ContractProof, EmittedMemberScope, PreparedProof, ProofSelectionRefusal,
+};
 use fsl_replay_base::proof_result::TerminalValue;
 use fsl_replay_settle::{
     settle_linked_proof, LinkedInvocation, LinkedMemberReport, TerminalRecord,
 };
+use ix_trace_rs::implements;
 
 use cg::core::artifact::Artifact;
 use cg::function_runner::{ConcreteObservation, NamedInput};
@@ -32,7 +35,7 @@ pub(crate) struct MemberReport<'a, Report> {
 pub(crate) enum ReplayNeed<'a> {
     Inputs(&'a [NamedInput]),
     Contract {
-        proof: &'a fsl_package::ContractProof<'a>,
+        proof: &'a ContractProof<'a>,
         inputs: &'a [NamedInput],
     },
     Invoke {
@@ -68,6 +71,20 @@ pub(crate) struct Confirming<'a> {
 }
 pub(crate) struct Stopping<'a>(&'a StopRecord);
 pub(crate) struct Settled(TerminalRecord);
+
+/// What the original classified member authorizes the candidate finder to read.
+pub(crate) enum CandidateSource<'a> {
+    /// Decode a candidate from this member's actual Kani falsification report.
+    KaniPlayback(&'a cg::KaniExecutionEvidence),
+    /// Search the original prepared member for a candidate independent of Verus's proof status.
+    IndependentSearch,
+}
+
+/// A candidate advances the same confirmation transition for either verifier.
+pub(crate) enum Confirmation<'a> {
+    Candidate(Live<'a, Confirming<'a>>),
+    NoCandidate(Live<'a, Classified<'a>>),
+}
 
 /// An original request item and its reusable budget, borrowed for each transition.
 pub(crate) struct Live<'a, Phase> {
@@ -338,22 +355,39 @@ fn complete_reports<R>(reports: &[MemberReport<'_, R>], required: usize) -> bool
 }
 
 impl<'a> Live<'a, Classified<'a>> {
+    /// Obtain the original member's playback or an independently found candidate.
+    /// An empty search returns the classified item for inconclusive settlement.
+    /// The finder supplies inputs under the same proof account used for the final recheck.
+    #[implements("FSpec-FR-350-AC-5")]
     pub(crate) fn confirm(
         self,
         member: usize,
-        inputs: &'a [NamedInput],
-    ) -> Result<Live<'a, Confirming<'a>>, TransitionRefusal<'a>> {
+        find: impl FnOnce(
+            CandidateSource<'a>,
+            &cg::PreparedMember<'a>,
+            &'a cg::ProofBudget,
+        ) -> Result<Option<&'a [NamedInput]>, TransitionRefusal<'a>>,
+    ) -> Result<Confirmation<'a>, TransitionRefusal<'a>> {
+        let active = self.active()?;
+        let original = active
+            .phase
+            .members
+            .get(member)
+            .ok_or(TransitionRefusal::Member)?;
+        let source =
+            candidate_source(active.phase.event, member).ok_or(TransitionRefusal::Evidence)?;
+        let candidate = find(source, original, active.budget);
+        let active = active.active()?;
+        let Some(inputs) = candidate? else {
+            return Ok(Confirmation::NoCandidate(active));
+        };
         let Live {
             index,
             backend,
             budget,
             phase,
-        } = self.active()?;
-        if !matches!(phase.event, Event::Kani(reports) if reports.get(member).is_some_and(|report| matches!(report.report.outcome, cg::KaniRunOutcome::Falsified { .. })))
-        {
-            return Err(TransitionRefusal::Evidence);
-        }
-        Ok(Live {
+        } = active;
+        Ok(Confirmation::Candidate(Live {
             index,
             backend,
             budget,
@@ -362,7 +396,7 @@ impl<'a> Live<'a, Classified<'a>> {
                 member,
                 inputs,
             },
-        })
+        }))
     }
 
     pub(crate) fn settle(self, record: TerminalRecord) -> Result<Settled, TransitionRefusal<'a>> {
@@ -398,6 +432,26 @@ impl<'a> Live<'a, Classified<'a>> {
         let record = settle_linked_proof(active.phase.invocation, active.phase.proofs)
             .map_err(|_| TransitionRefusal::Evidence)?;
         Settled::retain(active.index, active.backend, record)
+    }
+}
+
+fn candidate_source<'a>(event: Event<'a>, member: usize) -> Option<CandidateSource<'a>> {
+    match event {
+        Event::Kani(reports) => {
+            let report = reports.get(member)?.report;
+            matches!(report.outcome, cg::KaniRunOutcome::Falsified { .. })
+                .then_some(CandidateSource::KaniPlayback(report))
+        }
+        Event::Verus(reports) => {
+            let report = reports.get(member)?.report;
+            (report.record.is_some()
+                && matches!(
+                    report.outcome,
+                    cg::verus_run::VerusRunOutcome::ObligationFailed { .. }
+                ))
+            .then_some(CandidateSource::IndependentSearch)
+        }
+        Event::Generated(_) | Event::Observed(_) | Event::Stopped(_) => None,
     }
 }
 
@@ -469,7 +523,8 @@ impl Settled {
 
 #[cfg(test)]
 mod tests {
-    use super::{complete_reports, MemberReport};
+    use super::{candidate_source, complete_reports, CandidateSource, Event, MemberReport};
+    use crate::proof_contract::cg::verus_run::{VerusRunOutcome, VerusRunRecord, VerusRunResult};
     use ix_trace_rs::trace;
 
     #[test]
@@ -484,5 +539,60 @@ mod tests {
         assert!(!complete_reports(&[report(0), report(0)], 2));
         assert!(!complete_reports(&[report(1), report(0)], 2));
         assert!(!complete_reports(&[report(0), report(1), report(2)], 2));
+    }
+
+    #[test]
+    #[trace("FSpec-FR-350-AC-5")]
+    fn verus_undischarged_member_authorizes_only_independent_candidate_search() {
+        let run = VerusRunResult {
+            record: Some(VerusRunRecord {
+                version: "registered".to_owned(),
+                rust_toolchain: "registered".to_owned(),
+                executable: "verus".into(),
+                arguments: Vec::new(),
+                selected_function: "account::deposit".to_owned(),
+                original_source_path: "src/lib.rs".into(),
+                original_source_sha256: [0; 32],
+                generated_source_sha256: [1; 32],
+            }),
+            outcome: VerusRunOutcome::ObligationFailed {
+                obligation: "ensures".to_owned(),
+            },
+        };
+        let source = |run: &VerusRunResult, position| {
+            let reports = [MemberReport {
+                position: 0,
+                report: run,
+            }];
+            match candidate_source(Event::Verus(&reports), position) {
+                Some(CandidateSource::IndependentSearch) => true,
+                Some(CandidateSource::KaniPlayback(_)) => {
+                    panic!("the Verus report owns no playback")
+                }
+                None => false,
+            }
+        };
+        assert!(source(&run, 0));
+        assert!(!source(&run, 1));
+        for outcome in [
+            VerusRunOutcome::Proved,
+            VerusRunOutcome::TimedOut,
+            VerusRunOutcome::MissingTool,
+        ] {
+            assert!(!source(
+                &VerusRunResult {
+                    outcome,
+                    ..run.clone()
+                },
+                0
+            ));
+        }
+        assert!(!source(
+            &VerusRunResult {
+                record: None,
+                ..run
+            },
+            0
+        ));
     }
 }
