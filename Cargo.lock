@@ -892,7 +892,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-core"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=bd7f6c045a3019132f0caac70c070537900f476f#bd7f6c045a3019132f0caac70c070537900f476f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=8a8b364d89119b253790fb5537545de3721b0247#8a8b364d89119b253790fb5537545de3721b0247"
 dependencies = [
  "filament-canonical",
  "filament-contract-model",
@@ -912,7 +912,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-function-runner"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=bd7f6c045a3019132f0caac70c070537900f476f#bd7f6c045a3019132f0caac70c070537900f476f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=8a8b364d89119b253790fb5537545de3721b0247#8a8b364d89119b253790fb5537545de3721b0247"
 dependencies = [
  "filament-codegen-rule-function",
  "filament-codegen-user-source",
@@ -928,7 +928,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-kani-gen"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=bd7f6c045a3019132f0caac70c070537900f476f#bd7f6c045a3019132f0caac70c070537900f476f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=8a8b364d89119b253790fb5537545de3721b0247#8a8b364d89119b253790fb5537545de3721b0247"
 dependencies = [
  "filament-canonical",
  "filament-codegen-core",
@@ -954,7 +954,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-kani-run"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=bd7f6c045a3019132f0caac70c070537900f476f#bd7f6c045a3019132f0caac70c070537900f476f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=8a8b364d89119b253790fb5537545de3721b0247#8a8b364d89119b253790fb5537545de3721b0247"
 dependencies = [
  "filament-codegen-core",
  "filament-codegen-kani-gen",
@@ -984,7 +984,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-oracle"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=bd7f6c045a3019132f0caac70c070537900f476f#bd7f6c045a3019132f0caac70c070537900f476f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=8a8b364d89119b253790fb5537545de3721b0247#8a8b364d89119b253790fb5537545de3721b0247"
 dependencies = [
  "filament-canonical",
  "filament-codegen-core",
@@ -1013,7 +1013,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-replay"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=bd7f6c045a3019132f0caac70c070537900f476f#bd7f6c045a3019132f0caac70c070537900f476f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=8a8b364d89119b253790fb5537545de3721b0247#8a8b364d89119b253790fb5537545de3721b0247"
 dependencies = [
  "filament-canonical",
  "filament-codegen-core",
@@ -1040,7 +1040,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-routed"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=bd7f6c045a3019132f0caac70c070537900f476f#bd7f6c045a3019132f0caac70c070537900f476f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=8a8b364d89119b253790fb5537545de3721b0247#8a8b364d89119b253790fb5537545de3721b0247"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -1077,7 +1077,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-rule-function"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=bd7f6c045a3019132f0caac70c070537900f476f#bd7f6c045a3019132f0caac70c070537900f476f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=8a8b364d89119b253790fb5537545de3721b0247#8a8b364d89119b253790fb5537545de3721b0247"
 dependencies = [
  "filament-codegen-core",
  "filament-exact",
@@ -1095,7 +1095,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-strategy"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=bd7f6c045a3019132f0caac70c070537900f476f#bd7f6c045a3019132f0caac70c070537900f476f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=8a8b364d89119b253790fb5537545de3721b0247#8a8b364d89119b253790fb5537545de3721b0247"
 dependencies = [
  "filament-codegen-core",
  "filament-codegen-oracle",
@@ -1108,7 +1108,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-user-source"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=bd7f6c045a3019132f0caac70c070537900f476f#bd7f6c045a3019132f0caac70c070537900f476f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=8a8b364d89119b253790fb5537545de3721b0247#8a8b364d89119b253790fb5537545de3721b0247"
 dependencies = [
  "ix-trace-rs",
  "rustix",
@@ -1121,7 +1121,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-codegen"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=bd7f6c045a3019132f0caac70c070537900f476f#bd7f6c045a3019132f0caac70c070537900f476f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=8a8b364d89119b253790fb5537545de3721b0247#8a8b364d89119b253790fb5537545de3721b0247"
 dependencies = [
  "filament-canonical",
  "filament-codegen-core",
@@ -1332,7 +1332,7 @@ dependencies = [
 [[package]]
 name = "filament-process-runner"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=bd7f6c045a3019132f0caac70c070537900f476f#bd7f6c045a3019132f0caac70c070537900f476f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=8a8b364d89119b253790fb5537545de3721b0247#8a8b364d89119b253790fb5537545de3721b0247"
 dependencies = [
  "filament-exact",
  "ix-trace-rs",
