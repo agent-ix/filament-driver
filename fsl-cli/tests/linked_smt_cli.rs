@@ -161,7 +161,7 @@ fn linked_smt_checks_unlimited_integer_invariant_and_replays_refutation() {
     let proved = &primary_only["items"][0];
     assert_eq!(proved["record"]["result"], "proved", "{primary_only}");
     assert!(
-        proved["record"]["warnings"].as_array().is_some_and(
+        proved["accounting"]["warnings"].as_array().is_some_and(
             |warnings| warnings.contains(&json!({"code": "cross-check-absent", "tool": "z3"}))
         ),
         "{primary_only}"
