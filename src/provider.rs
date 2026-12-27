@@ -675,6 +675,7 @@ mod tests {
                     source: Some("fixture".to_owned()),
                     peak_resident_bytes: Some(16),
                     enforcement_error: None,
+                    proof_ceiling: None,
                 },
                 symbolic_arguments: vec![SymbolicArgumentBounds {
                     identifier: "value".to_owned(),
