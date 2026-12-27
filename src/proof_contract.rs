@@ -2,7 +2,7 @@
 //! Consuming boundaries for an admitted linked Rust proof.
 
 use filament_contract_codegen as cg;
-use filament_exact::{Bounds, StopRecord};
+use filament_exact::{StopRecord, ValueLimits};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{AdmittedProofScope, PreparedProof, ProofSelectionRefusal};
 use fsl_replay_base::proof_result::TerminalValue;
@@ -50,7 +50,7 @@ pub(crate) struct Classified<'a> {
 }
 pub(crate) struct Confirming<'a> {
     classified: Classified<'a>,
-    need: ReplayNeed<'a>,
+    inputs: &'a [NamedInput],
 }
 pub(crate) struct Stopping<'a>(&'a StopRecord);
 pub(crate) struct Settled(TerminalRecord);
@@ -150,15 +150,31 @@ impl<'a> Live<'a, Prepared<'a>> {
         self,
         artifacts: &'a [Artifact],
         scope: &[serde_json::Value],
-        bounds: &Bounds,
+        limits: ValueLimits,
     ) -> Result<Live<'a, Emitted<'a>>, TransitionRefusal<'a>> {
         let active = self.active()?;
-        let scope = active
-            .phase
-            .0
-            .job()
-            .admit_emitted_scope(scope, bounds, active.budget.memory())
-            .map_err(TransitionRefusal::Selection)?;
+        let bounds = active.budget.scoped_bounds(limits);
+        let scope =
+            match active
+                .phase
+                .0
+                .job()
+                .admit_emitted_scope(scope, &bounds, active.budget.memory())
+            {
+                Ok(scope) => scope,
+                Err(ProofSelectionRefusal::Stopped(stop)) => {
+                    let record = match StopRecord::from_kernel(stop, "storage.workspace_bytes") {
+                        Ok(record) => record,
+                        Err(failure) => {
+                            return Err(TransitionRefusal::Selection(
+                                ProofSelectionRefusal::Stopped(failure.0),
+                            ));
+                        }
+                    };
+                    return Err(TransitionRefusal::Stop(active.stop(record)));
+                }
+                Err(refusal) => return Err(TransitionRefusal::Selection(refusal)),
+            };
         let Live {
             index,
             backend,
@@ -238,39 +254,21 @@ impl<'a> Live<'a, Running<'a>> {
 impl<'a> Live<'a, Classified<'a>> {
     pub(crate) fn confirm(
         self,
-        need: ReplayNeed<'a>,
+        inputs: &'a [NamedInput],
     ) -> Result<Live<'a, Confirming<'a>>, TransitionRefusal<'a>> {
-        let active = self.active()?;
-        match (&need, active.phase.member.invocation()) {
-            (ReplayNeed::Inputs(_), cg::Invocation::InputsOnly) => {}
-            (
-                ReplayNeed::Invoke {
-                    source, function, ..
-                },
-                cg::Invocation::Call {
-                    source: admitted,
-                    resolved,
-                    ..
-                },
-            ) if std::ptr::eq(*source, *admitted) && std::ptr::eq(*function, resolved.as_ref()) => {
-            }
-            (ReplayNeed::Inputs(_) | ReplayNeed::Invoke { .. }, _) => {
-                return Err(TransitionRefusal::Member)
-            }
-        }
         let Live {
             index,
             backend,
             budget,
             phase,
-        } = active;
+        } = self.active()?;
         Ok(Live {
             index,
             backend,
             budget,
             phase: Confirming {
                 classified: phase,
-                need,
+                inputs,
             },
         })
     }
@@ -284,10 +282,20 @@ impl<'a> Live<'a, Classified<'a>> {
 }
 
 impl<'a> Live<'a, Confirming<'a>> {
-    pub(crate) fn owed_evidence(&self) -> (&Event<'a>, &ReplayNeed<'a>, &AdmittedProofScope) {
+    pub(crate) fn owed_evidence(&self) -> (&Event<'a>, ReplayNeed<'_>, &AdmittedProofScope) {
+        let need = match self.phase.classified.member.invocation() {
+            cg::Invocation::InputsOnly => ReplayNeed::Inputs(self.phase.inputs),
+            cg::Invocation::Call {
+                source, resolved, ..
+            } => ReplayNeed::Invoke {
+                source,
+                function: resolved.as_ref(),
+                inputs: self.phase.inputs,
+            },
+        };
         (
             &self.phase.classified.event,
-            &self.phase.need,
+            need,
             &self.phase.classified.scope,
         )
     }
