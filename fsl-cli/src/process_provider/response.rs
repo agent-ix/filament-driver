@@ -66,11 +66,31 @@ fn index(value: u64) -> Result<usize, String> {
     })
 }
 
-#[implements("FR-006-AC-18", "FR-006-AC-19", "FR-006-AC-31", "FR-006-AC-32")]
+#[implements(
+    "FR-006-AC-18",
+    "FR-006-AC-19",
+    "FR-006-AC-31",
+    "FR-006-AC-32",
+    "FR-006-AC-37"
+)]
 pub(super) fn retain_fr331_response(
     response: Value,
     backend: &BackendId,
 ) -> Result<ProviderResults<ProcessProviderOutcome, String>, String> {
+    if let Some(position) = response
+        .get("accounting")
+        .and_then(Value::as_array)
+        .and_then(|entries| {
+            entries
+                .iter()
+                .position(|entry| entry.get("cross_check_tool").is_some())
+        })
+    {
+        return Err(format!(
+            "the provider's outcome is invalid at /accounting/{position}/cross_check_tool: \
+             only the authenticated linked SMT route can report an alternate tool"
+        ));
+    }
     validator()?.validate(&response).map_err(|error| {
         format!(
             "the provider's outcome is invalid at {}: {error}",

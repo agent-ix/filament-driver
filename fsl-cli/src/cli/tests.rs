@@ -369,6 +369,7 @@ fn temporal_exit_provider(
                     request_log.display().to_string(),
                 ],
             }],
+            linked_smt: None,
         },
         &options.provider_limits,
         false,

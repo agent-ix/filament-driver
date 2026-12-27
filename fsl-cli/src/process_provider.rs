@@ -1053,6 +1053,38 @@ mod tests {
         assert!(refused_for_origin, "linked-origin hello is rejected");
     }
 
+    #[trace("TC-028", "FR-006-AC-37", "FSpec-FR-331-AC-104")]
+    #[test]
+    fn managed_readers_refuse_cross_check_tool_even_for_smt() {
+        use serde_json::json;
+
+        let backend = BackendId::new("smt");
+        let manifest = crate::backend_provider::ManifestStage {
+            contract_version: "filament.backend-provider/v1".to_owned(),
+            capability_vocabulary: Some("filament.capability-kind/v1".to_owned()),
+            manifest: vec![Arc::new(json!({"backend": "smt"}))],
+        };
+        let items = [json!({"request_index":7,"kind":"value-validity"})];
+        let allowed = fsl_test_provider::outcome::outcome("smt", &items, "proved");
+        super::validate_fr331_response(&manifest, &allowed).expect("ordinary process accounting");
+        let retained = super::convert_fr331_response(allowed, &backend)
+            .expect("ordinary process accounting is retained");
+        assert_eq!(retained.items[0].request_index, 7);
+
+        let claimed = fsl_test_provider::outcome::outcome("smt", &items, "cross-check-tool");
+        let validation = super::validate_fr331_response(&manifest, &claimed)
+            .expect_err("a process response cannot claim alternate launch evidence");
+        let conversion = super::convert_fr331_response(claimed, &backend)
+            .err()
+            .expect("conversion enforces the same process origin");
+        for refusal in [validation, conversion] {
+            assert!(
+                refusal.contains("/accounting/0/cross_check_tool:"),
+                "{refusal}"
+            );
+        }
+    }
+
     /// Each result the provider gets wrong is named in user terms: the
     /// request index, the backend, the list and member at fault. No message
     /// holds a requirement id.

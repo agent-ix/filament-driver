@@ -60,7 +60,41 @@ fn descendant(ready: &str, leaked: &str) -> io::Result<()> {
     std::fs::write(leaked, b"leaked")
 }
 
+#[cfg(unix)]
+fn z3_control(path: &std::path::Path, mode: &str) -> io::Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("-version")) {
+        if mode == "z3-query-never-starts" {
+            let probed = path.with_extension("probed");
+            if probed.exists() {
+                std::fs::remove_file(path)?;
+            } else {
+                std::fs::write(probed, b"probed")?;
+            }
+        }
+        return writeln!(io::stdout(), "Z3 version 4.16.0");
+    }
+    io::copy(&mut io::stdin().lock(), &mut io::sink())?;
+    if mode == "z3-query-stopped" {
+        std::fs::write(path.with_extension("started"), b"started")?;
+        std::thread::sleep(std::time::Duration::from_secs(45));
+        return Err(io::Error::other("the test did not interrupt the query"));
+    }
+    writeln!(io::stdout(), "sat")
+}
+
 fn main() -> io::Result<()> {
+    if let Ok(path) = std::env::current_exe() {
+        let stem = path.file_stem().and_then(std::ffi::OsStr::to_str);
+        if matches!(stem, Some("cvc5-sentinel" | "z3-sentinel")) {
+            return std::fs::write(path.with_extension("started"), b"started");
+        }
+        #[cfg(unix)]
+        if let Some(mode @ ("z3-query-disagrees" | "z3-query-stopped" | "z3-query-never-starts")) =
+            stem
+        {
+            return z3_control(&path, mode);
+        }
+    }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if let [kind, ready, leaked] = arguments.as_slice() {
         if kind == "descendant" {

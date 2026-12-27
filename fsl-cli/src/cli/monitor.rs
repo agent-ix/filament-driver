@@ -288,6 +288,10 @@ pub(super) fn run(options: &MonitorOptions, format: OutputFormat) -> CommandResu
         Ok(limits) => limits,
         Err(message) => return CommandResult::input_refusal(Operation::Monitor, message),
     };
+    let config = match load_provider_config(&options.providers, Operation::Monitor) {
+        Ok(config) => config,
+        Err(refusal) => return *refusal,
+    };
     let alerts = match &options.alerts {
         Some(path) => match OpenOptions::new().create(true).append(true).open(path) {
             Ok(file) => Some(file),
@@ -311,10 +315,6 @@ pub(super) fn run(options: &MonitorOptions, format: OutputFormat) -> CommandResu
             }
         },
         None => Box::new(io::BufReader::new(io::stdin())),
-    };
-    let config = match load_provider_config(&options.providers) {
-        Ok(config) => config,
-        Err(refusal) => return *refusal,
     };
     let path = options.path.clone();
     // The run is one signal-reporting session: SIGINT or SIGTERM cancels the

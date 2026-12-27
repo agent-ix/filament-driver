@@ -1,0 +1,16 @@
+{
+  "format": "filament.state.snapshot/v1",
+  "identity": {"authority": "test", "identity": "smt-unlimited-counter-start"},
+  "observation": "current",
+  "model": {"identity": "test/smt-unlimited-counter"},
+  "anchor": {"kind": "initialization", "name": "start"},
+  "populations": [
+    {
+      "population": "ix://test/smt-unlimited-counter/counters",
+      "complete": true,
+      "objects": [
+        {"key": "c", "type": "ix://test/smt-unlimited-counter/Counter", "fields": {"value": {"integer": "0"}}}
+      ]
+    }
+  ]
+}

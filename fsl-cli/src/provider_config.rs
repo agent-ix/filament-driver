@@ -6,7 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fsl_analyze::provider::ProviderLimits;
-use serde::Deserialize;
+use fsl_replay_base::outcome::label::Operation;
+use ix_trace_rs::implements;
+use serde::{Deserialize, Deserializer};
 
 use crate::options::{self, Scanned};
 use crate::usage_error::UsageError;
@@ -123,7 +125,67 @@ fn limit_value(value: &str) -> Result<u64, &'static str> {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProviderConfig {
     pub format: String,
+    #[serde(deserialize_with = "provider_entries")]
     pub providers: Vec<ProviderEntry>,
+    #[serde(default, deserialize_with = "linked_selection")]
+    pub linked_smt: Option<LinkedSmtConfig>,
+}
+
+/// The executable selection for the existing linked SMT adapter.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LinkedSmtConfig {
+    pub cvc5_path: PathBuf,
+    #[serde(default, deserialize_with = "present")]
+    pub z3_path: Option<PathBuf>,
+}
+
+/// Keep Serde's object field handling while refusing its positional struct input.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor<T>(std::marker::PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for ObjectVisitor<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a configuration object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<Object<T>, A::Error> {
+                T::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+
+        deserializer.deserialize_map(ObjectVisitor(std::marker::PhantomData))
+    }
+}
+
+fn linked_selection<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<LinkedSmtConfig>, D::Error> {
+    Object::<LinkedSmtConfig>::deserialize(deserializer).map(|Object(selection)| Some(selection))
+}
+
+fn provider_entries<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ProviderEntry>, D::Error> {
+    let entries = Vec::<Object<ProviderEntry>>::deserialize(deserializer)?;
+    Ok(entries.into_iter().map(|Object(entry)| entry).collect())
+}
+
+/// Deserialize an optional member as its concrete type whenever it is present.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 /// One configured executable and its verbatim argument vector.
@@ -161,17 +223,37 @@ pub(crate) enum ProviderConfigError {
         index: usize,
         executable: String,
     },
+    #[error("`{path}` member `linked_smt` is only available on `analyze`")]
+    SolverSelectionUnavailable { path: String },
+    #[error("`{path}` has a blank executable path at `{member}`")]
+    BlankSolverPath { path: String, member: &'static str },
+    #[error("`{path}` could not resolve `{member}`: {source}")]
+    ResolveSolverPath {
+        path: String,
+        member: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 /// Read and validate only the caller-named FR-561 JSON document.
-pub(crate) fn load(path: &Path) -> Result<ProviderConfig, ProviderConfigError> {
+#[implements(
+    "FR-006-AC-24",
+    "FR-006-AC-36",
+    "FSpec-FR-561-AC-4",
+    "FSpec-FR-561-AC-5"
+)]
+pub(crate) fn load(
+    path: &Path,
+    operation: Operation,
+) -> Result<ProviderConfig, ProviderConfigError> {
     let display_path = path.display().to_string();
     let contents = fs::read_to_string(path).map_err(|source| ProviderConfigError::Read {
         path: display_path.clone(),
         source,
     })?;
     let mut deserializer = serde_json::Deserializer::from_str(&contents);
-    let config: ProviderConfig =
+    let Object(mut config): Object<ProviderConfig> =
         serde_path_to_error::deserialize(&mut deserializer).map_err(|error| {
             ProviderConfigError::Json {
                 path: display_path.clone(),
@@ -192,6 +274,22 @@ pub(crate) fn load(path: &Path) -> Result<ProviderConfig, ProviderConfigError> {
             format: config.format,
         });
     }
+    let config_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    if let Some(selection) = &mut config.linked_smt {
+        if operation != Operation::Analyze {
+            return Err(ProviderConfigError::SolverSelectionUnavailable { path: display_path });
+        }
+        selection.cvc5_path = resolve_solver_path(
+            &selection.cvc5_path,
+            config_dir,
+            &display_path,
+            "linked_smt.cvc5_path",
+        )?;
+        if let Some(z3_path) = &mut selection.z3_path {
+            *z3_path =
+                resolve_solver_path(z3_path, config_dir, &display_path, "linked_smt.z3_path")?;
+        }
+    }
     for (index, provider) in config.providers.iter().enumerate() {
         if provider.path.to_string_lossy().trim().is_empty() {
             return Err(ProviderConfigError::BlankPath {
@@ -200,8 +298,6 @@ pub(crate) fn load(path: &Path) -> Result<ProviderConfig, ProviderConfigError> {
             });
         }
     }
-    let config_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut config = config;
     for (index, provider) in config.providers.iter_mut().enumerate() {
         if provider.path.is_relative() {
             provider.path = config_dir.join(&provider.path);
@@ -217,6 +313,31 @@ pub(crate) fn load(path: &Path) -> Result<ProviderConfig, ProviderConfigError> {
         }
     }
     Ok(config)
+}
+
+fn resolve_solver_path(
+    executable: &Path,
+    config_dir: &Path,
+    display_path: &str,
+    member: &'static str,
+) -> Result<PathBuf, ProviderConfigError> {
+    if executable.to_string_lossy().trim().is_empty() {
+        return Err(ProviderConfigError::BlankSolverPath {
+            path: display_path.to_owned(),
+            member,
+        });
+    }
+    if executable.is_absolute() {
+        return Ok(executable.to_owned());
+    }
+    // An absolute path prevents PATH lookup when the configuration sits in the working directory.
+    std::path::absolute(config_dir.join(executable)).map_err(|source| {
+        ProviderConfigError::ResolveSolverPath {
+            path: display_path.to_owned(),
+            member,
+            source,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -272,23 +393,153 @@ mod tests {
     #[test]
     fn named_file_loader_reports_missing_malformed_and_unsupported_format() {
         let directory = tempfile::tempdir().expect("create isolated config directory");
-        let missing = load(&directory.path().join("missing.json"))
+        let missing = load(&directory.path().join("missing.json"), Operation::Analyze)
             .expect_err("missing named file is refused");
         assert!(missing.to_string().contains("could not read"));
 
         let path = directory.path().join("config.json");
         fs::write(&path, "{ malformed").expect("write malformed JSON");
-        assert!(load(&path)
+        assert!(load(&path, Operation::Analyze)
             .expect_err("malformed data is refused")
             .to_string()
             .contains("invalid"));
 
         fs::write(&path, r#"{"format":"future","providers":[]}"#)
             .expect("write a different format");
-        assert!(load(&path)
+        assert!(load(&path, Operation::Analyze)
             .expect_err("different format is refused")
             .to_string()
             .contains("unsupported"));
+    }
+
+    #[trace(
+        "FR-006-AC-24",
+        "FR-006-AC-36",
+        "FSpec-FR-561-AC-2",
+        "FSpec-FR-561-AC-4"
+    )]
+    #[test]
+    fn linked_smt_config_admits_only_analyze_and_resolves_absent_solver_paths() {
+        let directory = tempfile::tempdir().expect("create isolated config directory");
+        let path = directory.path().join("config.json");
+        let plugin = directory.path().join("plugin");
+        fs::write(&plugin, []).expect("create plugin entry path");
+        fs::write(
+            &path,
+            r#"{
+                "format":"filament.provider-config/v1",
+                "providers":[{"path":"plugin","arguments":["arg"]}],
+                "linked_smt":{"cvc5_path":"solvers/cvc5","z3_path":"z3"}
+            }"#,
+        )
+        .expect("write provider configuration");
+        let config = load(&path, Operation::Analyze).expect("linked solver selection");
+        assert_eq!(
+            config.linked_smt,
+            Some(LinkedSmtConfig {
+                cvc5_path: directory.path().join("solvers/cvc5"),
+                z3_path: Some(directory.path().join("z3")),
+            }),
+        );
+        assert_eq!(
+            config.providers,
+            [ProviderEntry {
+                path: plugin,
+                arguments: vec!["arg".to_owned()],
+            }],
+        );
+        for verb in [
+            Operation::Execute,
+            Operation::Generate,
+            Operation::Monitor,
+            Operation::Prove,
+            Operation::Replay,
+        ] {
+            assert!(matches!(
+                load(&path, verb),
+                Err(ProviderConfigError::SolverSelectionUnavailable { .. })
+            ));
+        }
+    }
+
+    #[trace("FR-006-AC-24", "FSpec-FR-561-AC-2")]
+    #[test]
+    fn linked_smt_config_reports_the_invalid_member() {
+        let directory = tempfile::tempdir().expect("create isolated config directory");
+        let path = directory.path().join("config.json");
+        for (selection, member) in [
+            ("null", "linked_smt"),
+            (r#"["cvc5","z3"]"#, "linked_smt"),
+            ("{}", "cvc5_path"),
+            (r#"{"cvc5_path":null}"#, "cvc5_path"),
+            (r#"{"cvc5_path":3}"#, "cvc5_path"),
+            (r#"{"cvc5_path":"\t "}"#, "cvc5_path"),
+            (r#"{"cvc5_path":"p","z3_path":null}"#, "z3_path"),
+            (r#"{"cvc5_path":"p","z3_path":3}"#, "z3_path"),
+            (r#"{"cvc5_path":"p","z3_path":" "}"#, "z3_path"),
+            (r#"{"cvc5_path":"p","deadline_ms":1}"#, "deadline_ms"),
+            (r#"{"cvc5_path":"p","cvc5_path":"q"}"#, "cvc5_path"),
+        ] {
+            fs::write(
+                &path,
+                format!(r#"{{"format":"{FORMAT}","providers":[],"linked_smt":{selection}}}"#),
+            )
+            .expect("write provider configuration");
+            let error = load(&path, Operation::Analyze)
+                .expect_err("invalid linked SMT configuration refuses")
+                .to_string();
+            assert!(error.contains(&path.display().to_string()), "{error}");
+            assert!(error.contains(member), "{selection}: {error}");
+        }
+        fs::write(
+            &path,
+            format!(r#"{{"format":"{FORMAT}","providers":[],"linked_smt":{{"cvc5_path":"p"}}}}"#),
+        )
+        .expect("write provider configuration without Z3");
+        let config = load(&path, Operation::Analyze).expect("admit optional Z3 absence");
+        assert_eq!(
+            config.linked_smt,
+            Some(LinkedSmtConfig {
+                cvc5_path: directory.path().join("p"),
+                z3_path: None,
+            }),
+        );
+    }
+
+    #[trace("FR-006-AC-24", "FSpec-FR-561-AC-2")]
+    #[test]
+    fn provider_config_rejects_positional_objects_and_retains_member_errors() {
+        let directory = tempfile::tempdir().expect("create isolated config directory");
+        let path = directory.path().join("config.json");
+        for (document, expected) in [
+            (
+                r#"["filament.provider-config/v1",[]]"#,
+                "configuration object",
+            ),
+            (
+                r#"{"format":"filament.provider-config/v1","providers":[["plugin",[]]]}"#,
+                "providers[0]",
+            ),
+            (
+                r#"{"format":"filament.provider-config/v1","providers":[],"providers":[]}"#,
+                "duplicate field `providers`",
+            ),
+            (
+                r#"{"format":"filament.provider-config/v1","providers":[{"path":"plugin","path":"other"}]}"#,
+                "duplicate field `path`",
+            ),
+            (
+                r#"{"format":"filament.provider-config/v1","providers":[{"path":"plugin","extra":true}]}"#,
+                "unknown field `extra`",
+            ),
+        ] {
+            fs::write(&path, document).expect("write malformed provider configuration");
+            let error = load(&path, Operation::Analyze)
+                .expect_err("refuse the malformed provider configuration")
+                .to_string();
+            assert!(error.contains(&path.display().to_string()), "{error}");
+            assert!(error.contains(expected), "{document}: {error}");
+        }
     }
 
     fn take_limits(values: &[&str]) -> Result<ProviderArguments, OptionRefusal> {
@@ -384,7 +635,7 @@ mod tests {
             r#"{"format":"filament.provider-config/v1","providers":[{"path":"bin/provider"}]}"#,
         )
         .expect("write config");
-        let config = load(&path).expect("load config");
+        let config = load(&path, Operation::Analyze).expect("load config");
         assert_eq!(
             config.providers[0].path,
             directory.path().join("bin/provider")
