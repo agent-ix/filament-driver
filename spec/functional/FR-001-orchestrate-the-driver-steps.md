@@ -11,6 +11,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-contract-codegen/FR-019
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-834
+    type: references
 ---
 # FR-001: Orchestrate compile, backend conversion, negotiation, routing and generation
 
@@ -51,6 +53,15 @@ the admitted package that E4 emitted. FSL's admission evidence receives the
 same caller-owned `SpineLimits.package.emit()` ceiling used for E4, alongside
 the caller's import-read limits, so dependency-closure emissions remain under
 the request's selected byte ceiling.
+
+The explicit native `generate` targets follow FSpec FR-834. For
+`aot-crate`, the driver SHALL resolve the selected checked entry and
+occurrence for FR-290 negotiation. When negotiation selects a linked AOT
+generator, the driver SHALL compose FSL typed-plan lowering and CG Rust crate
+rendering for that entry. This target takes the exact checked-package binding
+from the source check or strict handoff under FSL FR-1059. The
+`proof-harness` target uses the lowered Contract IR route. The
+`runtime-monitor` target uses the built-in checked-clause route.
 
 ## Inputs
 
@@ -292,14 +303,14 @@ the request's selected byte ceiling.
   Under the current empty `DependencyInput`, it retains no library source,
   and its retained root-source bytes do not exceed
   `SpineLimits.source.source_bytes`.
-- The driver's normal and build dependencies SHALL be exactly
+- The driver's normal and build dependencies without linked AOT SHALL be exactly
   `fsl-analyze`, `fsl-command`, `fsl-foundation`, `fsl-model-intake`,
   `fsl-package-base`, `fsl-package-read`, `fsl-package-write`,
   `fsl-qualification`, `fsl-replay`, `fsl-replay-base`, `fsl-replay-engine`,
   `fsl-replay-planner`, `fsl-replay-settle`, `fsl-replay-spine`, `fsl-route`,
   `fsl-semantics-check`, `fsl-semantics-library`, `fsl-semantics-model`,
   `fsl-semantics-value`,
-  `filament-exact`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`,
+  `filament-exact`, `filament-checked`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`,
   `ix-trace-rs`, `filament-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`. The direct
   `serde_json` edge is required to project FR-331's optional `bounds` member
   from the retained caller wire into CG's typed descriptor; the driver
@@ -323,6 +334,9 @@ the request's selected byte ceiling.
   `xtask` or `fsl-conformance`. The driver and CLI may reach `fsl-jit`
   transitively through FSL but neither depends on it directly. The driver adds no
   direct normal or build edge to the FSL root crate.
+  The linked AOT configuration adds the FSL `fsl-aot` product dependency
+  for FR-008. The same FSL, CG and Driver dependency direction applies,
+  with the fixture generator outside production.
   The normal `ix-trace-rs` edge compiles the driver's production `implements`
   attributes; it is not used at runtime. This edge is permitted by ADR-011 §6.1.
   The cache boundary is specified separately in FR-001-AC-11 and FR-012.
@@ -355,7 +369,7 @@ the request's selected byte ceiling.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-001-AC-1 | The driver's normal and build dependency set matches FSL ADR-011 §6.1 and the specified driver-layer exceptions: it contains exactly `fsl-analyze`, `fsl-command`, `fsl-foundation`, `fsl-model-intake`, `fsl-package-base`, `fsl-package-read`, `fsl-package-write`, `fsl-qualification`, `fsl-replay`, `fsl-replay-base`, `fsl-replay-engine`, `fsl-replay-planner`, `fsl-replay-settle`, `fsl-replay-spine`, `fsl-route`, `fsl-semantics-check`, `fsl-semantics-library`, `fsl-semantics-model`, `fsl-semantics-value`, `filament-exact`, `filament-checked`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`, `ix-trace-rs`, `filament-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`; `fsl-command` supplies native analysis, `fsl-qualification` supplies the public product qualification host/assembly, `fsl-replay-settle` supplies the typed terminal-record constructors used by provider outcome projection, no direct normal/build FSL-root edge is added, `fsl-replay` owns the default parser context, and `ix-trace-rs` compiles production `implements` attributes. `serde_json` is required for production projection of FR-331's retained optional `bounds` member and RT supplies FR-015/FR-017's native retained program/arena types. RT's normal/build closure contains no FSL package, IR/model, driver or codegen backedge. The driver's `filament-contract-model` is the one CG's IR crate depends on. CG's normal/build FSL edges are exactly `fsl-analyze`, `fsl-eval`, `fsl-foundation`, `fsl-model-intake`, `fsl-package`, `fsl-replay`, `fsl-replay-base`, `fsl-replay-certificate-check`, `fsl-replay-engine`, `fsl-route` and `fsl-semantics`: replay-base owns replay request/witness data used by replay adapters; replay-certificate-check owns SMT certificate decoding/types used by routed replay; fsl-route owns the shared routing vocabulary and route disposition used in routed generation. The lock holds exactly one `filament-contract-model` package, so the driver's direct edge, CG's IR crate and FSL's `fsl-package` resolve the same package id. `filament-checked` is the FSL FR-400 checked-type owner. `tests/dependency_edges.rs` asserts names and package-id cardinality; `tc_005_driver_direct_fsl_edges_match_authorized_inventory` and `tc_005_codegen_direct_fsl_edges_match_authorized_inventory` check the FSL edges independently of the main tc_005 test. | Tests (TC-005 and focused FR-001-AC-1 filters) |
+| FR-001-AC-1 | The driver's normal and build dependency set matches FSL ADR-011 §6.1 and the specified driver-layer exceptions: without linked AOT it contains exactly `fsl-analyze`, `fsl-command`, `fsl-foundation`, `fsl-model-intake`, `fsl-package-base`, `fsl-package-read`, `fsl-package-write`, `fsl-qualification`, `fsl-replay`, `fsl-replay-base`, `fsl-replay-engine`, `fsl-replay-planner`, `fsl-replay-settle`, `fsl-replay-spine`, `fsl-route`, `fsl-semantics-check`, `fsl-semantics-library`, `fsl-semantics-model`, `fsl-semantics-value`, `filament-exact`, `filament-checked`, `filament-contract-codegen`, `filament-contract-model`, `filament-contract-runtime`, `ix-trace-rs`, `filament-canonical`, `filament-observation`, `filament-semantic-value`, `serde`, `serde_json` and `thiserror`; `fsl-command` supplies native analysis, `fsl-qualification` supplies the public product qualification host/assembly, `fsl-replay-settle` supplies the typed terminal-record constructors used by provider outcome projection, no direct normal/build FSL-root edge is added, `fsl-replay` owns the default parser context, and `ix-trace-rs` compiles production `implements` attributes. `serde_json` is required for production projection of FR-331's retained optional `bounds` member and RT supplies FR-015/FR-017's native retained program/arena types. RT's normal/build closure contains no FSL package, IR/model, driver or codegen backedge. The linked AOT Driver adds exactly the `fsl-aot` product edge under FR-008. Inspect both resolved Driver graphs and confirm the linked graph has no fixture-generator edge. The driver's `filament-contract-model` is the one CG's IR crate depends on. CG's normal/build FSL edges are exactly `fsl-analyze`, `fsl-eval`, `fsl-foundation`, `fsl-model-intake`, `fsl-package`, `fsl-replay`, `fsl-replay-base`, `fsl-replay-certificate-check`, `fsl-replay-engine`, `fsl-route` and `fsl-semantics`: replay-base owns replay request/witness data used by replay adapters; replay-certificate-check owns SMT certificate decoding/types used by routed replay; fsl-route owns the shared routing vocabulary and route disposition used in routed generation. The lock holds exactly one `filament-contract-model` package, so the driver's direct edge, CG's IR crate and FSL's `fsl-package` resolve the same package id. `filament-checked` is the FSL FR-400 checked-type owner. `tests/dependency_edges.rs` asserts names and package-id cardinality; `tc_005_driver_direct_fsl_edges_match_authorized_inventory` and `tc_005_codegen_direct_fsl_edges_match_authorized_inventory` check the FSL edges independently of the main tc_005 test. | Tests (TC-005 and focused FR-001-AC-1 filters) |
 | FR-001-AC-2 | A run whose registry holds a `BackendId` with no CG kind refuses before any negotiation, with `invalid_capability`/`unknown-backend` and the unconverted ids in bytewise order. | Test (TC-002) |
 | FR-001-AC-3 | `route` is called only after negotiation, and only for `supported` items. | Test (TC-003) |
 | FR-001-AC-4 | The steps run in the order of the Description: compile and emit, the E5 read, the candidate step, conversion, negotiation, routing, generation. | Test (TC-001) |
@@ -381,6 +395,7 @@ the request's selected byte ceiling.
 | FR-001-AC-24 | A FSL selection, IR admission or CG generation refusal is preserved as that owner’s typed refusal. After all three succeed, a missing, duplicate or mismatched request-index, occurrence, package, declaration or generated-identity association returns a driver `runtime_invariant` fault before provider execution or replay, without selecting another item or fallback context. | Planned (TC-016; IR-610 E9 function producer; IR-1121 CG current-V2 function proof producer) |
 | FR-001-AC-25 | The driver passes the caller's `SpineLimits.package.emit()` to FSL admission evidence at E5, preserving the exact `emit.output_bytes` value used for E4, including a caller-selected value. | Test and Inspection (TC-001) |
 | FR-001-AC-26 | The normal/build dependency closure rooted at `fsl-cli` excludes `xtask` and `fsl-conformance`. The CLI may reach `fsl-jit` transitively but has no direct normal/build dependency on it. Fixtures in `tests/dependency_edges.rs` verify both the forbidden edges and the allowed transitive edge. | Test (TC-005) |
+| FR-001-AC-27 | Native `generate` with a source request and an equivalent strict handoff for `aot-crate` passes the same occurrence and exact package bytes into FSL typed-plan lowering and CG rendering, with FR-290 selection before rendering. The AOT item has no Contract IR lowering call and its FR-331 archive and mappings agree across routes. | Test |
 
 ## Dependencies
 
