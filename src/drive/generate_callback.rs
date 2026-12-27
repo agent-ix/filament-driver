@@ -2,8 +2,8 @@
 
 use super::*;
 
+use fsl_analyze::analyze::document::{SubjectSelection, ValueClaim};
 use fsl_command::command::{ClaimRoute, GeneratePackageInputs};
-use std::collections::BTreeSet;
 
 use filament_exact::{Bounds, Stop, StorageBudget, StorageClass, ValueLimits};
 use fsl_foundation::{Setting, SettingLimits};
@@ -83,8 +83,8 @@ pub struct GeneratePreparedState {
     descriptors: Vec<cg::NegotiationDescriptor>,
     items: Vec<RequirementItem>,
     request_indexes: Vec<usize>,
-    /// Request indexes of the items whose claim names a function.
-    function_claims: BTreeSet<usize>,
+    /// A function claim carries its checked callable when it has a clause.
+    function_claims: BTreeMap<usize, Option<CheckedNodeId>>,
     bounds: Bounds,
     storage: StorageBudget,
     monitor_digest: Option<String>,
@@ -94,7 +94,7 @@ struct PreparedPackageItems {
     checked: Arc<CheckedPackageV2>,
     items: Vec<Option<RequirementItem>>,
     selections: Vec<GenerateSelection>,
-    function_claims: BTreeSet<usize>,
+    function_claims: BTreeMap<usize, Option<CheckedNodeId>>,
 }
 
 impl GeneratePrepared for GeneratePreparedState {
@@ -122,43 +122,31 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let needs_monitor_digest = requested
             .iter()
             .any(|item| item.target == GenerateTarget::RuntimeMonitor && item.backend.is_none());
-        let mut function_claims = BTreeSet::new();
-        let (
-            checked,
-            requirement_map,
-            package_projection,
-            mut selected_items,
-            mut selections,
-            monitor_digest,
-        ) = match inputs {
+        let (prepared, requirement_map, package_projection, monitor_digest) = match inputs {
             GenerateAdmittedInputs::Source(source) => {
-                let (checked, requirements, digest) =
-                    self.prepare_source(source, cancel, &bounds, &storage, needs_monitor_digest)?;
-                (
+                let (checked, requirements, emitted) =
+                    self.prepare_source(source, cancel, &bounds, &storage)?;
+                let digest = needs_monitor_digest
+                    .then(|| crate::monitor::emit::package_digest(emitted.package().bytes()));
+                let prepared = select_source_generate_items(
+                    self.registry,
                     checked,
-                    Some(requirements),
-                    None,
-                    std::iter::repeat_with(|| None)
-                        .take(requested.len())
-                        .collect(),
-                    Vec::with_capacity(requested.len()),
-                    digest,
-                )
+                    emitted.emission(),
+                    source.subject(),
+                    &requirements,
+                    requested,
+                    cancel,
+                    &bounds,
+                    &storage,
+                )?;
+                (prepared, Some(requirements), None, digest)
             }
             GenerateAdmittedInputs::Package(package) => {
                 let prepared =
                     self.prepare_package_items(package, requested, cancel, &bounds, &storage)?;
                 let digest = needs_monitor_digest
                     .then(|| crate::monitor::emit::package_digest(package.package_bytes()));
-                function_claims = prepared.function_claims;
-                (
-                    prepared.checked,
-                    None,
-                    Some(package),
-                    prepared.items,
-                    prepared.selections,
-                    digest,
-                )
+                (prepared, None, Some(package), digest)
             }
         };
 
@@ -166,20 +154,13 @@ impl GenerateExecutor for GenerateDriver<'_> {
             return Err(incomplete_settlement(cause));
         }
 
+        let PreparedPackageItems {
+            checked,
+            items: selected_items,
+            mut selections,
+            function_claims,
+        } = prepared;
         let rows = GeneratePackageRequirementRows::new(&checked, &bounds, &storage);
-        if let Some(requirement_map) = requirement_map.as_ref() {
-            select_source_generate_items(
-                self.registry,
-                &rows,
-                requirement_map,
-                requested,
-                cancel,
-                &bounds,
-                &storage,
-                &mut selected_items,
-                &mut selections,
-            )?;
-        }
 
         let request_indexes = selected_items
             .iter()
@@ -209,6 +190,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             &request_indexes,
             requirement_map.as_ref(),
             package_projection.as_deref().map(Box::as_ref),
+            &function_claims,
             &bounds,
             &storage,
         )?;
@@ -232,14 +214,16 @@ impl GenerateExecutor for GenerateDriver<'_> {
             &lowered,
         )
         .map_err(driver_refusal_settlement)?;
-        // CG has no harness for a function claim, so its Kani form is not
-        // preflighted: FR-290 selects over the candidates alone, and
-        // `generate_item` settles the selected item unsupported.
+        // Functions without a checked clause still go through candidate
+        // selection so that an ambiguous backend has precedence.
         for (request_index, envelope_item) in request_indexes
             .iter()
             .zip(&mut prepared_envelope.envelope.items)
         {
-            if function_claims.contains(request_index) {
+            if function_claims
+                .get(request_index)
+                .is_some_and(Option::is_none)
+            {
                 envelope_item.kani_input = Some(cg::KaniRequestInput::CheckedRuleByLinkedProvider);
             }
         }
@@ -398,6 +382,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
 
     #[implements("FSpec-FR-834-AC-1")]
     #[implements("FSpec-FR-834-AC-6")]
+    #[implements("FSpec-FR-834-AC-23")]
     fn generate_item(
         &mut self,
         prepared: &mut Self::Prepared,
@@ -427,7 +412,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 artifacts: Vec::new(),
             };
         }
-        if prepared.function_claims.contains(&request_index) {
+        let function = prepared.function_claims.get(&request_index);
+        if function.is_some_and(Option::is_none) {
             return GenerateExecution {
                 settlement: selected_unsupported_diagnostic(
                     request_index,
@@ -497,11 +483,26 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     GenerateInvariant::AdmittedBackendRouteRejectedByCodegen,
                 );
             }
-        }
-        .with_scalar_selection(
-            &lowered.contract_package,
-            lowered.result_selections[packed_index].clone(),
-        );
+        };
+        let routed = match function.and_then(Option::as_ref) {
+            Some(declaration) => {
+                let obligation = match fsl_package_base::ObligationIdentity::from_claim_occurrence(
+                    claim.occurrence(),
+                ) {
+                    Ok(obligation) => obligation,
+                    Err(error) => {
+                        return internal_generate_execution(GenerateInvariant::FslStageFault(
+                            error.to_string(),
+                        ))
+                    }
+                };
+                routed.with_checked_value_clause(declaration.clone(), obligation)
+            }
+            None => routed.with_scalar_selection(
+                &lowered.contract_package,
+                lowered.result_selections[packed_index].clone(),
+            ),
+        };
         let routed = match lowered.requirements.get(packed_index).cloned().flatten() {
             Some(requirement) => routed.with_requirement(requirement),
             None => {
@@ -543,10 +544,33 @@ impl GenerateExecutor for GenerateDriver<'_> {
             return internal_generate_execution(GenerateInvariant::SingletonOutputOmitted);
         };
         match &output.output {
-            cg::KindOutput::Kani {
-                record,
-                harness: Some(harness),
-            } => {
+            cg::KindOutput::Kani { record, harness } => {
+                let artifacts = harness
+                    .as_deref()
+                    .map(|harness| (&harness.rust, &harness.record))
+                    .or_else(|| {
+                        generation
+                            .value_clause_harness(packed_index)
+                            .map(|harness| (&harness.rust, &harness.record))
+                    });
+                let Some((rust, identity)) = artifacts else {
+                    return GenerateExecution {
+                        settlement: selected_unsupported_diagnostic(
+                            request_index,
+                            item,
+                            claim,
+                            backend,
+                            "CG did not emit a harness for the selected item",
+                            &prepared.bounds,
+                            &prepared.storage,
+                        )
+                        .map(GenerateSettlement::unsupported)
+                        .unwrap_or_else(|stop| {
+                            driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+                        }),
+                        artifacts: Vec::new(),
+                    };
+                };
                 let mut artifacts = Vec::new();
                 let mut add_artifact = |kind: &str, path: &str, bytes: Vec<u8>| {
                     let source_map = vec![GenerateSourceMapEntry::whole_artifact(
@@ -565,8 +589,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 };
                 if let Err(stop) = add_artifact(
                     "proof-harness",
-                    &harness.rust.path,
-                    harness.rust.contents.as_bytes().to_vec(),
+                    &rust.path,
+                    rust.contents.as_bytes().to_vec(),
                 ) {
                     return caller_generation_refusal(
                         request_index,
@@ -577,8 +601,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 }
                 if let Err(stop) = add_artifact(
                     "proof-harness-record",
-                    &harness.record.path,
-                    harness.record.contents.as_bytes().to_vec(),
+                    &identity.path,
+                    identity.contents.as_bytes().to_vec(),
                 ) {
                     return caller_generation_refusal(
                         request_index,
@@ -587,7 +611,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                         DriverRefusal::LoweringStopped(stop),
                     );
                 }
-                for artifact in generation.oracle_artifacts.unwrap_or_default() {
+                for artifact in generation.oracle_artifacts.as_deref().unwrap_or_default() {
                     if let Err(stop) = add_artifact(
                         "oracle",
                         &artifact.path,
@@ -623,28 +647,6 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 GenerateExecution {
                     settlement: GenerateSettlement::generated(backend),
                     artifacts,
-                }
-            }
-            cg::KindOutput::Kani {
-                record,
-                harness: None,
-            } => {
-                let _ = record;
-                GenerateExecution {
-                    settlement: selected_unsupported_diagnostic(
-                        request_index,
-                        item,
-                        claim,
-                        backend,
-                        "CG did not emit a harness for the selected item",
-                        &prepared.bounds,
-                        &prepared.storage,
-                    )
-                    .map(GenerateSettlement::unsupported)
-                    .unwrap_or_else(|stop| {
-                        driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
-                    }),
-                    artifacts: Vec::new(),
                 }
             }
             cg::KindOutput::Process => GenerateExecution {
@@ -776,15 +778,22 @@ fn caller_generation_refusal(
 #[implements("FSpec-FR-834-AC-6")]
 fn select_source_generate_items(
     registry: &AdmittedRegistry,
-    rows: &GeneratePackageRequirementRows<'_>,
+    checked: Arc<CheckedPackageV2>,
+    emission: &fsl_package_base::Emission,
+    subject: &SubjectSelection,
     requirement_map: &RequirementMap,
     requested: &[GenerateRequestItem],
     cancel: &Cancel,
     bounds: &Bounds,
     storage: &StorageBudget,
-    selected_items: &mut [Option<RequirementItem>],
-    selections: &mut Vec<GenerateSelection>,
-) -> Result<(), GenerateSettlement> {
+) -> Result<PreparedPackageItems, GenerateSettlement> {
+    let rows = GeneratePackageRequirementRows::new(&checked, bounds, storage);
+    let mut identities = None;
+    let mut items: Vec<_> = std::iter::repeat_with(|| None)
+        .take(requested.len())
+        .collect();
+    let mut selections = Vec::with_capacity(requested.len());
+    let mut function_claims = BTreeMap::new();
     for (request_index, item) in requested.iter().enumerate() {
         if cancel.poll() {
             return Err(incomplete_settlement(
@@ -803,10 +812,35 @@ fn select_source_generate_items(
             });
             continue;
         }
-        let claim = match rows.claim_context(&item.claim) {
-            Ok(claim) => claim,
+        let kind = fsl_semantics_check::check::capability_from_wire(&item.kind);
+        let table_claim = rows.claim_context(&item.claim);
+        let function = if matches!(
+            &table_claim,
+            Err(GeneratePackageItemError::ClaimNameUnresolved { .. })
+        ) && matches!(kind, Ok(Capability::ValueValidity))
+        {
+            match rows.claim_route(&item.claim, Capability::ValueValidity) {
+                Ok(ClaimRoute::FunctionClause(function)) => Some(function),
+                Ok(ClaimRoute::Row(_)) => None,
+                Err(error) => {
+                    selections.push(GenerateSelection::Settled(package_item_settlement(
+                        error,
+                        request_index,
+                        item,
+                        None,
+                        bounds,
+                        storage,
+                    )));
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        let claim = match table_claim {
+            Ok(claim) => Some(claim),
+            Err(_) if function.is_some() => None,
             Err(error) => {
-                selected_items[request_index] = None;
                 selections.push(GenerateSelection::Settled(package_item_settlement(
                     error,
                     request_index,
@@ -818,10 +852,9 @@ fn select_source_generate_items(
                 continue;
             }
         };
-        let kind = match fsl_semantics_check::check::capability_from_wire(&item.kind) {
+        let kind = match kind {
             Ok(kind) => kind,
             Err(_) => {
-                selected_items[request_index] = None;
                 selections.push(GenerateSelection::Settled(invalid_kind_settlement(
                     request_index,
                     item,
@@ -833,7 +866,6 @@ fn select_source_generate_items(
             Some(name) => match BackendId::from_wire(name) {
                 Ok(backend) => Some(backend),
                 Err(_) => {
-                    selected_items[request_index] = None;
                     selections.push(GenerateSelection::Settled(invalid_backend_settlement(
                         request_index,
                         item,
@@ -843,6 +875,57 @@ fn select_source_generate_items(
             },
             None => None,
         };
+        let settlement = generic_unsupported_diagnostic(
+            request_index,
+            item,
+            claim.as_ref(),
+            "selected backend generation adapter is not available for this target",
+            bounds,
+            storage,
+        )
+        .map(GenerateSettlement::unsupported)
+        .unwrap_or_else(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)));
+        if let Some(function) = function {
+            let identity_rows = match &mut identities {
+                Some(rows) => rows,
+                missing @ None => missing.insert(
+                    fsl_package_read::source_read::identity_rows(
+                        emission, &checked, bounds, storage,
+                    )
+                    .map_err(source_identity_failure)?,
+                ),
+            };
+            let supplied = GeneratePackageRequirementRows::with_supply(
+                &checked,
+                identity_rows,
+                None,
+                bounds,
+                storage,
+            );
+            match supplied.function_clause_context(&function, request_index, subject) {
+                Ok((requirements, evidence, parts)) => {
+                    let candidates =
+                        route_candidates(&requirements, evidence, registry, named.as_ref());
+                    items[request_index] = Some(RequirementItem::from_parts(parts, candidates));
+                    function_claims.insert(request_index, value_clause_declaration(&function));
+                    selections.push(GenerateSelection::Settled(settlement));
+                }
+                Err(error) => selections.push(GenerateSelection::Settled(package_item_settlement(
+                    error,
+                    request_index,
+                    item,
+                    None,
+                    bounds,
+                    storage,
+                ))),
+            }
+            continue;
+        }
+        let Some(claim) = claim else {
+            return Err(internal_generate_settlement(
+                GenerateInvariant::SelectedRequestIndexLost,
+            ));
+        };
         let all_for_name = items_from_requirements(requirement_map, registry, named.as_ref());
         let matches = all_for_name
             .into_iter()
@@ -851,7 +934,6 @@ fn select_source_generate_items(
             })
             .collect::<Vec<_>>();
         let [matched] = matches.as_slice() else {
-            selected_items[request_index] = None;
             selections.push(GenerateSelection::Settled(package_item_settlement(
                 GeneratePackageItemError::ClaimKindUnresolved {
                     claim: item.claim.clone(),
@@ -869,23 +951,38 @@ fn select_source_generate_items(
             .parts(bounds, storage)
             .map_err(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)))?;
         parts.index = fsl_foundation::RequestIndex::new(request_index);
-        selected_items[request_index] = Some(RequirementItem::from_parts(
+        items[request_index] = Some(RequirementItem::from_parts(
             parts,
             matched.candidates().clone(),
         ));
-        let settlement = generic_unsupported_diagnostic(
-            request_index,
-            item,
-            Some(&claim),
-            "selected backend generation adapter is not available for this target",
-            bounds,
-            storage,
-        )
-        .map(GenerateSettlement::unsupported)
-        .unwrap_or_else(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)));
         selections.push(GenerateSelection::Settled(settlement));
     }
-    Ok(())
+    Ok(PreparedPackageItems {
+        checked,
+        items,
+        selections,
+        function_claims,
+    })
+}
+
+fn value_clause_declaration(claim: &ValueClaim) -> Option<CheckedNodeId> {
+    match claim {
+        ValueClaim::Clause { function, .. } => Some(function.node.clone()),
+        ValueClaim::NotAForm { .. } | ValueClaim::Pending { .. } => None,
+    }
+}
+
+fn source_identity_failure(error: fsl_package_read::IdentityFileRefusal) -> GenerateSettlement {
+    use fsl_package_read::IdentityFileRefusal;
+    let stop = match &error {
+        IdentityFileRefusal::Stopped(stop) => Some(stop),
+        IdentityFileRefusal::Rows(rows) => rows.stop(),
+        _ => None,
+    };
+    match stop {
+        Some(stop) => driver_refusal_settlement(DriverRefusal::LoweringStopped(stop.clone())),
+        None => internal_generate_settlement(GenerateInvariant::FslStageFault(error.to_string())),
+    }
 }
 
 fn package_item_settlement(
@@ -942,7 +1039,7 @@ impl GenerateDriver<'_> {
         let mut items = Vec::with_capacity(requested.len());
         let mut selections = Vec::with_capacity(requested.len());
         let subject = package.subject().clone();
-        let mut function_claims = BTreeSet::new();
+        let mut function_claims = BTreeMap::new();
         for (index, item) in requested.iter().enumerate() {
             if cancel.poll() {
                 return Err(incomplete_settlement(
@@ -997,8 +1094,8 @@ impl GenerateDriver<'_> {
                     continue;
                 }
             };
-            if matches!(route, ClaimRoute::FunctionClause(_)) {
-                function_claims.insert(index);
+            if let ClaimRoute::FunctionClause(function) = &route {
+                function_claims.insert(index, value_clause_declaration(function));
             }
             let named = match item.backend.as_deref() {
                 Some(name) => match BackendId::from_wire(name) {
@@ -1060,8 +1157,14 @@ impl GenerateDriver<'_> {
         cancel: &Cancel,
         bounds: &Bounds,
         storage: &StorageBudget,
-        needs_monitor_digest: bool,
-    ) -> Result<(Arc<CheckedPackageV2>, RequirementMap, Option<String>), GenerateSettlement> {
+    ) -> Result<
+        (
+            Arc<CheckedPackageV2>,
+            RequirementMap,
+            fsl_replay_spine::spine::EmittedUnit,
+        ),
+        GenerateSettlement,
+    > {
         let parsed = match source.take_parsed_program() {
             Some(Ok(parsed)) => parsed,
             Some(Err(failure)) => return Err(front_end_failure_settlement(failure)),
@@ -1135,8 +1238,6 @@ impl GenerateDriver<'_> {
         )
         .map_err(front_end_failure_settlement)?
         .into_value();
-        let monitor_digest = needs_monitor_digest
-            .then(|| crate::monitor::emit::package_digest(emitted.package().bytes()));
         let strict = handoff(
             &FslCg,
             &models,
@@ -1149,7 +1250,7 @@ impl GenerateDriver<'_> {
         )
         .map_err(driver_refusal_settlement)?;
         let requirements = checked.package().checker_record().requirements().clone();
-        Ok((Arc::new(strict), requirements, monitor_digest))
+        Ok((Arc::new(strict), requirements, emitted))
     }
 }
 
@@ -1929,6 +2030,7 @@ fn prepare_codegen_inputs(
     request_indexes: &[usize],
     requirement_map: Option<&RequirementMap>,
     package_projection: Option<&GeneratePackageInputs>,
+    function_claims: &BTreeMap<usize, Option<CheckedNodeId>>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(Vec<RequirementItem>, ExportPartition, LoweredDriverRequest), GenerateSettlement> {
@@ -1952,7 +2054,7 @@ fn prepare_codegen_inputs(
         bound_indices: (0..packed_items.len()).collect(),
         item_refusals: Vec::new(),
     };
-    let lowered = if let Some(requirement_map) = requirement_map {
+    let mut lowered = if let Some(requirement_map) = requirement_map {
         lower_driver_request(
             checked,
             &packed_items,
@@ -1977,6 +2079,43 @@ fn prepare_codegen_inputs(
         })
     }
     .map_err(driver_refusal_settlement)?;
+    let selections = lowered
+        .positions
+        .iter_mut()
+        .filter_map(|position| match position {
+            cg::ContractRequestPosition::DriverItem {
+                result_selection, ..
+            } => Some(result_selection),
+            cg::ContractRequestPosition::Excluded { .. }
+            | cg::ContractRequestPosition::ContextRoot { .. } => None,
+        });
+    for (packed_index, (request_index, selection)) in
+        request_indexes.iter().zip(selections).enumerate()
+    {
+        let Some(declaration) = function_claims.get(request_index) else {
+            continue;
+        };
+        *selection = cg::ContractDriverResultSelection::NotApplicable;
+        lowered.result_selections[packed_index] = cg::ContractDriverResultSelection::NotApplicable;
+        if declaration.is_some() && lowered.requirements[packed_index].is_none() {
+            let item = &packed_items[packed_index];
+            let occurrence = contract_occurrence(checked, item.occurrence(), packed_index)
+                .map_err(driver_refusal_settlement)?;
+            let result_bound = resolve_checked_node(
+                checked_node_keys(checked),
+                item.result_bound(),
+                packed_index,
+            )
+            .map_err(driver_refusal_settlement)?
+            .clone();
+            lowered.requirements[packed_index] = Some(cg::RoutedRequirement {
+                occurrence: cg::RequirementOccurrence::from(&occurrence),
+                result_bound,
+                conversion_context: None,
+                path_condition: Vec::new(),
+            });
+        }
+    }
     Ok((packed_items, partition, lowered))
 }
 
