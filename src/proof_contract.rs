@@ -4,7 +4,7 @@
 use filament_contract_codegen as cg;
 use filament_exact::{StopRecord, ValueLimits};
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_package::{AdmittedProofScope, PreparedProof, ProofSelectionRefusal};
+use fsl_package::{AdmittedProofScope, EmittedMemberScope, PreparedProof, ProofSelectionRefusal};
 use fsl_replay_base::proof_result::TerminalValue;
 use fsl_replay_settle::TerminalRecord;
 
@@ -149,7 +149,7 @@ impl<'a> Live<'a, Prepared<'a>> {
     pub(crate) fn admit_emission(
         self,
         artifacts: &'a [Artifact],
-        scope: &[serde_json::Value],
+        scope: &[EmittedMemberScope<'_>],
         limits: ValueLimits,
     ) -> Result<Live<'a, Emitted<'a>>, TransitionRefusal<'a>> {
         let active = self.active()?;
