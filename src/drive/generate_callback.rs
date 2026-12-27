@@ -81,6 +81,7 @@ pub struct GeneratePreparedState {
     checked: Arc<CheckedPackageV2>,
     lowered: Option<LoweredDriverRequest>,
     descriptors: Vec<cg::NegotiationDescriptor>,
+    routed: Vec<Routed>,
     items: Vec<RequirementItem>,
     request_indexes: Vec<usize>,
     /// A function claim carries its checked callable when it has a clause.
@@ -173,6 +174,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     checked,
                     lowered: None,
                     descriptors: Vec::new(),
+                    routed: Vec::new(),
                     items: Vec::new(),
                     request_indexes,
                     function_claims,
@@ -357,10 +359,10 @@ impl GenerateExecutor for GenerateDriver<'_> {
         }
         // An FR-290 `supported` disposition is selected only after the route
         // step confirms it belongs to this item's admitted candidate set.
-        for routed in routed {
-            let index = request_indexes[routed.request_index];
+        for route in &routed {
+            let index = request_indexes[route.request_index];
             selections[index] = GenerateSelection::Selected {
-                backend: routed.candidate.id().as_str().to_owned(),
+                backend: route.backend().as_str().to_owned(),
             };
         }
         Ok((
@@ -368,6 +370,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 checked,
                 lowered: Some(lowered),
                 descriptors: prepared_envelope.generation_descriptors,
+                routed,
                 items: packed_items,
                 request_indexes,
                 function_claims,
@@ -450,10 +453,13 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 GenerateInvariant::SelectedGenerateItemMissingLoweredRequirement,
             );
         };
+        let Some(route) = selected_route(&prepared.routed, packed_index, backend) else {
+            return internal_generate_execution(GenerateInvariant::SelectedBackendRouteMismatch);
+        };
         let Some(descriptor) = prepared
             .descriptors
             .iter()
-            .find(|entry| entry.identity() == backend)
+            .find(|entry| entry.identity() == route.backend().as_str())
         else {
             return internal_generate_execution(GenerateInvariant::SelectedBackendAbsentManifest);
         };
@@ -474,7 +480,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let routed = match cg::RoutedGenerationItem::from_descriptor(
             packed_index,
             node_id,
-            Candidate::new(BackendId::new(backend)),
+            route.candidate.clone(),
             descriptor,
         ) {
             Ok(routed) => routed,
@@ -670,6 +676,17 @@ impl GenerateExecutor for GenerateDriver<'_> {
             }
         }
     }
+}
+
+#[implements("FSpec-FR-834-AC-6")]
+fn selected_route<'a>(
+    routes: &'a [Routed],
+    packed_index: usize,
+    backend: &str,
+) -> Option<&'a Routed> {
+    routes
+        .iter()
+        .find(|route| route.request_index == packed_index && route.backend().as_str() == backend)
 }
 
 fn generation_error_execution(
@@ -1700,6 +1717,23 @@ mod generation_error_tests {
 
     use super::*;
     use crate::{build_registry, ProviderManifest};
+
+    #[ix_trace_rs::trace("FSpec-FR-834-AC-6")]
+    #[test]
+    fn generation_uses_the_backend_routed_for_the_same_packed_request() {
+        let fixture = fixture();
+        let routes = [Routed {
+            request_index: 3,
+            candidate: fixture.candidate,
+            kind: cg::BackendKind::Kani,
+        }];
+        assert!(std::ptr::eq(
+            selected_route(&routes, 3, "kani").expect("the exact negotiated route"),
+            &routes[0],
+        ));
+        assert!(selected_route(&routes, 2, "kani").is_none());
+        assert!(selected_route(&routes, 3, "other-kani").is_none());
+    }
 
     struct Fixture {
         checked: Arc<CheckedPackageV2>,
