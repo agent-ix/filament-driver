@@ -230,7 +230,7 @@ figures-check:
 # come from ix-module-release of quire-cli. Put one built binary for each platform
 # in $(MODULE_BINARIES)/<target>/ first.
 
-IX_MODULE_RELEASE_REV ?= 03ff1963dca3d8974d90d570925a3d49500b3cb7
+IX_MODULE_RELEASE_REV ?= 628112cfeff3af3c54689b8919ab77703f4d159c
 MODULE_BINARIES ?= dist/bin
 MODULE_OUT ?= dist/ix-module
 MODULE_TOOLS ?= $(CURDIR)/target/module-tools
