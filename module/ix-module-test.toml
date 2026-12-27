@@ -1,0 +1,5 @@
+[[cases]]
+name = "fsl reports its version"
+command = ["fsl"]
+arguments = ["--version"]
+expect = { exit = 0 }

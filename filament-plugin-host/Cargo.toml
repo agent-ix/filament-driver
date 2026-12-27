@@ -38,3 +38,6 @@ required-features = ["test-support"]
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+ix-module = { git = "https://github.com/agent-ix/ix-module", rev = "bd0bf8202d2719db278810f4610bef95c3a28b5f" }
