@@ -5812,7 +5812,7 @@ fn assert_named_counterexample_steps(verb: &str) {
     assert_eq!(
         step_lines,
         [
-            "    step 1: Incident::to_blocked() on incident",
+            "    step 1: Incident::to_blocked on incident",
             "      incident.id = 1",
             "      incident.reviewed = false",
             "      incident.status = Blocked",
