@@ -9,8 +9,9 @@ use filament_observation::authority::progress;
 use fsl_analyze::monitor_root::{PlanAuthoritySelection, PlanAuthorityValidationCaps, PlanRoot};
 use ix_trace_rs::implements;
 
+use super::budget::Budget;
 use super::closure::collect_monitor_closure_rows;
-use super::layout::derive_layout_with_lease_owner;
+use super::layout::derive_layout;
 use super::lowering::lower_entries_with_lease_owner;
 use super::types::build_type_environment_with_lease_owner;
 use super::{MonitorPreparationError as Error, MonitorPreparationLimits};
@@ -26,6 +27,10 @@ mod lease_lifetime_tests;
 mod scratch_release_tests;
 #[cfg(test)]
 mod tests;
+
+/// Receives, after each preparation phase: its name, the bytes of every held
+/// lease, the live storage and the scratch storage left after cleanup.
+type PhaseObserver<'a> = dyn FnMut(&'static str, &[u64], u64, u64) + 'a;
 
 /// A complete program plus the driver's retained storage leases for all
 /// preparation allocations that became part of its type, body and layout.
@@ -111,7 +116,7 @@ fn prepare_monitor_with_phase_observer(
     expected_time_dimension: &CheckedNodeId,
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
-    observer: &mut dyn FnMut(&'static str, &[u64], u64, u64),
+    observer: &mut PhaseObserver<'_>,
 ) -> Result<PreparedMonitorProgram, Error> {
     prepare_monitor_inner(
         plan_root,
@@ -133,7 +138,7 @@ fn prepare_monitor_inner(
     expected_time_dimension: &CheckedNodeId,
     limits: MonitorPreparationLimits,
     cancel: &Cancel,
-    mut phase_observer: Option<&mut dyn FnMut(&'static str, &[u64], u64, u64)>,
+    mut phase_observer: Option<&mut PhaseObserver<'_>>,
 ) -> Result<PreparedMonitorProgram, Error> {
     let mut rows =
         collect_monitor_closure_rows(plan_root, selection, progress, caps, limits, cancel)?;
@@ -175,17 +180,19 @@ fn prepare_monitor_inner(
             &storage,
             lowering_scratch,
         );
-        let layout = derive_layout_with_lease_owner(
+        let layout = derive_layout(
             package,
             authority,
             closure,
             bodies.entries,
             expected_time_dimension,
-            limits,
-            cancel,
-            &bounds,
-            &storage,
-            lease_owner.clone(),
+            Budget::with_lease_owner(
+                limits,
+                cancel,
+                bounds.clone(),
+                storage.clone(),
+                lease_owner.clone(),
+            ),
         )?;
         observe_phase(&mut phase_observer, "layout", &lease_owner, &storage, 0);
         let program = Program::try_new(
@@ -207,7 +214,7 @@ fn prepare_monitor_inner(
 }
 
 fn observe_phase(
-    observer: &mut Option<&mut dyn FnMut(&'static str, &[u64], u64, u64)>,
+    observer: &mut Option<&mut PhaseObserver<'_>>,
     phase: &'static str,
     lease_owner: &super::budget::LeaseOwner,
     storage: &StorageBudget,

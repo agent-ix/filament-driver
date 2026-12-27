@@ -518,13 +518,7 @@ impl Upstream for Recorder {
     }
     fn compile(
         &self,
-        source: SourceIdentity,
-        path: &str,
-        bytes: &[u8],
-        package_name: &str,
-        packages: &fsl_model_intake::ModelPackageInput,
-        limits: SpineLimits,
-        cancel: &Cancel,
+        input: &CompileInput<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<
@@ -537,26 +531,16 @@ impl Upstream for Recorder {
     > {
         self.calls.borrow_mut().push(Call::Compile);
         self.record_owner(bounds, storage);
-        FslCg.compile_observed(
-            source,
-            path,
-            bytes,
-            package_name,
-            packages,
-            limits,
-            cancel,
-            (bounds, storage),
-            &mut |entered| {
-                if let Some((stage, cause)) = self.cancel_at_stage_entry {
-                    if entered == stage {
-                        let handle = cancel.clone();
-                        thread::spawn(move || handle.cancel(cause))
-                            .join()
-                            .expect("the cancelling thread completes");
-                    }
+        FslCg.compile_observed(input, bounds, storage, &mut |entered| {
+            if let Some((stage, cause)) = self.cancel_at_stage_entry {
+                if entered == stage {
+                    let handle = input.cancel.clone();
+                    thread::spawn(move || handle.cancel(cause))
+                        .join()
+                        .expect("the cancelling thread completes");
                 }
-            },
-        )
+            }
+        })
     }
 
     fn read_package(

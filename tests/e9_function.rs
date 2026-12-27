@@ -173,7 +173,7 @@ fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 1_000_000,
     });
-    let result = replay_function_e9(request, &mut output);
+    let result = replay_function_e9(request, &mut output).map_err(|refusal| *refusal);
     assert!(matches!(
         &result,
         Err(fsl_replay::ReplayRefusal::Stopped(record))

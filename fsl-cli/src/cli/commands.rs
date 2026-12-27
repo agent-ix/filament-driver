@@ -363,7 +363,6 @@ pub(super) fn compile(options: CompileOptions, format: OutputFormat) -> CommandR
         clocks: clocks.as_deref(),
         output: options.output.as_deref(),
         limits: (!request_limits.is_empty()).then_some(&request_limits),
-        ..command::RequestOverrides::default()
     };
     let mut request = command::CompileRequest::new(&options.path);
     request.overrides = overrides;
@@ -1734,7 +1733,7 @@ fn replay_generic_in_session(
             Ok(providers) => providers,
             Err(error) => return error.into_result(Operation::Replay),
         };
-    let mut negotiation =
+    let negotiation =
         match filament_driver::AnalyzeNegotiation::with_providers(&providers.descriptors) {
             Ok(negotiation) => negotiation,
             Err(error) => {
@@ -1795,29 +1794,36 @@ pub(super) fn frame_intake_refusal(
     use crate::frame_replay::IntakeError;
     use fsl_command::replay_request::ReplayLeafReadError;
 
+    let bound_exceeded = |bound| {
+        fsl_replay::ReplayRefusal::Request(
+            fsl_replay_base::request::ReplayRequestRefusal::BoundExceeded(bound),
+        )
+    };
+    let input_refusal = |message: String| {
+        with_format(
+            CommandResult::input_refusal(Operation::Replay, message),
+            format,
+        )
+    };
     let native = match error {
         IntakeError::Cancelled(cause) => {
             fsl_replay::ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled {
                 cause,
             })
         }
-        IntakeError::Leaf(ReplayLeafReadError::Stopped { stop, .. }) => {
-            fsl_replay::ReplayRefusal::ValueMaterialization(stop)
-        }
         IntakeError::BoundedStop(stop) => fsl_replay::ReplayRefusal::ValueMaterialization(stop),
-        IntakeError::Leaf(ReplayLeafReadError::Bound { bound, .. })
-        | IntakeError::EnvelopeBound(bound) => fsl_replay::ReplayRefusal::Request(
-            fsl_replay_base::request::ReplayRequestRefusal::BoundExceeded(bound),
-        ),
+        IntakeError::EnvelopeBound(bound) => bound_exceeded(bound),
+        IntakeError::Leaf(error) => match *error {
+            ReplayLeafReadError::Stopped { stop, .. } => {
+                fsl_replay::ReplayRefusal::ValueMaterialization(stop)
+            }
+            ReplayLeafReadError::Bound { bound, .. } => bound_exceeded(bound),
+            other => return input_refusal(other.to_string()),
+        },
         IntakeError::Deadline(error) => {
             return CommandResult::failure(Category::InternalFailure, error);
         }
-        other => {
-            return with_format(
-                CommandResult::input_refusal(Operation::Replay, other.to_string()),
-                format,
-            );
-        }
+        other => return input_refusal(other.to_string()),
     };
     frame_native_refusal(&native, path, format)
 }

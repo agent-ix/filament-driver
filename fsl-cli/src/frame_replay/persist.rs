@@ -51,7 +51,13 @@ pub(crate) enum PersistenceError {
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
-    Transport(#[from] super::IntakeError),
+    Transport(Box<super::IntakeError>),
+}
+
+impl From<super::IntakeError> for PersistenceError {
+    fn from(error: super::IntakeError) -> Self {
+        Self::Transport(Box::new(error))
+    }
 }
 
 impl From<fsl_package_base::wire_id::BoundedWireGraphError> for PersistenceError {

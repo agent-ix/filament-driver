@@ -1075,8 +1075,7 @@ mod tests {
         let validation = super::validate_fr331_response(&manifest, &claimed)
             .expect_err("a process response cannot claim alternate launch evidence");
         let conversion = super::convert_fr331_response(claimed, &backend)
-            .err()
-            .expect("conversion enforces the same process origin");
+            .expect_err("conversion enforces the same process origin");
         for refusal in [validation, conversion] {
             assert!(
                 refusal.contains("/accounting/0/cross_check_tool:"),

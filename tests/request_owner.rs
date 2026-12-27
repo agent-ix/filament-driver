@@ -27,7 +27,6 @@ use fsl_semantics_model::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 #[path = "common/units.rs"]
-#[allow(dead_code)] // only the source fixture is used here
 mod units;
 
 /// The real upstream, keeping the bounds and ledger each phase received.
@@ -61,28 +60,12 @@ impl Upstream for Owners {
 
     fn compile(
         &self,
-        source: SourceIdentity,
-        path: &str,
-        bytes: &[u8],
-        package_name: &str,
-        packages: &fsl_model_intake::ModelPackageInput,
-        limits: SpineLimits,
-        cancel: &Cancel,
+        input: &CompileInput<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<(CheckedUnit, AdmittedModels, EmittedUnit), DriverRefusal> {
         self.keep(bounds, storage);
-        FslCg.compile(
-            source,
-            path,
-            bytes,
-            package_name,
-            packages,
-            limits,
-            cancel,
-            bounds,
-            storage,
-        )
+        FslCg.compile(input, bounds, storage)
     }
 
     fn read_package(

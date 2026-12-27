@@ -1020,7 +1020,7 @@ mod tests {
             filament_contract_codegen::ScalarIntegerRepresentation::General,
             "the driver generates the general route"
         );
-        let request = ProviderRequest::new(std::slice::from_ref(&item));
+        let request = ProviderRequest::new(std::slice::from_ref(item));
         let installation = KaniInstallation::new("/nonexistent/cargo-kani");
         let limits = nonexistent_launch_limits(&installation);
 
@@ -1090,7 +1090,7 @@ mod tests {
         row.generator_version = filament_contract_codegen::GENERATOR_VERSION.to_owned();
         row.kernel_version = filament_contract_codegen::KERNEL_VERSION;
         let table = TractabilityTable::from_rows(vec![row.clone()]);
-        let request = ProviderRequest::new(std::slice::from_ref(&item));
+        let request = ProviderRequest::new(std::slice::from_ref(item));
         let installation = KaniInstallation::new("/nonexistent/cargo-kani");
         let limits = nonexistent_launch_limits(&installation);
         let mut executor_called = false;
@@ -1150,7 +1150,7 @@ mod tests {
             filament_contract_codegen::ScalarIntegerRepresentation::Native,
             "the fixture is a genuine native-route harness"
         );
-        let request = ProviderRequest::new(std::slice::from_ref(&item));
+        let request = ProviderRequest::new(std::slice::from_ref(item));
         let installation = KaniInstallation::new("/nonexistent/cargo-kani");
         let limits = nonexistent_launch_limits(&installation);
 
@@ -1177,7 +1177,7 @@ mod tests {
             .items
             .first()
             .expect("one generated Kani item");
-        let request = ProviderRequest::new(std::slice::from_ref(&routed_item));
+        let request = ProviderRequest::new(std::slice::from_ref(routed_item));
         let installation = KaniInstallation::new("unused-test-launcher");
         let limits = ProviderLimits {
             kani: Some(KaniExecutionLimits {
@@ -1725,7 +1725,7 @@ mod tests {
             .items
             .first()
             .expect("one generated Kani item");
-        let request = ProviderRequest::new(std::slice::from_ref(&with_harness));
+        let request = ProviderRequest::new(std::slice::from_ref(with_harness));
         let missing_limits = provider.run_items(&request, &no_limits(), &Cancel::new());
         assert!(matches!(
             missing_limits.items[0].result,
@@ -1751,7 +1751,7 @@ mod tests {
             .items
             .first()
             .expect("one generated Kani item");
-        let request = ProviderRequest::new(std::slice::from_ref(&item));
+        let request = ProviderRequest::new(std::slice::from_ref(item));
         let installation = KaniInstallation::new(PathBuf::from("unused-cg-launcher"));
         let mismatches = [
             ProofCeilings {

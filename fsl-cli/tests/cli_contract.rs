@@ -272,7 +272,7 @@ fn write_counter_clause_request(directory: &Path, expression: &str, current_valu
     )
     .expect("write the focused Counter snapshot");
 
-    let mut clause = serde_json::json!({
+    let clause = serde_json::json!({
         "selection": {"clause": {
             "name": "CounterRule",
             "observation": "current",

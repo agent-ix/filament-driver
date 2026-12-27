@@ -49,8 +49,7 @@ mod units;
 mod jit_signals;
 
 #[cfg(all(unix, feature = "tc018-test-adapter"))]
-#[path = "../../tests/common/units.rs"]
-mod shared_units;
+use units as shared_units;
 
 const FSL: &str = env!("CARGO_BIN_EXE_fsl");
 const SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ir608-run.fsl");

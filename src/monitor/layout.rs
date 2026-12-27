@@ -4,13 +4,12 @@
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, SelectedMonitorTypeClosure};
 use filament_contract_runtime::monitor::{Buffer, Entries, Layout, TypeBinding};
-use filament_exact::{Bounds, Cancel, Integer, StorageBudget};
+use filament_exact::Integer;
 use fsl_analyze::monitor_root::AdmittedPlanAuthority;
 use ix_trace_rs::implements;
 
 use super::{
     budget::Budget, lowering::key::own_key, types::rational, MonitorPreparationError as Error,
-    MonitorPreparationLimits,
 };
 use crate::monitor_refusal::{target_mismatch_at, TargetPremise};
 
@@ -52,20 +51,14 @@ fn integer(text: &str, budget: &mut Budget<'_>) -> Result<Integer, Error> {
 }
 
 #[implements("FR-019-AC-2", "FR-019-AC-9")]
-pub(super) fn derive_layout_with_lease_owner(
+pub(super) fn derive_layout(
     package: &CheckedPackageV2,
     authority: &AdmittedPlanAuthority,
     closure: &SelectedMonitorTypeClosure<'_>,
     entries: Entries,
     expected_time_dimension: &CheckedNodeId,
-    limits: MonitorPreparationLimits,
-    cancel: &Cancel,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-    lease_owner: super::budget::LeaseOwner,
+    mut budget: Budget<'_>,
 ) -> Result<Layout, Error> {
-    let mut budget =
-        Budget::with_lease_owner(limits, cancel, bounds.clone(), storage.clone(), lease_owner);
     let plan = closure.plan();
     let context = closure.layout_context();
     let dimension = closure.tick_unit_dimension();

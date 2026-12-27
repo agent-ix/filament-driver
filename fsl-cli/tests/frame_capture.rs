@@ -17,6 +17,7 @@ use ix_trace_rs::trace;
 use serde_json::json;
 
 #[path = "../src/frame_replay.rs"]
+#[allow(dead_code)] // only the capture and its transport are used here
 mod frame_replay;
 
 #[derive(Debug)]

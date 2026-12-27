@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared native source fixtures for the driver and CLI integration tests.
+#![allow(dead_code)] // each test target uses only some of these
 
 use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 
