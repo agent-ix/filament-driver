@@ -34,7 +34,7 @@ the configured-run composition boundary rather than one binary-process test.
 
 Scope: FR-002-AC-3, FR-002-AC-7, FR-004-AC-13, FR-006-AC-1, FR-006-AC-3..FR-006-AC-4,
 FR-006-AC-8, FR-006-AC-28,
-FR-006-AC-24..FR-006-AC-27, FR-006-AC-36, FR-013-AC-11,
+FR-006-AC-24..FR-006-AC-27, FR-006-AC-36..FR-006-AC-37, FR-013-AC-11,
 FR-013-AC-14..FR-013-AC-15,
 FR-014-AC-1, FR-014-AC-2, FR-014-AC-4..FR-014-AC-7.
 FR-013-AC-14 is listed to record deferral to IR-674; TC-028 does not verify
@@ -162,7 +162,8 @@ kill-on-close in this PR.
     documented `yes()` native-run sample through the installed binary and
     confirm it succeeds with value `true`.
 18. Before running focused provider process tests from a fresh target, run
-    `cargo build --locked -p fsl-test-provider`. Then run these commands in
+    `cargo build --locked -p fsl-test-provider -p filament-plugin-host` to build
+    the test provider and its required sibling launcher. Then run these commands in
     sequence, using the same target directory:
     `cargo test --locked -p fsl-cli --test binary_process configured_process_normal_exit_shuts_down_active_session`,
     `cargo test --locked -p fsl-cli --test frontend_cli analyze_provider_config_settles_an_item_on_the_process_provider`,
@@ -185,6 +186,13 @@ kill-on-close in this PR.
     and `generate`, require empty stdout and the diagnostic naming the file
     and `linked_smt` on stderr. For `run`, `monitor` and `replay`, require
     the selected-format refusal on stdout and empty stderr.
+21. Run `analyze` on a value item selecting a managed process fixture whose
+    admitted hello names backend `smt`. Have it return the same otherwise
+    valid result twice, first with ordinary accounting and then with
+    `cross_check_tool` containing a schema-valid Z3 identity. Exercise the
+    process response validator directly for the injected response and confirm
+    its error names `/accounting/0/cross_check_tool`. Check the public CLI
+    reports the existing malformed-body host failure for the affected item.
 
 The signal guarantee covers Linux/macOS handled SIGINT/SIGTERM only; it does
 not cover Windows console control events, an uncatchable host kill on Unix, or
@@ -250,6 +258,9 @@ Linux/macOS runners provide the signal evidence in step 13.
   active sessions and preserves the original typed host failure.
 - The host hello admitter returns a once-admitted descriptor; the CLI passes it
   to the driver's existing registry without re-admission or a second registry.
+- The normal process accounting control settles its result. The injected
+  alternate identity causes a result-validation refusal and the item settles
+  `failed` with `tool-failure` defect `malformed-body`.
 - Normal CLI termination requests graceful shutdown on all supported adapter
   platforms; Linux/macOS handled SIGINT/SIGTERM close active plugin trees
   within the defined bound.

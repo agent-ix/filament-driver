@@ -34,9 +34,11 @@ unlimited `Integer` invariant and the native-replayed refutation.
    ownership of the exact capabilities and `obligation_forms`. The adapter
    tool identity is `filament-contract-codegen` at the adapter version.
    Verify same-query invocations for both base and step using the owning
-   Codegen check. Read the CLI outcome's basis, cross-check and FSL
-   certification. Repeat with the Z3 path omitted and check the existing
-   absent-cross-check warning and cvc5 settlement.
+   Codegen check. Read the CLI outcome's basis, cross-check, FSL
+   certification and both tool identities. Repeat with the Z3 path omitted
+   and with a configured Z3 path whose probe fails. Check that accounting
+   retains the primary tool and omits the alternate tool in both cases.
+   Check the existing absent-cross-check warning when the Z3 path is omitted.
 3. Select the refutable infinite-trace control `always holds(c.value >= 1)`
    on that model. Check the refutation and original locus, and reproduce the
    violation against the retained native evidence.
@@ -46,6 +48,11 @@ unlimited `Integer` invariant and the native-replayed refutation.
    `linked_smt` and compare the registry and selection with the previous
    command behavior. The optional Z3 executable has no separate descriptor
    in any case.
+5. Exercise the owning Codegen/FSL controls for an admitted alternate query
+   that never starts, a started alternate query that disagrees, and caller
+   interruption after alternate launch. Compare the retained accounting to
+   FR-331-AC-104 and settlement to FR-349. The CLI publishes the FSL result
+   through its ordinary outcome writer.
 
 ## Expected Results
 
@@ -54,6 +61,10 @@ unlimited `Integer` invariant and the native-replayed refutation.
   `smt-proof` and `accepted` `true`, matching FR-314's `Verified` result.
 - The unlimited `Integer` item is `proved` with an inductive basis and
   `cross_check` tool `z3`, verdict `proved`. FSL determines certification.
+  `accounting.tool` records the checked cvc5 identity and
+  `accounting.cross_check_tool` records the checked Z3 identity. Failed Z3
+  probes, omitted Z3 and queries that never start omit the alternate member.
+  Disagreement and caller interruption after alternate launch retain it.
 - The falsified item is `refuted` with an authentic, native-replayed
   counterexample at its original locus.
 - The form-refusal control settles unsupported without launching a solver.

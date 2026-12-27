@@ -52,6 +52,8 @@ When a caller selects linked SMT for a checked item in native `analyze`,
 the driver SHALL publish FSL's outcome from the normal provider route.
 FSL applies FR-349's cross-check disposition and verifies certificate
 or counterexample evidence against the selected claim and proof scope.
+The driver SHALL preserve FSL's FR-331-AC-104 tool accounting in the emitted
+FR-621 item, including separately authenticated primary and alternate launches.
 
 ## Inputs
 
@@ -366,6 +368,7 @@ or counterexample evidence against the selected claim and proof scope.
 | FR-009-AC-32 | For state-clause and invariant E-9 routes, the driver obtains the target from FSL's typed state-clause selection API (QSL-973), then associates it with the CG item using the same admitted package identity and request index checks as FR-009-AC-17..19. The driver does not derive the target from caller spelling or CG selection; it preserves FSL selection, derivation and replay refusals unchanged. Process/state-machine operations remain outside scope. | Test (`tests/state_clause_replay.rs`; TC-016) |
 | FR-009-AC-33 | An `analyze` item with backend `smt` and an infinite-trace invariant over an unlimited `Integer` state field settles `proved` with an inductive basis through real cvc5 execution and real Z3 cross-check on the same canonical base and step queries. The FR-621 record has a `cross_check` with tool `z3` and verdict `proved`. FSL determines certification from the FR-314 check. | Test (TC-051) |
 | FR-009-AC-34 | An `analyze` item selecting the refutable temporal control through linked SMT settles `refuted` only after native replay reproduces the violation. The FR-621 item retains the checked claim's original locus and its counterexample. | Test (TC-051) |
+| FR-009-AC-35 | The FR-621 outcome from the admitted linked SMT `analyze` route preserves the FSL item's `accounting.tool` with the checked cvc5 identity after primary launch and `accounting.cross_check_tool` with the checked Z3 identity after alternate query launch. The latter is a `ToolRecord` named `z3`. It remains present when FSL reports disagreement or a caller interruption after alternate launch. The emitted item omits `cross_check_tool` when Z3 is unconfigured, the version probe is refused, or the query never starts. FR-349 determines the separate `record.cross_check` verdict. | Test (TC-051) |
 
 ## Dependencies
 

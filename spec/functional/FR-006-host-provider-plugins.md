@@ -236,6 +236,11 @@ settlement path used for first-party providers.
   bodies and result-validation failures SHALL
   settle each affected item `failed` with the corresponding FSpec FR-462 tool
   failure.
+- When a managed process response supplies FR-331 `cross_check_tool`, the
+  driver SHALL refuse that response through result validation and identify
+  the member at `/accounting/<i>/cross_check_tool`, where `<i>` is its array
+  position. The process session's origin governs this check for every admitted
+  backend label, including `smt`.
 - The caller-owned cancellation cause SHALL take precedence over a host
   failure reported while the request ends. A host-reported cancellation that
   the handle has not recorded SHALL settle each open item cancelled with cause
@@ -314,6 +319,7 @@ settlement path used for first-party providers.
 | FR-006-AC-34 | A `native-frame-replay/1` invocation with a valid provider configuration performs zero provider/session/backend starts and reaches the retained reader under the original request limits and Cancel; a malformed provider configuration instead produces its original configuration refusal before request reading, with no starts. Generic `native-replay/1` retains its existing configured-provider lifecycle. | Test (TC-042) |
 | FR-006-AC-35 | When the host ends an open process-provider request because it was cancelled and the run's cancellation handle has recorded no cause, the driver records `requested` on that handle and the open items settle cancelled with that cause; they never settle `failed` with a malformed frame. A cause the handle already holds is kept. | Test (TC-028) |
 | FR-006-AC-36 | `analyze --provider-config providers.json` resolves relative `linked_smt.cvc5_path` and `linked_smt.z3_path` against that document's directory, including when it is outside the working directory. The resolved paths reach the linked adapter and the run keeps its caller-owned limits. A configured absent cvc5 path reaches the supported item's typed probe outcome. With a supported cvc5 and omitted `z3_path`, cvc5 settles the item with FR-349's absent-cross-check warning. Omitting `linked_smt` preserves the previous registry and provider selection. Relative `providers[].path`, optional `arguments` and plugin hello admission retain their existing behavior. | Test (TC-028, TC-051) |
+| FR-006-AC-37 | A managed process provider registered as `smt` that sends an otherwise valid FR-331 result with `cross_check_tool: {"name":"z3","version":"4.15.3"}` in its first accounting member triggers result validation with pointer `/accounting/0/cross_check_tool`. The affected item settles `failed` with the existing FR-462 `malformed-body` tool failure. The same process response with the alternate-tool member omitted passes result validation. | Test (TC-028) |
 
 ## Dependencies
 
