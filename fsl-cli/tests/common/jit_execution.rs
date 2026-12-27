@@ -184,8 +184,6 @@ fn engine_preflight_order() {
                 "--engine",
                 "aot",
                 "--limit",
-                "prepare.compile_work_units=1",
-                "--limit",
                 "prepare.code_bytes=1",
                 "--clocks",
                 "missing.json",
