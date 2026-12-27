@@ -1219,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "filament-driver"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "arch-lint",
  "filament-canonical",
@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-cli"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.23.1",
  "filament-cache",
@@ -2028,7 +2028,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-lsp"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "crossbeam-channel",
  "filament-exact",
