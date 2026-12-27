@@ -164,7 +164,7 @@ fn linked_jit_refuses_an_untranslatable_entry_without_fallback() {
     }
 }
 
-#[trace("FR-004-AC-2", "FR-004-AC-3", "FR-004-AC-11")]
+#[trace("FR-004-AC-2", "FR-004-AC-3", "FR-004-AC-11", "FR-004-AC-14")]
 #[test]
 fn engine_preflight_order() {
     for configured in [false, true] {
@@ -180,7 +180,16 @@ fn engine_preflight_order() {
         let (absent, _) = run_before_providers(
             root,
             configured,
-            &["--engine", "aot", "--clocks", "missing.json"],
+            &[
+                "--engine",
+                "aot",
+                "--limit",
+                "prepare.compile_work_units=1",
+                "--limit",
+                "prepare.code_bytes=1",
+                "--clocks",
+                "missing.json",
+            ],
             21,
         );
         unsupported(&absent, "backend-not-supplied", "aot");
