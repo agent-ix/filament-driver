@@ -164,7 +164,7 @@ fn linked_jit_refuses_an_untranslatable_entry_without_fallback() {
     }
 }
 
-#[trace("FR-004-AC-2", "FR-004-AC-3", "FR-004-AC-11", "FR-004-AC-14")]
+#[trace("FR-004-AC-2", "FR-004-AC-3", "FR-004-AC-11")]
 #[test]
 fn engine_preflight_order() {
     for configured in [false, true] {
