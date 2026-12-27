@@ -453,8 +453,15 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 GenerateInvariant::SelectedGenerateItemMissingLoweredRequirement,
             );
         };
-        let Some(route) = selected_route(&prepared.routed, packed_index, backend) else {
-            return internal_generate_execution(GenerateInvariant::SelectedBackendRouteMismatch);
+        let route = match selected_route(
+            &prepared.routed,
+            packed_index,
+            backend,
+            request_item.occurrence(),
+            claim.occurrence(),
+        ) {
+            Ok(route) => route,
+            Err(error) => return internal_generate_execution(error),
         };
         let Some(descriptor) = prepared
             .descriptors
@@ -683,10 +690,16 @@ fn selected_route<'a>(
     routes: &'a [Routed],
     packed_index: usize,
     backend: &str,
-) -> Option<&'a Routed> {
+    expected: &OccurrenceKey,
+    selected: &OccurrenceKey,
+) -> Result<&'a Routed, GenerateInvariant> {
+    if expected != selected {
+        return Err(GenerateInvariant::SelectedClaimOccurrenceMismatch);
+    }
     routes
         .iter()
         .find(|route| route.request_index == packed_index && route.backend().as_str() == backend)
+        .ok_or(GenerateInvariant::SelectedBackendRouteMismatch)
 }
 
 fn generation_error_execution(
@@ -1722,17 +1735,39 @@ mod generation_error_tests {
     #[test]
     fn generation_uses_the_backend_routed_for_the_same_packed_request() {
         let fixture = fixture();
+        let occurrence = &fixture.occurrence;
         let routes = [Routed {
             request_index: 3,
             candidate: fixture.candidate,
             kind: cg::BackendKind::Kani,
         }];
-        assert!(std::ptr::eq(
-            selected_route(&routes, 3, "kani").expect("the exact negotiated route"),
-            &routes[0],
+        let Ok(routed) = selected_route(&routes, 3, "kani", occurrence, occurrence) else {
+            panic!("the exact negotiated route is preserved");
+        };
+        assert!(std::ptr::eq(routed, &routes[0]));
+        for (position, backend) in [(2, "kani"), (3, "other-kani")] {
+            assert!(matches!(
+                selected_route(&routes, position, backend, occurrence, occurrence),
+                Err(GenerateInvariant::SelectedBackendRouteMismatch)
+            ));
+        }
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+        let changed_origin = filament_exact::Origin::construct(
+            filament_exact::Role::construct("expression".into(), &bounds, &storage).unwrap(),
+            u64::MAX,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+        let changed = OccurrenceKey::new(occurrence.node().clone(), changed_origin);
+        assert!(matches!(
+            selected_route(&routes, 3, "kani", occurrence, &changed),
+            Err(GenerateInvariant::SelectedClaimOccurrenceMismatch)
         ));
-        assert!(selected_route(&routes, 2, "kani").is_none());
-        assert!(selected_route(&routes, 3, "other-kani").is_none());
     }
 
     struct Fixture {
