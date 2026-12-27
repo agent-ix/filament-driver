@@ -51,15 +51,15 @@ pub(crate) struct Requested {
 
 pub(crate) struct Admitted;
 pub(crate) struct Selected<'a>(&'a PreparedProof<'a>);
-pub(crate) struct Prepared<'a>(Vec<cg::PreparedMember<'a>>);
+pub(crate) struct Prepared<'a>(Vec<cg::PreparedShapes<'a, 'a>>);
 pub(crate) struct Emitted<'a> {
     artifacts: &'a [Artifact],
-    members: Vec<cg::PreparedMember<'a>>,
+    members: Vec<cg::PreparedShapes<'a, 'a>>,
     scope: AdmittedProofScope<'a>,
 }
 pub(crate) struct Running<'a>(Emitted<'a>);
 pub(crate) struct Classified<'a> {
-    members: Vec<cg::PreparedMember<'a>>,
+    members: Vec<cg::PreparedShapes<'a, 'a>>,
     invocation: LinkedInvocation<'a>,
     proofs: Vec<LinkedMemberReport>,
     event: Event<'a>,
@@ -160,7 +160,7 @@ impl<'a> Live<'a, Admitted> {
 impl<'a> Live<'a, Selected<'a>> {
     pub(crate) fn prepare(
         self,
-        members: Vec<cg::PreparedMember<'a>>,
+        members: Vec<cg::PreparedShapes<'a, 'a>>,
     ) -> Result<Live<'a, Prepared<'a>>, TransitionRefusal<'a>> {
         let selected = self.active()?;
         let job = selected.phase.0.job();
@@ -168,8 +168,9 @@ impl<'a> Live<'a, Selected<'a>> {
             return Err(TransitionRefusal::Member);
         }
         for (position, member) in members.iter().enumerate() {
-            if position != member.position()
-                || !std::ptr::eq(job.obligation(), member.job().obligation())
+            if position != member.member().position()
+                || !std::ptr::eq(job.obligation(), member.member().job().obligation())
+                || !member.uses_original_budget(selected.budget.memory())
             {
                 return Err(TransitionRefusal::Member);
             }
@@ -179,6 +180,10 @@ impl<'a> Live<'a, Selected<'a>> {
 }
 
 impl<'a> Live<'a, Prepared<'a>> {
+    pub(crate) fn members(&self) -> &[cg::PreparedShapes<'a, 'a>] {
+        &self.phase.0
+    }
+
     pub(crate) fn admit_emission(
         self,
         artifacts: &'a [Artifact],
@@ -207,7 +212,7 @@ impl<'a> Live<'a, Prepared<'a>> {
             return Err(TransitionRefusal::Evidence);
         }
         let bounds = active.budget.scoped_bounds(limits);
-        let scope = match active.phase.0[0].job().admit_emitted_scope(
+        let scope = match active.phase.0[0].member().job().admit_emitted_scope(
             active.index,
             active.backend,
             scope,
@@ -277,7 +282,7 @@ impl<'a> Live<'a, Running<'a>> {
         execute: impl FnOnce(
             &mut LinkedInvocation<'a>,
             &[Artifact],
-            &[cg::PreparedMember<'a>],
+            &[cg::PreparedShapes<'a, 'a>],
             &'a cg::ProofBudget,
         )
             -> Result<(Event<'a>, Vec<LinkedMemberReport>), TransitionRefusal<'a>>,
@@ -364,7 +369,7 @@ impl<'a> Live<'a, Classified<'a>> {
         member: usize,
         find: impl FnOnce(
             CandidateSource<'a>,
-            &cg::PreparedMember<'a>,
+            &cg::PreparedShapes<'a, 'a>,
             &'a cg::ProofBudget,
         ) -> Result<Option<&'a [NamedInput]>, TransitionRefusal<'a>>,
     ) -> Result<Confirmation<'a>, TransitionRefusal<'a>> {
@@ -456,8 +461,16 @@ fn candidate_source<'a>(event: Event<'a>, member: usize) -> Option<CandidateSour
 }
 
 impl<'a> Live<'a, Confirming<'a>> {
-    pub(crate) fn owed_evidence(&self) -> (&Event<'a>, ReplayNeed<'_>, &AdmittedProofScope<'a>) {
-        let need = match self.phase.classified.members[self.phase.member].invocation() {
+    pub(crate) fn owed_evidence(
+        &self,
+    ) -> (
+        &Event<'a>,
+        ReplayNeed<'_>,
+        &cg::PreparedShapes<'a, 'a>,
+        &AdmittedProofScope<'a>,
+    ) {
+        let original = &self.phase.classified.members[self.phase.member];
+        let need = match original.member().invocation() {
             cg::Invocation::InputsOnly => ReplayNeed::Inputs(self.phase.inputs),
             cg::Invocation::Contract(proof) => ReplayNeed::Contract {
                 proof,
@@ -474,6 +487,7 @@ impl<'a> Live<'a, Confirming<'a>> {
         (
             &self.phase.classified.event,
             need,
+            original,
             self.phase.classified.invocation.scope(),
         )
     }
