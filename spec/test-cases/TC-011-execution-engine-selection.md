@@ -73,6 +73,14 @@ This case covers FR-004-AC-1 through FR-004-AC-13.
     raised. Repeat the override with the interpreter and verify it is refused.
 15. Send SIGINT and SIGTERM in separate runs while a process provider is
     settling an open requirement after the function completed (TC-028).
+16. In a linked AOT build, select an explicit relative toolchain descriptor
+    containing paths relative to its directory and pass both preparation
+    limits. Record the resolved toolchain and limits at the FSL boundary.
+    Repeat with a missing or duplicate option, an unreadable descriptor,
+    unknown and duplicate members, and an interpreter or JIT selection.
+    Use sentinels for request reads and provider startup. Run the named
+    option in an unlinked build with an unreadable descriptor. In a linked
+    build, select a well-formed descriptor with an incompatible target.
 
 The tests live in `src/execute.rs` and `fsl-cli/tests/binary_process.rs`,
 including the `common/jit_execution.rs` and `common/jit_signals.rs` modules.
@@ -81,8 +89,13 @@ including the `common/jit_execution.rs` and `common/jit_signals.rs` modules.
 
 - The omitted option selects the interpreter.
 - JIT success preserves the interpreter's semantic outcome bytes. An
-  unsupported entry gives `untranslatable-entry` (21). AOT and the non-call
+  unsupported entry gives `untranslatable-entry` (21). Unlinked AOT and the non-call
   give `backend-not-supplied` (21) without starting providers.
+- The linked AOT case passes the correctly resolved toolchain and the exact
+  preparation limits. Invalid command options and descriptors give exit 20
+  without reading the run input or starting a provider. Unlinked AOT gives
+  exit 21 without reading the descriptor. A host-incompatible target yields
+  the typed preparation failure and runs no alternate engine.
 - Each exhausted JIT preparation bound gives `stage_limit_exceeded` (22)
   with its own setting, bound and attempted count. Funding it permits the
   call. The interpreter refuses each setting (20).

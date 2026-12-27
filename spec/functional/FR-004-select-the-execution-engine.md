@@ -30,9 +30,11 @@ For an execution request, the driver SHALL select the engine named by
 before any lifecycle stage when the selected engine is not linked into the
 binary, and SHALL NOT substitute another engine.
 
-The CLI uses FSL's command entry for interpreter and JIT execution. AOT is
-unavailable. The separate Rust library entry `filament_driver::execute`
-supplies the interpreter alone and refuses AOT and JIT before compilation.
+The CLI uses FSL's command entry for interpreter and JIT execution. When
+the binary supplies AOT, the CLI composes its backend under FR-008. The
+separate Rust library entry `filament_driver::execute` supplies the
+interpreter and any explicitly linked AOT backend. It refuses an engine
+that it does not supply before compilation.
 
 The public library execution request SHALL carry a caller-owned FSL
 `ObjectEnvironment`. The selected interpreter SHALL pass that same environment
@@ -50,6 +52,9 @@ document to FSL's existing snapshot admission.
 - An execution request and optional `--engine` value.
 - The caller-owned typed FSL `ObjectEnvironment` for a public library request.
 - A CLI run document and any caller-supplied limits or provider configuration.
+- The explicit CLI AOT toolchain descriptor selected by
+  `--aot-toolchain <path>`, or the equivalent typed toolchain selection
+  supplied by a Rust caller.
 - The execution engines linked into the binary.
 
 ## Outputs
@@ -64,6 +69,36 @@ document to FSL's existing snapshot admission.
   the CLI SHALL reject it as an unknown argument with FSL's refusal category.
 - If a caller selects a recognized engine not linked into the binary, then
   the CLI SHALL refuse before any stage as unsupported, naming the engine.
+- When a linked AOT CLI run is selected, the CLI SHALL require exactly one
+  `--aot-toolchain <path>`. The CLI SHALL reject this option for an
+  interpreter or JIT run. An unlinked AOT selection stops at the existing
+  engine availability check before reading the toolchain descriptor.
+- The CLI SHALL resolve a relative descriptor path against the working
+  directory. The CLI SHALL resolve relative paths inside the descriptor
+  against the descriptor's directory. The CLI SHALL read a UTF-8 JSON
+  object with these exact required members:
+
+  | Member | Value |
+  | --- | --- |
+  | `format` | `filament.aot-toolchain/v1` |
+  | `cargo` | Object with nonempty string members `path` and `version` for the explicit Cargo executable and expected version |
+  | `rustc` | Object with nonempty string members `path` and `version` for the explicit Rust compiler and expected version |
+  | `target` | Nonempty string naming the Rust target triple |
+  | `profile` | `release` or `dev`, the explicit Cargo build profile |
+  | `runtime_inputs` | Nonempty directory path naming the explicit local offline dependency inputs required by FSL FR-1059 |
+
+- When the option is missing, repeated or invalid for the selected engine,
+  the CLI SHALL refuse with `invalid-request` (20) before reading run
+  inputs or starting providers. The same refusal applies when the selected
+  descriptor cannot be read or its structure is invalid, including an
+  unknown, missing or duplicate member. The CLI SHALL report the option
+  and the malformed member where one exists.
+- The CLI SHALL pass the resolved selection to FR-008.
+- The AOT backend SHALL own executable and version admission, offline
+  dependency validation and host-target compatibility in preparation under
+  FSL FR-1059.
+- When toolchain admission fails, the AOT backend SHALL return a typed
+  preparation failure.
 - The driver SHALL invoke only the selected engine, including after a
   preparation failure or unsupported result.
 - When a test injects an engine-invocation callback into the private selection
@@ -73,7 +108,7 @@ document to FSL's existing snapshot admission.
   shared dispatch function SHALL NOT count as evidence for AC-4. A callback
   invocation count alone SHALL NOT establish no substitution unless the test
   boundary observes every reachable engine invocation.
-- When the public `execute` function runs in production, the driver SHALL
+- When the public `execute` function runs the interpreter, the driver SHALL
   supply FSL `spine::run_with_exec` as the engine-invocation callback.
 - The driver SHALL keep the engine-invocation callback private.
 - The driver public API, CLI, configuration, environment, and production
@@ -90,7 +125,9 @@ document to FSL's existing snapshot admission.
   before provider startup. The CLI SHALL use that selection unchanged on
   plain and provider-enabled runs, including calls carrying requirements.
 - The CLI SHALL accept `prepare.code_bytes` for JIT calls and pass its value
-  to FSL. An interpreter selection refuses this setting.
+  to FSL. The CLI SHALL accept `prepare.code_bytes` and
+  `prepare.compile_work_units` for linked AOT and pass their exact settings
+  to FSL. An interpreter selection refuses preparation settings.
 - When Linux or macOS delivers SIGINT or SIGTERM during function execution,
   the CLI SHALL cancel the request owner once, preserve the first cancellation
   cause, finish provider cleanup and report FSL's outcome once.
@@ -117,10 +154,11 @@ document to FSL's existing snapshot admission.
 | FR-004-AC-7 | Given a FSL-defined absent object lookup whose FSL result is `Undefined`, the driver returns that `Undefined` outcome unchanged and does not replace it with a refusal or another outcome. | Test |
 | FR-004-AC-8 | Given a population argument whose identity has no binding in the caller-supplied environment, the driver returns FSL's existing typed refusal unchanged, as required by FSL FR-089-AC-4. | Test |
 | FR-004-AC-9 | The CLI supplies no separate object environment. FSL owns the initially empty environment and any snapshot admission. Public library callers still supply their required environment. | Inspection (TC-011) |
-| FR-004-AC-10 | The engine-invocation callback is private to the driver implementation; public `execute` supplies FSL `spine::run_with_exec`, and the public API, CLI, configuration, environment, and production default expose no callback selector. | Inspection |
-| FR-004-AC-11 | On ordinary and provider-enabled runs, a supported JIT source call gives the same semantic outcome bytes as the interpreter. An unsupported entry returns `untranslatable-entry` (21) even when the interpreter can complete it. AOT refuses before opening any input. A linked JIT non-call refuses before provider startup. Both return `backend-not-supplied` (21). | Test (TC-011) |
+| FR-004-AC-10 | The engine-invocation callback is private to the driver implementation; public `execute` supplies FSL `spine::run_with_exec` for the interpreter, and the public API, CLI, configuration, environment, and production default expose no callback selector. | Inspection |
+| FR-004-AC-11 | On ordinary and provider-enabled runs, a supported JIT source call gives the same semantic outcome bytes as the interpreter. An unsupported entry returns `untranslatable-entry` (21) even when the interpreter can complete it. An unlinked AOT selection refuses before opening any input. A linked JIT non-call refuses before provider startup. Both return `backend-not-supplied` (21). | Test (TC-011) |
 | FR-004-AC-12 | On both run paths, exhausting the JIT preparation size limit reports FSL's typed bounded stop as `stage_limit_exceeded` (22), with its setting and bound. Raising that limit permits the call. Interpreter calls refuse the setting (20). | Test (TC-011) |
 | FR-004-AC-13 | During interpreter or JIT execution on either run path, SIGTERM gives one incomplete outcome (22) with `cancelled/requested`, null last stage and no result. A prior deadline retains `cancelled/deadline`. During settlement, SIGINT or SIGTERM preserves the completed function result, marks an open requirement incomplete with `cancelled/requested` and exits 22 after provider cleanup. | Test (TC-011, TC-028) |
+| FR-004-AC-14 | Linked AOT with one valid descriptor resolves both path bases as specified and passes the same toolchain and both caller preparation limits to FSL. Missing or repeated options, an unreadable descriptor, unknown or duplicate descriptor members, and a toolchain option on interpreter or JIT each refuse with exit 20 before run input or provider startup. Unlinked AOT returns exit 21 without inspecting an otherwise syntactically valid named descriptor. A host-incompatible target returns FSL's typed preparation failure with no engine substitution. | Test (TC-011) |
 
 ## Dependencies
 
