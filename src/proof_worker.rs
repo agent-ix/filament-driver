@@ -8,10 +8,13 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use filament_exact::{Cancel, CancelCause, Stop, StorageBudget, StorageLease};
+use fsl_foundation::stop_record::StopRecord;
 
-const MAGIC: [u8; 4] = *b"FPW1";
-const HEADER_BYTES: usize = 45;
+const MAGIC: [u8; 4] = *b"FPW2";
+const HEADER_BYTES: usize = 77;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
+type Authorization = [u8; 32];
+const UNAUTHORIZED: Authorization = [0; 32];
 
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -25,13 +28,17 @@ enum Phase {
 pub(crate) struct ChannelLimits<'a> {
     pub(crate) deadline: Instant,
     pub(crate) cancel: &'a Cancel,
+    /// Nonblocking poll of the authoritative proof owner's first stop.
+    pub(crate) first_stop: &'a dyn Fn() -> Option<&'a StopRecord>,
     pub(crate) storage: &'a StorageBudget,
     pub(crate) admission_bytes: usize,
     pub(crate) terminal_bytes: usize,
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ChannelError {
+pub(crate) enum ChannelError<'a> {
+    #[error("the original proof owner stopped the private worker channel: {0:?}")]
+    Stopped(&'a StopRecord),
     #[error("the private proof worker channel was cancelled: {0:?}")]
     Cancelled(CancelCause),
     #[error("the private proof worker channel reached the original deadline")]
@@ -48,6 +55,8 @@ pub(crate) enum ChannelError {
     Allocation,
     #[error("the supervisor refused the admitted proof inventory")]
     AdmissionRefused,
+    #[error("the supervisor could not issue an admission authorization")]
+    Authorization,
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -73,7 +82,10 @@ struct Channel<'a> {
 
 pub(crate) struct Supervisor<'a>(Channel<'a>);
 pub(crate) struct Worker<'a>(Channel<'a>);
-pub(crate) struct AcknowledgedWorker<'a>(Channel<'a>);
+pub(crate) struct AcknowledgedWorker<'a> {
+    channel: Channel<'a>,
+    authorization: Authorization,
+}
 
 impl<'a> Supervisor<'a> {
     /// Use the launcher-provided peer of the inherited worker endpoint.
@@ -87,12 +99,15 @@ impl<'a> Supervisor<'a> {
         })
     }
 
+    /// The private launcher supplies a fresh, unpredictable token from the OS.
+    /// The token source is called only after the inventory has been accepted.
     pub(crate) fn receive(
         self,
         accept_admission: impl FnOnce(&[u8]) -> bool,
-    ) -> Result<Packet, ChannelError> {
+        issue_authorization: impl FnOnce() -> io::Result<Authorization>,
+    ) -> Result<Packet, ChannelError<'a>> {
         let mut channel = self.0;
-        let admission = channel.receive(Phase::Admission)?;
+        let (admission, _) = channel.receive(Phase::Admission, Some(UNAUTHORIZED))?;
         channel.remaining()?;
         let accepted = accept_admission(admission.bytes());
         channel.remaining()?;
@@ -100,9 +115,15 @@ impl<'a> Supervisor<'a> {
             return Err(ChannelError::AdmissionRefused);
         }
         drop(admission);
-        channel.send(Phase::Acknowledged, &[])?;
+        let authorization = issue_authorization();
+        channel.remaining()?;
+        let authorization = authorization?;
+        if authorization == UNAUTHORIZED {
+            return Err(ChannelError::Authorization);
+        }
+        channel.send(Phase::Acknowledged, authorization, &[])?;
         channel.stream.shutdown(Shutdown::Write)?;
-        let terminal = channel.receive(Phase::Terminal)?;
+        let (terminal, _) = channel.receive(Phase::Terminal, Some(authorization))?;
         channel.require_eof()?;
         channel.remaining()?;
         Ok(terminal)
@@ -120,29 +141,39 @@ impl<'a> Worker<'a> {
     }
 
     /// Await the supervisor's acknowledgement before continuing native prove.
-    pub(crate) fn admit(self, inventory: &[u8]) -> Result<AcknowledgedWorker<'a>, ChannelError> {
+    pub(crate) fn admit(
+        self,
+        inventory: &[u8],
+    ) -> Result<AcknowledgedWorker<'a>, ChannelError<'a>> {
         let mut channel = self.0;
-        channel.send(Phase::Admission, inventory)?;
-        channel.receive(Phase::Acknowledged)?;
+        channel.send(Phase::Admission, UNAUTHORIZED, inventory)?;
+        let (_, authorization) = channel.receive(Phase::Acknowledged, None)?;
         channel.require_eof()?;
         channel.remaining()?;
-        Ok(AcknowledgedWorker(channel))
+        Ok(AcknowledgedWorker {
+            channel,
+            authorization,
+        })
     }
 }
 
-impl AcknowledgedWorker<'_> {
+impl<'a> AcknowledgedWorker<'a> {
     /// Send the one terminal outcome emitted by FSL, then close the write side.
-    pub(crate) fn finish(self, terminal: &[u8]) -> Result<(), ChannelError> {
-        let mut channel = self.0;
-        channel.send(Phase::Terminal, terminal)?;
+    pub(crate) fn finish(self, terminal: &[u8]) -> Result<(), ChannelError<'a>> {
+        let mut channel = self.channel;
+        channel.send(Phase::Terminal, self.authorization, terminal)?;
         channel.stream.shutdown(Shutdown::Write)?;
+        channel.remaining()?;
         Ok(())
     }
 }
 
-impl Channel<'_> {
-    fn remaining(&self) -> Result<Duration, ChannelError> {
+impl<'a> Channel<'a> {
+    fn remaining(&self) -> Result<Duration, ChannelError<'a>> {
         self.limits.cancel.poll();
+        if let Some(stop) = (self.limits.first_stop)() {
+            return Err(ChannelError::Stopped(stop));
+        }
         if let Some(cause) = self.limits.cancel.cause() {
             return Err(ChannelError::Cancelled(cause));
         }
@@ -164,33 +195,50 @@ impl Channel<'_> {
         }
     }
 
-    fn send(&mut self, phase: Phase, bytes: &[u8]) -> Result<(), ChannelError> {
+    fn send(
+        &mut self,
+        phase: Phase,
+        authorization: Authorization,
+        bytes: &[u8],
+    ) -> Result<(), ChannelError<'a>> {
+        self.remaining()?;
         if bytes.len() > self.limit(phase) {
             return Err(ChannelError::TooLarge);
         }
         let length = u64::try_from(bytes.len()).map_err(|_| ChannelError::TooLarge)?;
-        self.write_all(&header(self.run, phase, length))?;
+        self.write_all(&header(self.run, phase, authorization, length))?;
         self.write_all(bytes)?;
         Ok(())
     }
 
-    fn receive(&mut self, phase: Phase) -> Result<Packet, ChannelError> {
+    fn receive(
+        &mut self,
+        phase: Phase,
+        expected_authorization: Option<Authorization>,
+    ) -> Result<(Packet, Authorization), ChannelError<'a>> {
         let mut header = [0; HEADER_BYTES];
         self.read_exact(&mut header)?;
         if header[..4] != MAGIC || header[4..36] != self.run || header[36] != phase as u8 {
             return Err(ChannelError::Frame);
         }
-        let length = u64::from_be_bytes(header[37..].try_into().expect("fixed frame header"));
+        let authorization = header[37..69]
+            .try_into()
+            .expect("fixed authorization field");
+        if !expected_authorization.map_or_else(
+            || authorization != UNAUTHORIZED,
+            |expected| authorization == expected,
+        ) {
+            return Err(ChannelError::Frame);
+        }
+        let length = u64::from_be_bytes(header[69..].try_into().expect("fixed frame header"));
         let size = usize::try_from(length).map_err(|_| ChannelError::TooLarge)?;
         if size > self.limit(phase) {
             return Err(ChannelError::TooLarge);
         }
         self.remaining()?;
-        let storage = self
-            .limits
-            .storage
-            .reserve(length)
-            .map_err(ChannelError::Storage)?;
+        let storage = self.limits.storage.reserve(length);
+        self.remaining()?;
+        let storage = storage.map_err(ChannelError::Storage)?;
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(size)
@@ -201,16 +249,21 @@ impl Channel<'_> {
             self.read_exact(&mut chunk[..count])?;
             bytes.extend_from_slice(&chunk[..count]);
         }
-        Ok(Packet {
-            bytes,
-            _storage: storage,
-        })
+        Ok((
+            Packet {
+                bytes,
+                _storage: storage,
+            },
+            authorization,
+        ))
     }
 
-    fn read(&mut self, bytes: &mut [u8]) -> Result<usize, ChannelError> {
+    fn read(&mut self, bytes: &mut [u8]) -> Result<usize, ChannelError<'a>> {
         loop {
             self.stream.set_read_timeout(Some(self.remaining()?))?;
-            match self.stream.read(bytes) {
+            let result = self.stream.read(bytes);
+            self.remaining()?;
+            match result {
                 Ok(count) => return Ok(count),
                 Err(error) if retry(&error) => {}
                 Err(error) => return Err(error.into()),
@@ -218,7 +271,7 @@ impl Channel<'_> {
         }
     }
 
-    fn read_exact(&mut self, mut bytes: &mut [u8]) -> Result<(), ChannelError> {
+    fn read_exact(&mut self, mut bytes: &mut [u8]) -> Result<(), ChannelError<'a>> {
         while !bytes.is_empty() {
             let count = self.read(bytes)?;
             if count == 0 {
@@ -229,10 +282,12 @@ impl Channel<'_> {
         Ok(())
     }
 
-    fn write_all(&mut self, mut bytes: &[u8]) -> Result<(), ChannelError> {
+    fn write_all(&mut self, mut bytes: &[u8]) -> Result<(), ChannelError<'a>> {
         while !bytes.is_empty() {
             self.stream.set_write_timeout(Some(self.remaining()?))?;
-            match self.stream.write(bytes) {
+            let result = self.stream.write(bytes);
+            self.remaining()?;
+            match result {
                 Ok(0) => return Err(ChannelError::Truncated),
                 Ok(count) => bytes = &bytes[count..],
                 Err(error) if retry(&error) => {}
@@ -242,7 +297,7 @@ impl Channel<'_> {
         Ok(())
     }
 
-    fn require_eof(&mut self) -> Result<(), ChannelError> {
+    fn require_eof(&mut self) -> Result<(), ChannelError<'a>> {
         if self.read(&mut [0])? != 0 {
             return Err(ChannelError::Frame);
         }
@@ -250,12 +305,18 @@ impl Channel<'_> {
     }
 }
 
-fn header(run: [u8; 32], phase: Phase, length: u64) -> [u8; HEADER_BYTES] {
+fn header(
+    run: [u8; 32],
+    phase: Phase,
+    authorization: Authorization,
+    length: u64,
+) -> [u8; HEADER_BYTES] {
     let mut header = [0; HEADER_BYTES];
     header[..4].copy_from_slice(&MAGIC);
     header[4..36].copy_from_slice(&run);
     header[36] = phase as u8;
-    header[37..].copy_from_slice(&length.to_be_bytes());
+    header[37..69].copy_from_slice(&authorization);
+    header[69..].copy_from_slice(&length.to_be_bytes());
     header
 }
 
