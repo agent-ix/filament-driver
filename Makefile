@@ -21,6 +21,7 @@ help:
 	@echo "  make tools            - Install/check rustfmt, clippy, cargo-deny, and quire"
 	@echo "  make deny             - cargo deny check licenses sources"
 	@echo "  make spec             - quire validate over spec/"
+	@echo "  make module-package   - Package built binaries as the ix module (VERSION=X.Y.Z)"
 	@echo "  make docs             - cargo doc, denying missing/broken doc links"
 	@echo "  make examples-check   - Build fsl here and run the filament-examples suite (running + staged)"
 	@echo "  make alpha-journey-gate - Run the alpha journey in Docker or against a macOS archive"
@@ -221,3 +222,26 @@ figures:
 .PHONY: figures-check
 figures-check:
 	$(IXD) build docs/images/figures.json --out docs/images --check
+
+# =============================================================================
+# ix module
+# =============================================================================
+# `ix fsl` runs the released fsl. The package format, digest and index
+# come from ix-module-release of quire-cli. Put one built binary for each platform
+# in $(MODULE_BINARIES)/<target>/ first.
+
+IX_MODULE_RELEASE_REV ?= d1fdda77cbed3b449ace09c0db282d60848cf353
+MODULE_BINARIES ?= dist/bin
+MODULE_OUT ?= dist/ix-module
+MODULE_TOOLS ?= $(CURDIR)/target/module-tools
+
+# make module-package VERSION=X.Y.Z
+.PHONY: module-package
+module-package:
+	@test -n "$(VERSION)" || { echo "name the version: make module-package VERSION=<X.Y.Z>"; exit 2; }
+	$(CARGO) install --locked --git https://github.com/agent-ix/quire-cli --rev $(IX_MODULE_RELEASE_REV) --root $(MODULE_TOOLS) ix-module-release
+	$(MODULE_TOOLS)/bin/ix-module-release package --version "$(VERSION)" --module module --out $(MODULE_OUT) --beside fsl-plugin-launch \
+		linux/x86_64=$(MODULE_BINARIES)/x86_64-unknown-linux-gnu/fsl \
+		linux/aarch64=$(MODULE_BINARIES)/aarch64-unknown-linux-gnu/fsl \
+		macos/x86_64=$(MODULE_BINARIES)/x86_64-apple-darwin/fsl \
+		macos/aarch64=$(MODULE_BINARIES)/aarch64-apple-darwin/fsl
