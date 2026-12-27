@@ -2,33 +2,27 @@
 //! Consuming boundaries for an admitted linked Rust proof.
 
 use filament_contract_codegen as cg;
-use filament_exact::{StopRecord, ValueLimits};
+use filament_exact::{Bounds, StopRecord};
+use fsl_analyze::provider::ProviderRequest;
+use fsl_command::command::GenerateClaimContext;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package_read::export::{
     AdmittedProofScope, ContractProof, EmittedMemberScope, PreparedProof, ProofSelectionRefusal,
 };
 use fsl_replay_base::proof_result::TerminalValue;
-use fsl_replay_settle::{
-    settle_linked_proof, LinkedInvocation, LinkedMemberReport, TerminalRecord,
-};
+use fsl_replay_settle::{LinkedInvocation, TerminalRecord, settle_linked_proof};
 use ix_trace_rs::implements;
 
 use cg::core::artifact::Artifact;
 use cg::function_runner::{ConcreteObservation, NamedInput};
 
 /// The only execution evidence accepted by the linked state transitions.
-#[derive(Clone, Copy)]
 pub(crate) enum Event<'a> {
     Generated(&'a [Artifact]),
-    Kani(&'a [MemberReport<'a, cg::KaniExecutionEvidence>]),
-    Verus(&'a [MemberReport<'a, cg::verus_run::VerusRunResult>]),
+    Kani(cg::KaniLinkedRun),
+    Verus(cg::verus_run::VerusLinkedRun),
     Observed(&'a ConcreteObservation),
     Stopped(&'a StopRecord),
-}
-
-pub(crate) struct MemberReport<'a, Report> {
-    pub position: usize,
-    pub report: &'a Report,
 }
 
 /// The original evidence owed to the FSL result owner.
@@ -45,11 +39,18 @@ pub(crate) enum ReplayNeed<'a> {
     },
 }
 
-pub(crate) struct Requested {
+pub(crate) struct Requested<'a> {
     index: RequestIndex,
+    original: OriginalRequest<'a>,
 }
 
-pub(crate) struct Admitted;
+#[derive(Clone, Copy)]
+enum OriginalRequest<'a> {
+    Provider(&'a ProviderRequest<'a>),
+    Generate(&'a GenerateClaimContext<'a>),
+}
+
+pub(crate) struct Admitted<'a>(OriginalRequest<'a>);
 pub(crate) struct Selected<'a>(&'a PreparedProof<'a>);
 pub(crate) struct Prepared<'a>(Vec<cg::PreparedShapes<'a, 'a>>);
 pub(crate) struct Emitted<'a> {
@@ -61,7 +62,6 @@ pub(crate) struct Running<'a>(Emitted<'a>);
 pub(crate) struct Classified<'a> {
     members: Vec<cg::PreparedShapes<'a, 'a>>,
     invocation: LinkedInvocation<'a>,
-    proofs: Vec<LinkedMemberReport>,
     event: Event<'a>,
 }
 pub(crate) struct Confirming<'a> {
@@ -91,6 +91,8 @@ pub(crate) struct Live<'a, Phase> {
     index: RequestIndex,
     backend: &'a BackendId,
     budget: &'a cg::ProofBudget,
+    bounds: &'a Bounds,
+    source: Option<&'a cg::UserSourceSnapshot>,
     phase: Phase,
 }
 
@@ -101,23 +103,48 @@ pub(crate) enum TransitionRefusal<'a> {
     Stop(Live<'a, Stopping<'a>>),
 }
 
-impl Requested {
-    pub(crate) const fn new(index: RequestIndex) -> Self {
-        Self { index }
+impl<'a> Requested<'a> {
+    pub(crate) const fn for_provider(
+        index: RequestIndex,
+        request: &'a ProviderRequest<'a>,
+    ) -> Self {
+        Self {
+            index,
+            original: OriginalRequest::Provider(request),
+        }
     }
 
-    pub(crate) fn admit<'a>(
+    pub(crate) fn for_generate(claim: &'a GenerateClaimContext<'a>) -> Option<Self> {
+        Some(Self {
+            index: claim.request_index()?,
+            original: OriginalRequest::Generate(claim),
+        })
+    }
+
+    pub(crate) fn admit(
         self,
         backend: &'a BackendId,
         budget: &'a cg::ProofBudget,
-    ) -> Result<Live<'a, Admitted>, TransitionRefusal<'a>> {
-        Live {
+        bounds: &'a Bounds,
+        source: Option<&'a cg::UserSourceSnapshot>,
+    ) -> Result<Live<'a, Admitted<'a>>, TransitionRefusal<'a>> {
+        let live = Live {
             index: self.index,
             backend,
             budget,
-            phase: Admitted,
+            bounds,
+            source,
+            phase: Admitted(self.original),
         }
-        .active()
+        .active()?;
+        let backend_matches = match live.phase.0 {
+            OriginalRequest::Provider(request) => request.backend() == backend,
+            OriginalRequest::Generate(_) => true,
+        };
+        if !backend_matches || budget.scoped_bounds(*bounds.limits()) != *bounds {
+            return live.refuse(TransitionRefusal::Member);
+        }
+        Ok(live)
     }
 }
 
@@ -134,6 +161,8 @@ impl<'a, Phase> Live<'a, Phase> {
             index: self.index,
             backend: self.backend,
             budget: self.budget,
+            bounds: self.bounds,
+            source: self.source,
             phase,
         }
     }
@@ -146,14 +175,29 @@ impl<'a, Phase> Live<'a, Phase> {
     fn retain(self, record: TerminalRecord) -> Result<Settled, TransitionRefusal<'a>> {
         Settled::retain(self.index, self.backend, record)
     }
+
+    fn refuse<T>(self, refusal: TransitionRefusal<'a>) -> Result<T, TransitionRefusal<'a>> {
+        self.active()?;
+        Err(refusal)
+    }
 }
 
-impl<'a> Live<'a, Admitted> {
+impl<'a> Live<'a, Admitted<'a>> {
     pub(crate) fn select(
         self,
         selection: &'a PreparedProof<'a>,
     ) -> Result<Live<'a, Selected<'a>>, TransitionRefusal<'a>> {
-        Ok(self.active()?.with_phase(Selected(selection)))
+        let active = self.active()?;
+        let matches = match active.phase.0 {
+            OriginalRequest::Provider(request) => {
+                request.owns_prepared_proof(active.index, selection)
+            }
+            OriginalRequest::Generate(claim) => claim.owns_prepared_proof(selection),
+        };
+        if !matches {
+            return active.refuse(TransitionRefusal::Member);
+        }
+        Ok(active.with_phase(Selected(selection)))
     }
 }
 
@@ -165,14 +209,14 @@ impl<'a> Live<'a, Selected<'a>> {
         let selected = self.active()?;
         let job = selected.phase.0.job();
         if members.is_empty() || members.len() != job.member_count() {
-            return Err(TransitionRefusal::Member);
+            return selected.refuse(TransitionRefusal::Member);
         }
         for (position, member) in members.iter().enumerate() {
             if position != member.member().position()
                 || !std::ptr::eq(job.obligation(), member.member().job().obligation())
-                || !member.uses_original_budget(selected.budget.memory())
+                || !member.belongs_to(selected.bounds, selected.budget.memory(), selected.source)
             {
-                return Err(TransitionRefusal::Member);
+                return selected.refuse(TransitionRefusal::Member);
             }
         }
         Ok(selected.active()?.with_phase(Prepared(members)))
@@ -188,7 +232,6 @@ impl<'a> Live<'a, Prepared<'a>> {
         self,
         artifacts: &'a [Artifact],
         scope: &[EmittedMemberScope<'a>],
-        limits: ValueLimits,
     ) -> Result<Live<'a, Emitted<'a>>, TransitionRefusal<'a>> {
         let active = self.active()?;
         if scope.iter().any(|member| {
@@ -209,14 +252,13 @@ impl<'a> Live<'a, Prepared<'a>> {
                         || matches.next().is_some()
                 })
         }) {
-            return Err(TransitionRefusal::Evidence);
+            return active.refuse(TransitionRefusal::Evidence);
         }
-        let bounds = active.budget.scoped_bounds(limits);
         let scope = match active.phase.0[0].member().job().admit_emitted_scope(
             active.index,
             active.backend,
             scope,
-            &bounds,
+            active.bounds,
             active.budget.memory(),
         ) {
             Ok(scope) => scope,
@@ -224,25 +266,29 @@ impl<'a> Live<'a, Prepared<'a>> {
                 let record = match StopRecord::from_kernel(stop, "storage.workspace_bytes") {
                     Ok(record) => record,
                     Err(failure) => {
-                        return Err(TransitionRefusal::Selection(
+                        return active.refuse(TransitionRefusal::Selection(
                             ProofSelectionRefusal::Stopped(failure.0),
                         ));
                     }
                 };
                 return Err(TransitionRefusal::Stop(active.stop(record)));
             }
-            Err(refusal) => return Err(TransitionRefusal::Selection(refusal)),
+            Err(refusal) => return active.refuse(TransitionRefusal::Selection(refusal)),
         };
         let Live {
             index,
             backend,
             budget,
+            bounds,
+            source,
             phase: Prepared(members),
         } = active;
         Live {
             index,
             backend,
             budget,
+            bounds,
+            source,
             phase: Emitted {
                 artifacts,
                 members,
@@ -260,37 +306,43 @@ impl<'a> Live<'a, Emitted<'a>> {
     }
 
     pub(crate) fn launch(self) -> Result<Live<'a, Running<'a>>, TransitionRefusal<'a>> {
+        let active = self.active()?;
         let Live {
             index,
             backend,
             budget,
+            bounds,
+            source,
             phase,
-        } = self.active()?;
-        Ok(Live {
+        } = active;
+        Live {
             index,
             backend,
             budget,
+            bounds,
+            source,
             phase: Running(phase),
-        })
+        }
+        .active()
     }
 }
 
 impl<'a> Live<'a, Running<'a>> {
     pub(crate) fn execute(
         self,
-        limits: ValueLimits,
         execute: impl FnOnce(
             &mut LinkedInvocation<'a>,
             &[Artifact],
             &[cg::PreparedShapes<'a, 'a>],
             &'a cg::ProofBudget,
-        )
-            -> Result<(Event<'a>, Vec<LinkedMemberReport>), TransitionRefusal<'a>>,
+        ) -> Result<Event<'a>, TransitionRefusal<'a>>,
     ) -> Result<Live<'a, Classified<'a>>, TransitionRefusal<'a>> {
         let Live {
             index,
             backend,
             budget,
+            bounds,
+            source,
             phase:
                 Running(Emitted {
                     artifacts,
@@ -298,65 +350,48 @@ impl<'a> Live<'a, Running<'a>> {
                     scope,
                 }),
         } = self.active()?;
-        let required = scope.member_count();
-        let bounds = budget.scoped_bounds(limits);
-        let mut invocation = match LinkedInvocation::start(scope, &bounds, budget.memory()) {
+        let active = Live {
+            index,
+            backend,
+            budget,
+            bounds,
+            source,
+            phase: (),
+        };
+        let mut invocation = match LinkedInvocation::start(scope, bounds, budget.memory()) {
             Ok(invocation) => invocation,
             Err(stop) => {
-                let record = StopRecord::from_kernel(stop, "storage.workspace_bytes").map_err(
-                    |failure| {
-                        TransitionRefusal::Selection(ProofSelectionRefusal::Stopped(failure.0))
-                    },
-                )?;
-                return Err(TransitionRefusal::Stop(Live {
-                    index,
-                    backend,
-                    budget,
-                    phase: Stopping(budget.stop(record)),
-                }));
+                let record = match StopRecord::from_kernel(stop, "storage.workspace_bytes") {
+                    Ok(record) => record,
+                    Err(failure) => {
+                        return active.refuse(TransitionRefusal::Selection(
+                            ProofSelectionRefusal::Stopped(failure.0),
+                        ));
+                    }
+                };
+                return Err(TransitionRefusal::Stop(active.stop(record)));
             }
         };
         let result = execute(&mut invocation, artifacts, &members, budget);
-        if let Err(stop) = budget.poll() {
-            return Err(TransitionRefusal::Stop(Live {
-                index,
-                backend,
-                budget,
-                phase: Stopping(stop),
-            }));
-        }
-        let (event, proofs) = result?;
+        let active = active.active()?;
+        let event = result?;
         match &event {
-            Event::Kani(reports)
-                if backend.as_str() == "kani" && complete_reports(reports, required) => {}
-            Event::Verus(reports)
-                if backend.as_str() == "verus" && complete_reports(reports, required) => {}
+            Event::Kani(_) if backend.as_str() == "kani" => {}
+            Event::Verus(_) if backend.as_str() == "verus" => {}
             Event::Generated(_)
             | Event::Kani(_)
             | Event::Verus(_)
             | Event::Observed(_)
-            | Event::Stopped(_) => return Err(TransitionRefusal::Evidence),
+            | Event::Stopped(_) => return active.refuse(TransitionRefusal::Evidence),
         }
-        Ok(Live {
-            index,
-            backend,
-            budget,
-            phase: Classified {
+        active
+            .with_phase(Classified {
                 members,
                 invocation,
-                proofs,
                 event,
-            },
-        })
+            })
+            .active()
     }
-}
-
-fn complete_reports<R>(reports: &[MemberReport<'_, R>], required: usize) -> bool {
-    reports.len() == required
-        && reports
-            .iter()
-            .enumerate()
-            .all(|(position, report)| position == report.position)
 }
 
 impl<'a> Live<'a, Classified<'a>> {
@@ -368,20 +403,21 @@ impl<'a> Live<'a, Classified<'a>> {
         self,
         member: usize,
         find: impl FnOnce(
-            CandidateSource<'a>,
+            CandidateSource<'_>,
             &cg::PreparedShapes<'a, 'a>,
             &'a cg::ProofBudget,
         ) -> Result<Option<&'a [NamedInput]>, TransitionRefusal<'a>>,
     ) -> Result<Confirmation<'a>, TransitionRefusal<'a>> {
         let active = self.active()?;
-        let original = active
-            .phase
-            .members
-            .get(member)
-            .ok_or(TransitionRefusal::Member)?;
-        let source =
-            candidate_source(active.phase.event, member).ok_or(TransitionRefusal::Evidence)?;
-        let candidate = find(source, original, active.budget);
+        let Some(original) = active.phase.members.get(member) else {
+            return active.refuse(TransitionRefusal::Member);
+        };
+        let Some(evidence) =
+            candidate_source(&active.phase.event, &active.phase.invocation, member)
+        else {
+            return active.refuse(TransitionRefusal::Evidence);
+        };
+        let candidate = find(evidence, original, active.budget);
         let active = active.active()?;
         let Some(inputs) = candidate? else {
             return Ok(Confirmation::NoCandidate(active));
@@ -390,12 +426,16 @@ impl<'a> Live<'a, Classified<'a>> {
             index,
             backend,
             budget,
+            bounds,
+            source,
             phase,
         } = active;
         Ok(Confirmation::Candidate(Live {
             index,
             backend,
             budget,
+            bounds,
+            source,
             phase: Confirming {
                 classified: phase,
                 member,
@@ -409,55 +449,68 @@ impl<'a> Live<'a, Classified<'a>> {
             record.value(),
             TerminalValue::Proved { .. } | TerminalValue::Refuted
         ) {
-            return Err(TransitionRefusal::Evidence);
+            return self.refuse(TransitionRefusal::Evidence);
         }
         self.active()?.retain(record)
     }
 
     pub(crate) fn prove(self) -> Result<Settled, TransitionRefusal<'a>> {
         let active = self.active()?;
-        match active.phase.event {
-            Event::Kani(reports)
-                if reports.iter().all(|report| {
-                    matches!(report.report.outcome, cg::KaniRunOutcome::Verified)
-                }) => {}
-            Event::Verus([report])
-                if matches!(
-                    report.report.outcome,
-                    cg::verus_run::VerusRunOutcome::Proved
-                ) => {}
-            Event::Generated(_)
-            | Event::Kani(_)
-            | Event::Verus(_)
-            | Event::Observed(_)
-            | Event::Stopped(_) => {
-                return Err(TransitionRefusal::Evidence);
+        let Live {
+            index,
+            backend,
+            budget,
+            bounds,
+            source,
+            phase,
+        } = active;
+        let active = Live {
+            index,
+            backend,
+            budget,
+            bounds,
+            source,
+            phase: (),
+        };
+        let proofs = match phase.event {
+            Event::Kani(run) => run.into_proofs(),
+            Event::Verus(run) => run.into_proof().into_iter().collect(),
+            Event::Generated(_) | Event::Observed(_) | Event::Stopped(_) => {
+                return active.refuse(TransitionRefusal::Evidence);
             }
-        }
-        let record = settle_linked_proof(active.phase.invocation, active.phase.proofs)
-            .map_err(|_| TransitionRefusal::Evidence)?;
-        Settled::retain(active.index, active.backend, record)
+        };
+        let record = settle_linked_proof(phase.invocation, proofs);
+        let active = active.active()?;
+        active.retain(record.map_err(|_| TransitionRefusal::Evidence)?)
     }
 }
 
-fn candidate_source<'a>(event: Event<'a>, member: usize) -> Option<CandidateSource<'a>> {
+fn candidate_source<'a>(
+    event: &'a Event<'_>,
+    invocation: &LinkedInvocation<'_>,
+    member: usize,
+) -> Option<CandidateSource<'a>> {
     match event {
-        Event::Kani(reports) => {
-            let report = reports.get(member)?.report;
+        Event::Kani(run) => {
+            let report = run.observed_member(invocation, member)?;
             matches!(report.outcome, cg::KaniRunOutcome::Falsified { .. })
                 .then_some(CandidateSource::KaniPlayback(report))
         }
-        Event::Verus(reports) => {
-            let report = reports.get(member)?.report;
-            (report.record.is_some()
-                && matches!(
-                    report.outcome,
-                    cg::verus_run::VerusRunOutcome::ObligationFailed { .. }
-                ))
-            .then_some(CandidateSource::IndependentSearch)
+        Event::Verus(run) if member == 0 => {
+            let report = run.observed_member(invocation)?;
+            verus_candidate_source(report)
         }
-        Event::Generated(_) | Event::Observed(_) | Event::Stopped(_) => None,
+        Event::Verus(_) | Event::Generated(_) | Event::Observed(_) | Event::Stopped(_) => None,
     }
+}
+
+fn verus_candidate_source(report: &cg::verus_run::VerusRunResult) -> Option<CandidateSource<'_>> {
+    (report.record.is_some()
+        && matches!(
+            report.outcome,
+            cg::verus_run::VerusRunOutcome::ObligationFailed { .. }
+        ))
+    .then_some(CandidateSource::IndependentSearch)
 }
 
 impl<'a> Live<'a, Confirming<'a>> {
@@ -537,23 +590,9 @@ impl Settled {
 
 #[cfg(test)]
 mod tests {
-    use super::{candidate_source, complete_reports, CandidateSource, Event, MemberReport};
+    use super::{CandidateSource, verus_candidate_source};
     use crate::proof_contract::cg::verus_run::{VerusRunOutcome, VerusRunRecord, VerusRunResult};
     use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FSpec-FR-331-AC-99")]
-    fn member_reports_cannot_omit_duplicate_or_reorder_the_original_census() {
-        let report = |position| MemberReport {
-            position,
-            report: &(),
-        };
-        assert!(complete_reports(&[report(0), report(1)], 2));
-        assert!(!complete_reports(&[report(0)], 2));
-        assert!(!complete_reports(&[report(0), report(0)], 2));
-        assert!(!complete_reports(&[report(1), report(0)], 2));
-        assert!(!complete_reports(&[report(0), report(1), report(2)], 2));
-    }
 
     #[test]
     #[trace("FSpec-FR-350-AC-5")]
@@ -573,40 +612,29 @@ mod tests {
                 obligation: "ensures".to_owned(),
             },
         };
-        let source = |run: &VerusRunResult, position| {
-            let reports = [MemberReport {
-                position: 0,
-                report: run,
-            }];
-            match candidate_source(Event::Verus(&reports), position) {
-                Some(CandidateSource::IndependentSearch) => true,
-                Some(CandidateSource::KaniPlayback(_)) => {
-                    panic!("the Verus report owns no playback")
-                }
-                None => false,
-            }
-        };
-        assert!(source(&run, 0));
-        assert!(!source(&run, 1));
+        assert!(matches!(
+            verus_candidate_source(&run),
+            Some(CandidateSource::IndependentSearch)
+        ));
         for outcome in [
             VerusRunOutcome::Proved,
             VerusRunOutcome::TimedOut,
             VerusRunOutcome::MissingTool,
         ] {
-            assert!(!source(
-                &VerusRunResult {
+            assert!(
+                verus_candidate_source(&VerusRunResult {
                     outcome,
                     ..run.clone()
-                },
-                0
-            ));
+                })
+                .is_none()
+            );
         }
-        assert!(!source(
-            &VerusRunResult {
+        assert!(
+            verus_candidate_source(&VerusRunResult {
                 record: None,
                 ..run
-            },
-            0
-        ));
+            })
+            .is_none()
+        );
     }
 }
