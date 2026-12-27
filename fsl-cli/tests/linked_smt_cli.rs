@@ -265,9 +265,11 @@ fn linked_smt_writer_keeps_only_started_alternate_tool_identities() {
             );
         }
         if mode == "z3-query-disagrees" {
-            assert_eq!(item["record"]["result"], "inconclusive", "{outcome}");
+            assert_eq!(item["record"]["result"], "proved", "{outcome}");
+            assert_eq!(item["record"]["certification"], "certified", "{outcome}");
             assert_eq!(
-                item["record"]["cause"]["kind"], "cross-check-disagreement",
+                item["record"]["cross_check"],
+                json!({"tool":"z3","verdict":"refuted"}),
                 "{outcome}"
             );
         } else if mode == "z3-query-stopped" {
