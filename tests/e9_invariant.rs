@@ -17,6 +17,7 @@ use fsl_foundation::exec::{Exec, StorageOwner};
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::limits::spine_limits::SpineLimits;
+use fsl_replay_base::witness::WitnessValue;
 use fsl_replay_spine::spine::call_site::{CallSiteContext, CallSiteUnit};
 use fsl_replay_spine::spine::DependencyInput;
 use fsl_semantics_model::model::observation::{AnchorKind, SelectedAnchor};
@@ -173,7 +174,7 @@ fn invariant_fixture() -> (
             authority: "driver".into(),
             identity: "current".into(),
         },
-        playback: vec![("balance".into(), 0)],
+        playback: vec![("balance".into(), WitnessValue::Integer(0))],
         unread_values: Vec::new(),
         obligation_identity,
     })

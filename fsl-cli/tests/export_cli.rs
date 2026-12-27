@@ -77,6 +77,75 @@ fn mentions(output: &Output, text: &str) {
     assert!(all.contains(text), "names {text}: {all}");
 }
 
+/// A shipped driver can dispatch its own bounded Lean inspector.
+#[test]
+#[trace("FR-002-AC-31", "FSL-FR-1022-AC-20")]
+#[ignore = "requires Lean and a working namespace sandbox (FSL_TOOL_LEAN, FSL_TOOL_BWRAP)"]
+fn run_admits_a_lean_proof_with_the_bundled_checker() {
+    for variable in ["FSL_TOOL_LEAN", "FSL_TOOL_BWRAP"] {
+        assert!(std::env::var_os(variable).is_some(), "requires {variable}");
+    }
+    let directory = folder();
+    let root = directory.path();
+    std::fs::write(
+        root.join("counter.fsl"),
+        UNIT.replace("self.value <= 5", "true"),
+    )
+    .unwrap();
+    let path = request(root, None);
+    let mut input: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    input["request"]["export"]["profile"] = json!("filament.output.lean4/v1");
+    input["request"]["export"]
+        .as_object_mut()
+        .unwrap()
+        .remove("initial");
+    std::fs::write(&path, input.to_string()).unwrap();
+
+    let exported = fsl(root, &["export", "request.json", "--format", "json"]);
+    assert_eq!(exported.status.code(), Some(0), "{exported:?}");
+    let result = &document(&exported)["result"]["export"];
+    let module = result["target_text"]
+        .as_str()
+        .and_then(|text| text.lines().next())
+        .and_then(|line| line.strip_prefix("namespace "))
+        .expect("the Lean export names its module");
+    let proof = format!(
+        "prelude\nimport Init\nimport {module}\nnamespace FslArtifact\n\
+         theorem Pf_Bounded : {module}.Ob_Bounded := by\n\
+         \x20 intro b j hj r hr\n\
+         \x20 exact True.intro\nend FslArtifact\n"
+    );
+    std::fs::write(root.join("proof.lean"), proof).unwrap();
+    let export = input["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("export")
+        .unwrap();
+    input["request"]["export_evidence"] = json!({
+        "package": result["package"], "obligation": "Bounded", "tool": "lean",
+        "artifact": "proof.lean", "export": export,
+    });
+    std::fs::write(&path, input.to_string()).unwrap();
+
+    let checked = Command::new(FSL)
+        .current_dir(root)
+        .env_remove("FSL_TOOL_LEAN_INSPECTOR")
+        .env_remove("FSL_TOOL_LEANCHECKER")
+        .env_remove("FSL_TOOL_LEAN_PATH")
+        .env_remove("FSL_TOOL_LEAN_SYSROOT")
+        .args(["run", "request.json", "--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+    let evidence = &document(&checked)["export_evidence"];
+    assert_eq!(evidence["value"], "proved", "{evidence}");
+    assert_eq!(evidence["certification"], "trusted", "{evidence}");
+    assert_eq!(evidence["package"], result["package"], "{evidence}");
+    let tools = &evidence["trust_base"]["tools"];
+    assert!(tools["leanchecker"].is_string(), "{evidence}");
+    assert_eq!(tools["leanchecker"], tools["lean"], "{evidence}");
+}
+
 /// A verb-wide list permits forwarding; FSL still admits the actual route.
 #[test]
 #[trace("FR-002-AC-31", "FR-003-AC-5", "FSL-FR-255-AC-59")]

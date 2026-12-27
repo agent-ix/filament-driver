@@ -27,5 +27,8 @@ mod test_support;
 mod usage_error;
 
 fn main() -> std::process::ExitCode {
+    if let Some(status) = fsl_command::dispatch_lean_inspection(std::env::args_os().skip(1)) {
+        return status;
+    }
     cli::entrypoint()
 }
