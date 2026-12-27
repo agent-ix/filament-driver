@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Production frame preparation with real FSL selection and public CG construction.
 
-use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
@@ -345,7 +344,7 @@ impl Fixture {
                 dependencies: vec![],
                 bounds: std::sync::Arc::new(owner.bounds.clone()),
                 storage: std::sync::Arc::new(owner.storage.clone()),
-                stage_limits: BTreeMap::new(),
+                stage_limits: fsl_replay::StageLimits::default(),
                 supplied_limits: None,
                 declared_domains: vec![],
                 replay_limits: ReplayLimits::default(),
@@ -423,7 +422,7 @@ impl Fixture {
                     owner.cancel.clone(),
                 )),
                 storage: std::sync::Arc::new(owner.storage.clone()),
-                stage_limits: BTreeMap::new(),
+                stage_limits: fsl_replay::StageLimits::default(),
                 supplied_limits: None,
                 declared_domains: Vec::new(),
                 replay_limits: ReplayLimits::default(),
