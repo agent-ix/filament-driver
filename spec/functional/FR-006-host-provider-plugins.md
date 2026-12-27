@@ -40,10 +40,11 @@ settlement path used for first-party providers.
 ## Inputs
 
 - The caller-named plugin executable path.
-- Explicit process-provider configuration supplied to the `fsl-cli`
+- Explicit provider configuration supplied to the `fsl-cli`
   composition by `--provider-config <path>`: FSpec FR-561's
-  `filament.provider-config/v1` document, which lists plugins only, each
-  entry an executable `path` and optional `arguments`.
+  `filament.provider-config/v1` document, with plugin executable `path` and
+  optional `arguments` for each entry, and an optional `linked_smt` selection
+  for `analyze`.
 - The run's one provider limit set, resolved from `--provider-limit
   <name>=<value>` options with FSL FR-287's names and defaults and carried
   as `ProviderOptions.provider_limits` (FSL FR-964): `deadline_ms` and the
@@ -93,29 +94,36 @@ settlement path used for first-party providers.
   Until then, FR-002's unrouted refusal remains applicable; this requirement
   does not assert that either route already exists. For routed `prove` and
   `generate`, configuration preflight refusals use FSpec FR-561's exit `20`
-  and empty stdout before any plugin starts. This is the prove/generate
-  exception to this document's selected-format configuration refusal rule;
-  other verbs retain their existing rule.
+  with a diagnostic on stderr and empty stdout before any plugin starts.
 - The configuration file SHALL be FSpec FR-561's
-  `filament.provider-config/v1` document: a JSON object with exactly
+  `filament.provider-config/v1` document: a closed JSON object with required
   `format` (the string `filament.provider-config/v1`) and `providers` (an
-  array, empty for no plugin). Each entry SHALL have a required non-blank
+  array, empty for no plugin). Each plugin entry SHALL have a required non-blank
   `path`, the plugin executable, resolved against the directory of the
   configuration document when relative, and an optional `arguments` array of
-  strings passed to the plugin in order, `[]` when absent. The document lists
-  plugins only: it SHALL hold no deadline and no limit, so one configuration
-  serves runs of any size, and an entry member such as `deadline_ms` or
-  `limits` is an unknown member.
+  strings passed to the plugin in order, `[]` when absent.
+- The composition SHALL accept the optional closed `linked_smt` object only
+  on `analyze`, with a required non-blank `cvc5_path` string and an optional
+  non-blank `z3_path` string.
+  Relative solver paths SHALL resolve against the configuration document's
+  directory. A configured solver path that is absent SHALL reach the linked
+  adapter's probe handling. The document SHALL hold no deadline or limit.
+  The caller supplies those through the existing run options.
 - The `fsl-cli` composition SHALL read the configuration document before any
   stage runs and before any plugin starts, and SHALL refuse as FSpec FR-561
   states: a missing or unreadable file names the path; a document that is
   not JSON, a missing `format` or `providers`, an unknown member at any
-  object level, an entry with no or a blank `path`, or `arguments` that are
-  not an array of strings refuses `invalid-request` naming the file and the
-  member; another `format` refuses `unknown_wire`/`unsupported-wire`. Each
-  refusal exits 20 and writes its refusal outcome to stdout in FR-002's
-  selected format, without stderr, and starts no provider. The CLI resolves
-  that format before reading this document.
+  object level, an entry with no or a blank `path`, an absent plugin
+  executable, `arguments` that are not an array of strings, or malformed solver
+  configuration refuses `invalid-request` naming the file and member. A supplied `null` for
+  `linked_smt`, `cvc5_path` or `z3_path` is a wrong-type member. The
+  `linked_smt` selection on a routed verb other than `analyze` refuses at
+  configuration admission. Another `format` refuses
+  `unknown_wire`/`unsupported-wire`. Each refusal exits 20 and starts no
+  provider. `analyze`, `monitor`, `run` and `replay` write the refusal on stdout
+  in FR-002's selected format, falling back to text when no valid format is
+  selected, and leave stderr empty. Routed `prove` and `generate` write the
+  diagnostic on stderr and leave stdout empty.
 - `--provider-limit` SHALL set one limit of the run's limit set by FSL
   FR-287's names, units and defaults, may be given once per name, and is
   accepted with or without `--provider-config`. The composition SHALL read
@@ -228,6 +236,11 @@ settlement path used for first-party providers.
   bodies and result-validation failures SHALL
   settle each affected item `failed` with the corresponding FSpec FR-462 tool
   failure.
+- When a managed process response supplies FR-331 `cross_check_tool`, the
+  driver SHALL refuse that response through result validation and identify
+  the member at `/accounting/<i>/cross_check_tool`, where `<i>` is its array
+  position. The process session's origin governs this check for every admitted
+  backend label, including `smt`.
 - The caller-owned cancellation cause SHALL take precedence over a host
   failure reported while the request ends. A host-reported cancellation that
   the handle has not recorded SHALL settle each open item cancelled with cause
@@ -293,10 +306,10 @@ settlement path used for first-party providers.
 | FR-006-AC-21 | For a preserved non-canonical-package response, the driver's shared settlement path maps each failed routed item to FSL `TerminalValue::Failed`. | Test (TC-013; `a_failed_process_body_refusal_preserves_its_diagnostic`) |
 | FR-006-AC-22 | For non-canonical-package responses, the driver's shared settlement path carries each typed FR-272 diagnostic separately in FSL `OutcomeDiagnostic`. The package-id mismatch case is retired with AC-17/AC-20. | Test (TC-013; `a_failed_process_body_refusal_preserves_its_diagnostic` checks the exact FR-272 details independently of the failed terminal) |
 | FR-006-AC-23 | Settling a failed process-provider response leaves unrelated provider results unchanged. | Test (TC-013; `a_failed_process_body_refusal_preserves_its_diagnostic` compares the unrelated item with the same run without the process provider) |
-| FR-006-AC-24 | The `--provider-config` file accepts only FSpec FR-561's `filament.provider-config/v1` shape (`format`, `providers`, entries with `path` and optional `arguments`); a missing or unreadable file refuses naming the path; a non-JSON document, a missing `format` or `providers`, an unknown member at any object level (including an entry member `deadline_ms` or `limits`), an entry with no or a blank `path`, and `arguments` that are not strings refuse `invalid-request` naming the file and the member; `format` `filament.provider-config/v2` refuses `unknown_wire`/`unsupported-wire`; each exits 20, writes its refusal outcome to stdout in FR-002's selected format and nothing to stderr, and starts no provider (for routed `prove` or `generate`, the FR-561 preflight exception uses empty stdout instead). If no valid output mode is selected, the text refusal rendering is used. A relative `path` resolves against the document's directory. | Test (TC-028) |
-| FR-006-AC-25 | The `fsl-cli` composition starts and admits every configured provider before negotiation, and uses each admitted hello descriptor as the sole provider identity for subsequent selection and dispatch. | Partial (TC-028; selected-provider production dispatch is tested; later-start/hello failure cleanup remains untested) |
+| FR-006-AC-24 | The `--provider-config` file admits the closed FSpec FR-561 `filament.provider-config/v1` shape, including its optional `linked_smt` selection on `analyze`. A missing or unreadable file names the path. Invalid JSON, missing or wrongly typed required fields, unknown members, malformed plugin entries, missing plugin executables, malformed `linked_smt` members, and `linked_smt` on another routed verb refuse `invalid-request` naming the file and, for a member refusal, the member. An explicit null or wrong type for `linked_smt`, `cvc5_path` or `z3_path`, a missing `cvc5_path`, and a blank solver path each refuse. `format` `filament.provider-config/v2` refuses `unknown_wire`/`unsupported-wire`. Each refusal exits 20 before a provider starts. `analyze`, `monitor`, `run` and `replay` write the selected-format refusal to stdout, falling back to text when no valid output mode is selected, and leave stderr empty. Routed `prove` and `generate` write the diagnostic on stderr and leave stdout empty. | Test (TC-028) |
+| FR-006-AC-25 | The `fsl-cli` composition starts each configured process plugin and admits its hello before negotiation. It uses the admitted hello descriptor as the sole identity for subsequent selection and dispatch of that plugin. The linked SMT adapter probes its configured executables after FSL admits and routes the item. | Partial (TC-028; selected-provider production dispatch is tested; later-start/hello failure cleanup remains untested) |
 | FR-006-AC-26 | If distinct configured sessions return the same admitted identity, the composition begins no negotiation and closes all sessions; it preserves a FSL registration refusal, or returns the existing CLI `InvalidRequest` input refusal when FSL treats repeated identical admission as idempotent. | Test (TC-028; idempotent duplicate admission path) |
-| FR-006-AC-27 | If a configured provider fails to start or admit its hello, the composition begins no negotiation, closes all earlier active sessions, and preserves the original typed host failure. | Test (TC-028; native later launch/hello failure closes the first session without a request; `provider_start_failure_retains_the_original_host_error` checks native error preservation) |
+| FR-006-AC-27 | If a configured process plugin fails to start or its hello fails admission, the composition stops before negotiation, closes all earlier active process-plugin sessions, and preserves the original typed host failure. After routing to linked SMT, the FR-331 run lifecycle governs solver probe and execution failures. | Test (TC-028; native later launch/hello failure closes the first session without a request; `provider_start_failure_retains_the_original_host_error` checks native error preservation) |
 | FR-006-AC-28 | `fsl run --provider-config providers.json` with no `--provider-limit` sends the fixture plugin a request whose `deadline_ms` is 600000 and holds it to a 67108864-byte frame limit; with `--provider-limit deadline_ms=250 --provider-limit max_frame_bytes=1048576` the request carries `deadline_ms` 250 and a 1048577-byte result frame settles the item `failed` with the frame-length tool failure naming limit 1048576; `--provider-limit` is accepted without `--provider-config`. | Test (TC-041) |
 | FR-006-AC-29 | `fsl run` with `--provider-limit max_frames=4`, `deadline_ms`, `deadline_ms=0`, `deadline_ms=10s`, `deadline_ms=010`, `max_total_bytes=9007199254740992`, or `deadline_ms=5` given twice each refuses `invalid-request` naming `--provider-limit` and the argument, exits 20, writes its refusal outcome to stdout in the selected format and nothing to stderr, and starts no plugin; `fsl parse --provider-limit deadline_ms=5` and `fsl parse --provider-config providers.json` refuse the option as unknown, exit 20, with the same selected-format routing. | Test (TC-041) |
 | FR-006-AC-30 | A configured process provider that exceeds the run's `deadline_ms` while answering an open general or hybrid request settles the open items `incomplete` with cause `timed-out`, using the same host-failure mapping; caller-owned cancellation takes precedence. | Test (TC-028) |
@@ -305,6 +318,8 @@ settlement path used for first-party providers.
 | FR-006-AC-33 | Configured process providers register with `ProviderParty::ThirdParty`; built-in linked providers register with `ProviderParty::FirstParty`. Origin remains a separate descriptor property and FSL owns certification admission. | Inspection (hello admission and linked registry construction) |
 | FR-006-AC-34 | A `native-frame-replay/1` invocation with a valid provider configuration performs zero provider/session/backend starts and reaches the retained reader under the original request limits and Cancel; a malformed provider configuration instead produces its original configuration refusal before request reading, with no starts. Generic `native-replay/1` retains its existing configured-provider lifecycle. | Test (TC-042) |
 | FR-006-AC-35 | When the host ends an open process-provider request because it was cancelled and the run's cancellation handle has recorded no cause, the driver records `requested` on that handle and the open items settle cancelled with that cause; they never settle `failed` with a malformed frame. A cause the handle already holds is kept. | Test (TC-028) |
+| FR-006-AC-36 | `analyze --provider-config providers.json` resolves relative `linked_smt.cvc5_path` and `linked_smt.z3_path` against that document's directory, including when it is outside the working directory. The resolved paths reach the linked adapter and the run keeps its caller-owned limits. A configured absent cvc5 path reaches the supported item's typed probe outcome. With a supported cvc5 and omitted `z3_path`, cvc5 settles the item with FR-349's absent-cross-check warning. Omitting `linked_smt` preserves the previous registry and provider selection. Relative `providers[].path`, optional `arguments` and plugin hello admission retain their existing behavior. | Test (TC-028, TC-051) |
+| FR-006-AC-37 | A managed process provider registered as `smt` that sends an otherwise valid FR-331 result with `cross_check_tool: {"name":"z3","version":"4.15.3"}` in its first accounting member triggers result validation with pointer `/accounting/0/cross_check_tool`. The affected item settles `failed` with the existing FR-462 `malformed-body` tool failure. The same process response with the alternate-tool member omitted passes result validation. | Test (TC-028) |
 
 ## Dependencies
 
@@ -331,5 +346,5 @@ settlement path used for first-party providers.
   composition is implemented, with remaining request-field and failure-path
   coverage identified in the acceptance rows.
 - [TC-013](../test-cases/TC-013-plugin-host-protocol-and-failures.md).
-- FSL FR-287 names `--provider-limit`, its limits and defaults; FSL FR-964 carries them as `ProviderOptions.provider_limits`; FSpec FR-561 defines the plugins-only configuration document; FSpec FR-777 makes the limit set one per run.
+- FSL FR-287 names `--provider-limit`, its limits and defaults, and FSL FR-964 carries them as `ProviderOptions.provider_limits`. FSpec FR-561 defines the provider configuration document. FSpec FR-777 makes the limit set one per run.
 - [TC-041](../test-cases/TC-041-set-provider-limits-per-run.md), verifying AC-28 and AC-29.

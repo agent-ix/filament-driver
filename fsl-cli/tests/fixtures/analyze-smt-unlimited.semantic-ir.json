@@ -1,0 +1,66 @@
+{
+  "contractVersion": "2.0.0",
+  "canonicalization": {"algorithm": "rfc8785-v1"},
+  "source": {"identity": "ix://test/smt-unlimited-counter/spec", "version": "1.0.0", "dialect": "spec-bundle"},
+  "package": {"identity": "test/smt-unlimited-counter", "version": "1.0.0", "mappingVersions": [], "profileVersions": []},
+  "occurrences": [],
+  "extensions": [],
+  "constructs": [
+    {
+      "kind": {"module": "test/smt-unlimited-counter", "name": "object_type"},
+      "moduleVersion": "1.0.0",
+      "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "filament.meaning.model.object-type/v1"}
+    },
+    {
+      "kind": {"module": "test/smt-unlimited-counter", "name": "population"},
+      "moduleVersion": "1.0.0",
+      "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "filament.meaning.model.population/v1"}
+    }
+  ],
+  "types": [
+    {
+      "identity": "ix://test/smt-unlimited-counter/Counter",
+      "displayName": "Counter",
+      "kind": {"module": "test/smt-unlimited-counter", "name": "object_type"},
+      "roles": [],
+      "origin": {"generated": {"generatorIdentity": "ix://test/smt-unlimited-counter/Counter", "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/smt-unlimited-counter/Counter"]}},
+      "constraints": [],
+      "extensions": [],
+      "unknownPolicy": "reject",
+      "supertypes": [],
+      "fields": [
+        {
+          "identity": "ix://test/smt-unlimited-counter/Counter/value",
+          "name": "value",
+          "typeRef": "ix://filament/native/Integer",
+          "presence": "required",
+          "nullable": false,
+          "defaultKind": "none",
+          "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+          "origin": {"generated": {"generatorIdentity": "ix://test/smt-unlimited-counter/Counter/value", "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/smt-unlimited-counter/Counter/value"]}}
+        }
+      ],
+      "operations": [
+        {
+          "identity": "ix://test/smt-unlimited-counter/Counter/inc",
+          "name": "inc",
+          "params": [],
+          "pre": [],
+          "post": [],
+          "origin": {"generated": {"generatorIdentity": "ix://test/smt-unlimited-counter/Counter/inc", "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/smt-unlimited-counter/Counter/inc"]}},
+          "frame": {"modifies": ["ix://test/smt-unlimited-counter/Counter/value"], "creates": [], "deletes": []}
+        }
+      ]
+    }
+  ],
+  "populations": [
+    {
+      "identity": "ix://test/smt-unlimited-counter/counters",
+      "displayName": "counters",
+      "kind": {"module": "test/smt-unlimited-counter", "name": "population"},
+      "members": ["ix://test/smt-unlimited-counter/Counter"],
+      "extent": "closed",
+      "origin": {"generated": {"generatorIdentity": "ix://test/smt-unlimited-counter/counters", "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/smt-unlimited-counter/counters"]}}
+    }
+  ]
+}

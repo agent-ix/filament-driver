@@ -75,6 +75,48 @@ struct AdvertisedPair {
     mode: Option<String>,
 }
 
+impl ProviderDescriptorShape {
+    fn read(wire: &Value) -> Result<Self, ManifestAdmissionError> {
+        serde_path_to_error::deserialize(wire).map_err(|source| {
+            ManifestAdmissionError::InvalidMember {
+                field: source.path().to_string(),
+                detail: source.inner().to_string(),
+            }
+        })
+    }
+
+    fn retain(self, canonical_wire: Vec<u8>) -> ProviderManifest {
+        ProviderManifest {
+            identity: self.backend,
+            advertises: self
+                .advertises
+                .into_iter()
+                .map(|pair| (pair.kind, pair.mode))
+                .collect(),
+            domains: self.domains,
+            bounds: self.bounds,
+            fairness_kinds: self.fairness_kinds,
+            wire: Some(Arc::<[u8]>::from(canonical_wire)),
+        }
+    }
+}
+
+/// Preserve the linked engine's own FR-331 projection in the shared snapshot.
+#[implements("FR-005-AC-26", "FR-006-AC-5")]
+pub(crate) fn retain_linked_manifest(
+    engine: &fsl_analyze::analyze::Engine,
+) -> Result<ProviderManifest, ManifestAdmissionError> {
+    let wire = engine.manifest_wire();
+    let shape = ProviderDescriptorShape::read(&wire)?;
+    let mut canonical_wire = Vec::new();
+    filament_canonical::encode(
+        &mut canonical_wire,
+        &wire,
+        filament_canonical::Limits::new(u64::MAX),
+    )?;
+    Ok(shape.retain(canonical_wire))
+}
+
 fn invalid_member(field: &'static str, detail: impl Into<String>) -> ManifestAdmissionError {
     ManifestAdmissionError::InvalidMember {
         field: field.to_owned(),
@@ -256,11 +298,7 @@ impl ManifestStage {
         let [wire] = self.manifest.as_slice() else {
             return Err(ManifestAdmissionError::DescriptorCount);
         };
-        let shape: ProviderDescriptorShape = serde_path_to_error::deserialize((**wire).clone())
-            .map_err(|source| ManifestAdmissionError::InvalidMember {
-                field: source.path().to_string(),
-                detail: source.inner().to_string(),
-            })?;
+        let shape = ProviderDescriptorShape::read(wire)?;
         validate_manifest(&shape)?;
         if shape
             .tool
@@ -323,18 +361,7 @@ impl ManifestStage {
         )?;
         Ok(AdmittedManifest {
             descriptor,
-            manifest: ProviderManifest {
-                identity: shape.backend,
-                advertises: shape
-                    .advertises
-                    .iter()
-                    .map(|pair| (pair.kind.clone(), pair.mode.clone()))
-                    .collect(),
-                domains: shape.domains,
-                bounds: shape.bounds,
-                fairness_kinds: shape.fairness_kinds,
-                wire: Some(Arc::<[u8]>::from(canonical_wire)),
-            },
+            manifest: shape.retain(canonical_wire),
         })
     }
 }

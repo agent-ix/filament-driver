@@ -56,7 +56,7 @@ fn run_in_session(
             Ok(selected) => selected,
             Err(error) => return run_result(Err(error)),
         };
-    let config = match load_provider_config(&options.providers) {
+    let config = match load_provider_config(&options.providers, Operation::Execute) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
@@ -729,7 +729,7 @@ pub(super) fn read_source(path: impl AsRef<Path>, source_limit: usize) -> std::i
 /// `--provider-config` file and the `--provider-limit` set. The request
 /// document carries every analysis or replay setting (FSL FR-620, FR-862);
 /// the provider configuration names the process providers registered beside
-/// FSL's engines (FSL FR-287, FR-635; FSpec FR-561).
+/// FSL's engines and the optional linked SMT provider (FSpec FR-561).
 pub(super) struct RequestOptions {
     path: PathBuf,
     flow_report: bool,
@@ -826,14 +826,16 @@ pub(super) fn option_refusal(operation: Operation, error: &OptionRefusal) -> Com
 /// goes to stdout in the selected mode (FSpec FR-561; FR-006).
 pub(super) fn load_provider_config(
     arguments: &ProviderArguments,
+    operation: Operation,
 ) -> Result<crate::provider_config::ProviderConfig, Box<CommandResult>> {
     let Some(path) = arguments.config.as_deref() else {
         return Ok(crate::provider_config::ProviderConfig {
             format: crate::provider_config::FORMAT.to_owned(),
             providers: Vec::new(),
+            linked_smt: None,
         });
     };
-    crate::provider_config::load(path).map_err(|error| {
+    crate::provider_config::load(path, operation).map_err(|error| {
         let message = match error {
             crate::provider_config::ProviderConfigError::UnsupportedFormat { .. } => {
                 format!("unknown_wire/unsupported-wire: {error}")
@@ -850,16 +852,16 @@ pub(super) fn load_provider_config(
 #[implements("FR-006-AC-24", "FSpec-FR-833-AC-17", "FSpec-FR-561-AC-2")]
 fn load_routed_provider_config(
     arguments: &ProviderArguments,
+    operation: Operation,
 ) -> Result<crate::provider_config::ProviderConfig, Box<CommandResult>> {
-    load_provider_config(arguments).map_err(|mut refusal| {
+    load_provider_config(arguments, operation).map_err(|mut refusal| {
         refusal.output = CommandOutput::ConfigurationPreflight;
         refusal
     })
 }
 
-/// The started process providers of one run: FSL's engines over them, the
-/// sessions the driver shuts down after the run, and their admitted
-/// descriptors for the driver's negotiation.
+/// The configured providers of one run: FSL's engines, the process sessions
+/// the driver shuts down after the run, and their admitted descriptors.
 pub(super) struct StartedProviders {
     pub(super) engines: Vec<fsl_analyze::analyze::Engine>,
     sessions: Vec<crate::analyze_provider::SharedSession>,
@@ -978,7 +980,7 @@ impl StartedProviders {
 /// validity nor unbounded temporal satisfaction, fails registration;
 /// the providers already started are shut down. Every
 /// session works under the run's one limit set (FSpec FR-777).
-#[implements("FR-006-AC-25", "FR-006-AC-27", "FR-022-AC-15")]
+#[implements("FR-005-AC-26", "FR-006-AC-25", "FR-006-AC-27", "FR-022-AC-15")]
 pub(super) fn start_providers(
     config: crate::provider_config::ProviderConfig,
     limits: &fsl_analyze::provider::ProviderLimits,
@@ -986,6 +988,17 @@ pub(super) fn start_providers(
     signals: &crate::signals::SignalContext,
     cancel: &Cancel,
 ) -> Result<StartedProviders, ProviderStartFailure> {
+    let smt = config
+        .linked_smt
+        .map(|selection| {
+            let (descriptor, engine) =
+                filament_driver::linked_smt_engine(selection.cvc5_path, selection.z3_path)
+                    .map_err(|error| ProviderStartFailure::Registration(error.to_string()))?;
+            let manifest = crate::backend_provider::retain_linked_manifest(&engine)
+                .map_err(|error| ProviderStartFailure::Registration(error.to_string()))?;
+            Ok::<_, ProviderStartFailure>((descriptor, engine, manifest))
+        })
+        .transpose()?;
     let mut started: Vec<CliProviderSession> = Vec::new();
     let shut = |started: Vec<CliProviderSession>| {
         for session in started {
@@ -1038,12 +1051,18 @@ pub(super) fn start_providers(
             "configured process providers repeat admitted identity `{identity}`"
         )));
     }
-    let admissions = started.iter().map(|session| {
-        (
-            filament_driver::ProcessProviderSession::descriptor(session).clone(),
-            filament_driver::ProcessProviderSession::manifest(session).clone(),
-        )
-    });
+    let admissions = started
+        .iter()
+        .map(|session| {
+            (
+                filament_driver::ProcessProviderSession::descriptor(session).clone(),
+                filament_driver::ProcessProviderSession::manifest(session).clone(),
+            )
+        })
+        .chain(
+            smt.as_ref()
+                .map(|(descriptor, _, manifest)| (descriptor.clone(), manifest.clone())),
+        );
     let registered = build_linked_providers(&[])
         .map_err(|error| driver_refusal_message(&error))
         .and_then(|mut linked| {
@@ -1057,7 +1076,7 @@ pub(super) fn start_providers(
         Err(error) => {
             shut(started);
             return Err(ProviderStartFailure::Registration(format!(
-                "configured process providers did not register: {error}"
+                "configured providers did not register: {error}"
             )));
         }
     };
@@ -1067,6 +1086,10 @@ pub(super) fn start_providers(
         descriptors: Vec::new(),
         manifests: manifest.to_vec(),
     };
+    if let Some((descriptor, engine, _)) = smt {
+        providers.engines.push(engine);
+        providers.descriptors.push(descriptor);
+    }
     let mut refusal = None;
     for session in started {
         let descriptor = filament_driver::ProcessProviderSession::descriptor(&session).clone();
@@ -1211,7 +1234,7 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
         Ok(limits) => limits,
         Err(message) => return CommandResult::input_refusal(Operation::Analyze, message),
     };
-    let config = match load_provider_config(&options.providers) {
+    let config = match load_provider_config(&options.providers, Operation::Analyze) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
@@ -1277,7 +1300,7 @@ fn analyze_flow_report_file(options: &RequestOptions, format: OutputFormat) -> C
             format!("flow report exceeds the {max_report_bytes}-byte intake limit"),
         );
     }
-    let config = match load_provider_config(&options.providers) {
+    let config = match load_provider_config(&options.providers, Operation::Analyze) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
@@ -1333,7 +1356,7 @@ pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandRe
         Ok(limits) => limits,
         Err(message) => return CommandResult::input_refusal(Operation::Prove, message),
     };
-    let config = match load_routed_provider_config(&options.providers) {
+    let config = match load_routed_provider_config(&options.providers, Operation::Prove) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
@@ -1621,7 +1644,7 @@ pub(super) fn replay(options: &RequestOptions, format: OutputFormat) -> CommandR
             );
         }
     };
-    let config = match load_provider_config(&options.providers) {
+    let config = match load_provider_config(&options.providers, Operation::Replay) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };
@@ -2056,7 +2079,7 @@ pub(super) fn generate(options: &GenerateOptions, format: OutputFormat) -> Comma
             );
         }
     };
-    let config = match load_routed_provider_config(&options.providers) {
+    let config = match load_routed_provider_config(&options.providers, Operation::Generate) {
         Ok(config) => config,
         Err(refusal) => return *refusal,
     };

@@ -1,0 +1,11 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t = "filament.temporal.event-position.false-extension/v1";
+model M = "test/counter";
+
+pre CanInc using v on M::Counter::inc { self.value < 3 }
+post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }
+
+temporal Bounded using t over (c: M::Counter) clock "model-steps" on origin {
+    always[0,3] holds(c.value <= 3)
+}

@@ -84,6 +84,7 @@ pub use e9::{
 pub use execute::{execute, ExecutionEngine, ExecutionFailure, ExecutionRequest, ExecutionResult};
 pub use filament_contract_codegen::replay::e9::ReplayE9Result;
 pub use filament_contract_codegen::replay::retained_frame::RetainedFrameReplayError;
+pub use filament_contract_codegen::smt::linked_smt_engine;
 pub use filament_contract_codegen::RoutedItemOutput;
 pub use filament_contract_codegen::{Candidate, ProofCeilings};
 pub use frame_replay::{FrameReplayFailure, FrameReplayFailureCode};
