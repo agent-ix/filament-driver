@@ -466,7 +466,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             &prepared.storage,
         ) {
             Ok(proof) => proof,
-            Err(fsl_package::ProofSelectionRefusal::Stopped(stop)) => {
+            Err(fsl_package_read::export::ProofSelectionRefusal::Stopped(stop)) => {
                 return caller_generation_refusal(
                     request_index,
                     item,
@@ -512,7 +512,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             Some(declaration) => {
                 if !matches!(
                     job.target(),
-                    fsl_package::ProofTarget::Value { declaration: selected, .. }
+                    fsl_package_read::export::Target::Value { declaration: selected, .. }
                         if *selected == declaration
                 ) {
                     return internal_generate_execution(
