@@ -26,6 +26,7 @@ use fsl_command::command::{
     verify_native_prove_terminal, AcknowledgedRecovery, CommandLimits, RecoveryRefusal,
     RecoveryRequest,
 };
+use fsl_foundation::diagnostic::Code;
 use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_inspect::RenderSources;
 use fsl_replay::{Operation, OutcomeDocument, OutcomeDocumentRead};
@@ -185,6 +186,7 @@ struct Received {
 
 enum Response {
     Early(Packet),
+    AdmissionProjectionLimit,
     Acknowledged(AcknowledgedRecovery, Option<Packet>),
 }
 
@@ -227,6 +229,7 @@ fn receive(
         },
     );
     let recovery = recovery_limits(headroom.bound());
+    let mut admission_limited = false;
     let transport = supervisor.receive_owned(
         &bootstrap,
         |request| {
@@ -240,14 +243,12 @@ fn receive(
         },
         |request, packet| {
             let admission = Admission::decode(packet.bytes())?;
-            let request = checked_recovery(
-                RecoveryRequest::from_retained(request.bytes(), run, recovery, &exec),
-                budget,
-            )?;
-            checked_recovery(
-                request.admit(admission.receipt, admission.commitment, recovery, &exec),
-                budget,
-            )
+            let result = RecoveryRequest::from_retained(request.bytes(), run, recovery, &exec)
+                .and_then(|request| {
+                    request.admit(admission.receipt, admission.commitment, recovery, &exec)
+                });
+            admission_limited = matches!(&result, Err(RecoveryRefusal::Limit));
+            checked_recovery(result, budget)
         },
         random_token,
     );
@@ -269,6 +270,10 @@ fn receive(
                 }
             };
             Response::Acknowledged(receipt, terminal)
+        }
+        Err(ChannelError::AdmissionRefused) if admission_limited => {
+            abort.request();
+            Response::AdmissionProjectionLimit
         }
         Err(error) => {
             record_channel_stop(error, budget);
@@ -296,6 +301,7 @@ fn publish(
     let mut recovered = None;
     let mut projection = None;
     let primary = match response {
+        Response::AdmissionProjectionLimit => Some(projection_limit()),
         Response::Early(packet) => {
             if let Some(stop) = budget.stopped() {
                 return stopped(stop);
@@ -328,14 +334,14 @@ fn publish(
                             recovery_limits(storage.bound()),
                             exec,
                         );
-                        if matches!(
-                            &verification,
-                            Err(RecoveryRefusal::Unavailable
-                                | RecoveryRefusal::UnavailableProjection(_))
-                        ) {
-                            return Some(unsupported_evidence());
-                        }
-                        let verified = checked_recovery(verification, budget)?;
+                        let verified = match verification {
+                            Err(RecoveryRefusal::Limit) => return Some(projection_limit()),
+                            Err(
+                                RecoveryRefusal::Unavailable
+                                | RecoveryRefusal::UnavailableProjection(_),
+                            ) => return Some(unsupported_evidence()),
+                            other => checked_recovery(other, budget)?,
+                        };
                         projection =
                             Some(reserve_projection(packet.bytes().len(), storage, budget)?);
                         render_outcome(verified.outcome(), format, verified.render_sources())
@@ -343,6 +349,7 @@ fn publish(
                     Terminal::Failed(TerminalFailure::UnsupportedEvidence) => {
                         Some(unsupported_evidence())
                     }
+                    Terminal::Failed(TerminalFailure::ProjectionLimit) => Some(projection_limit()),
                     Terminal::Failed(failure @ TerminalFailure::WorkspaceLimit { .. }) => {
                         let cap = candidate
                             .root()
@@ -427,6 +434,7 @@ fn completed_worker(candidate: &RootWorkerCandidate<'_>) -> bool {
 
 fn early_result(bytes: &[u8], format: OutputFormat) -> Option<CommandResult> {
     match EarlyRefusal::decode(bytes)? {
+        EarlyRefusal::ProjectionLimit => Some(projection_limit()),
         EarlyRefusal::ProviderConfiguration(reason) => Some(CommandResult {
             output: CommandOutput::ConfigurationPreflight,
             ..CommandResult::failure(Category::Refusal, reason)
@@ -455,6 +463,21 @@ fn early_result(bytes: &[u8], format: OutputFormat) -> Option<CommandResult> {
             render_outcome(&outcome, format, &RenderSources::from_sources([]))
         }
     }
+}
+
+fn projection_limit() -> CommandResult {
+    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+
+    CommandResult::document(
+        OutcomeDocument::new(Operation::Prove, None, Category::Incomplete)
+            .with_empty_lifecycle_members()
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                None,
+                Code::ResourceExhausted.as_str(),
+                None,
+                "proof evidence exceeded a configured projection limit",
+            )]),
+    )
 }
 
 fn render_outcome(
@@ -538,6 +561,31 @@ fn stopped(stop: &StopRecord) -> CommandResult {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-20", "FSpec-FR-833-AC-27")]
+    fn projection_limit_reports_incomplete_without_claiming_a_workspace_stop() {
+        let result = early_result(&[3], OutputFormat::Json).unwrap();
+        assert_eq!(result.category, Category::Incomplete);
+        let document = result.document.unwrap();
+        let bytes = fsl_command::outcome_format::outcome_document_bytes(&document).unwrap();
+        let outcome = fsl_replay::outcome::read_outcome_document(&bytes).unwrap();
+        assert_eq!(outcome.category(), Category::Incomplete.as_str());
+        assert_eq!(
+            outcome.diagnostics()[0]["code"],
+            Code::ResourceExhausted.as_str()
+        );
+        assert!(outcome.diagnostics()[0]
+            .get("detail")
+            .is_none_or(serde_json::Value::is_null));
+
+        let mut terminal = vec![2];
+        terminal.extend(serde_json::to_vec(&TerminalFailure::ProjectionLimit).unwrap());
+        assert!(matches!(
+            Terminal::decode(&terminal),
+            Some(Terminal::Failed(TerminalFailure::ProjectionLimit))
+        ));
+    }
 
     #[test]
     #[trace("FSpec-FR-833-AC-2", "FSpec-FR-833-AC-20")]

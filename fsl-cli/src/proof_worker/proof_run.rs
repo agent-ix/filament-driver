@@ -124,6 +124,7 @@ impl<'a> Exchange<'a> {
 pub(crate) enum EarlyRefusal<'a> {
     NativeOutcome(&'a [u8]),
     ProviderConfiguration(&'a str),
+    ProjectionLimit,
 }
 
 impl<'a> EarlyRefusal<'a> {
@@ -134,6 +135,7 @@ impl<'a> EarlyRefusal<'a> {
             2 => Some(Self::ProviderConfiguration(
                 std::str::from_utf8(payload).ok()?,
             )),
+            3 if payload.is_empty() => Some(Self::ProjectionLimit),
             _ => None,
         }
     }
@@ -142,6 +144,7 @@ impl<'a> EarlyRefusal<'a> {
         match self {
             Self::NativeOutcome(_) => 1,
             Self::ProviderConfiguration(_) => 2,
+            Self::ProjectionLimit => 3,
         }
     }
 
@@ -149,6 +152,7 @@ impl<'a> EarlyRefusal<'a> {
         match self {
             Self::NativeOutcome(bytes) => bytes,
             Self::ProviderConfiguration(reason) => reason.as_bytes(),
+            Self::ProjectionLimit => &[],
         }
     }
 }
@@ -175,6 +179,7 @@ impl<'a> Admission<'a> {
 #[serde(deny_unknown_fields)]
 pub(crate) enum TerminalFailure {
     UnsupportedEvidence,
+    ProjectionLimit,
     WorkspaceLimit { bound: u64, requested: WireNeeded },
 }
 

@@ -181,13 +181,15 @@ fn send_projection_failure(exchange: Exchange<'_>, failure: RecoveryRefusal) -> 
             send_early(exchange, CommandResult::document(document))
         }
         RecoveryRefusal::Stopped(stop) => exchange.send_failure(TerminalFailure::from_workspace_stop(stop)?).ok(),
-        RecoveryRefusal::Unavailable | RecoveryRefusal::UnavailableProjection(_) | RecoveryRefusal::Limit if before_admission => {
+        RecoveryRefusal::Limit if before_admission => exchange.send_early(EarlyRefusal::ProjectionLimit).ok(),
+        RecoveryRefusal::Limit => exchange.send_failure(TerminalFailure::ProjectionLimit).ok(),
+        RecoveryRefusal::Unavailable | RecoveryRefusal::UnavailableProjection(_) if before_admission => {
             send_early(exchange, CommandResult::failure(
                 super::Category::Unsupported,
                 "proof-evidence-unavailable: the worker could not project its admitted evidence",
             ))
         }
-        RecoveryRefusal::Unavailable | RecoveryRefusal::UnavailableProjection(_) | RecoveryRefusal::Limit => {
+        RecoveryRefusal::Unavailable | RecoveryRefusal::UnavailableProjection(_) => {
             exchange.send_failure(TerminalFailure::UnsupportedEvidence).ok()
         }
         _ => None,
