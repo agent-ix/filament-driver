@@ -3,7 +3,9 @@
 use super::*;
 
 use fsl_analyze::analyze::document::{SubjectSelection, ValueClaim};
-use fsl_command::command::{ClaimRoute, GeneratePackageInputs};
+use fsl_command::command::{
+    ClaimRoute, GenerateDispatch, GeneratePackageInputs, GenerateProofTarget,
+};
 
 use filament_exact::{Bounds, Stop, StorageBudget, StorageClass, ValueLimits};
 use fsl_foundation::{Setting, SettingLimits};
@@ -79,6 +81,7 @@ impl<'a> GenerateDriver<'a> {
 /// Driver-owned lowering and negotiation state for FSL generation callbacks.
 pub struct GeneratePreparedState {
     checked: Arc<CheckedPackageV2>,
+    source_unit: Option<fsl_replay_spine::spine::CheckedUnit>,
     lowered: Option<LoweredDriverRequest>,
     descriptors: Vec<cg::NegotiationDescriptor>,
     routed: Vec<Routed>,
@@ -102,6 +105,10 @@ impl GeneratePrepared for GeneratePreparedState {
     fn checked_package(&self) -> &CheckedPackageV2 {
         &self.checked
     }
+
+    fn source_unit(&self) -> Option<&fsl_replay_spine::spine::CheckedUnit> {
+        self.source_unit.as_ref()
+    }
 }
 
 impl GenerateExecutor for GenerateDriver<'_> {
@@ -123,33 +130,40 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let needs_monitor_digest = requested
             .iter()
             .any(|item| item.target == GenerateTarget::RuntimeMonitor && item.backend.is_none());
-        let (prepared, requirement_map, package_projection, monitor_digest) = match inputs {
-            GenerateAdmittedInputs::Source(source) => {
-                let (checked, requirements, emitted) =
-                    self.prepare_source(source, cancel, &bounds, &storage)?;
-                let digest = needs_monitor_digest
-                    .then(|| crate::monitor::emit::package_digest(emitted.package().bytes()));
-                let prepared = select_source_generate_items(
-                    self.registry,
-                    checked,
-                    emitted.emission(),
-                    source.subject(),
-                    &requirements,
-                    requested,
-                    cancel,
-                    &bounds,
-                    &storage,
-                )?;
-                (prepared, Some(requirements), None, digest)
-            }
-            GenerateAdmittedInputs::Package(package) => {
-                let prepared =
-                    self.prepare_package_items(package, requested, cancel, &bounds, &storage)?;
-                let digest = needs_monitor_digest
-                    .then(|| crate::monitor::emit::package_digest(package.package_bytes()));
-                (prepared, None, Some(package), digest)
-            }
-        };
+        let (prepared, requirement_map, package_projection, monitor_digest, source_unit) =
+            match inputs {
+                GenerateAdmittedInputs::Source(source) => {
+                    let (checked, requirements, emitted, source_unit) =
+                        self.prepare_source(source, cancel, &bounds, &storage)?;
+                    let digest = needs_monitor_digest
+                        .then(|| crate::monitor::emit::package_digest(emitted.package().bytes()));
+                    let prepared = select_source_generate_items(
+                        self.registry,
+                        checked,
+                        emitted.emission(),
+                        source.subject(),
+                        &requirements,
+                        requested,
+                        cancel,
+                        &bounds,
+                        &storage,
+                    )?;
+                    (
+                        prepared,
+                        Some(requirements),
+                        None,
+                        digest,
+                        Some(source_unit),
+                    )
+                }
+                GenerateAdmittedInputs::Package(package) => {
+                    let prepared =
+                        self.prepare_package_items(package, requested, cancel, &bounds, &storage)?;
+                    let digest = needs_monitor_digest
+                        .then(|| crate::monitor::emit::package_digest(package.package_bytes()));
+                    (prepared, None, Some(package), digest, None)
+                }
+            };
 
         if let Some(cause) = cancel.cause() {
             return Err(incomplete_settlement(cause));
@@ -172,6 +186,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             return Ok((
                 GeneratePreparedState {
                     checked,
+                    source_unit,
                     lowered: None,
                     descriptors: Vec::new(),
                     routed: Vec::new(),
@@ -368,6 +383,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         Ok((
             GeneratePreparedState {
                 checked,
+                source_unit,
                 lowered: Some(lowered),
                 descriptors: prepared_envelope.generation_descriptors,
                 routed,
@@ -388,12 +404,13 @@ impl GenerateExecutor for GenerateDriver<'_> {
     #[implements("FSpec-FR-834-AC-23")]
     fn generate_item(
         &mut self,
-        prepared: &mut Self::Prepared,
-        request_index: usize,
-        item: &GenerateRequestItem,
-        backend: &str,
-        claim: &GenerateClaimContext,
+        prepared: &Self::Prepared,
+        dispatch: &GenerateDispatch<'_>,
     ) -> GenerateExecution {
+        let request_index = dispatch.request().get();
+        let item = dispatch.item();
+        let backend = dispatch.backend();
+        let claim = dispatch.claim();
         if item.target == GenerateTarget::RuntimeMonitor {
             return generate_runtime_monitor(prepared, request_index, item, claim);
         }
@@ -434,6 +451,36 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 artifacts: Vec::new(),
             };
         }
+        let Some(job) = dispatch.proof() else {
+            return internal_generate_execution(GenerateInvariant::SelectedClaimOccurrenceMismatch);
+        };
+        let target = match dispatch.proof_target() {
+            Some(GenerateProofTarget::Checked(target)) => target,
+            Some(GenerateProofTarget::NativeInvariant(_)) => {
+                let (bounds, storage) = dispatch.owner();
+                return GenerateExecution {
+                    settlement: selected_unsupported_diagnostic(
+                        request_index,
+                        item,
+                        claim,
+                        backend,
+                        "the selected generator has no complete native invariant renderer for the initial and preservation members",
+                        bounds,
+                        storage,
+                    )
+                    .map(GenerateSettlement::unsupported)
+                    .unwrap_or_else(|stop| {
+                        driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+                    }),
+                    artifacts: Vec::new(),
+                };
+            }
+            _ => {
+                return internal_generate_execution(
+                    GenerateInvariant::SelectedClaimOccurrenceMismatch,
+                );
+            }
+        };
         let Some(lowered) = prepared.lowered.as_ref() else {
             return internal_generate_execution(
                 GenerateInvariant::CheckedPackageRouteMissingSourceLowering,
@@ -516,14 +563,31 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 lowered.result_selections[packed_index].clone(),
             ),
         };
-        let routed = match lowered.requirements.get(packed_index).cloned().flatten() {
-            Some(requirement) => routed.with_requirement(requirement),
-            None => {
-                return internal_generate_execution(
-                    GenerateInvariant::SelectedValueValidityMissingProjection,
-                );
-            }
+        let Some(requirement) = lowered.requirements.get(packed_index).cloned().flatten() else {
+            return internal_generate_execution(
+                GenerateInvariant::SelectedValueValidityMissingProjection,
+            );
         };
+        let routed = routed.with_requirement(requirement);
+        let _protocol_targets =
+            match routed.check_proof_job(&prepared.checked, job, target, dispatch.owner()) {
+                Ok(targets) => targets,
+                Err(cg::RoutedProofRefusal::Selection(
+                    fsl_package_read::proof::ProofSelectionRefusal::Stopped(stop),
+                )) => {
+                    return caller_generation_refusal(
+                        request_index,
+                        item,
+                        claim.occurrence(),
+                        DriverRefusal::LoweringStopped(stop),
+                    );
+                }
+                Err(refusal) => {
+                    return internal_generate_execution(GenerateInvariant::FslStageFault(
+                        refusal.to_string(),
+                    ));
+                }
+            };
         let Some(memory_bytes) = std::num::NonZeroU64::new(kani.memory_bytes) else {
             return internal_generate_execution(GenerateInvariant::AdmittedKaniMemoryCeilingZero);
         };
@@ -538,8 +602,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 requirement_records: &lowered.records,
             }),
         };
-        let mut context =
-            cg::GenerationContext::new(prepared.bounds.clone(), prepared.storage.clone());
+        let (_, storage) = dispatch.owner();
+        let mut context = cg::GenerationContext::new(prepared.bounds.clone(), storage.clone());
         let generation = match cg::generate_routed(
             &mut context,
             &prepared.checked,
@@ -1192,6 +1256,7 @@ impl GenerateDriver<'_> {
             Arc<CheckedPackageV2>,
             RequirementMap,
             fsl_replay_spine::spine::EmittedUnit,
+            fsl_replay_spine::spine::CheckedUnit,
         ),
         GenerateSettlement,
     > {
@@ -1280,7 +1345,7 @@ impl GenerateDriver<'_> {
         )
         .map_err(driver_refusal_settlement)?;
         let requirements = checked.package().checker_record().requirements().clone();
-        Ok((Arc::new(strict), requirements, emitted))
+        Ok((Arc::new(strict), requirements, emitted, checked))
     }
 }
 
