@@ -78,7 +78,7 @@ fsl-semantics-library = { git = "https://github.com/agent-ix/filament-spec-langu
 fsl-semantics-model = { git = "https://github.com/agent-ix/filament-spec-language", rev = "7b25d59796b42e32fc43ce32ae41cae2e9f065d8" }
 fsl-semantics-value = { git = "https://github.com/agent-ix/filament-spec-language", rev = "7b25d59796b42e32fc43ce32ae41cae2e9f065d8" }
 fsl-model-intake = { version = "0.1.0", git = "https://github.com/agent-ix/filament-spec-language", rev = "7b25d59796b42e32fc43ce32ae41cae2e9f065d8" }
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "2030031246f5bb80258b44bb0250421a6860f8aa" }
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "ece89987a7fc13f3c4467aaf512a0d392ba335a8" }
 filament-contract-model = { version = "0.1.3", git = "https://github.com/agent-ix/filament-contract-ir", rev = "b7b0819be22d40dea39f4acda45ac9c6c159e48a" }
 filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "44d194882223d52bf4875d07bac60c69a533532e" }
 filament-contract-runtime = { version = "0.1.2", git = "https://github.com/agent-ix/filament-contract-runtime", rev = "61a2a9124eee9992568d70b65a53d69b293b6618", default-features = false, features = ["exact"] }

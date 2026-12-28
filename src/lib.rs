@@ -79,7 +79,8 @@ pub use drive::{
 };
 pub use e9::{
     derive_state_clause_e9_request, prepare_retained_frame_e9, replay_frame_e9, replay_function_e9,
-    replay_invariant_e9, replay_retained_frame_e9, replay_state_clause_e9,
+    replay_falsified_function_e9, replay_invariant_e9, replay_retained_frame_e9,
+    replay_state_clause_e9, FunctionReplayIntakeError,
 };
 pub use execute::{execute, ExecutionEngine, ExecutionFailure, ExecutionRequest, ExecutionResult};
 pub use filament_contract_codegen::replay::e9::ReplayE9Result;
