@@ -76,7 +76,7 @@ fsl-test-provider = { path = "../fsl-test-provider" }
 xtask = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b646927c00f2a7bafe34ef114623564fccb9d1d2" }
 fsl-qualification = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b646927c00f2a7bafe34ef114623564fccb9d1d2" }
 libc = "=0.2.191"
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "c1b6d073f04c1e104f66ecab8e0ae2ee95b37eb3", features = ["test-support"] }
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "076ef39ab93d490d2fbbeffc2acb41e5dacbf8aa", features = ["test-support"] }
 filament-contract-model = { version = "0.1.2", git = "https://github.com/agent-ix/filament-contract-ir", rev = "fc52b782fa1cb31d656d0a19b4b80e2598a58003" }
 regex = "=1.13.1"
 
