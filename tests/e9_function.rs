@@ -150,8 +150,9 @@ fn prepared_function() -> (
          /// Check for `assertion`: \"false\"\n\
          #[test]\nfn kani_concrete_playback_run_0() {{\n\
              let concrete_vals: Vec<Vec<u8>> = vec![];\n\
-             kani::concrete_playback_run(concrete_vals, check);\n}}\n",
+             kani::concrete_playback_run(concrete_vals, {});\n}}\n",
         identity.module_symbol.as_str(),
+        identity.harness_symbol.as_str(),
         identity.harness_symbol.as_str()
     );
     (package, harness(&identity), transcript, owner)
