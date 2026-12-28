@@ -592,6 +592,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
             );
         };
         let routed = [routed.with_requirement(requirement)];
+        let (_, storage) = dispatch.owner();
+        let generation_owner = (&prepared.bounds, storage);
         let job_loan = if backend == "kani" && function.is_some() {
             let identities = match &prepared.exact_identities {
                 Some(Ok(identities)) => identities,
@@ -619,7 +621,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 }
             };
             routed[0]
-                .loan_proof_job(&prepared.checked, job, identities, dispatch.owner())
+                .loan_proof_job(&prepared.checked, job, identities, generation_owner)
                 .map(|(loan, targets)| (Some(loan), targets))
         } else {
             routed[0]
@@ -662,7 +664,6 @@ impl GenerateExecutor for GenerateDriver<'_> {
             }),
             proof_jobs: proof_job.as_slice(),
         };
-        let (_, storage) = dispatch.owner();
         let mut context = cg::GenerationContext::new(prepared.bounds.clone(), storage.clone());
         let generation = match cg::generate_routed(
             &mut context,
