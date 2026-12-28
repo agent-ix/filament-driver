@@ -27,7 +27,12 @@ pub enum FunctionReplayIntakeError {
     /// The retained backend outcome did not contain a falsification.
     NotFalsified,
     /// The result belongs to a different generated harness than the supplied checked harness.
-    HarnessPathMismatch { expected: String, actual: String },
+    HarnessPathMismatch {
+        /// The selected generated harness artifact path.
+        expected: String,
+        /// The path recorded with this execution result.
+        actual: String,
+    },
     /// The bounded playback reader refused the retained transcript.
     Playback(PlaybackRefusal),
     /// Codegen refused to bind the typed playback to the selected package and harness.

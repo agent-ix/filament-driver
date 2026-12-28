@@ -245,7 +245,7 @@ fn function_intake_rejects_trailing_transcript_data_and_applies_both_bounds() {
     ] {
         let result = replay_falsified_function_e9(
             &filament_contract_codegen::KaniRunOutcome::Falsified {
-                counterexample: std::mem::take(&mut mutated),
+                counterexample: mutated,
             },
             &harness.rust.path,
             &harness,
