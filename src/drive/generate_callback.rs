@@ -575,7 +575,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             );
         };
         let routed = routed.with_requirement(requirement);
-        let _protocol_targets =
+        let protocol_targets =
             match routed.check_proof_job(&prepared.checked, job, target, dispatch.owner()) {
                 Ok(targets) => targets,
                 Err(cg::RoutedProofRefusal::Selection(
@@ -594,6 +594,9 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     ));
                 }
             };
+        if let Some(target) = protocol_targets.as_slice().first() {
+            return unsupported_protocol_target(dispatch, target);
+        }
         let Some(memory_bytes) = std::num::NonZeroU64::new(kani.memory_bytes) else {
             return internal_generate_execution(GenerateInvariant::AdmittedKaniMemoryCeilingZero);
         };
@@ -752,6 +755,70 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 internal_generate_execution(GenerateInvariant::PackageRefusalAfterSelectedBackend)
             }
         }
+    }
+}
+
+/// Refuse an admitted protocol target before the legacy renderer can skip it.
+#[implements("FSpec-FR-834-AC-6")]
+fn unsupported_protocol_target(
+    dispatch: &GenerateDispatch<'_>,
+    target: &fsl_package_read::proof::ProtocolTarget<'_>,
+) -> GenerateExecution {
+    let (bounds, storage) = dispatch.owner();
+    let carrier = target.carrier();
+    let package = carrier.package();
+    let mut carrier_position = None;
+    let mut target_position = None;
+    for (index, node) in package.resolved_graph().nodes.iter().enumerate() {
+        if let Err(stop) = bounds.poll() {
+            return caller_generation_refusal(
+                dispatch.request().get(),
+                dispatch.item(),
+                dispatch.claim().occurrence(),
+                DriverRefusal::LoweringStopped(stop),
+            );
+        }
+        if std::ptr::eq(node, carrier.original()) {
+            carrier_position = Some(index);
+        }
+        if std::ptr::eq(node, target.target()) {
+            target_position = Some(index);
+        }
+        if carrier_position.is_some() && target_position.is_some() {
+            break;
+        }
+    }
+    let (Some(carrier_position), Some(target_position)) = (carrier_position, target_position)
+    else {
+        return internal_generate_execution(GenerateInvariant::SelectedClaimOccurrenceMismatch);
+    };
+    let settlement = selected_unsupported_diagnostic(
+        dispatch.request().get(),
+        dispatch.item(),
+        dispatch.claim(),
+        dispatch.backend(),
+        "the selected generator has no renderer for the reached protocol target",
+        bounds,
+        storage,
+    )
+    .map(|diagnostic| {
+        let mut details = diagnostic.details().cloned().unwrap_or_default();
+        details.insert(
+            "protocol_target".to_owned(),
+            serde_json::json!({
+                "package": package.name(),
+                "carrier_pointer": format!("/semantic_graph/nodes/{carrier_position}/body/target"),
+                "role": carrier.site().role.as_wire(),
+                "ordinal": carrier.site().ordinal,
+                "target_pointer": format!("/semantic_graph/nodes/{target_position}"),
+            }),
+        );
+        GenerateSettlement::unsupported(diagnostic.with_details(Some(details)))
+    })
+    .unwrap_or_else(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)));
+    GenerateExecution {
+        settlement,
+        artifacts: Vec::new(),
     }
 }
 
