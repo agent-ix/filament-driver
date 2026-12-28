@@ -794,6 +794,10 @@ pub(super) fn open_proof_in_worker(
 }
 
 #[cfg(target_os = "linux")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Retain the held request, worker account and private admission together."
+)]
 pub(super) fn prove_in_worker(
     opened: command::OpenedProve,
     caller: &CommandLimits,
@@ -801,8 +805,10 @@ pub(super) fn prove_in_worker(
     signals: &crate::signals::SignalContext,
     cancel: &Cancel,
     storage: &filament_exact::StorageBudget,
-    observe: &mut dyn FnMut(command::ProveAdmission<'_, '_>) -> bool,
-) -> Result<Result<command::ProveResult, Box<command::RunError>>, Box<CommandResult>> {
+    observe: &mut dyn FnMut(command::ProveAdmission<'_, '_>) -> Option<command::RecoveryCommitment>,
+    recovery: command::RecoveryLimits,
+    exec: &fsl_analyze::analyze::document::EvalContext<'_>,
+) -> Result<Result<command::NativeProofTerminal, command::NativeProofError>, Box<CommandResult>> {
     let (config, config_storage) = match options.providers.config.as_deref() {
         None => (
             load_provider_config(&options.providers, Operation::Prove)?,
@@ -833,13 +839,15 @@ pub(super) fn prove_in_worker(
         cancel,
         |negotiation, engines, provider_options, _cancel, _signals| {
             drop(config_storage);
-            opened.settle_with_admission_observer(
+            opened.settle_native_terminal(
                 caller,
                 negotiation,
                 engines,
                 provider_options,
                 options.require_certified.then_some(true),
                 observe,
+                recovery,
+                exec,
             )
         },
     )

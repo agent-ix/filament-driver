@@ -22,8 +22,12 @@ use filament_process_runner::root_worker::{
 };
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::EvalContext;
-use fsl_command::command::{AcknowledgedRecovery, CommandLimits, RecoveryRefusal, RecoveryRequest};
+use fsl_command::command::{
+    verify_native_prove_terminal, AcknowledgedRecovery, CommandLimits, RecoveryRefusal,
+    RecoveryRequest,
+};
 use fsl_foundation::stop_record::{StopCause, StopRecord};
+use fsl_inspect::RenderSources;
 use fsl_replay::{Operation, OutcomeDocument, OutcomeDocumentRead};
 
 use super::super::{
@@ -31,7 +35,7 @@ use super::super::{
     CommandOutput, CommandResult, OutputFormat, Verb,
 };
 use crate::proof_worker::proof_run::{
-    custody_bytes, decode_terminal, recovery_limits, Admission, Bootstrap, EarlyRefusal,
+    custody_bytes, recovery_limits, Admission, Bootstrap, EarlyRefusal, Terminal, TerminalFailure,
     ADMISSION_BYTES, BOOTSTRAP_BYTES, ENTRY, HOST_BYTES, TERMINAL_BYTES,
 };
 use crate::proof_worker::{ChannelError, ChannelLimits, Packet, Supervisor, WorkerAdmission};
@@ -309,13 +313,47 @@ fn publish(
                 if !completed_worker(candidate) || budget.stopped().is_some() {
                     return None;
                 }
-                let (echo, bytes) = decode_terminal(packet.bytes())?;
-                let verified = checked_recovery(
-                    acknowledged.as_ref()?.verify_worker(bytes, echo, exec),
-                    budget,
-                )?;
-                projection = Some(reserve_projection(bytes.len(), storage, budget)?);
-                render_outcome(verified.outcome(), format)
+                match Terminal::decode(packet.bytes())? {
+                    Terminal::Native {
+                        commitment,
+                        outcome,
+                        render,
+                    } => {
+                        let verification = verify_native_prove_terminal(
+                            acknowledged.as_ref()?,
+                            outcome,
+                            render,
+                            commitment,
+                            recovery_limits(storage.bound()),
+                            exec,
+                        );
+                        if matches!(
+                            &verification,
+                            Err(RecoveryRefusal::Unavailable
+                                | RecoveryRefusal::UnavailableProjection(_))
+                        ) {
+                            return Some(unsupported_evidence());
+                        }
+                        let verified = checked_recovery(verification, budget)?;
+                        projection =
+                            Some(reserve_projection(packet.bytes().len(), storage, budget)?);
+                        render_outcome(verified.outcome(), format, verified.render_sources())
+                    }
+                    Terminal::Failed(TerminalFailure::UnsupportedEvidence) => {
+                        Some(unsupported_evidence())
+                    }
+                    Terminal::Failed(failure @ TerminalFailure::WorkspaceLimit { .. }) => {
+                        let cap = candidate
+                            .root()
+                            .telemetry()
+                            .ok()?
+                            .ceiling
+                            .effective_bytes()
+                            .get();
+                        record_storage_stop(failure.workspace_stop(cap)?, budget);
+                        None
+                    }
+                }
             })
         }
     };
@@ -330,7 +368,9 @@ fn publish(
                 .and_then(|receipt| receipt.settle(stop.clone(), exec).ok());
             let replacement = recovered
                 .as_ref()
-                .and_then(|result| render_outcome(result.outcome(), format))
+                .and_then(|result| {
+                    render_outcome(result.outcome(), format, &RenderSources::from_sources([]))
+                })
                 .unwrap_or_else(|| stopped(stop));
             Some(finalize(replacement, Verb::Prove, format))
         });
@@ -411,26 +451,31 @@ fn early_result(bytes: &[u8], format: OutputFormat) -> Option<CommandResult> {
             {
                 return None;
             }
-            render_outcome(&outcome, format)
+            render_outcome(&outcome, format, &RenderSources::from_sources([]))
         }
     }
 }
 
-fn render_outcome(outcome: &OutcomeDocumentRead, format: OutputFormat) -> Option<CommandResult> {
+fn render_outcome(
+    outcome: &OutcomeDocumentRead,
+    format: OutputFormat,
+    sources: &RenderSources,
+) -> Option<CommandResult> {
     let category = category_of(outcome)?;
     Some(lifecycle_result_with(
         outcome.as_json(),
         category.exit_code(),
         format,
         "prove",
-        |value, category| {
-            analyze_text(
-                value,
-                category,
-                &fsl_inspect::RenderSources::from_sources([]),
-            )
-        },
+        |value, category| analyze_text(value, category, sources),
     ))
+}
+
+fn unsupported_evidence() -> CommandResult {
+    CommandResult::failure(
+        Category::Unsupported,
+        "proof-evidence-unavailable: the admitted evidence cannot be verified at the publication boundary",
+    )
 }
 
 fn category_of(outcome: &OutcomeDocumentRead) -> Option<Category> {

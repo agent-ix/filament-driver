@@ -15,14 +15,16 @@ use filament_process_runner::confined_phase::{
     ConfinedPhaseRunner, ConfinedWorkerChannel, RootWorkerDeadline,
 };
 use filament_process_runner::proof::PROOF_WALL_CLOCK;
+use fsl_command::command::{NativeProofError, RecoveryRefusal, RunCause};
+use fsl_replay::{Operation, OutcomeDocument};
 
 use super::{
     finalize, options, outcome_document_bytes, CommandOutput, CommandResult, OutputFormat,
     RequestOptions, Scan, Verb,
 };
 use crate::proof_worker::proof_run::{
-    custody_bytes, recovery_limits, Bootstrap, EarlyRefusal, Exchange, ADMISSION_BYTES,
-    BOOTSTRAP_BYTES, ENTRY, OUTCOME_BYTES, TERMINAL_BYTES,
+    custody_bytes, recovery_limits, Bootstrap, EarlyRefusal, Exchange, TerminalFailure,
+    ADMISSION_BYTES, BOOTSTRAP_BYTES, ENTRY, TERMINAL_BYTES,
 };
 use crate::proof_worker::{stdio, BootstrappedWorker, ChannelLimits, Worker};
 
@@ -132,6 +134,7 @@ fn run_opened(
     let exec = fsl_replay_spine::route::route_ctx_with_owner(&route, storage.clone(), cancel);
     let recovery = recovery_limits(storage.bound());
     let mut exchange = Exchange::PreAdmission(worker);
+    let mut admission_failure = None;
     let result = super::commands::prove_in_worker(
         opened,
         &caller,
@@ -139,20 +142,53 @@ fn run_opened(
         signals,
         cancel,
         storage,
-        &mut |admission| exchange.admit(admission, run, recovery, &exec),
+        &mut |admission| match exchange.admit(admission, run, recovery, &exec) {
+            Ok(commitment) => commitment,
+            Err(error) => {
+                admission_failure = Some(error);
+                None
+            }
+        },
+        recovery,
+        &exec,
     );
+    if let Some(failure) = admission_failure {
+        return send_projection_failure(exchange, failure);
+    }
     match result {
-        Ok(Ok(proof)) => {
-            let _rendering = storage.reserve(OUTCOME_BYTES.saturating_mul(2)).ok()?;
-            let bytes = fsl_foundation::canonical_json::encode_value_with_limit(
-                &proof.outcome.as_json(),
-                OUTCOME_BYTES,
-            )
-            .ok()?;
-            exchange.send_terminal(&bytes).ok()
-        }
-        Ok(Err(error)) => send_early(exchange, CommandResult::document(error.outcome_document())),
+        Ok(Ok(proof)) => exchange.send_terminal(&proof).ok(),
+        Ok(Err(NativeProofError::Run(error))) => match &error.cause {
+            RunCause::NativeStop(stop) => {
+                send_projection_failure(exchange, RecoveryRefusal::Stopped(stop.clone()))
+            }
+            _ => send_early(exchange, CommandResult::document(error.outcome_document())),
+        },
+        Ok(Err(NativeProofError::Recovery(error))) => send_projection_failure(exchange, error),
         Err(error) => send_early(exchange, *error),
+    }
+}
+
+fn send_projection_failure(exchange: Exchange<'_>, failure: RecoveryRefusal) -> Option<()> {
+    let before_admission = matches!(&exchange, Exchange::PreAdmission(_));
+    match failure {
+        RecoveryRefusal::Stopped(stop) if before_admission => {
+            let document = OutcomeDocument::from_stopped(
+                Operation::Prove,
+                fsl_foundation::diagnostic::Stopped::Kernel(stop),
+            );
+            send_early(exchange, CommandResult::document(document))
+        }
+        RecoveryRefusal::Stopped(stop) => exchange.send_failure(TerminalFailure::from_workspace_stop(stop)?).ok(),
+        RecoveryRefusal::Unavailable | RecoveryRefusal::UnavailableProjection(_) | RecoveryRefusal::Limit if before_admission => {
+            send_early(exchange, CommandResult::failure(
+                super::Category::Unsupported,
+                "proof-evidence-unavailable: the worker could not project its admitted evidence",
+            ))
+        }
+        RecoveryRefusal::Unavailable | RecoveryRefusal::UnavailableProjection(_) | RecoveryRefusal::Limit => {
+            exchange.send_failure(TerminalFailure::UnsupportedEvidence).ok()
+        }
+        _ => None,
     }
 }
 

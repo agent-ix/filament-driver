@@ -3,7 +3,11 @@
 
 use std::num::NonZeroU64;
 
-use fsl_command::command::{RecoveryCommitment, RecoveryLimits, RunLimits};
+use filament_exact::{Needed, PhysicalStop, Stop, StorageClass};
+use fsl_command::command::{
+    NativeProofTerminal, NativeTerminalCommitment, RecoveryCommitment, RecoveryLimits,
+    RecoveryRefusal, RunLimits,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{AcknowledgedWorker, BootstrappedWorker, ChannelError};
@@ -14,9 +18,9 @@ const COMMITMENT_BYTES: usize = 4096;
 const RECEIPT_BYTES: usize = 16 * 1024 * 1024;
 const WORKSPACE_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) const ADMISSION_BYTES: usize = RECEIPT_BYTES + COMMITMENT_BYTES + 8;
-pub(crate) const TERMINAL_BYTES: usize = RECEIPT_BYTES + COMMITMENT_BYTES + 8;
+const RENDER_BYTES: usize = 64 * 1024;
+pub(crate) const TERMINAL_BYTES: usize = RECEIPT_BYTES + RENDER_BYTES + COMMITMENT_BYTES + 17;
 pub(crate) const HOST_BYTES: NonZeroU64 = NonZeroU64::new(WORKSPACE_BYTES).unwrap();
-pub(crate) const OUTCOME_BYTES: u64 = RECEIPT_BYTES as u64;
 
 pub(crate) fn custody_bytes() -> usize {
     RunLimits::default().request_bytes
@@ -42,7 +46,7 @@ pub(crate) fn recovery_limits(workspace_bytes: u64) -> RecoveryLimits {
 
 pub(crate) enum Exchange<'a> {
     PreAdmission(BootstrappedWorker<'a>),
-    Acknowledged(AcknowledgedWorker<'a>, RecoveryCommitment),
+    Acknowledged(AcknowledgedWorker<'a>),
     Closed,
 }
 
@@ -53,38 +57,59 @@ impl<'a> Exchange<'a> {
         run: [u8; 32],
         limits: RecoveryLimits,
         exec: &fsl_analyze::analyze::document::EvalContext<'_>,
-    ) -> bool {
-        let Self::PreAdmission(worker) = std::mem::replace(self, Self::Closed) else {
-            return false;
-        };
+    ) -> Result<Option<RecoveryCommitment>, RecoveryRefusal> {
+        if !matches!(self, Self::PreAdmission(_)) {
+            return Ok(None);
+        }
         let binding = admission.recovery_binding(run);
-        let Ok(receipt) = admission.project_recovery(binding, limits, exec) else {
-            return false;
-        };
+        let receipt = admission.project_recovery(binding, limits, exec)?;
         let commitment = receipt.commitment();
-        let Ok(commitment_bytes) = encode_commitment(commitment) else {
-            return false;
-        };
+        let commitment_bytes =
+            serde_json::to_vec(&commitment).map_err(|_| RecoveryRefusal::Malformed)?;
         let commitment_len = (commitment_bytes.len() as u64).to_be_bytes();
+        let Self::PreAdmission(worker) = std::mem::replace(self, Self::Closed) else {
+            return Ok(None);
+        };
         let inventory = [
             commitment_len.as_slice(),
             commitment_bytes.as_slice(),
             receipt.bytes(),
         ];
         let Ok(acknowledged) = worker.admit_parts(&inventory) else {
-            return false;
+            return Ok(None);
         };
-        *self = Self::Acknowledged(acknowledged, commitment);
-        true
+        *self = Self::Acknowledged(acknowledged);
+        Ok(Some(commitment))
     }
 
-    pub(crate) fn send_terminal(self, bytes: &[u8]) -> Result<(), ChannelError<'a>> {
-        let Self::Acknowledged(worker, commitment) = self else {
+    pub(crate) fn send_terminal(
+        self,
+        terminal: &NativeProofTerminal,
+    ) -> Result<(), ChannelError<'a>> {
+        let Self::Acknowledged(worker) = self else {
             return Err(ChannelError::Frame);
         };
-        let commitment = encode_commitment(commitment).map_err(|_| ChannelError::Frame)?;
-        let length = (commitment.len() as u64).to_be_bytes();
-        worker.finish_parts(&[&length, &commitment, bytes])
+        let commitment =
+            serde_json::to_vec(&terminal.commitment()).map_err(|_| ChannelError::Frame)?;
+        let commitment_length = (commitment.len() as u64).to_be_bytes();
+        let outcome = terminal.outcome_bytes();
+        let outcome_length = (outcome.len() as u64).to_be_bytes();
+        worker.finish_parts(&[
+            &[1],
+            &commitment_length,
+            &commitment,
+            &outcome_length,
+            outcome,
+            terminal.render_bytes(),
+        ])
+    }
+
+    pub(crate) fn send_failure(self, failure: TerminalFailure) -> Result<(), ChannelError<'a>> {
+        let Self::Acknowledged(worker) = self else {
+            return Err(ChannelError::Frame);
+        };
+        let failure = serde_json::to_vec(&failure).map_err(|_| ChannelError::Frame)?;
+        worker.finish_parts(&[&[2], &failure])
     }
 
     pub(crate) fn send_early(self, reason: EarlyRefusal<'_>) -> Result<(), ChannelError<'a>> {
@@ -127,10 +152,6 @@ impl<'a> EarlyRefusal<'a> {
     }
 }
 
-fn encode_commitment(commitment: RecoveryCommitment) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec(&commitment)
-}
-
 pub(crate) struct Admission<'a> {
     pub(crate) commitment: RecoveryCommitment,
     pub(crate) receipt: &'a [u8],
@@ -149,12 +170,89 @@ impl<'a> Admission<'a> {
     }
 }
 
-pub(crate) fn decode_terminal(bytes: &[u8]) -> Option<(RecoveryCommitment, &[u8])> {
-    let (commitment, outcome) = decode_commitment(bytes)?;
-    (!outcome.is_empty() && outcome.len() <= RECEIPT_BYTES).then_some((commitment, outcome))
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) enum TerminalFailure {
+    UnsupportedEvidence,
+    WorkspaceLimit { bound: u64, requested: WireNeeded },
 }
 
-fn decode_commitment(bytes: &[u8]) -> Option<(RecoveryCommitment, &[u8])> {
+impl TerminalFailure {
+    pub(crate) fn from_workspace_stop(stop: Stop) -> Option<Self> {
+        let Stop::Physical(PhysicalStop::WorkspaceLimit {
+            bound, requested, ..
+        }) = stop
+        else {
+            return None;
+        };
+        let requested = match requested {
+            Needed::Exact(bytes) => WireNeeded::Exact(bytes),
+            Needed::AtLeast(bytes) => WireNeeded::AtLeast(bytes),
+            Needed::Unrepresentable => WireNeeded::Unrepresentable,
+        };
+        Some(Self::WorkspaceLimit { bound, requested })
+    }
+
+    pub(crate) fn workspace_stop(self, hard_cap: u64) -> Option<Stop> {
+        let Self::WorkspaceLimit { bound, requested } = self else {
+            return None;
+        };
+        if bound > hard_cap {
+            return None;
+        }
+        let requested = match requested {
+            WireNeeded::Exact(bytes) if bytes > bound => Needed::Exact(bytes),
+            WireNeeded::AtLeast(bytes) if bytes > bound => Needed::AtLeast(bytes),
+            WireNeeded::Unrepresentable => Needed::Unrepresentable,
+            _ => return None,
+        };
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Workspace,
+            bound,
+            requested,
+        }))
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) enum WireNeeded {
+    Exact(u64),
+    AtLeast(u64),
+    Unrepresentable,
+}
+
+pub(crate) enum Terminal<'a> {
+    Native {
+        commitment: NativeTerminalCommitment,
+        outcome: &'a [u8],
+        render: &'a [u8],
+    },
+    Failed(TerminalFailure),
+}
+
+impl<'a> Terminal<'a> {
+    pub(crate) fn decode(bytes: &'a [u8]) -> Option<Self> {
+        let (&kind, body) = bytes.split_first()?;
+        match kind {
+            1 => {
+                let (commitment, body) = decode_commitment(body)?;
+                let (outcome, render) = split_segment(body, RECEIPT_BYTES)?;
+                (render.len() <= RENDER_BYTES).then_some(Self::Native {
+                    commitment,
+                    outcome,
+                    render,
+                })
+            }
+            2 if body.len() <= COMMITMENT_BYTES => {
+                Some(Self::Failed(serde_json::from_slice(body).ok()?))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn decode_commitment<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<(T, &[u8])> {
     let (commitment, body) = split_segment(bytes, COMMITMENT_BYTES)?;
     Some((serde_json::from_slice(commitment).ok()?, body))
 }
