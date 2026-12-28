@@ -1183,6 +1183,7 @@ fn generate(
             unwind: cg::kani::abi::KaniUnwind::Explicit(kani.unwind),
             requirement_records: &lowered.records,
         }),
+        proof_jobs: &[],
     };
     let mut context = cg::GenerationContext::new(owners.bounds.clone(), owners.storage.clone());
     upstream

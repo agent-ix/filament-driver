@@ -2,14 +2,15 @@
 
 use super::*;
 
+use filament_contract_model::SelectedExactIdentities;
+use filament_exact::{Bounds, Stop, StorageBudget, StorageClass, ValueLimits};
 use fsl_analyze::analyze::document::{SubjectSelection, ValueClaim};
 use fsl_command::command::{
     ClaimRoute, GenerateDispatch, GeneratePackageInputs, GenerateProofTarget,
     GenerateSourceAcquisitionRefusal, GenerateSourceHandoff,
 };
-
-use filament_exact::{Bounds, Stop, StorageBudget, StorageClass, ValueLimits};
 use fsl_foundation::{Setting, SettingLimits};
+use fsl_package_read::{IdentityJoinFailure, IdentityWitnessRefusal, ReadIdentityRows};
 
 fn invalid_monitor_backend_settlement(
     index: usize,
@@ -90,6 +91,8 @@ pub struct GeneratePreparedState {
     request_indexes: Vec<usize>,
     /// A function claim carries its checked callable when it has a clause.
     function_claims: BTreeMap<usize, Option<CheckedNodeId>>,
+    /// The original strict identity join for selected Kani function clauses.
+    exact_identities: Option<Result<SelectedExactIdentities, IdentityJoinFailure>>,
     bounds: Bounds,
     storage: StorageBudget,
     monitor_digest: Option<String>,
@@ -100,6 +103,7 @@ struct PreparedPackageItems {
     items: Vec<Option<RequirementItem>>,
     selections: Vec<GenerateSelection>,
     function_claims: BTreeMap<usize, Option<CheckedNodeId>>,
+    source_identity_rows: Option<ReadIdentityRows>,
 }
 
 impl GeneratePrepared for GeneratePreparedState {
@@ -179,6 +183,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             items: selected_items,
             mut selections,
             function_claims,
+            source_identity_rows,
         } = prepared;
         let rows = GeneratePackageRequirementRows::new(&checked, &bounds, &storage);
 
@@ -198,6 +203,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     items: Vec::new(),
                     request_indexes,
                     function_claims,
+                    exact_identities: None,
                     bounds,
                     storage,
                     monitor_digest,
@@ -376,12 +382,25 @@ impl GenerateExecutor for GenerateDriver<'_> {
         }
         // An FR-290 `supported` disposition is selected only after the route
         // step confirms it belongs to this item's admitted candidate set.
+        let mut needs_exact_identities = false;
         for route in &routed {
             let index = request_indexes[route.request_index];
+            needs_exact_identities |= route.backend().as_str() == "kani"
+                && requested[index].target == GenerateTarget::ProofHarness
+                && function_claims.get(&index).is_some_and(Option::is_some);
             selections[index] = GenerateSelection::Selected {
                 backend: route.backend().as_str().to_owned(),
             };
         }
+        let exact_identities = needs_exact_identities.then(|| {
+            let rows = match package_projection.as_deref() {
+                Some(package) => package.identity_rows(),
+                None => source_identity_rows
+                    .as_ref()
+                    .ok_or(IdentityWitnessRefusal::Missing)?,
+            };
+            rows.selected(&checked, &bounds, &storage)
+        });
         Ok((
             GeneratePreparedState {
                 checked,
@@ -392,6 +411,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 items: packed_items,
                 request_indexes,
                 function_claims,
+                exact_identities,
                 bounds,
                 storage,
                 monitor_digest,
@@ -546,7 +566,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 );
             }
         };
-        let routed = match function.and_then(Option::as_ref) {
+        let function = function.and_then(Option::as_ref);
+        let routed = match function {
             Some(declaration) => {
                 let obligation = match fsl_package_base::ObligationIdentity::from_claim_occurrence(
                     claim.occurrence(),
@@ -570,26 +591,59 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 GenerateInvariant::SelectedValueValidityMissingProjection,
             );
         };
-        let routed = routed.with_requirement(requirement);
-        let protocol_targets =
-            match routed.check_proof_job(&prepared.checked, job, dispatch.owner()) {
-                Ok(targets) => targets,
-                Err(cg::RoutedProofRefusal::Selection(
-                    fsl_package_read::proof::ProofSelectionRefusal::Stopped(stop),
-                )) => {
-                    return caller_generation_refusal(
-                        request_index,
-                        item,
-                        claim.occurrence(),
-                        DriverRefusal::LoweringStopped(stop),
-                    );
-                }
-                Err(refusal) => {
+        let routed = [routed.with_requirement(requirement)];
+        let job_loan = if backend == "kani" && function.is_some() {
+            let identities = match &prepared.exact_identities {
+                Some(Ok(identities)) => identities,
+                Some(Err(error)) => {
+                    let stop = match error {
+                        IdentityJoinFailure::Rows(rows) => rows.stop(),
+                        IdentityJoinFailure::Witness(_) => None,
+                    };
+                    if let Some(stop) = stop {
+                        return caller_generation_refusal(
+                            request_index,
+                            item,
+                            claim.occurrence(),
+                            DriverRefusal::LoweringStopped(stop.clone()),
+                        );
+                    }
                     return internal_generate_execution(GenerateInvariant::FslStageFault(
-                        refusal.to_string(),
+                        error.to_string(),
+                    ));
+                }
+                None => {
+                    return internal_generate_execution(GenerateInvariant::FslStageFault(
+                        IdentityWitnessRefusal::Missing.to_string(),
                     ));
                 }
             };
+            routed[0]
+                .loan_proof_job(&prepared.checked, job, identities, dispatch.owner())
+                .map(|(loan, targets)| (Some(loan), targets))
+        } else {
+            routed[0]
+                .check_proof_job(&prepared.checked, job, dispatch.owner())
+                .map(|targets| (None, targets))
+        };
+        let (proof_job, protocol_targets) = match job_loan {
+            Ok(loan) => loan,
+            Err(cg::RoutedProofRefusal::Selection(
+                fsl_package_read::proof::ProofSelectionRefusal::Stopped(stop),
+            )) => {
+                return caller_generation_refusal(
+                    request_index,
+                    item,
+                    claim.occurrence(),
+                    DriverRefusal::LoweringStopped(stop),
+                );
+            }
+            Err(refusal) => {
+                return internal_generate_execution(GenerateInvariant::FslStageFault(
+                    refusal.to_string(),
+                ));
+            }
+        };
         if let Some(target) = protocol_targets.as_slice().first() {
             return unsupported_protocol_target(dispatch, target);
         }
@@ -606,6 +660,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 unwind: cg::kani::abi::KaniUnwind::Explicit(u32::from(kani.unwind)),
                 requirement_records: &lowered.records,
             }),
+            proof_jobs: proof_job.as_slice(),
         };
         let (_, storage) = dispatch.owner();
         let mut context = cg::GenerationContext::new(prepared.bounds.clone(), storage.clone());
@@ -614,7 +669,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             &prepared.checked,
             &lowered.contract_package,
             &lowered.positions,
-            &[routed],
+            &routed,
             &contexts,
         ) {
             Ok(generation) => generation,
@@ -1126,6 +1181,7 @@ fn select_source_generate_items(
         items,
         selections,
         function_claims,
+        source_identity_rows: identities,
     })
 }
 
@@ -1313,6 +1369,7 @@ impl GenerateDriver<'_> {
             items,
             selections,
             function_claims,
+            source_identity_rows: None,
         })
     }
 }
@@ -1990,6 +2047,7 @@ mod generation_error_tests {
                 unwind: cg::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &fixture.lowered.records,
             }),
+            proof_jobs: &[],
         };
         let mut generation = cg::GenerationContext::new(bounds.clone(), storage.clone());
         cg::generate_routed(

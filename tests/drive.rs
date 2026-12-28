@@ -693,7 +693,10 @@ impl Upstream for Recorder {
                 package,
                 positions,
                 &routed,
-                &GenerationContexts { kani },
+                &GenerationContexts {
+                    kani,
+                    proof_jobs: &[],
+                },
             );
         }
         FslCg.generate(generation, source, package, positions, routed, contexts)
@@ -1556,6 +1559,7 @@ fn direct_generation(
             requirement_records: &records,
             ..kani
         }),
+        proof_jobs: &[],
     };
     let source = recorder.source.borrow();
     let cancel = Cancel::new();
@@ -1699,6 +1703,7 @@ fn tc_001_tc_006_steps_run_in_order_through_generation() {
                 unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &RequirementRecords::default(),
             }),
+            proof_jobs: &[],
         },
     )
     .expect("CG generates for the routed item");
@@ -2076,6 +2081,7 @@ fn tc_006_x_plus_1_generation_passes_through_unchanged() {
                 unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &RequirementRecords::default(),
             }),
+            proof_jobs: &[],
         },
     )
     .expect("CG generates for the routed item");
@@ -2375,6 +2381,7 @@ fn tc_006_rr16_preserves_each_occurrence_conversion_context() {
                 unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &RequirementRecords::default(),
             }),
+            proof_jobs: &[],
         },
     )
     .expect("CG generates each routed occurrence with its own context");
@@ -2610,6 +2617,7 @@ fn tc_006_x_plus_y_generation_passes_through_unchanged() {
                 unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &RequirementRecords::default(),
             }),
+            proof_jobs: &[],
         },
     )
     .expect("CG generates for the routed item");
@@ -3030,6 +3038,7 @@ fn tc_003_route_and_generate_skip_a_negotiation_unsupported_item_by_request_inde
                 unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &RequirementRecords::default(),
             }),
+            proof_jobs: &[],
         },
     )
     .expect("CG generates for the `-` item alone");
@@ -3587,6 +3596,7 @@ fn tc_006_typed_form_refusal_preserves_supported_sibling() {
                 unwind: filament_contract_codegen::kani::abi::KaniUnwind::Explicit(1),
                 requirement_records: &RequirementRecords::default(),
             }),
+            proof_jobs: &[],
         },
     )
     .expect("CG generates for the `-` item alone");

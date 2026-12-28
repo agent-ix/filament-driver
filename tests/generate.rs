@@ -361,8 +361,8 @@ fn source_route_selects_claim_kind_and_backend_with_original_request_indexes() {
     );
 }
 
-/// FR-834-AC-23: a Boolean function produces a Kani harness on the
-/// package route. The output bytes carry the exact checked claim occurrence.
+/// FR-834-AC-23: the checked Boolean function produces the Program's Kani
+/// assertion from source and from a package, with the original claim occurrence.
 #[test]
 #[trace("FSpec-FR-834-AC-23")]
 fn a_boolean_function_claim_writes_a_kani_harness_from_source_and_package() {
@@ -382,6 +382,10 @@ fn a_boolean_function_claim_writes_a_kani_harness_from_source_and_package() {
     let written = std::fs::read_to_string(output.join(format!("item-000000/artifact-{index:06}")))
         .expect("read the harness from --output");
     assert!(written.contains("#[kani::proof]"), "{harness}");
+    assert!(
+        written.contains("the selected checked proof assertion holds"),
+        "{written}"
+    );
     let admitted = fsl_command::checked_handoff::compile(&package_directory.path().join("handoff"))
         .expect("the emitted handoff strictly reads back");
     let owner = units::RequestOwner::generous();
@@ -445,6 +449,10 @@ fn a_boolean_function_claim_writes_a_kani_harness_from_source_and_package() {
         std::fs::read_to_string(source_output.join(format!("item-000000/artifact-{index:06}")))
             .expect("read the source-route harness from --output");
     assert!(source.contains("#[kani::proof]"), "{harness}");
+    assert!(
+        source.contains("the selected checked proof assertion holds"),
+        "{source}"
+    );
 }
 
 #[test]
