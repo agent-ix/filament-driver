@@ -4,7 +4,7 @@ use super::*;
 
 use fsl_analyze::analyze::document::{SubjectSelection, ValueClaim};
 use fsl_command::command::{
-    ClaimRoute, GenerateDispatch, GeneratePackageInputs, GenerateProofTarget,
+    ClaimRoute, GenerateDispatch, GeneratePackageInputs, GenerateProofTarget, GenerateSourceHandoff,
 };
 
 use filament_exact::{Bounds, Stop, StorageBudget, StorageClass, ValueLimits};
@@ -81,7 +81,7 @@ impl<'a> GenerateDriver<'a> {
 /// Driver-owned lowering and negotiation state for FSL generation callbacks.
 pub struct GeneratePreparedState {
     checked: Arc<CheckedPackageV2>,
-    source_unit: Option<fsl_replay_spine::spine::CheckedUnit>,
+    source_handoff: Option<GenerateSourceHandoff>,
     lowered: Option<LoweredDriverRequest>,
     descriptors: Vec<cg::NegotiationDescriptor>,
     routed: Vec<Routed>,
@@ -106,8 +106,8 @@ impl GeneratePrepared for GeneratePreparedState {
         &self.checked
     }
 
-    fn source_unit(&self) -> Option<&fsl_replay_spine::spine::CheckedUnit> {
-        self.source_unit.as_ref()
+    fn source_handoff(&self) -> Option<&GenerateSourceHandoff> {
+        self.source_handoff.as_ref()
     }
 }
 
@@ -130,19 +130,24 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let needs_monitor_digest = requested
             .iter()
             .any(|item| item.target == GenerateTarget::RuntimeMonitor && item.backend.is_none());
-        let (prepared, requirement_map, package_projection, monitor_digest, source_unit) =
+        let (prepared, requirement_map, package_projection, monitor_digest, source_handoff) =
             match inputs {
                 GenerateAdmittedInputs::Source(source) => {
-                    let (checked, requirements, emitted, source_unit) =
-                        self.prepare_source(source, cancel, &bounds, &storage)?;
+                    let handoff = self.prepare_source(source, cancel, &bounds, &storage)?;
+                    let requirements = handoff
+                        .source_unit()
+                        .package()
+                        .checker_record()
+                        .requirements();
+                    let emitted = handoff.emitted();
                     let digest = needs_monitor_digest
                         .then(|| crate::monitor::emit::package_digest(emitted.package().bytes()));
                     let prepared = select_source_generate_items(
                         self.registry,
-                        checked,
+                        Arc::clone(handoff.checked_package()),
                         emitted.emission(),
                         source.subject(),
-                        &requirements,
+                        requirements,
                         requested,
                         cancel,
                         &bounds,
@@ -150,10 +155,10 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     )?;
                     (
                         prepared,
-                        Some(requirements),
+                        Some(requirements.clone()),
                         None,
                         digest,
-                        Some(source_unit),
+                        Some(handoff),
                     )
                 }
                 GenerateAdmittedInputs::Package(package) => {
@@ -186,7 +191,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
             return Ok((
                 GeneratePreparedState {
                     checked,
-                    source_unit,
+                    source_handoff,
                     lowered: None,
                     descriptors: Vec::new(),
                     routed: Vec::new(),
@@ -383,7 +388,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         Ok((
             GeneratePreparedState {
                 checked,
-                source_unit,
+                source_handoff,
                 lowered: Some(lowered),
                 descriptors: prepared_envelope.generation_descriptors,
                 routed,
@@ -1251,15 +1256,7 @@ impl GenerateDriver<'_> {
         cancel: &Cancel,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<
-        (
-            Arc<CheckedPackageV2>,
-            RequirementMap,
-            fsl_replay_spine::spine::EmittedUnit,
-            fsl_replay_spine::spine::CheckedUnit,
-        ),
-        GenerateSettlement,
-    > {
+    ) -> Result<GenerateSourceHandoff, GenerateSettlement> {
         let parsed = match source.take_parsed_program() {
             Some(Ok(parsed)) => parsed,
             Some(Err(failure)) => return Err(front_end_failure_settlement(failure)),
@@ -1333,19 +1330,8 @@ impl GenerateDriver<'_> {
         )
         .map_err(front_end_failure_settlement)?
         .into_value();
-        let strict = handoff(
-            &FslCg,
-            &models,
-            &checked,
-            &emitted,
-            source.spine_limits().imports,
-            source.spine_limits().package.emit(),
-            bounds,
-            storage,
-        )
-        .map_err(driver_refusal_settlement)?;
-        let requirements = checked.package().checker_record().requirements().clone();
-        Ok((Arc::new(strict), requirements, emitted, checked))
+        crate::handoff::read_generate_source(checked, emitted, bounds, storage)
+            .map_err(driver_refusal_settlement)
     }
 }
 
