@@ -236,16 +236,13 @@ impl GenerateExecutor for GenerateDriver<'_> {
             &lowered,
         )
         .map_err(driver_refusal_settlement)?;
-        // Functions without a checked clause still go through candidate
-        // selection so that an ambiguous backend has precedence.
+        // Negotiate the backend for checked function declarations. Their
+        // original body and target are selected by the proof job at dispatch.
         for (request_index, envelope_item) in request_indexes
             .iter()
             .zip(&mut prepared_envelope.envelope.items)
         {
-            if function_claims
-                .get(request_index)
-                .is_some_and(Option::is_none)
-            {
+            if function_claims.contains_key(request_index) {
                 envelope_item.kani_input = Some(cg::KaniRequestInput::CheckedRuleByLinkedProvider);
             }
         }
