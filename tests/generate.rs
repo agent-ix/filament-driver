@@ -448,8 +448,8 @@ fn a_boolean_function_claim_writes_a_kani_harness_from_source_and_package() {
 }
 
 #[test]
-#[trace("FSpec-FR-322-AC-66", "FSpec-FR-834-AC-6")]
-fn generate_locates_the_original_protocol_target_without_emitting_a_scalar_harness() {
+#[trace("FSpec-FR-834-AC-6", "FSpec-FR-834-AC-25")]
+fn generate_refuses_a_protocol_reference_without_a_checked_function_clause() {
     let directory = TestDirectory::new();
     let root = directory.path();
     let unit = r#"language "ix:native" edition "1-draft";
@@ -494,9 +494,6 @@ protocol Other using p over (input: M::Counter) on origin {
     .unwrap();
     command::compile(&command::CompileRequest::new(&compile))
         .expect("compile the original protocol targets");
-    let package: Value =
-        serde_json::from_slice(&std::fs::read(root.join("handoff/checked-package.json")).unwrap())
-            .unwrap();
     let linked = value_validity_registry();
     for (name, source) in [
         ("source", json!({"program":{"source":source_reference()}})),
@@ -519,18 +516,19 @@ protocol Other using p over (input: M::Counter) on origin {
         assert_eq!(item["result"], "unsupported", "{item}");
         assert_eq!(item["artifacts"], json!([]), "{item}");
         assert!(!output.join("item-000000").exists(), "{item}");
-        let target = &item["diagnostics"][0]["details"]["protocol_target"];
-        let ptr = target["target_pointer"]
-            .as_str()
-            .expect("the original target has an exact locus");
-        assert_eq!(target["target_name"][0], "Wanted", "{item}");
-        if name == "handoff" {
-            assert_eq!(
-                package.pointer(ptr).unwrap()["declaration"]["qualified_name"][0],
-                "Wanted",
-                "{item}"
-            );
-        }
+        let diagnostic = &item["diagnostics"][0];
+        assert_eq!(diagnostic["details"]["function"], "Selected", "{item}");
+        assert_eq!(
+            diagnostic["details"]["claim_occurrence"]["role"], "declaration",
+            "{item}"
+        );
+        assert!(
+            diagnostic["message"]
+                .as_str()
+                .unwrap()
+                .contains("no claim occurrence"),
+            "{item}"
+        );
     }
 }
 
