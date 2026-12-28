@@ -221,6 +221,9 @@ fn aot_toolchain_option_stops_before_inputs_and_providers() {
     assert_eq!(unlinked["last_stage"], Value::Null);
 
     for engine in [None, Some("interpreter"), Some("jit"), Some("aot")] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        write_input(root, &fixture(root, true));
         let mut arguments = Vec::new();
         if let Some(engine) = engine {
             arguments.extend(["--engine", engine]);
@@ -240,7 +243,31 @@ fn aot_toolchain_option_stops_before_inputs_and_providers() {
             "--aot-toolchain requires --engine aot"
         };
         assert!(message.contains(expected), "{refusal}");
+        assert!(!root.join("started").exists());
     }
+
+    // With the input absent, the same invalid option still fails at request
+    // parsing before the CLI attempts to read run.json or start a provider.
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let (missing_input, _) = run_before_providers(
+        root,
+        true,
+        &[
+            "--engine",
+            "aot",
+            "--aot-toolchain",
+            "missing-toolchain.json",
+            "--aot-toolchain",
+            "duplicate.json",
+        ],
+        20,
+    );
+    assert_eq!(missing_input["last_stage"], Value::Null, "{missing_input}");
+    assert!(missing_input["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("--aot-toolchain may be supplied only once"));
 }
 
 #[trace("FR-004-AC-12", "FR-003-AC-3")]
