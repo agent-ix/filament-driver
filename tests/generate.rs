@@ -180,7 +180,7 @@ fn package_route_result_with(
     output: Option<&std::path::Path>,
     value_limits: filament_exact::ValueLimits,
 ) -> (command::GenerateResult, tempfile::TempDir) {
-    let directory = tempfile::tempdir().expect("a scratch directory");
+    let directory = generation_scratch();
     std::fs::write(
         directory.path().join("unit.native"),
         include_str!("fixtures/generate_value_clause/unit.native"),
@@ -366,7 +366,7 @@ fn source_route_selects_claim_kind_and_backend_with_original_request_indexes() {
 #[test]
 #[trace("FSpec-FR-834-AC-23")]
 fn a_boolean_function_claim_writes_a_kani_harness_from_source_and_package() {
-    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let scratch = generation_scratch();
     let output = scratch.path().join("out");
     let (result, package_directory) = package_route_result_to(&["Small"], Some(&output));
     let item = &result.outcome.items()[0];
@@ -455,6 +455,12 @@ fn a_boolean_function_claim_writes_a_kani_harness_from_source_and_package() {
         "{source}"
     );
     assert_small_value_scope(item, &source_output);
+}
+
+fn generation_scratch() -> tempfile::TempDir {
+    let target_scratch = env!("CARGO_TARGET_TMPDIR");
+    std::fs::create_dir_all(target_scratch).expect("the Cargo scratch directory");
+    tempfile::tempdir_in(target_scratch).expect("an isolated generation fixture")
 }
 
 fn assert_small_value_scope(item: &Value, output: &std::path::Path) {
