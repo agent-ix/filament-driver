@@ -131,7 +131,8 @@ fn send_early(exchange: Exchange<'_>, result: CommandResult) -> Option<()> {
             .ok();
     }
     let result = finalize(result, Verb::Prove, OutputFormat::Json);
-    let bytes = outcome_document_bytes(result.document.as_ref()?).ok()?;
+    let document = result.document?.with_empty_lifecycle_members();
+    let bytes = outcome_document_bytes(&document).ok()?;
     exchange
         .send_early(EarlyRefusal::NativeOutcome(&bytes))
         .ok()

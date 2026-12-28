@@ -254,11 +254,6 @@ impl<'a> BootstrappedWorker<'a> {
         self.bootstrap.bytes()
     }
 
-    #[cfg(target_os = "linux")]
-    pub(crate) fn stream(&self) -> &UnixStream {
-        &self.channel.stream
-    }
-
     /// Replace the fixed bootstrap allowance with the admitted run controls.
     #[cfg(target_os = "linux")]
     pub(crate) fn bind<'run>(self, limits: ChannelLimits<'run>) -> BootstrappedWorker<'run> {

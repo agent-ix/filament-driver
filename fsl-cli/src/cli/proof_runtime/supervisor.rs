@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use filament_exact::{CancelCause, StorageBudget, StorageClass};
+use filament_exact::{CancelCause, Stop, StorageBudget, StorageClass, StorageLease};
 use filament_process_runner::owners::LaunchOwners;
 use filament_process_runner::proof::{ProofBudget, ProofCeilings};
 use filament_process_runner::root_scope::{
@@ -22,7 +22,7 @@ use filament_process_runner::root_worker::{
 };
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::EvalContext;
-use fsl_command::command::{AcknowledgedRecovery, CommandLimits, RecoveryRequest};
+use fsl_command::command::{AcknowledgedRecovery, CommandLimits, RecoveryRefusal, RecoveryRequest};
 use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_replay::{Operation, OutcomeDocument, OutcomeDocumentRead};
 
@@ -32,9 +32,9 @@ use super::super::{
 };
 use crate::proof_worker::proof_run::{
     decode_terminal, recovery_limits, Admission, Bootstrap, EarlyRefusal, ADMISSION_BYTES,
-    BOOTSTRAP_BYTES, ENTRY, HOST_BYTES, OUTCOME_BYTES, TERMINAL_BYTES,
+    BOOTSTRAP_BYTES, ENTRY, HOST_BYTES, TERMINAL_BYTES,
 };
-use crate::proof_worker::{ChannelLimits, Packet, Supervisor, WorkerAdmission};
+use crate::proof_worker::{ChannelError, ChannelLimits, Packet, Supervisor, WorkerAdmission};
 use crate::provider_config::ProviderArguments;
 
 const ROOT_LOG_BYTES: NonZeroUsize = NonZeroUsize::new(1024 * 1024).unwrap();
@@ -93,7 +93,7 @@ fn supervise_budget(
         let bounds = budget.scoped_bounds(fsl_replay_base::limits::default_value_limits());
         let exec = fsl_replay_spine::route::route_ctx_with_owner(
             &bounds,
-            payload.storage.clone(),
+            budget.memory().clone(),
             budget.cancel(),
         );
         return publish(
@@ -101,7 +101,7 @@ fn supervise_budget(
             payload.response,
             budget,
             &exec,
-            &payload.storage,
+            budget.memory(),
             format,
         );
     }
@@ -192,7 +192,6 @@ fn launch<'budget>(
 
 struct Received {
     response: Response,
-    storage: StorageBudget,
     _backing: RootWorkerPacketLease,
 }
 
@@ -233,11 +232,14 @@ fn receive(
         bootstrap,
         |packet| {
             let admission = Admission::decode(packet.bytes())?;
-            let request =
-                RecoveryRequest::from_retained(admission.request, run, recovery, &exec).ok()?;
-            request
-                .admit(admission.receipt, admission.commitment, recovery, &exec)
-                .ok()
+            let request = checked_recovery(
+                RecoveryRequest::from_retained(admission.request, run, recovery, &exec),
+                budget,
+            )?;
+            checked_recovery(
+                request.admit(admission.receipt, admission.commitment, recovery, &exec),
+                budget,
+            )
         },
         random_token,
     );
@@ -248,19 +250,28 @@ fn receive(
             let receipt = receipt
                 .acknowledge(|_| Ok::<_, std::convert::Infallible>(()))
                 .ok()?;
-            if terminal.is_err() && budget.stopped().is_none() {
+            let terminal = match terminal {
+                Ok(packet) => Some(packet),
+                Err(error) => {
+                    record_channel_stop(error, budget);
+                    if budget.stopped().is_none() {
+                        abort.request();
+                    }
+                    None
+                }
+            };
+            Response::Acknowledged(receipt, terminal)
+        }
+        Err(error) => {
+            record_channel_stop(error, budget);
+            if budget.stopped().is_none() {
                 abort.request();
             }
-            Response::Acknowledged(receipt, terminal.ok())
-        }
-        Err(_) => {
-            abort.request();
             return None;
         }
     };
     Some(Received {
         response,
-        storage,
         _backing: backing,
     })
 }
@@ -273,20 +284,9 @@ fn publish(
     storage: &StorageBudget,
     format: OutputFormat,
 ) -> CommandResult {
-    let _projection = match storage.reserve(OUTCOME_BYTES.saturating_mul(2)) {
-        Ok(lease) => lease,
-        Err(denial) => {
-            if let Ok(stop) = StopRecord::from_kernel(denial, "storage.workspace_bytes") {
-                budget.stop(stop);
-            }
-            return budget.stopped().map_or_else(
-                || fault("proof publication reached its storage limit"),
-                stopped,
-            );
-        }
-    };
     let mut acknowledged = None;
     let mut recovered = None;
+    let mut projection = None;
     let primary = match response {
         Response::Early(packet) => {
             if let Some(stop) = budget.stopped() {
@@ -295,7 +295,10 @@ fn publish(
             if !completed_worker(candidate) {
                 return unavailable(candidate.root().confinement_diagnostic().as_ref());
             }
-            early_result(packet.bytes(), format)
+            projection = reserve_projection(packet.bytes().len(), storage, budget);
+            projection
+                .as_ref()
+                .and_then(|_| early_result(packet.bytes(), format))
         }
         Response::Acknowledged(receipt, terminal) => {
             acknowledged = Some(receipt);
@@ -304,10 +307,11 @@ fn publish(
                     return None;
                 }
                 let (echo, bytes) = decode_terminal(packet.bytes())?;
-                let verified = acknowledged
-                    .as_ref()?
-                    .verify_worker(bytes, echo, exec)
-                    .ok()?;
+                let verified = checked_recovery(
+                    acknowledged.as_ref()?.verify_worker(bytes, echo, exec),
+                    budget,
+                )?;
+                projection = Some(reserve_projection(bytes.len(), storage, budget)?);
                 render_outcome(verified.outcome(), format)
             })
         }
@@ -334,6 +338,43 @@ fn publish(
     }
 }
 
+fn reserve_projection(
+    bytes: usize,
+    storage: &StorageBudget,
+    budget: &ProofBudget,
+) -> Option<StorageLease> {
+    // Retain the rendered JSON tree, text and final stream bytes, including
+    // their structural allocations, until the publication check.
+    let bytes = filament_exact::length_amount(bytes).saturating_mul(64);
+    storage
+        .reserve(bytes)
+        .map_err(|error| record_storage_stop(error, budget))
+        .ok()
+}
+
+fn checked_recovery<T>(result: Result<T, RecoveryRefusal>, budget: &ProofBudget) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(RecoveryRefusal::Stopped(stop)) => {
+            record_storage_stop(stop, budget);
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+fn record_channel_stop(error: ChannelError<'_>, budget: &ProofBudget) {
+    if let ChannelError::Storage(stop) = error {
+        record_storage_stop(stop, budget);
+    }
+}
+
+fn record_storage_stop(stop: Stop, budget: &ProofBudget) {
+    if let Ok(record) = StopRecord::from_kernel(stop, "storage.workspace_bytes") {
+        budget.stop(record);
+    }
+}
+
 fn completed_worker(candidate: &RootWorkerCandidate<'_>) -> bool {
     candidate.root().confinement_verified()
         && candidate.root().raw_target_status() == Some(0)
@@ -352,6 +393,9 @@ fn early_result(bytes: &[u8], format: OutputFormat) -> Option<CommandResult> {
                 || !outcome.items().is_empty()
                 || !outcome.artifacts().is_empty()
                 || outcome.result().is_some()
+                || outcome
+                    .registry()
+                    .is_none_or(|registry| !registry.is_empty())
                 || !matches!(
                     category_of(&outcome),
                     Some(
@@ -424,33 +468,51 @@ fn stopped(stop: &StopRecord) -> CommandResult {
             Operation::Prove,
             Stopped::Cancelled(CancelCause::Deadline),
         )),
-        _ => CommandResult::document(
-            OutcomeDocument::new(Operation::Prove, None, Category::Incomplete).with_diagnostics(
-                vec![
-                    fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::new(
-                        Some("logical-budget"),
-                        "resource_exhausted",
-                        None,
-                        "the original proof budget exhausted its workspace allocation",
-                    ),
-                ],
-            ),
-        ),
+        _ => {
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+            CommandResult::document(
+                OutcomeDocument::new(Operation::Prove, None, Category::Incomplete)
+                    .with_diagnostics(vec![
+                        fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::new(
+                            Some(cause),
+                            code.as_str(),
+                            None,
+                            "the original proof budget exhausted its workspace allocation",
+                        ),
+                    ]),
+            )
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FSpec-FR-833-AC-2", "FSpec-FR-833-AC-20")]
     fn early_proof_refusal_cannot_publish_a_proof_or_another_operation() {
+        let refusal = fsl_command::command::RunError::new(
+            Operation::Prove,
+            fsl_command::command::RunCause::AnalyzeRefused(Box::new(
+                fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired,
+            )),
+            fsl_command::Sources::default(),
+        );
+        let outcome =
+            fsl_command::outcome_format::outcome_document_bytes(&refusal.outcome_document())
+                .expect("FSL writes a canonical whole-request refusal");
+        let mut early = vec![1];
+        early.extend(outcome);
+        assert!(early_result(&early, OutputFormat::Json).is_some());
+
         for (operation, category, accepted) in [
-            (Operation::Prove, Category::Refusal, true),
             (Operation::Prove, Category::Success, false),
             (Operation::Analyze, Category::Refusal, false),
         ] {
-            let document = OutcomeDocument::new(operation, None, category);
+            let document =
+                OutcomeDocument::new(operation, None, category).with_empty_lifecycle_members();
             let outcome = fsl_command::outcome_format::outcome_document_bytes(&document).unwrap();
             let mut early = vec![1];
             early.extend(outcome);
