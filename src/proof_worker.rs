@@ -5,6 +5,7 @@
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use filament_exact::{Cancel, CancelCause, Stop, StorageBudget, StorageLease};
@@ -92,6 +93,9 @@ impl<'a> Supervisor<'a> {
     /// The association selects the original request and run; authentication
     /// comes from possession of the private connected endpoint.
     pub(crate) fn new(stream: UnixStream, run: [u8; 32], limits: ChannelLimits<'a>) -> Self {
+        stream
+            .set_nonblocking(true)
+            .expect("private worker socket supports nonblocking mode");
         Self(Channel {
             stream,
             run,
@@ -133,6 +137,9 @@ impl<'a> Supervisor<'a> {
 impl<'a> Worker<'a> {
     /// Use only the endpoint inherited from the same-binary proof launcher.
     pub(crate) fn new(stream: UnixStream, run: [u8; 32], limits: ChannelLimits<'a>) -> Self {
+        stream
+            .set_nonblocking(true)
+            .expect("private worker socket supports nonblocking mode");
         Self(Channel {
             stream,
             run,
@@ -260,12 +267,11 @@ impl<'a> Channel<'a> {
 
     fn read(&mut self, bytes: &mut [u8]) -> Result<usize, ChannelError<'a>> {
         loop {
-            self.stream.set_read_timeout(Some(self.remaining()?))?;
-            let result = self.stream.read(bytes);
             self.remaining()?;
+            let result = self.stream.read(bytes);
             match result {
                 Ok(count) => return Ok(count),
-                Err(error) if retry(&error) => {}
+                Err(error) if retry(&error) => thread::sleep(POLL_INTERVAL),
                 Err(error) => return Err(error.into()),
             }
         }
@@ -284,13 +290,12 @@ impl<'a> Channel<'a> {
 
     fn write_all(&mut self, mut bytes: &[u8]) -> Result<(), ChannelError<'a>> {
         while !bytes.is_empty() {
-            self.stream.set_write_timeout(Some(self.remaining()?))?;
-            let result = self.stream.write(bytes);
             self.remaining()?;
+            let result = self.stream.write(bytes);
             match result {
                 Ok(0) => return Err(ChannelError::Truncated),
                 Ok(count) => bytes = &bytes[count..],
-                Err(error) if retry(&error) => {}
+                Err(error) if retry(&error) => thread::sleep(POLL_INTERVAL),
                 Err(error) => return Err(error.into()),
             }
         }
