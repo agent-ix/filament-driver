@@ -4,7 +4,6 @@
 use std::num::NonZeroU64;
 use std::time::Duration;
 
-use filament_contract_codegen::WitnessDecodeLimits;
 use filament_contract_codegen::replay::function::{
     FunctionSourceObservation, LockedSource, ReplayClocks, ReplayInputs, ReplayPackage,
 };
@@ -12,8 +11,11 @@ use filament_contract_codegen::{
     HarnessSymbol, KaniObligationHarness, KaniObligationIdentity, ModuleSymbol, ObligationKind,
     ProofCeilings,
 };
+use filament_contract_codegen::{WitnessDecodeLimits, parse_assertion_playback};
 use filament_contract_model::{ClauseId, ClauseRef, RequirementRef, SourceSpan};
-use filament_driver::{FunctionReplayIntakeError, ReplayE9Result, replay_falsified_function_e9};
+use filament_driver::{
+    FunctionReplayIntakeError, ReplayE9Result, replay_falsified_function_e9, replay_function_e9,
+};
 use filament_exact::{CancelCause, ValueLimits};
 use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
@@ -159,33 +161,24 @@ fn prepared_function() -> (
 #[test]
 fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
     let (package, harness, transcript, owner) = prepared_function();
+    let playback = parse_assertion_playback(
+        &transcript,
+        harness.identity.harness_symbol.as_str(),
+        harness.identity.module_symbol.as_str(),
+        16_384,
+        16,
+    )
+    .unwrap();
+    let request = package.prepare_counterexample(&harness, &playback).unwrap();
     owner.cancel.cancel(CancelCause::Requested);
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 1_000_000,
     });
-    let result = replay_falsified_function_e9(
-        &filament_contract_codegen::KaniRunOutcome::Falsified {
-            counterexample: transcript,
-        },
-        &harness.rust.path,
-        &harness,
-        &package,
-        WitnessDecodeLimits {
-            bytes: 16_384,
-            values: 16,
-        },
-        WitnessDecodeLimits {
-            bytes: 16_384,
-            values: 16,
-        },
-        &mut output,
-    );
+    let result = replay_function_e9(request, &mut output).map_err(|refusal| *refusal);
     assert!(matches!(
         &result,
-        Err(FunctionReplayIntakeError::Replay(ref refusal))
-            if matches!(refusal.as_ref(), fsl_replay::ReplayRefusal::Stopped(record)
+        Err(fsl_replay::ReplayRefusal::Stopped(record))
             if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
-            )
     ));
     assert!(!matches!(&result, Ok(ReplayE9Result::Function(_))));
 
