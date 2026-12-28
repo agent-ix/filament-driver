@@ -1135,7 +1135,7 @@ impl GenerateDriver<'_> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<PreparedPackageItems, GenerateSettlement> {
-        let checked = Arc::new(package.package().clone());
+        let checked = Arc::clone(package.shared_package());
         let mut items = Vec::with_capacity(requested.len());
         let mut selections = Vec::with_capacity(requested.len());
         let subject = package.subject().clone();
