@@ -21,10 +21,10 @@ use super::{
     RequestOptions, Scan, Verb,
 };
 use crate::proof_worker::proof_run::{
-    recovery_limits, Bootstrap, EarlyRefusal, Exchange, ADMISSION_BYTES, BOOTSTRAP_BYTES, ENTRY,
-    OUTCOME_BYTES, TERMINAL_BYTES,
+    custody_bytes, recovery_limits, Bootstrap, EarlyRefusal, Exchange, ADMISSION_BYTES,
+    BOOTSTRAP_BYTES, ENTRY, OUTCOME_BYTES, TERMINAL_BYTES,
 };
-use crate::proof_worker::{stdio, ChannelLimits, Worker};
+use crate::proof_worker::{stdio, BootstrappedWorker, ChannelLimits, Worker};
 
 /// The private entry has no public output path, including on protocol failure.
 pub(crate) fn private_proof_entry() -> Option<ExitCode> {
@@ -61,6 +61,7 @@ fn worker(run: [u8; 32], args: Vec<OsString>) -> Option<()> {
             first_stop: &|| None,
             storage: &bootstrap_storage,
             bootstrap_bytes: BOOTSTRAP_BYTES,
+            custody_bytes: 0,
             admission_bytes: 0,
             terminal_bytes: 0,
         },
@@ -70,22 +71,22 @@ fn worker(run: [u8; 32], args: Vec<OsString>) -> Option<()> {
     let bootstrap: Bootstrap = serde_json::from_slice(worker.bootstrap()).ok()?;
     let absolute = RootWorkerDeadline::from_monotonic_nanos(bootstrap.deadline_nanos);
     let signal_cancel = Cancel::new();
-    let phase_runner = ConfinedPhaseRunner::from_authenticated_bootstrap(
+    let mut phase_runner = ConfinedPhaseRunner::from_authenticated_bootstrap(
         trusted,
         absolute,
         &signal_cancel,
         bootstrap.memory_bytes,
     )
     .ok()?;
-    let cancel = phase_runner.cancel();
-    let recovery = recovery_limits(bootstrap.memory_bytes.get());
-    let storage = phase_runner.memory();
+    let cancel = phase_runner.cancel().clone();
+    let storage = phase_runner.memory().clone();
     let worker = worker.bind(ChannelLimits {
         deadline: phase_runner.deadline(),
-        cancel,
+        cancel: &cancel,
         first_stop: &|| None,
-        storage,
+        storage: &storage,
         bootstrap_bytes: BOOTSTRAP_BYTES,
+        custody_bytes: custody_bytes(),
         admission_bytes: ADMISSION_BYTES,
         terminal_bytes: TERMINAL_BYTES,
     });
@@ -94,19 +95,50 @@ fn worker(run: [u8; 32], args: Vec<OsString>) -> Option<()> {
         return None;
     };
     let options = RequestOptions::from_scanned(Verb::Prove, &scanned).ok()?;
-    let route = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        cancel,
-    );
-    let exec = fsl_replay_spine::route::route_ctx_with_owner(&route, storage.clone(), cancel);
-    let mut exchange = Exchange::PreAdmission(worker);
-    let result = crate::signals::run_local(|signals| {
+    crate::signals::run_local(|signals| {
         let _session = signals.activate_reporting(signal_cancel.clone());
-        super::commands::prove_in_worker(&options, &signals, cancel, &mut |admission| {
-            exchange.admit(admission, run, recovery, &exec)
-        })
+        run_opened(
+            worker,
+            &options,
+            &mut phase_runner,
+            &signals,
+            &cancel,
+            &storage,
+            run,
+        )
     })
-    .ok()?;
+    .ok()?
+}
+
+fn run_opened(
+    mut worker: BootstrappedWorker<'_>,
+    options: &RequestOptions,
+    phase_runner: &mut ConfinedPhaseRunner<'_>,
+    signals: &crate::signals::SignalContext,
+    cancel: &Cancel,
+    storage: &StorageBudget,
+    run: [u8; 32],
+) -> Option<()> {
+    let (caller, opened) = match super::commands::open_proof_in_worker(options, cancel, storage) {
+        Ok(prepared) => prepared,
+        Err(result) => return send_early(Exchange::PreAdmission(worker), *result),
+    };
+    let deadline = worker.announce_request(opened.request_bytes()).ok()?;
+    phase_runner
+        .tighten_deadline(RootWorkerDeadline::from_monotonic_nanos(deadline))
+        .ok()?;
+    let route = phase_runner.scoped_bounds(fsl_replay_base::limits::default_value_limits());
+    let exec = fsl_replay_spine::route::route_ctx_with_owner(&route, storage.clone(), cancel);
+    let recovery = recovery_limits(storage.bound());
+    let mut exchange = Exchange::PreAdmission(worker);
+    let result = super::commands::prove_in_worker(
+        opened,
+        &caller,
+        options,
+        signals,
+        cancel,
+        &mut |admission| exchange.admit(admission, run, recovery, &exec),
+    );
     match result {
         Ok(Ok(proof)) => {
             let _rendering = storage.reserve(OUTCOME_BYTES.saturating_mul(2)).ok()?;

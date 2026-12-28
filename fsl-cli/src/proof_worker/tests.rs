@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use filament_exact::StorageClass;
+use ix_trace_rs::trace;
 
 use super::*;
 
@@ -23,6 +24,7 @@ fn limits<'a>(
         first_stop: &|| None,
         storage,
         bootstrap_bytes: 32,
+        custody_bytes: 32,
         admission_bytes: 32,
         terminal_bytes: 32,
     }
@@ -41,6 +43,75 @@ fn expect_acknowledged<Inventory>(
         WorkerAdmission::Acknowledged(worker) => worker,
         WorkerAdmission::EarlyRefusal(_) => panic!("expected acknowledged worker"),
     }
+}
+
+#[test]
+#[trace("FSpec-FR-833-AC-2", "FSpec-FR-833-AC-28")]
+fn request_custody_precedes_admission_and_returns_the_original_absolute_deadline() {
+    let (parent, child) = UnixStream::pair().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let cancel = Cancel::new();
+    let storage = StorageBudget::new(StorageClass::Workspace, 128);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let cancel = Cancel::new();
+            let storage = StorageBudget::new(StorageClass::Workspace, 128);
+            let mut worker = Worker::new(child, RUN, limits(deadline, &cancel, &storage))
+                .receive_bootstrap()
+                .unwrap();
+            assert_eq!(
+                worker.announce_request(b"original raw bytes").unwrap(),
+                4096
+            );
+            worker
+                .admit(b"checked receipt")
+                .unwrap()
+                .finish(b"outcome")
+                .unwrap();
+        });
+        let result = Supervisor::new(parent, RUN, limits(deadline, &cancel, &storage))
+            .receive_owned(
+                BOOTSTRAP,
+                |raw| (raw == b"original raw bytes").then_some(4096),
+                |raw, receipt| {
+                    assert_eq!(raw.bytes(), b"original raw bytes");
+                    (receipt.bytes() == b"checked receipt").then_some("accepted")
+                },
+                || Ok(TOKEN),
+            )
+            .unwrap();
+        let (accepted, terminal) = expect_acknowledged(result).receive_terminal();
+        assert_eq!(accepted, "accepted");
+        assert_eq!(terminal.unwrap().bytes(), b"outcome");
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-833-AC-2")]
+fn admission_cannot_skip_approved_request_custody() {
+    let (parent, child) = UnixStream::pair().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let cancel = Cancel::new();
+    let storage = StorageBudget::new(StorageClass::Workspace, 128);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let worker = Worker::new(child, RUN, limits(deadline, &cancel, &storage))
+                .receive_bootstrap()
+                .unwrap();
+            assert!(worker.admit(b"unbound receipt").is_err());
+        });
+        let result = Supervisor::new(parent, RUN, limits(deadline, &cancel, &storage))
+            .receive_owned(
+                BOOTSTRAP,
+                |_| panic!("no request bytes are in custody"),
+                |_, _| panic!("an admission without custody cannot reach validation"),
+                || panic!("an admission without custody must not be authorized"),
+            );
+        assert!(matches!(
+            result,
+            Err::<WorkerAdmission<'_, ()>, _>(ChannelError::Frame)
+        ));
+    });
 }
 
 #[test]

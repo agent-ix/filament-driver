@@ -31,8 +31,8 @@ use super::super::{
     CommandOutput, CommandResult, OutputFormat, Verb,
 };
 use crate::proof_worker::proof_run::{
-    decode_terminal, recovery_limits, Admission, Bootstrap, EarlyRefusal, ADMISSION_BYTES,
-    BOOTSTRAP_BYTES, ENTRY, HOST_BYTES, TERMINAL_BYTES,
+    custody_bytes, decode_terminal, recovery_limits, Admission, Bootstrap, EarlyRefusal,
+    ADMISSION_BYTES, BOOTSTRAP_BYTES, ENTRY, HOST_BYTES, TERMINAL_BYTES,
 };
 use crate::proof_worker::{ChannelError, ChannelLimits, Packet, Supervisor, WorkerAdmission};
 use crate::provider_config::ProviderArguments;
@@ -223,6 +223,7 @@ fn receive(
             first_stop: &first_stop,
             storage: &storage,
             bootstrap_bytes: BOOTSTRAP_BYTES,
+            custody_bytes: custody_bytes(),
             admission_bytes: ADMISSION_BYTES,
             terminal_bytes: TERMINAL_BYTES,
         },
@@ -230,10 +231,19 @@ fn receive(
     let recovery = recovery_limits(headroom.bound());
     let transport = supervisor.receive_owned(
         bootstrap,
-        |packet| {
+        |request| {
+            let _reader = reserve_projection(request.len(), &storage, budget)?;
+            if let Some(milliseconds) = RecoveryRequest::request_milliseconds(request).ok()? {
+                budget
+                    .tighten_from_intake(Duration::from_millis(milliseconds))
+                    .ok()?;
+            }
+            Some(budget.root_worker_deadline().ok()?.monotonic_nanos())
+        },
+        |request, packet| {
             let admission = Admission::decode(packet.bytes())?;
             let request = checked_recovery(
-                RecoveryRequest::from_retained(admission.request, run, recovery, &exec),
+                RecoveryRequest::from_retained(request.bytes(), run, recovery, &exec),
                 budget,
             )?;
             checked_recovery(

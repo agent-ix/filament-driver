@@ -13,10 +13,14 @@ pub(crate) const BOOTSTRAP_BYTES: usize = 512;
 const COMMITMENT_BYTES: usize = 4096;
 const RECEIPT_BYTES: usize = 16 * 1024 * 1024;
 const WORKSPACE_BYTES: u64 = 256 * 1024 * 1024;
-pub(crate) const ADMISSION_BYTES: usize = RECEIPT_BYTES + 2 * 1024 * 1024 + COMMITMENT_BYTES + 16;
+pub(crate) const ADMISSION_BYTES: usize = RECEIPT_BYTES + COMMITMENT_BYTES + 8;
 pub(crate) const TERMINAL_BYTES: usize = RECEIPT_BYTES + COMMITMENT_BYTES + 8;
 pub(crate) const HOST_BYTES: NonZeroU64 = NonZeroU64::new(WORKSPACE_BYTES).unwrap();
 pub(crate) const OUTCOME_BYTES: u64 = RECEIPT_BYTES as u64;
+
+pub(crate) fn custody_bytes() -> usize {
+    RunLimits::default().request_bytes
+}
 
 /// Control values picked by the original proof supervisor, after root readiness.
 #[derive(Deserialize, Serialize)]
@@ -58,20 +62,13 @@ impl<'a> Exchange<'a> {
             return false;
         };
         let commitment = receipt.commitment();
-        let request = admission.opened_request_bytes();
         let Ok(commitment_bytes) = encode_commitment(commitment) else {
             return false;
         };
-        let Ok(request_len) = u64::try_from(request.len()) else {
-            return false;
-        };
         let commitment_len = (commitment_bytes.len() as u64).to_be_bytes();
-        let request_len = request_len.to_be_bytes();
         let inventory = [
             commitment_len.as_slice(),
             commitment_bytes.as_slice(),
-            request_len.as_slice(),
-            request,
             receipt.bytes(),
         ];
         let Ok(acknowledged) = worker.admit_parts(&inventory) else {
@@ -136,20 +133,17 @@ fn encode_commitment(commitment: RecoveryCommitment) -> Result<Vec<u8>, serde_js
 
 pub(crate) struct Admission<'a> {
     pub(crate) commitment: RecoveryCommitment,
-    pub(crate) request: &'a [u8],
     pub(crate) receipt: &'a [u8],
 }
 
 impl<'a> Admission<'a> {
     pub(crate) fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let (commitment, body) = decode_commitment(bytes)?;
-        let (request, receipt) = split_segment(body, RunLimits::default().request_bytes)?;
+        let (commitment, receipt) = decode_commitment(bytes)?;
         if receipt.is_empty() || receipt.len() > RECEIPT_BYTES {
             return None;
         }
         Some(Self {
             commitment,
-            request,
             receipt,
         })
     }

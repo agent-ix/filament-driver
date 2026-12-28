@@ -775,14 +775,33 @@ impl RequestOptions {
 }
 
 #[cfg(target_os = "linux")]
+pub(super) fn open_proof_in_worker(
+    options: &RequestOptions,
+    cancel: &Cancel,
+    storage: &filament_exact::StorageBudget,
+) -> Result<(CommandLimits, command::OpenedProve), Box<CommandResult>> {
+    let caller = apply_command_limits(&options.limits, base_command_limits(Verb::Prove))
+        .map_err(|message| Box::new(CommandResult::input_refusal(Operation::Prove, message)))?;
+    let opened = command::OpenedProve::open(
+        &options.path,
+        RunLimits::default(),
+        &caller,
+        cancel,
+        storage,
+    )
+    .map_err(|failure| Box::new(CommandResult::document(failure.outcome_document())))?;
+    Ok((caller, opened))
+}
+
+#[cfg(target_os = "linux")]
 pub(super) fn prove_in_worker(
+    opened: command::OpenedProve,
+    caller: &CommandLimits,
     options: &RequestOptions,
     signals: &crate::signals::SignalContext,
     cancel: &Cancel,
     observe: &mut dyn FnMut(command::ProveAdmission<'_, '_>) -> bool,
 ) -> Result<Result<command::ProveResult, Box<command::RunError>>, Box<CommandResult>> {
-    let caller = apply_command_limits(&options.limits, base_command_limits(Verb::Prove))
-        .map_err(|message| Box::new(CommandResult::input_refusal(Operation::Prove, message)))?;
     let config = load_routed_provider_config(&options.providers, Operation::Prove)?;
     enter_with_providers(
         config,
@@ -790,18 +809,13 @@ pub(super) fn prove_in_worker(
         options.providers.memory_limit_requested(),
         signals,
         cancel,
-        |negotiation, engines, provider_options, cancel, _signals| {
-            command::prove_with_admission_observer(
-                &options.path,
-                RunLimits::default(),
-                &caller,
+        |negotiation, engines, provider_options, _cancel, _signals| {
+            opened.settle_with_admission_observer(
+                caller,
                 negotiation,
                 engines,
                 provider_options,
-                command::ProveRunControls {
-                    require_certified: options.require_certified.then_some(true),
-                    cancel,
-                },
+                options.require_certified.then_some(true),
                 observe,
             )
         },

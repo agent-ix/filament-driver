@@ -31,6 +31,8 @@ enum Phase {
     Terminal = 3,
     Bootstrap = 4,
     EarlyRefusal = 5,
+    Custody = 6,
+    CustodyAccepted = 7,
 }
 
 impl Phase {
@@ -41,6 +43,8 @@ impl Phase {
             Self::Terminal,
             Self::Bootstrap,
             Self::EarlyRefusal,
+            Self::Custody,
+            Self::CustodyAccepted,
         ]
         .into_iter()
         .find(|phase| *phase as u8 == value)
@@ -61,6 +65,7 @@ pub(crate) struct ChannelLimits<'a> {
     pub(crate) first_stop: &'a dyn Fn() -> Option<&'a StopRecord>,
     pub(crate) storage: &'a StorageBudget,
     pub(crate) bootstrap_bytes: usize,
+    pub(crate) custody_bytes: usize,
     pub(crate) admission_bytes: usize,
     /// The maximum size of either kind of worker outcome.
     pub(crate) terminal_bytes: usize,
@@ -86,6 +91,8 @@ pub(crate) enum ChannelError<'a> {
     Allocation,
     #[error("the supervisor refused the admitted proof inventory")]
     AdmissionRefused,
+    #[error("the supervisor refused custody of the original proof request")]
+    CustodyRefused,
     #[error("the supervisor could not issue an admission authorization")]
     Authorization,
     #[error(transparent)]
@@ -158,33 +165,57 @@ impl<'a> Supervisor<'a> {
         accept_admission: impl FnOnce(&[u8]) -> Option<Inventory>,
         issue_authorization: impl FnOnce() -> io::Result<Authorization>,
     ) -> Result<WorkerAdmission<'a, Inventory>, ChannelError<'a>> {
-        self.receive_owned(
-            bootstrap,
+        let mut channel = self.0;
+        channel.send(Phase::Bootstrap, UNAUTHORIZED, bootstrap)?;
+        Self::receive_admission(
+            channel,
             |packet| accept_admission(packet.bytes()),
             issue_authorization,
         )
     }
 
+    /// Accept the bounded input the worker acquired before authorizing
+    /// dependent reads, provider startup, or native proof admission.
     pub(crate) fn receive_owned<Inventory>(
         self,
         bootstrap: &[u8],
-        accept_admission: impl FnOnce(Packet) -> Option<Inventory>,
+        accept_custody: impl FnOnce(&[u8]) -> Option<u64>,
+        accept_admission: impl FnOnce(Packet, Packet) -> Option<Inventory>,
         issue_authorization: impl FnOnce() -> io::Result<Authorization>,
     ) -> Result<WorkerAdmission<'a, Inventory>, ChannelError<'a>> {
         let mut channel = self.0;
         channel.send(Phase::Bootstrap, UNAUTHORIZED, bootstrap)?;
         let header = channel.receive_header()?;
+        let custody = match header.phase {
+            Phase::Custody => channel.receive_payload(header, Some(UNAUTHORIZED))?.0,
+            Phase::EarlyRefusal => return Self::receive_early(channel, header),
+            _ => return Err(ChannelError::Frame),
+        };
+        let deadline = accept_custody(custody.bytes());
+        channel.remaining()?;
+        let deadline = deadline.ok_or(ChannelError::CustodyRefused)?;
+        channel.send(
+            Phase::CustodyAccepted,
+            UNAUTHORIZED,
+            &deadline.to_be_bytes(),
+        )?;
+        Self::receive_admission(
+            channel,
+            |packet| accept_admission(custody, packet),
+            issue_authorization,
+        )
+    }
+
+    fn receive_admission<Inventory>(
+        mut channel: Channel<'a>,
+        accept_admission: impl FnOnce(Packet) -> Option<Inventory>,
+        issue_authorization: impl FnOnce() -> io::Result<Authorization>,
+    ) -> Result<WorkerAdmission<'a, Inventory>, ChannelError<'a>> {
+        let header = channel.receive_header()?;
         let admission = match header.phase {
-            Phase::EarlyRefusal => {
-                let (refusal, _) = channel.receive_payload(header, Some(UNAUTHORIZED))?;
-                channel.require_eof()?;
-                channel.remaining()?;
-                return Ok(WorkerAdmission::EarlyRefusal(refusal));
-            }
+            Phase::EarlyRefusal => return Self::receive_early(channel, header),
             Phase::Admission => channel.receive_payload(header, Some(UNAUTHORIZED))?.0,
-            Phase::Bootstrap | Phase::Acknowledged | Phase::Terminal => {
-                return Err(ChannelError::Frame);
-            }
+            _ => return Err(ChannelError::Frame),
         };
         channel.remaining()?;
         let inventory = accept_admission(admission);
@@ -203,6 +234,16 @@ impl<'a> Supervisor<'a> {
             authorization,
             inventory,
         }))
+    }
+
+    fn receive_early<Inventory>(
+        mut channel: Channel<'a>,
+        header: FrameHeader,
+    ) -> Result<WorkerAdmission<'a, Inventory>, ChannelError<'a>> {
+        let (refusal, _) = channel.receive_payload(header, Some(UNAUTHORIZED))?;
+        channel.require_eof()?;
+        channel.remaining()?;
+        Ok(WorkerAdmission::EarlyRefusal(refusal))
     }
 }
 
@@ -252,6 +293,17 @@ impl<'a> Worker<'a> {
 impl<'a> BootstrappedWorker<'a> {
     pub(crate) fn bootstrap(&self) -> &[u8] {
         self.bootstrap.bytes()
+    }
+
+    /// Deliver the retained request and wait for the supervisor's effective
+    /// absolute deadline before taking any action selected by those bytes.
+    pub(crate) fn announce_request(&mut self, request: &[u8]) -> Result<u64, ChannelError<'a>> {
+        self.channel.send(Phase::Custody, UNAUTHORIZED, request)?;
+        let (packet, _) = self
+            .channel
+            .receive(Phase::CustodyAccepted, Some(UNAUTHORIZED))?;
+        let bytes = packet.bytes().try_into().map_err(|_| ChannelError::Frame)?;
+        Ok(u64::from_be_bytes(bytes))
     }
 
     /// Replace the fixed bootstrap allowance with the admitted run controls.
@@ -347,6 +399,8 @@ impl<'a> Channel<'a> {
     fn limit(&self, phase: Phase) -> usize {
         match phase {
             Phase::Bootstrap => self.limits.bootstrap_bytes,
+            Phase::Custody => self.limits.custody_bytes,
+            Phase::CustodyAccepted => 8,
             Phase::Admission => self.limits.admission_bytes,
             Phase::Acknowledged => 0,
             Phase::Terminal | Phase::EarlyRefusal => self.limits.terminal_bytes,
