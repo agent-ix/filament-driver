@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 crossbeam-channel = "=0.5.17"
-filament-exact = { version = "0.3.1", git = "https://github.com/agent-ix/filament-exact", rev = "3591332f5a2b053d5194cb1f9d03aab26348a895" }
+filament-exact = { version = "0.3.1", git = "https://github.com/agent-ix/filament-exact", rev = "bf26df21553b4d750f670a63c461935fb949162e" }
 filament-spec-language = { git = "https://github.com/agent-ix/filament-spec-language", rev = "982031707a55494814bf11939cfe45b8760cd714" }
 fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", rev = "982031707a55494814bf11939cfe45b8760cd714" }
 fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", rev = "982031707a55494814bf11939cfe45b8760cd714" }
@@ -25,7 +25,7 @@ thiserror = "=2.0.20"
 weavatrix-lsp-wire = "=0.2.0"
 
 [dev-dependencies]
-filament-exact = { version = "0.3.1", git = "https://github.com/agent-ix/filament-exact", rev = "3591332f5a2b053d5194cb1f9d03aab26348a895", features = ["test-support"] }
+filament-exact = { version = "0.3.1", git = "https://github.com/agent-ix/filament-exact", rev = "bf26df21553b4d750f670a63c461935fb949162e", features = ["test-support"] }
 tempfile = "=3.27.0"
 url = "=2.5.9"
 

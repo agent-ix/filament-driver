@@ -57,7 +57,7 @@ path = "src/lib.rs"
 # selected commits.
 [dependencies]
 # Shared diagnostic types are owned by FSV, not re-exported by FSL.
-filament-semantic-value = { version = "0.1.6", git = "https://github.com/agent-ix/filament-semantic-value", rev = "bcb4cde772b62cc09268a3bfc83d16688112bd90" }
+filament-semantic-value = { version = "0.1.6", git = "https://github.com/agent-ix/filament-semantic-value", rev = "f2501972f39624969eca076385c8642df8ddaeef" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", rev = "982031707a55494814bf11939cfe45b8760cd714" }
 fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", rev = "982031707a55494814bf11939cfe45b8760cd714" }
@@ -79,15 +79,15 @@ fsl-semantics-model = { git = "https://github.com/agent-ix/filament-spec-languag
 fsl-semantics-value = { git = "https://github.com/agent-ix/filament-spec-language", rev = "982031707a55494814bf11939cfe45b8760cd714" }
 fsl-model-intake = { version = "0.1.0", git = "https://github.com/agent-ix/filament-spec-language", rev = "982031707a55494814bf11939cfe45b8760cd714" }
 filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "d5733de4473c3ee383d0df67a80b560fc01c4487" }
-filament-contract-model = { version = "0.1.3", git = "https://github.com/agent-ix/filament-contract-ir", rev = "3575b7fd49c831d7a8a24082f19476bc1f4c74bc" }
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "546d041f75219ef155d76916db2f0523a85c7636" }
+filament-contract-model = { version = "0.1.3", git = "https://github.com/agent-ix/filament-contract-ir", rev = "3ca15a83bfd4fdc931a181164d36e4545fff3d7b" }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "7500ff6bf6d895db9608175683771b10e0688a0f" }
 filament-contract-runtime = { version = "0.1.2", git = "https://github.com/agent-ix/filament-contract-runtime", rev = "d286def6a5d990e8751d9d976546513c3c5dbb94", default-features = false, features = ["exact"] }
 # The observation owner issues the progress view in the preparation request.
 filament-observation = { version = "0.1.2", git = "https://github.com/agent-ix/filament-observation", rev = "349d13d4e3be360a7d13b13bef940dce3e681810" }
 # FSpec FR-331's linked manifest snapshot is canonicalized at registry admission.
 filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", tag = "filament-canonical-v0.3.3", features = ["serde_json"] }
 # FSL's caller-owned cancellation handle is a public driver API type.
-filament-exact = { version = "0.3.1", git = "https://github.com/agent-ix/filament-exact", rev = "3591332f5a2b053d5194cb1f9d03aab26348a895" }
+filament-exact = { version = "0.3.1", git = "https://github.com/agent-ix/filament-exact", rev = "bf26df21553b4d750f670a63c461935fb949162e" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 thiserror = "=2.0.20"
@@ -103,12 +103,12 @@ xtask = { git = "https://github.com/agent-ix/filament-spec-language", rev = "982
 fsl-qualification = { git = "https://github.com/agent-ix/filament-spec-language", rev = "982031707a55494814bf11939cfe45b8760cd714", features = ["test-support"] }
 fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", rev = "982031707a55494814bf11939cfe45b8760cd714" }
 filament-spec-language = { git = "https://github.com/agent-ix/filament-spec-language", rev = "982031707a55494814bf11939cfe45b8760cd714" }
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "546d041f75219ef155d76916db2f0523a85c7636" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "7500ff6bf6d895db9608175683771b10e0688a0f" }
 tempfile = "=3.27.0"
 # FR-020-AC-14: `PathGuard::new` and `RequirementRecord::with_path_condition`.
 fsl-semantics-check = { git = "https://github.com/agent-ix/filament-spec-language", rev = "982031707a55494814bf11939cfe45b8760cd714", features = ["test-support"] }
 # Deterministic cancellation-poll observers are used only by lifecycle tests.
-filament-exact = { version = "0.3.1", git = "https://github.com/agent-ix/filament-exact", rev = "3591332f5a2b053d5194cb1f9d03aab26348a895", features = ["test-support"] }
+filament-exact = { version = "0.3.1", git = "https://github.com/agent-ix/filament-exact", rev = "bf26df21553b4d750f670a63c461935fb949162e", features = ["test-support"] }
 # The filament-examples gate needs the fetched suite; `make examples-check` runs it.
 [[test]]
 name = "examples_gate"
