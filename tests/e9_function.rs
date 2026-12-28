@@ -7,13 +7,15 @@ use std::time::Duration;
 use filament_contract_codegen::replay::function::{
     FunctionSourceObservation, LockedSource, ReplayClocks, ReplayInputs, ReplayPackage,
 };
-use filament_contract_codegen::{parse_assertion_playback, WitnessDecodeLimits};
 use filament_contract_codegen::{
     HarnessSymbol, KaniObligationHarness, KaniObligationIdentity, ModuleSymbol, ObligationKind,
     ProofCeilings,
 };
+use filament_contract_codegen::{WitnessDecodeLimits, parse_assertion_playback};
 use filament_contract_model::{ClauseId, ClauseRef, RequirementRef, SourceSpan};
-use filament_driver::{replay_function_e9, ReplayE9Result};
+use filament_driver::{
+    FunctionReplayIntakeError, ReplayE9Result, replay_falsified_function_e9, replay_function_e9,
+};
 use filament_exact::{CancelCause, ValueLimits};
 use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
@@ -70,7 +72,9 @@ fn harness(identity: &KaniObligationIdentity) -> KaniObligationHarness {
 }
 
 fn prepared_function() -> (
-    filament_contract_codegen::replay::e9::FunctionReplayRequest,
+    ReplayPackage,
+    KaniObligationHarness,
+    String,
     units::RequestOwner,
 ) {
     let invocation = InvocationDocumentRef {
@@ -146,28 +150,27 @@ fn prepared_function() -> (
          /// Check for `assertion`: \"false\"\n\
          #[test]\nfn kani_concrete_playback_run_0() {{\n\
              let concrete_vals: Vec<Vec<u8>> = vec![];\n\
-             kani::concrete_playback_run(concrete_vals, check);\n}}\n",
+             kani::concrete_playback_run(concrete_vals, {});\n}}\n",
         identity.module_symbol.as_str(),
+        identity.harness_symbol.as_str(),
         identity.harness_symbol.as_str()
     );
-    let playback = parse_assertion_playback(
-        &transcript,
-        identity.harness_symbol.as_str(),
-        identity.module_symbol.as_str(),
-        16_384,
-        16,
-    )
-    .unwrap();
-    let request = package
-        .prepare_counterexample(&harness(&identity), &playback)
-        .unwrap();
-    (request, owner)
+    (package, harness(&identity), transcript, owner)
 }
 
 #[trace("FR-009-AC-31", "TC-016")]
 #[test]
 fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
-    let (request, owner) = prepared_function();
+    let (package, harness, transcript, owner) = prepared_function();
+    let playback = parse_assertion_playback(
+        &transcript,
+        harness.identity.harness_symbol.as_str(),
+        harness.identity.module_symbol.as_str(),
+        16_384,
+        16,
+    )
+    .unwrap();
+    let request = package.prepare_counterexample(&harness, &playback).unwrap();
     owner.cancel.cancel(CancelCause::Requested);
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 1_000_000,
@@ -183,10 +186,71 @@ fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 1_000_000,
     });
-    let (request, _owner) = prepared_function();
-    let result = replay_function_e9(request, &mut output);
+    let (package, harness, transcript, _owner) = prepared_function();
+    let result = replay_falsified_function_e9(
+        &filament_contract_codegen::KaniRunOutcome::Falsified {
+            counterexample: transcript,
+        },
+        &harness.rust.path,
+        &harness,
+        &package,
+        WitnessDecodeLimits {
+            bytes: 16_384,
+            values: 16,
+        },
+        WitnessDecodeLimits {
+            bytes: 16_384,
+            values: 16,
+        },
+        &mut output,
+    );
     assert!(
         matches!(result, Ok(ReplayE9Result::Function(_))),
         "{result:?}"
     );
+}
+
+#[trace("FR-009-AC-31", "TC-016")]
+#[test]
+fn function_intake_rejects_trailing_transcript_data_and_applies_both_bounds() {
+    let (package, harness, transcript, _owner) = prepared_function();
+    let limits = WitnessDecodeLimits {
+        bytes: 16_384,
+        values: 16,
+    };
+    let mut output = OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes: 1_000_000,
+    });
+
+    for (mutated, requested, run) in [
+        (
+            format!("{transcript}unexpected trailing data"),
+            limits,
+            limits,
+        ),
+        (
+            transcript.clone(),
+            WitnessDecodeLimits {
+                bytes: transcript.len() - 1,
+                values: 16,
+            },
+            limits,
+        ),
+    ] {
+        let result = replay_falsified_function_e9(
+            &filament_contract_codegen::KaniRunOutcome::Falsified {
+                counterexample: mutated,
+            },
+            &harness.rust.path,
+            &harness,
+            &package,
+            requested,
+            run,
+            &mut output,
+        );
+        assert!(matches!(
+            result,
+            Err(FunctionReplayIntakeError::Playback(_))
+        ));
+    }
 }
