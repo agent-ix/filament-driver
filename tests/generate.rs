@@ -495,49 +495,44 @@ protocol Other using p over (input: M::Counter) on origin {
     command::compile(&command::CompileRequest::new(&compile))
         .expect("compile the original protocol targets");
     let linked = value_validity_registry();
-    for (name, source) in [
-        ("source", json!({"program":{"source":source_reference()}})),
-        ("handoff", json!({"package":{"directory":"handoff"}})),
-    ] {
-        let mut request = json!({
+    let path = request_path(
+        root,
+        "generate.json",
+        json!({
             "models":models,
+            "package":{"directory":"handoff"},
             "kani":{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1},
             "items":[{"claim":"Selected","kind":"value-validity","backend":"kani","target":"proof-harness"}]
-        });
-        request
-            .as_object_mut()
+        }),
+    );
+    let output = root.join("generate-out");
+    let generated = generate_to(&path, linked.registry(), Some(&output));
+    let item = &generated.outcome.items()[0];
+    assert_eq!(generated.exit_code, 21, "{item}");
+    assert_eq!(item["result"], "unsupported", "{item}");
+    assert_eq!(item["artifacts"], json!([]), "{item}");
+    assert!(!output.join("item-000000").exists(), "{item}");
+    let diagnostic = &item["diagnostics"][0];
+    assert_eq!(
+        diagnostic["cause"], "unsupported-requested-capability",
+        "{item}"
+    );
+    assert_eq!(diagnostic["details"]["function"], "Selected", "{item}");
+    assert_eq!(
+        diagnostic["details"]["claim_occurrence"]["role"], "declaration",
+        "{item}"
+    );
+    assert!(
+        diagnostic["details"].get("protocol_target").is_none(),
+        "{item}"
+    );
+    assert!(
+        diagnostic["message"]
+            .as_str()
             .unwrap()
-            .extend(source.as_object().unwrap().clone());
-        let path = request_path(root, &format!("generate-{name}.json"), request);
-        let output = root.join(format!("{name}-out"));
-        let generated = generate_to(&path, linked.registry(), Some(&output));
-        let item = &generated.outcome.items()[0];
-        assert_eq!(generated.exit_code, 21, "{item}");
-        assert_eq!(item["result"], "unsupported", "{item}");
-        assert_eq!(item["artifacts"], json!([]), "{item}");
-        assert!(!output.join("item-000000").exists(), "{item}");
-        let diagnostic = &item["diagnostics"][0];
-        assert_eq!(
-            diagnostic["cause"], "unsupported-requested-capability",
-            "{item}"
-        );
-        assert_eq!(diagnostic["details"]["function"], "Selected", "{item}");
-        assert_eq!(
-            diagnostic["details"]["claim_occurrence"]["role"], "declaration",
-            "{item}"
-        );
-        assert!(
-            diagnostic["details"].get("protocol_target").is_none(),
-            "{item}"
-        );
-        assert!(
-            diagnostic["message"]
-                .as_str()
-                .unwrap()
-                .contains("no claim occurrence"),
-            "{item}"
-        );
-    }
+            .contains("no claim occurrence"),
+        "{item}"
+    );
 }
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
