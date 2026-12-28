@@ -4,6 +4,7 @@
 use std::num::NonZeroU64;
 
 use filament_exact::{Needed, PhysicalStop, Stop, StorageClass};
+use fsl_analyze::analyze::document::prove_recovery::ProofProjectionLimit;
 use fsl_command::command::{
     NativeProofTerminal, NativeTerminalCommitment, RecoveryCommitment, RecoveryLimits,
     RecoveryRefusal, RunLimits,
@@ -180,6 +181,7 @@ impl<'a> Admission<'a> {
 pub(crate) enum TerminalFailure {
     UnsupportedEvidence,
     ProjectionLimit,
+    ChargedProjection(ProofProjectionLimit),
     WorkspaceLimit { bound: u64, requested: WireNeeded },
 }
 
@@ -274,7 +276,7 @@ fn split_segment(bytes: &[u8], ceiling: usize) -> Option<(&[u8], &[u8])> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Bootstrap, BOOTSTRAP_BYTES};
+    use super::{Bootstrap, ProofProjectionLimit, Terminal, TerminalFailure, BOOTSTRAP_BYTES};
     use ix_trace_rs::trace;
     use std::num::NonZeroU64;
 
@@ -296,5 +298,34 @@ mod tests {
             br#"{"deadline_nanos":12000000001000001,"confirmed_hard_cap":4096}"#,
         )
         .is_err());
+    }
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-12")]
+    fn charged_projection_terminal_has_a_closed_measured_payload() {
+        let bytes =
+            b"\x02{\"ChargedProjection\":{\"ReplayBytes\":{\"bound\":4096,\"needed\":4097}}}";
+        assert!(matches!(
+            Terminal::decode(bytes),
+            Some(Terminal::Failed(TerminalFailure::ChargedProjection(
+                ProofProjectionLimit::ReplayBytes {
+                    bound: 4096,
+                    needed: 4097
+                }
+            )))
+        ));
+        let nodes = b"\x02{\"ChargedProjection\":{\"ProjectedNodes\":{\"bound\":64,\"consumed\":60,\"requested\":5}}}";
+        assert!(matches!(
+            Terminal::decode(nodes),
+            Some(Terminal::Failed(TerminalFailure::ChargedProjection(
+                ProofProjectionLimit::ProjectedNodes {
+                    bound: 64,
+                    consumed: 60,
+                    requested: 5
+                }
+            )))
+        ));
+        let extra = b"\x02{\"ChargedProjection\":{\"ReplayBytes\":{\"bound\":4096,\"needed\":4097,\"setting\":\"storage.workspace_bytes\"}}}";
+        assert!(Terminal::decode(extra).is_none());
     }
 }

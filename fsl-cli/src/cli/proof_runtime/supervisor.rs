@@ -260,7 +260,21 @@ fn receive(
                 .acknowledge(|_| Ok::<_, std::convert::Infallible>(()))
                 .ok()?;
             let terminal = match terminal {
-                Ok(packet) => Some(packet),
+                Ok(packet) => match Terminal::decode(packet.bytes()) {
+                    Some(Terminal::Failed(TerminalFailure::ChargedProjection(limit))) => {
+                        // The transport has checked the exact ACK token and EOF.
+                        // Record the original stop while the worker is tearing down.
+                        match receipt.projection_stop(limit) {
+                            Ok(stop) => {
+                                budget.stop(stop);
+                            }
+                            Err(_) if budget.stopped().is_none() => abort.request(),
+                            Err(_) => {}
+                        }
+                        None
+                    }
+                    _ => Some(packet),
+                },
                 Err(error) => {
                     record_channel_stop(error, budget);
                     if budget.stopped().is_none() {
@@ -326,8 +340,9 @@ fn publish(
                         outcome,
                         render,
                     } => {
+                        let receipt = acknowledged.as_ref()?;
                         let verification = verify_native_prove_terminal(
-                            acknowledged.as_ref()?,
+                            receipt,
                             outcome,
                             render,
                             commitment,
@@ -336,6 +351,10 @@ fn publish(
                         );
                         let verified = match verification {
                             Err(RecoveryRefusal::Limit) => return Some(projection_limit()),
+                            Err(RecoveryRefusal::ChargedProjection(limit)) => {
+                                budget.stop(receipt.projection_stop(limit).ok()?);
+                                return None;
+                            }
                             Err(
                                 RecoveryRefusal::Unavailable
                                 | RecoveryRefusal::UnavailableProjection(_),
@@ -350,6 +369,8 @@ fn publish(
                         Some(unsupported_evidence())
                     }
                     Terminal::Failed(TerminalFailure::ProjectionLimit) => Some(projection_limit()),
+                    // receive settles the charge against its authenticated ACK.
+                    Terminal::Failed(TerminalFailure::ChargedProjection(_)) => None,
                     Terminal::Failed(failure @ TerminalFailure::WorkspaceLimit { .. }) => {
                         let cap = candidate
                             .root()
@@ -531,30 +552,35 @@ fn fault(message: impl Into<String>) -> CommandResult {
 
 fn stopped(stop: &StopRecord) -> CommandResult {
     use fsl_foundation::diagnostic::Stopped;
-    match stop.cause {
-        StopCause::Cancelled => CommandResult::document(OutcomeDocument::from_stopped(
+    let document = match stop.cause {
+        StopCause::Cancelled => OutcomeDocument::from_stopped(
             Operation::Prove,
             Stopped::Cancelled(CancelCause::Requested),
-        )),
-        StopCause::Deadline => CommandResult::document(OutcomeDocument::from_stopped(
+        ),
+        StopCause::Deadline => OutcomeDocument::from_stopped(
             Operation::Prove,
             Stopped::Cancelled(CancelCause::Deadline),
-        )),
+        ),
         _ => {
             let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
-            CommandResult::document(
-                OutcomeDocument::new(Operation::Prove, None, Category::Incomplete)
-                    .with_diagnostics(vec![
-                        fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::new(
-                            Some(cause),
-                            code.as_str(),
-                            None,
-                            "the original proof budget exhausted its workspace allocation",
-                        ),
-                    ]),
+            let message = if stop.cause == StopCause::StorageLimit {
+                "the original proof budget exhausted its workspace allocation"
+            } else {
+                "the original proof reached a configured resource limit"
+            };
+            OutcomeDocument::new(Operation::Prove, None, Category::Incomplete).with_diagnostics(
+                vec![
+                    fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        message,
+                    ),
+                ],
             )
         }
-    }
+    };
+    CommandResult::document(document.with_empty_lifecycle_members())
 }
 
 #[cfg(test)]
