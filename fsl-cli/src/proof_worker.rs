@@ -13,6 +13,8 @@ use filament_exact::{Cancel, CancelCause, Stop, StorageBudget, StorageLease};
 use fsl_foundation::stop_record::StopRecord;
 
 #[cfg(target_os = "linux")]
+pub(crate) mod proof_run;
+#[cfg(target_os = "linux")]
 pub(crate) mod stdio;
 
 const MAGIC: [u8; 4] = *b"FPW3";
@@ -239,17 +241,42 @@ impl<'a> BootstrappedWorker<'a> {
         self.bootstrap.bytes()
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn stream(&self) -> &UnixStream {
+        &self.channel.stream
+    }
+
+    /// Replace the fixed bootstrap allowance with the admitted run controls.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn bind<'run>(self, limits: ChannelLimits<'run>) -> BootstrappedWorker<'run> {
+        BootstrappedWorker {
+            channel: Channel {
+                stream: self.channel.stream,
+                run: self.channel.run,
+                limits,
+            },
+            bootstrap: self.bootstrap,
+        }
+    }
+
     /// Await the supervisor's acknowledgement before continuing native prove.
     pub(crate) fn admit(
         self,
         inventory: &[u8],
+    ) -> Result<AcknowledgedWorker<'a>, ChannelError<'a>> {
+        self.admit_parts(&[inventory])
+    }
+
+    pub(crate) fn admit_parts(
+        self,
+        inventory: &[&[u8]],
     ) -> Result<AcknowledgedWorker<'a>, ChannelError<'a>> {
         let Self {
             mut channel,
             bootstrap,
         } = self;
         drop(bootstrap);
-        channel.send(Phase::Admission, UNAUTHORIZED, inventory)?;
+        channel.send_parts(Phase::Admission, UNAUTHORIZED, inventory)?;
         let (_, authorization) = channel.receive(Phase::Acknowledged, None)?;
         channel.require_eof()?;
         channel.remaining()?;
@@ -262,20 +289,28 @@ impl<'a> BootstrappedWorker<'a> {
     /// Return the bytes of an FSL refusal when the request could not be opened
     /// or admitted. This path consumes the worker without an acknowledgement.
     pub(crate) fn refuse(self, refusal: &[u8]) -> Result<(), ChannelError<'a>> {
+        self.refuse_parts(&[refusal])
+    }
+
+    pub(crate) fn refuse_parts(self, refusal: &[&[u8]]) -> Result<(), ChannelError<'a>> {
         let Self {
             mut channel,
             bootstrap,
         } = self;
         drop(bootstrap);
-        channel.send_terminal(Phase::EarlyRefusal, UNAUTHORIZED, refusal)
+        channel.send_terminal_parts(Phase::EarlyRefusal, UNAUTHORIZED, refusal)
     }
 }
 
 impl<'a> AcknowledgedWorker<'a> {
     /// Send the one terminal outcome emitted by FSL, then close the write side.
     pub(crate) fn finish(self, terminal: &[u8]) -> Result<(), ChannelError<'a>> {
+        self.finish_parts(&[terminal])
+    }
+
+    pub(crate) fn finish_parts(self, terminal: &[&[u8]]) -> Result<(), ChannelError<'a>> {
         let mut channel = self.channel;
-        channel.send_terminal(Phase::Terminal, self.authorization, terminal)
+        channel.send_terminal_parts(Phase::Terminal, self.authorization, terminal)
     }
 }
 
@@ -313,23 +348,37 @@ impl<'a> Channel<'a> {
         authorization: Authorization,
         bytes: &[u8],
     ) -> Result<(), ChannelError<'a>> {
-        self.remaining()?;
-        if bytes.len() > self.limit(phase) {
-            return Err(ChannelError::TooLarge);
-        }
-        let length = u64::try_from(bytes.len()).map_err(|_| ChannelError::TooLarge)?;
-        self.write_all(&header(self.run, phase, authorization, length))?;
-        self.write_all(bytes)?;
-        Ok(())
+        self.send_parts(phase, authorization, &[bytes])
     }
 
-    fn send_terminal(
+    fn send_parts(
         &mut self,
         phase: Phase,
         authorization: Authorization,
-        bytes: &[u8],
+        parts: &[&[u8]],
     ) -> Result<(), ChannelError<'a>> {
-        self.send(phase, authorization, bytes)?;
+        self.remaining()?;
+        let length = parts.iter().try_fold(0_usize, |size, bytes| {
+            size.checked_add(bytes.len()).ok_or(ChannelError::TooLarge)
+        })?;
+        if length > self.limit(phase) {
+            return Err(ChannelError::TooLarge);
+        }
+        let length = u64::try_from(length).map_err(|_| ChannelError::TooLarge)?;
+        self.write_all(&header(self.run, phase, authorization, length))?;
+        for bytes in parts {
+            self.write_all(bytes)?;
+        }
+        Ok(())
+    }
+
+    fn send_terminal_parts(
+        &mut self,
+        phase: Phase,
+        authorization: Authorization,
+        parts: &[&[u8]],
+    ) -> Result<(), ChannelError<'a>> {
+        self.send_parts(phase, authorization, parts)?;
         self.stream.shutdown(Shutdown::Write)?;
         self.remaining()?;
         Ok(())

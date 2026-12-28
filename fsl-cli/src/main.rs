@@ -33,5 +33,9 @@ mod test_support;
 mod usage_error;
 
 fn main() -> std::process::ExitCode {
+    #[cfg(target_os = "linux")]
+    if let Some(exit) = cli::private_proof_entry() {
+        return exit;
+    }
     cli::entrypoint()
 }

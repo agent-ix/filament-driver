@@ -7,6 +7,11 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(target_os = "linux")]
+mod proof_runtime;
+#[cfg(target_os = "linux")]
+pub(super) use proof_runtime::private_proof_entry;
+
 use filament_driver::{
     build_linked_providers, ExecutionEngine, LimitOverrides, ProcessProvider,
     ProcessProviderLimits, ProcessProviderRequest, ProviderResults,
