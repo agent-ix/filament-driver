@@ -17,7 +17,6 @@ pub(crate) const ADMISSION_BYTES: usize = RECEIPT_BYTES + 2 * 1024 * 1024 + COMM
 pub(crate) const TERMINAL_BYTES: usize = RECEIPT_BYTES + COMMITMENT_BYTES + 8;
 pub(crate) const HOST_BYTES: NonZeroU64 = NonZeroU64::new(WORKSPACE_BYTES).unwrap();
 pub(crate) const OUTCOME_BYTES: u64 = RECEIPT_BYTES as u64;
-pub(crate) const WORKER_CAPTURE_BYTES: NonZeroU64 = NonZeroU64::new(2 * 1024 * 1024).unwrap();
 
 /// Control values picked by the original proof supervisor, after root readiness.
 #[derive(Deserialize, Serialize)]

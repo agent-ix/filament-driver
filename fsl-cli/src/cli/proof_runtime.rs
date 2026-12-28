@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Same-executable worker for native proof admission and settlement.
 
+mod supervisor;
+pub(super) use supervisor::supervise;
+
 use std::ffi::{OsStr, OsString};
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -11,13 +14,15 @@ use filament_exact::{Cancel, StorageBudget, StorageClass};
 use filament_process_runner::confined_phase::{
     ConfinedPhaseRunner, ConfinedWorkerChannel, RootWorkerDeadline,
 };
+use filament_process_runner::proof::PROOF_WALL_CLOCK;
 
 use super::{
-    options, outcome_document_bytes, CommandOutput, CommandResult, RequestOptions, Scan, Verb,
+    finalize, options, outcome_document_bytes, CommandOutput, CommandResult, OutputFormat,
+    RequestOptions, Scan, Verb,
 };
 use crate::proof_worker::proof_run::{
     recovery_limits, Bootstrap, EarlyRefusal, Exchange, ADMISSION_BYTES, BOOTSTRAP_BYTES, ENTRY,
-    OUTCOME_BYTES, TERMINAL_BYTES, WORKER_CAPTURE_BYTES,
+    OUTCOME_BYTES, TERMINAL_BYTES,
 };
 use crate::proof_worker::{stdio, ChannelLimits, Worker};
 
@@ -51,7 +56,7 @@ fn worker(run: [u8; 32], args: Vec<OsString>) -> Option<()> {
         stream.try_clone().ok()?,
         run,
         ChannelLimits {
-            deadline: Instant::now() + Duration::from_secs(5),
+            deadline: Instant::now() + PROOF_WALL_CLOCK,
             cancel: &bootstrap_cancel,
             first_stop: &|| None,
             storage: &bootstrap_storage,
@@ -69,17 +74,17 @@ fn worker(run: [u8; 32], args: Vec<OsString>) -> Option<()> {
         trusted,
         absolute,
         &signal_cancel,
-        WORKER_CAPTURE_BYTES,
+        bootstrap.memory_bytes,
     )
     .ok()?;
     let cancel = phase_runner.cancel();
     let recovery = recovery_limits(bootstrap.memory_bytes.get());
-    let storage = StorageBudget::new(StorageClass::Workspace, recovery.workspace_bytes);
+    let storage = phase_runner.memory();
     let worker = worker.bind(ChannelLimits {
         deadline: phase_runner.deadline(),
         cancel,
         first_stop: &|| None,
-        storage: &storage,
+        storage,
         bootstrap_bytes: BOOTSTRAP_BYTES,
         admission_bytes: ADMISSION_BYTES,
         terminal_bytes: TERMINAL_BYTES,
@@ -125,6 +130,7 @@ fn send_early(exchange: Exchange<'_>, result: CommandResult) -> Option<()> {
             ))
             .ok();
     }
+    let result = finalize(result, Verb::Prove, OutputFormat::Json);
     let bytes = outcome_document_bytes(result.document.as_ref()?).ok()?;
     exchange
         .send_early(EarlyRefusal::NativeOutcome(&bytes))

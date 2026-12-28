@@ -1385,55 +1385,26 @@ fn analyze_flow_report_file(options: &RequestOptions, format: OutputFormat) -> C
     "FSpec-FR-833-AC-16",
     "FR-865-AC-27"
 )]
-pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandResult {
+pub(super) fn prove(
+    options: &RequestOptions,
+    format: OutputFormat,
+    raw_arguments: &[OsString],
+) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Prove)) {
         Ok(limits) => limits,
         Err(message) => return CommandResult::input_refusal(Operation::Prove, message),
     };
-    let config = match load_routed_provider_config(&options.providers, Operation::Prove) {
-        Ok(config) => config,
-        Err(refusal) => return *refusal,
-    };
-    let path = options.path.clone();
-    let require_certified = options.require_certified.then_some(true);
-    let ran = with_started_providers(
-        config,
-        &options.providers,
-        true,
-        move |negotiation, engines, provider_options, cancel, _signals| {
-            command::prove_with_providers_and_limits_and_certification(
-                &path,
-                RunLimits::default(),
-                &caller,
-                negotiation,
-                engines,
-                provider_options,
-                command::ProveRunControls {
-                    require_certified,
-                    cancel,
-                },
-            )
-        },
-    );
-    let written = match ran {
-        Ok(Ok(written)) => written,
-        Ok(Err(failure)) => return failure.into_result(Operation::Prove),
-        Err(error) => {
-            return CommandResult::failure(
-                Category::InternalFailure,
-                format!("could not initialize process signal handling: {error}"),
-            );
-        }
-    };
-    match written {
-        Ok(result) => lifecycle_result(
-            result.outcome.as_json(),
-            result.exit_code,
-            format,
-            "prove",
-            &result.sources,
-        ),
-        Err(error) => CommandResult::document(error.outcome_document()),
+    #[cfg(target_os = "linux")]
+    {
+        super::proof_runtime::supervise(&caller, &options.providers, format, raw_arguments)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (caller, format, raw_arguments);
+        CommandResult::failure(
+            Category::Unsupported,
+            "containment-unavailable: native prove requires a verified proof process boundary",
+        )
     }
 }
 

@@ -1740,7 +1740,7 @@ fn dispatch(verb: Verb, format: OutputFormat, raw_arguments: &[OsString]) -> Com
         Verb::Analyze | Verb::Prove | Verb::Replay => {
             match RequestOptions::from_scanned(verb, &scanned) {
                 Ok(options) if verb == Verb::Analyze => analyze(&options, format),
-                Ok(options) if verb == Verb::Prove => prove(&options, format),
+                Ok(options) if verb == Verb::Prove => prove(&options, format, raw_arguments),
                 Ok(options) => replay(&options, format),
                 Err(error) => option_refusal(operation, &error),
             }
@@ -2283,10 +2283,25 @@ fn emit_result_with(
 fn emit_result_with_hook(
     result: &CommandResult,
     format: OutputFormat,
-    mut write_primary: impl FnMut(&[u8]) -> io::Result<()>,
+    write_primary: impl FnMut(&[u8]) -> io::Result<()>,
     mut before_publication_poll: impl FnMut(),
 ) -> Category {
+    emit_result_with_replacement(result, format, write_primary, || {
+        before_publication_poll();
+        None
+    })
+}
+
+fn emit_result_with_replacement(
+    result: &CommandResult,
+    format: OutputFormat,
+    mut write_primary: impl FnMut(&[u8]) -> io::Result<()>,
+    mut replacement: impl FnMut() -> Option<CommandResult>,
+) -> Category {
     if result.output == CommandOutput::ConfigurationPreflight {
+        if let Some(replacement) = replacement() {
+            return emit_result_with(&replacement, format, write_primary);
+        }
         let mut stderr = io::stderr().lock();
         let _ = write_result_diagnostics(result, format, &mut stderr);
         return result.category;
@@ -2336,7 +2351,9 @@ fn emit_result_with_hook(
             .map(|text| text.as_bytes().to_vec())
     };
     let mut category = result.category;
-    before_publication_poll();
+    if let Some(replacement) = replacement() {
+        return emit_result_with(&replacement, format, write_primary);
+    }
     if let Some(expired) = publication_expiration(result, format) {
         return emit_result_with(&expired, format, write_primary);
     }

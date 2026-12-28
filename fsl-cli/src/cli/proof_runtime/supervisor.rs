@@ -1,0 +1,460 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The original proof owner and the only native proof publication path.
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, Read};
+use std::num::{NonZeroU64, NonZeroUsize};
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use filament_exact::{CancelCause, StorageBudget, StorageClass};
+use filament_process_runner::owners::LaunchOwners;
+use filament_process_runner::proof::{ProofBudget, ProofCeilings};
+use filament_process_runner::root_scope::{
+    RootScopeLaunchError, RootWorkerCandidate, RootWorkerConfinement,
+};
+use filament_process_runner::root_worker::{
+    RootWorkerActivation, RootWorkerCommand, RootWorkerPacketLease,
+};
+use filament_semantic_value::catalog::Category;
+use fsl_analyze::analyze::document::EvalContext;
+use fsl_command::command::{AcknowledgedRecovery, CommandLimits, RecoveryRequest};
+use fsl_foundation::stop_record::{StopCause, StopRecord};
+use fsl_replay::{Operation, OutcomeDocument, OutcomeDocumentRead};
+
+use super::super::{
+    analyze_text, emit_result_with_replacement, finalize, lifecycle_result_with, streams,
+    CommandOutput, CommandResult, OutputFormat, Verb,
+};
+use crate::proof_worker::proof_run::{
+    decode_terminal, recovery_limits, Admission, Bootstrap, EarlyRefusal, ADMISSION_BYTES,
+    BOOTSTRAP_BYTES, ENTRY, HOST_BYTES, OUTCOME_BYTES, TERMINAL_BYTES,
+};
+use crate::proof_worker::{ChannelLimits, Packet, Supervisor, WorkerAdmission};
+use crate::provider_config::ProviderArguments;
+
+const ROOT_LOG_BYTES: NonZeroUsize = NonZeroUsize::new(1024 * 1024).unwrap();
+// Leave rounded pages and runner capture scratch outside the worker ledger.
+const ROOT_WORKING_BYTES: u64 = 2 * 1024 * 1024;
+
+pub(in crate::cli) fn supervise(
+    caller: &CommandLimits,
+    providers: &ProviderArguments,
+    format: OutputFormat,
+    raw_arguments: &[OsString],
+) -> CommandResult {
+    let started = Instant::now();
+    let mut ceilings = ProofCeilings::default();
+    ceilings.wall_clock = ceilings
+        .wall_clock
+        .min(Duration::from_millis(caller.deadline_ms()));
+    if providers.given() {
+        ceilings.wall_clock = ceilings
+            .wall_clock
+            .min(Duration::from_millis(providers.limits.deadline_ms));
+    }
+    let provider_memory = providers
+        .memory_limit_requested()
+        .then_some(providers.limits.max_memory_bytes);
+    crate::signals::run_local(|signals| {
+        let cancel = crate::signals::execution_cancel(&signals);
+        let _session = signals.activate_reporting(cancel.as_ref().clone());
+        let budget = ProofBudget::new(started, ceilings, None, provider_memory, cancel.as_ref());
+        supervise_budget(&budget, format, raw_arguments)
+    })
+    .unwrap_or_else(|error| {
+        fault(format!(
+            "could not initialize proof signal handling: {error}"
+        ))
+    })
+}
+
+fn supervise_budget(
+    budget: &ProofBudget,
+    format: OutputFormat,
+    raw_arguments: &[OsString],
+) -> CommandResult {
+    let (candidate, received) = match launch(budget, raw_arguments) {
+        Ok(result) => result,
+        Err(result) => return result,
+    };
+    let root = candidate.root();
+    if !root.cleanup_confirmed() {
+        if let Some(stop) = candidate.first_stop() {
+            return stopped(stop);
+        }
+        return unavailable(root.confinement_diagnostic().as_ref());
+    }
+    if let Some(payload) = received {
+        let bounds = budget.scoped_bounds(fsl_replay_base::limits::default_value_limits());
+        let exec = fsl_replay_spine::route::route_ctx_with_owner(
+            &bounds,
+            payload.storage.clone(),
+            budget.cancel(),
+        );
+        return publish(
+            &candidate,
+            payload.response,
+            budget,
+            &exec,
+            &payload.storage,
+            format,
+        );
+    }
+    budget.stopped().map_or_else(
+        || unavailable(root.confinement_diagnostic().as_ref()),
+        stopped,
+    )
+}
+
+fn launch<'budget>(
+    budget: &'budget ProofBudget,
+    raw_arguments: &[OsString],
+) -> Result<(RootWorkerCandidate<'budget>, Option<Received>), CommandResult> {
+    let setup_failure = |error| {
+        budget
+            .stopped()
+            .map_or_else(|| unavailable(Some(&error)), stopped)
+    };
+    budget.poll().map_err(stopped)?;
+    let run = random_token().map_err(setup_failure)?;
+    let host_bytes = NonZeroU64::new((budget.memory().bound() / 4).min(HOST_BYTES.get()))
+        .ok_or_else(|| unavailable(None))?;
+    let worker_bytes = NonZeroU64::new(
+        budget
+            .memory()
+            .bound()
+            .saturating_sub(host_bytes.get() + ROOT_WORKING_BYTES),
+    )
+    .ok_or_else(|| unavailable(None))?;
+    let bootstrap = Bootstrap {
+        deadline_nanos: budget
+            .root_worker_deadline()
+            .map_err(setup_failure)?
+            .monotonic_nanos(),
+        memory_bytes: worker_bytes,
+    };
+    let bootstrap = serde_json::to_vec(&bootstrap).map_err(|error| {
+        fault(format!(
+            "could not encode the private proof controls: {error}"
+        ))
+    })?;
+    let (handoff, activation) = budget
+        .prepare_root_worker(host_bytes)
+        .map_err(|_| budget.stopped().map_or_else(|| unavailable(None), stopped))?;
+    let directory = std::env::current_dir().map_err(setup_failure)?;
+    let current_exe = std::env::current_exe().map_err(setup_failure)?;
+    let staging = tempfile::Builder::new()
+        .prefix("fsl-proof-")
+        .tempdir()
+        .map_err(setup_failure)?;
+    let confinement =
+        RootWorkerConfinement::prepare(&directory, &[], staging.path()).map_err(setup_failure)?;
+    let mut child = Command::new(current_exe);
+    child
+        .arg(ENTRY)
+        .arg(URL_SAFE_NO_PAD.encode(run))
+        .args(raw_arguments);
+    let (launched, received) = thread::scope(|scope| {
+        let transport = thread::Builder::new()
+            .name("fsl-proof-supervisor".to_owned())
+            .spawn_scoped(scope, || receive(activation, budget, run, &bootstrap));
+        let transport = match transport {
+            Ok(transport) => transport,
+            Err(error) => return (Err(RootScopeLaunchError::Launch(error)), None),
+        };
+        let launched = budget.launch_confined_root_worker_candidate(
+            RootWorkerCommand::for_private_stdio_entry(child),
+            &confinement,
+            ROOT_LOG_BYTES,
+            &LaunchOwners::real(),
+            handoff,
+        );
+        (launched, transport.join().ok().flatten())
+    });
+    if launched.as_ref().map_or(received.is_some(), |candidate| {
+        candidate.root().launch().started && !candidate.root().cleanup_confirmed()
+    }) {
+        // A granted worker may still hold the writable staging directory.
+        let _retained_path = staging.keep();
+    }
+    let launched = launched.map_err(|error| match error {
+        RootScopeLaunchError::Stopped(stop) => stopped(stop),
+        RootScopeLaunchError::Launch(error) => setup_failure(error),
+        RootScopeLaunchError::WorkerAborted => unavailable(None),
+    })?;
+    Ok((launched, received))
+}
+
+struct Received {
+    response: Response,
+    storage: StorageBudget,
+    _backing: RootWorkerPacketLease,
+}
+
+enum Response {
+    Early(Packet),
+    Acknowledged(AcknowledgedRecovery, Option<Packet>),
+}
+
+fn receive(
+    activation: RootWorkerActivation<'_>,
+    budget: &ProofBudget,
+    run: [u8; 32],
+    bootstrap: &[u8],
+) -> Option<Received> {
+    let abort = activation.abort_handle();
+    let (stream, headroom) = activation.wait().ok()?.into_parts();
+    let backing = headroom.reserve(headroom.bound()).ok()?;
+    let storage = StorageBudget::new(StorageClass::Workspace, headroom.bound());
+    let first_stop = || budget.stopped();
+    let bounds = budget.scoped_bounds(fsl_replay_base::limits::default_value_limits());
+    let exec =
+        fsl_replay_spine::route::route_ctx_with_owner(&bounds, storage.clone(), budget.cancel());
+    let supervisor = Supervisor::new(
+        stream,
+        run,
+        ChannelLimits {
+            deadline: budget.deadline(),
+            cancel: budget.cancel(),
+            first_stop: &first_stop,
+            storage: &storage,
+            bootstrap_bytes: BOOTSTRAP_BYTES,
+            admission_bytes: ADMISSION_BYTES,
+            terminal_bytes: TERMINAL_BYTES,
+        },
+    );
+    let recovery = recovery_limits(headroom.bound());
+    let transport = supervisor.receive_owned(
+        bootstrap,
+        |packet| {
+            let admission = Admission::decode(packet.bytes())?;
+            let request =
+                RecoveryRequest::from_retained(admission.request, run, recovery, &exec).ok()?;
+            request
+                .admit(admission.receipt, admission.commitment, recovery, &exec)
+                .ok()
+        },
+        random_token,
+    );
+    let response = match transport {
+        Ok(WorkerAdmission::EarlyRefusal(packet)) => Response::Early(packet),
+        Ok(WorkerAdmission::Acknowledged(ack)) => {
+            let (receipt, terminal) = ack.receive_terminal();
+            let receipt = receipt
+                .acknowledge(|_| Ok::<_, std::convert::Infallible>(()))
+                .ok()?;
+            if terminal.is_err() && budget.stopped().is_none() {
+                abort.request();
+            }
+            Response::Acknowledged(receipt, terminal.ok())
+        }
+        Err(_) => {
+            abort.request();
+            return None;
+        }
+    };
+    Some(Received {
+        response,
+        storage,
+        _backing: backing,
+    })
+}
+
+fn publish(
+    candidate: &RootWorkerCandidate<'_>,
+    response: Response,
+    budget: &ProofBudget,
+    exec: &EvalContext<'_>,
+    storage: &StorageBudget,
+    format: OutputFormat,
+) -> CommandResult {
+    let _projection = match storage.reserve(OUTCOME_BYTES.saturating_mul(2)) {
+        Ok(lease) => lease,
+        Err(denial) => {
+            if let Ok(stop) = StopRecord::from_kernel(denial, "storage.workspace_bytes") {
+                budget.stop(stop);
+            }
+            return budget.stopped().map_or_else(
+                || fault("proof publication reached its storage limit"),
+                stopped,
+            );
+        }
+    };
+    let mut acknowledged = None;
+    let mut recovered = None;
+    let primary = match response {
+        Response::Early(packet) => {
+            if let Some(stop) = budget.stopped() {
+                return stopped(stop);
+            }
+            if !completed_worker(candidate) {
+                return unavailable(candidate.root().confinement_diagnostic().as_ref());
+            }
+            early_result(packet.bytes(), format)
+        }
+        Response::Acknowledged(receipt, terminal) => {
+            acknowledged = Some(receipt);
+            terminal.and_then(|packet| {
+                if !completed_worker(candidate) || budget.stopped().is_some() {
+                    return None;
+                }
+                let (echo, bytes) = decode_terminal(packet.bytes())?;
+                let verified = acknowledged
+                    .as_ref()?
+                    .verify_worker(bytes, echo, exec)
+                    .ok()?;
+                render_outcome(verified.outcome(), format)
+            })
+        }
+    };
+    let primary = primary
+        .unwrap_or_else(|| fault("the private proof worker ended without a verified outcome"));
+    let primary = finalize(primary, Verb::Prove, format);
+    let category =
+        emit_result_with_replacement(&primary, format, streams::write_primary_stdout, || {
+            let stop = budget.stopped()?;
+            recovered = acknowledged
+                .take()
+                .and_then(|receipt| receipt.settle(stop.clone(), exec).ok());
+            let replacement = recovered
+                .as_ref()
+                .and_then(|result| render_outcome(result.outcome(), format))
+                .unwrap_or_else(|| stopped(stop));
+            Some(finalize(replacement, Verb::Prove, format))
+        });
+    CommandResult {
+        diagnostic: None,
+        streamed: true,
+        ..CommandResult::failure(category, "")
+    }
+}
+
+fn completed_worker(candidate: &RootWorkerCandidate<'_>) -> bool {
+    candidate.root().confinement_verified()
+        && candidate.root().raw_target_status() == Some(0)
+        && !candidate.worker_aborted()
+}
+
+fn early_result(bytes: &[u8], format: OutputFormat) -> Option<CommandResult> {
+    match EarlyRefusal::decode(bytes)? {
+        EarlyRefusal::ProviderConfiguration(reason) => Some(CommandResult {
+            output: CommandOutput::ConfigurationPreflight,
+            ..CommandResult::failure(Category::Refusal, reason)
+        }),
+        EarlyRefusal::NativeOutcome(bytes) => {
+            let outcome = fsl_replay::outcome::read_outcome_document(bytes).ok()?;
+            if outcome.operation() != Operation::Prove
+                || !outcome.items().is_empty()
+                || !outcome.artifacts().is_empty()
+                || outcome.result().is_some()
+                || !matches!(
+                    category_of(&outcome),
+                    Some(
+                        Category::Refusal
+                            | Category::Unsupported
+                            | Category::Incomplete
+                            | Category::InternalFailure
+                    )
+                )
+            {
+                return None;
+            }
+            render_outcome(&outcome, format)
+        }
+    }
+}
+
+fn render_outcome(outcome: &OutcomeDocumentRead, format: OutputFormat) -> Option<CommandResult> {
+    let category = category_of(outcome)?;
+    Some(lifecycle_result_with(
+        outcome.as_json(),
+        category.exit_code(),
+        format,
+        "prove",
+        |value, category| {
+            analyze_text(
+                value,
+                category,
+                &fsl_inspect::RenderSources::from_sources([]),
+            )
+        },
+    ))
+}
+
+fn category_of(outcome: &OutcomeDocumentRead) -> Option<Category> {
+    Category::ALL
+        .into_iter()
+        .find(|category| category.as_str() == outcome.category())
+}
+
+fn random_token() -> io::Result<[u8; 32]> {
+    let mut token = [0; 32];
+    File::open("/dev/urandom")?.read_exact(&mut token)?;
+    Ok(token)
+}
+
+fn unavailable(source: Option<&io::Error>) -> CommandResult {
+    let explanation = source.map_or_else(
+        || "could not confirm a confined proof worker and its teardown".to_owned(),
+        ToString::to_string,
+    );
+    CommandResult::failure(
+        Category::Unsupported,
+        format!("containment-unavailable: {explanation}"),
+    )
+}
+
+fn fault(message: impl Into<String>) -> CommandResult {
+    CommandResult::failure(Category::InternalFailure, message)
+}
+
+fn stopped(stop: &StopRecord) -> CommandResult {
+    use fsl_foundation::diagnostic::Stopped;
+    match stop.cause {
+        StopCause::Cancelled => CommandResult::document(OutcomeDocument::from_stopped(
+            Operation::Prove,
+            Stopped::Cancelled(CancelCause::Requested),
+        )),
+        StopCause::Deadline => CommandResult::document(OutcomeDocument::from_stopped(
+            Operation::Prove,
+            Stopped::Cancelled(CancelCause::Deadline),
+        )),
+        _ => CommandResult::document(
+            OutcomeDocument::new(Operation::Prove, None, Category::Incomplete).with_diagnostics(
+                vec![
+                    fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::new(
+                        Some("logical-budget"),
+                        "resource_exhausted",
+                        None,
+                        "the original proof budget exhausted its workspace allocation",
+                    ),
+                ],
+            ),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn early_proof_refusal_cannot_publish_a_proof_or_another_operation() {
+        for (operation, category, accepted) in [
+            (Operation::Prove, Category::Refusal, true),
+            (Operation::Prove, Category::Success, false),
+            (Operation::Analyze, Category::Refusal, false),
+        ] {
+            let document = OutcomeDocument::new(operation, None, category);
+            let outcome = fsl_command::outcome_format::outcome_document_bytes(&document).unwrap();
+            let mut early = vec![1];
+            early.extend(outcome);
+            assert_eq!(early_result(&early, OutputFormat::Json).is_some(), accepted);
+        }
+    }
+}

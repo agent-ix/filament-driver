@@ -151,10 +151,24 @@ impl<'a> Supervisor<'a> {
     /// Send the original controls as one bounded frame and await admission
     /// or an early refusal. The private launcher supplies a fresh,
     /// unpredictable OS token only after the inventory has been accepted.
+    #[cfg(test)]
     pub(crate) fn receive<Inventory>(
         self,
         bootstrap: &[u8],
         accept_admission: impl FnOnce(&[u8]) -> Option<Inventory>,
+        issue_authorization: impl FnOnce() -> io::Result<Authorization>,
+    ) -> Result<WorkerAdmission<'a, Inventory>, ChannelError<'a>> {
+        self.receive_owned(
+            bootstrap,
+            |packet| accept_admission(packet.bytes()),
+            issue_authorization,
+        )
+    }
+
+    pub(crate) fn receive_owned<Inventory>(
+        self,
+        bootstrap: &[u8],
+        accept_admission: impl FnOnce(Packet) -> Option<Inventory>,
         issue_authorization: impl FnOnce() -> io::Result<Authorization>,
     ) -> Result<WorkerAdmission<'a, Inventory>, ChannelError<'a>> {
         let mut channel = self.0;
@@ -173,10 +187,9 @@ impl<'a> Supervisor<'a> {
             }
         };
         channel.remaining()?;
-        let inventory = accept_admission(admission.bytes());
+        let inventory = accept_admission(admission);
         channel.remaining()?;
         let inventory = inventory.ok_or(ChannelError::AdmissionRefused)?;
-        drop(admission);
         let authorization = issue_authorization();
         channel.remaining()?;
         let authorization = authorization?;
@@ -260,6 +273,7 @@ impl<'a> BootstrappedWorker<'a> {
     }
 
     /// Await the supervisor's acknowledgement before continuing native prove.
+    #[cfg(test)]
     pub(crate) fn admit(
         self,
         inventory: &[u8],
@@ -288,6 +302,7 @@ impl<'a> BootstrappedWorker<'a> {
 
     /// Return the bytes of an FSL refusal when the request could not be opened
     /// or admitted. This path consumes the worker without an acknowledgement.
+    #[cfg(test)]
     pub(crate) fn refuse(self, refusal: &[u8]) -> Result<(), ChannelError<'a>> {
         self.refuse_parts(&[refusal])
     }
@@ -304,6 +319,7 @@ impl<'a> BootstrappedWorker<'a> {
 
 impl<'a> AcknowledgedWorker<'a> {
     /// Send the one terminal outcome emitted by FSL, then close the write side.
+    #[cfg(test)]
     pub(crate) fn finish(self, terminal: &[u8]) -> Result<(), ChannelError<'a>> {
         self.finish_parts(&[terminal])
     }
