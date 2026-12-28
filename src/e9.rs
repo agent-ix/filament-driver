@@ -1,21 +1,84 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Driver-owned execution of Codegen-prepared E-9 replay requests.
 
+use filament_contract_codegen::replay::CallerLimits;
 use filament_contract_codegen::replay::e9::{
     FrameReplayRequest, FunctionReplayRequest, ReplayE9Result, StateClauseReplayRequest,
 };
+use filament_contract_codegen::replay::function::{ReplayPackage, SpineReplayError};
 use filament_contract_codegen::replay::retained_frame::{
-    prepare_retained_frame, RetainedFrameReplayError, RetainedFrameReplayRequest,
+    RetainedFrameReplayError, RetainedFrameReplayRequest, prepare_retained_frame,
 };
 use filament_contract_codegen::replay::state_clause::{
     StateClauseReplayError, StateClauseReplayPreparation,
 };
-use filament_contract_codegen::replay::CallerLimits;
+use filament_contract_codegen::{
+    KaniObligationHarness, KaniRunOutcome, PlaybackRefusal, WitnessDecodeLimits,
+};
 use filament_exact::Cancel;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::{FrameReplayResult, ReplayRefusal, ReplayRequestWire};
 use fsl_replay_base::witness::{FrameCounterexample, WitnessPacket};
 use ix_trace_rs::implements;
+
+/// Why a retained falsification could not be admitted for function replay.
+#[derive(Debug)]
+pub enum FunctionReplayIntakeError {
+    /// The retained backend outcome did not contain a falsification.
+    NotFalsified,
+    /// The result belongs to a different generated harness than the supplied checked harness.
+    HarnessPathMismatch {
+        /// The selected generated harness artifact path.
+        expected: String,
+        /// The path recorded with this execution result.
+        actual: String,
+    },
+    /// The bounded playback reader refused the retained transcript.
+    Playback(PlaybackRefusal),
+    /// Codegen refused to bind the typed playback to the selected package and harness.
+    Preparation(SpineReplayError),
+    /// FSL refused the prepared replay request.
+    Replay(Box<ReplayRefusal>),
+}
+
+/// Parses one retained Kani falsification under caller and run bounds, binds it to the exact
+/// generated harness and selected package, then dispatches the resulting request to FSL.
+///
+/// The caller supplies the harness path recorded with the execution evidence. The typed
+/// `KaniObligationHarness` and `ReplayPackage` are retained from the same checked operation; Codegen
+/// rechecks their identity and its own decode limits before constructing the replay request.
+#[implements("FR-009-AC-31")]
+pub fn replay_falsified_function_e9(
+    outcome: &KaniRunOutcome,
+    recorded_harness_path: &str,
+    harness: &KaniObligationHarness,
+    package: &ReplayPackage,
+    requested_decode_limits: WitnessDecodeLimits,
+    run_decode_limits: WitnessDecodeLimits,
+    output_owner: &mut OutputAdmission,
+) -> Result<ReplayE9Result, FunctionReplayIntakeError> {
+    let KaniRunOutcome::Falsified { counterexample } = outcome else {
+        return Err(FunctionReplayIntakeError::NotFalsified);
+    };
+    if recorded_harness_path != harness.rust.path {
+        return Err(FunctionReplayIntakeError::HarnessPathMismatch {
+            expected: harness.rust.path.clone(),
+            actual: recorded_harness_path.to_owned(),
+        });
+    }
+    let playback = filament_contract_codegen::parse_assertion_playback(
+        counterexample,
+        harness.identity.harness_symbol.as_str(),
+        harness.identity.module_symbol.as_str(),
+        requested_decode_limits.bytes.min(run_decode_limits.bytes),
+        requested_decode_limits.values.min(run_decode_limits.values),
+    )
+    .map_err(FunctionReplayIntakeError::Playback)?;
+    let request = package
+        .prepare_counterexample(harness, &playback)
+        .map_err(FunctionReplayIntakeError::Preparation)?;
+    replay_function_e9(request, output_owner).map_err(FunctionReplayIntakeError::Replay)
+}
 
 /// Runs a Codegen-prepared function request through FSL's E-9 replay entrypoint.
 ///
