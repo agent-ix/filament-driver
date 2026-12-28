@@ -58,9 +58,6 @@ pub mod monitor;
 pub mod monitor_refusal;
 pub mod outcome;
 mod process_provider;
-#[cfg(unix)]
-#[allow(dead_code, reason = "The contained same-binary worker launcher does not yet expose its live endpoint.")]
-mod proof_worker;
 pub mod provider;
 pub mod qualification;
 mod refusal;

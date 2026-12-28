@@ -66,6 +66,9 @@ serde_path_to_error = "=0.1.20"
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 signal-hook = "=0.4.6"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "=1.1.6", features = ["net", "stdio"] }
+
 [dev-dependencies]
 sha2 = "0.10.9"
 fsl-test-provider = { path = "../fsl-test-provider" }

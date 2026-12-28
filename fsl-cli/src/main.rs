@@ -20,6 +20,12 @@ mod options;
 )]
 mod preparation;
 mod process_provider;
+#[cfg(unix)]
+#[allow(
+    dead_code,
+    reason = "The contained same-binary worker launcher does not yet expose its live endpoint."
+)]
+mod proof_worker;
 mod provider_config;
 mod signals;
 #[cfg(test)]

@@ -1596,6 +1596,7 @@ dependencies = [
  "jsonschema 0.55.1",
  "libc",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "serde_path_to_error",

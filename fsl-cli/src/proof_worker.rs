@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 use filament_exact::{Cancel, CancelCause, Stop, StorageBudget, StorageLease};
 use fsl_foundation::stop_record::StopRecord;
 
+#[cfg(target_os = "linux")]
+pub(crate) mod stdio;
+
 const MAGIC: [u8; 4] = *b"FPW3";
 const HEADER_BYTES: usize = 77;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
