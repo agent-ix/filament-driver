@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Private proof worker framing for the unique inherited end of a socket pair.
 //! The launcher must keep both descriptors private to the two intended peers.
+//! The proof supervisor retains the original budget and settles once (ADR-005 §9).
 
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
@@ -11,28 +12,52 @@ use std::time::{Duration, Instant};
 use filament_exact::{Cancel, CancelCause, Stop, StorageBudget, StorageLease};
 use fsl_foundation::stop_record::StopRecord;
 
-const MAGIC: [u8; 4] = *b"FPW2";
+const MAGIC: [u8; 4] = *b"FPW3";
 const HEADER_BYTES: usize = 77;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 type Authorization = [u8; 32];
 const UNAUTHORIZED: Authorization = [0; 32];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum Phase {
     Admission = 1,
     Acknowledged = 2,
     Terminal = 3,
+    Bootstrap = 4,
+    EarlyRefusal = 5,
 }
 
-/// The original caller's budget and the two maximum wire payload sizes.
+impl Phase {
+    fn from_wire(value: u8) -> Option<Self> {
+        [
+            Self::Admission,
+            Self::Acknowledged,
+            Self::Terminal,
+            Self::Bootstrap,
+            Self::EarlyRefusal,
+        ]
+        .into_iter()
+        .find(|phase| *phase as u8 == value)
+    }
+}
+
+struct FrameHeader {
+    phase: Phase,
+    authorization: Authorization,
+    length: u64,
+}
+
+/// The original caller's budget and the maximum wire payload sizes.
 pub(crate) struct ChannelLimits<'a> {
     pub(crate) deadline: Instant,
     pub(crate) cancel: &'a Cancel,
     /// Nonblocking poll of the authoritative proof owner's first stop.
     pub(crate) first_stop: &'a dyn Fn() -> Option<&'a StopRecord>,
     pub(crate) storage: &'a StorageBudget,
+    pub(crate) bootstrap_bytes: usize,
     pub(crate) admission_bytes: usize,
+    /// The maximum size of either kind of worker outcome.
     pub(crate) terminal_bytes: usize,
 }
 
@@ -62,8 +87,7 @@ pub(crate) enum ChannelError<'a> {
     Io(#[from] io::Error),
 }
 
-/// Opaque terminal bytes. The receiver keeps the storage lease through FSL's
-/// strict outcome decode.
+/// Opaque payload bytes leased until their receiver finishes using them.
 pub(crate) struct Packet {
     bytes: Vec<u8>,
     _storage: StorageLease,
@@ -83,9 +107,25 @@ struct Channel<'a> {
 
 pub(crate) struct Supervisor<'a>(Channel<'a>);
 pub(crate) struct Worker<'a>(Channel<'a>);
+pub(crate) struct BootstrappedWorker<'a> {
+    channel: Channel<'a>,
+    bootstrap: Packet,
+}
 pub(crate) struct AcknowledgedWorker<'a> {
     channel: Channel<'a>,
     authorization: Authorization,
+}
+
+pub(crate) enum WorkerAdmission<'a, Inventory> {
+    /// Opaque bytes that FSL may accept only as a pre-admission refusal.
+    EarlyRefusal(Packet),
+    Acknowledged(AcknowledgedSupervisor<'a, Inventory>),
+}
+
+pub(crate) struct AcknowledgedSupervisor<'a, Inventory> {
+    channel: Channel<'a>,
+    authorization: Authorization,
+    inventory: Inventory,
 }
 
 impl<'a> Supervisor<'a> {
@@ -103,21 +143,34 @@ impl<'a> Supervisor<'a> {
         })
     }
 
-    /// The private launcher supplies a fresh, unpredictable token from the OS.
-    /// The token source is called only after the inventory has been accepted.
-    pub(crate) fn receive(
+    /// Send the original controls as one bounded frame and await admission
+    /// or an early refusal. The private launcher supplies a fresh,
+    /// unpredictable OS token only after the inventory has been accepted.
+    pub(crate) fn receive<Inventory>(
         self,
-        accept_admission: impl FnOnce(&[u8]) -> bool,
+        bootstrap: &[u8],
+        accept_admission: impl FnOnce(&[u8]) -> Option<Inventory>,
         issue_authorization: impl FnOnce() -> io::Result<Authorization>,
-    ) -> Result<Packet, ChannelError<'a>> {
+    ) -> Result<WorkerAdmission<'a, Inventory>, ChannelError<'a>> {
         let mut channel = self.0;
-        let (admission, _) = channel.receive(Phase::Admission, Some(UNAUTHORIZED))?;
+        channel.send(Phase::Bootstrap, UNAUTHORIZED, bootstrap)?;
+        let header = channel.receive_header()?;
+        let admission = match header.phase {
+            Phase::EarlyRefusal => {
+                let (refusal, _) = channel.receive_payload(header, Some(UNAUTHORIZED))?;
+                channel.require_eof()?;
+                channel.remaining()?;
+                return Ok(WorkerAdmission::EarlyRefusal(refusal));
+            }
+            Phase::Admission => channel.receive_payload(header, Some(UNAUTHORIZED))?.0,
+            Phase::Bootstrap | Phase::Acknowledged | Phase::Terminal => {
+                return Err(ChannelError::Frame);
+            }
+        };
         channel.remaining()?;
-        let accepted = accept_admission(admission.bytes());
+        let inventory = accept_admission(admission.bytes());
         channel.remaining()?;
-        if !accepted {
-            return Err(ChannelError::AdmissionRefused);
-        }
+        let inventory = inventory.ok_or(ChannelError::AdmissionRefused)?;
         drop(admission);
         let authorization = issue_authorization();
         channel.remaining()?;
@@ -127,10 +180,31 @@ impl<'a> Supervisor<'a> {
         }
         channel.send(Phase::Acknowledged, authorization, &[])?;
         channel.stream.shutdown(Shutdown::Write)?;
-        let (terminal, _) = channel.receive(Phase::Terminal, Some(authorization))?;
-        channel.require_eof()?;
-        channel.remaining()?;
-        Ok(terminal)
+        Ok(WorkerAdmission::Acknowledged(AcknowledgedSupervisor {
+            channel,
+            authorization,
+            inventory,
+        }))
+    }
+}
+
+impl<'a, Inventory> AcknowledgedSupervisor<'a, Inventory> {
+    /// Keep the exact accepted inventory for settlement even when receiving
+    /// the worker's terminal outcome fails after acknowledgement.
+    pub(crate) fn receive_terminal(self) -> (Inventory, Result<Packet, ChannelError<'a>>) {
+        let Self {
+            mut channel,
+            authorization,
+            inventory,
+        } = self;
+        let terminal = channel
+            .receive(Phase::Terminal, Some(authorization))
+            .and_then(|(packet, _)| {
+                channel.require_eof()?;
+                channel.remaining()?;
+                Ok(packet)
+            });
+        (inventory, terminal)
     }
 }
 
@@ -147,12 +221,31 @@ impl<'a> Worker<'a> {
         })
     }
 
+    /// Receive the supervisor's original controls before opening or admitting
+    /// the request. The caller decodes the controls from the leased bytes.
+    pub(crate) fn receive_bootstrap(self) -> Result<BootstrappedWorker<'a>, ChannelError<'a>> {
+        let mut channel = self.0;
+        let (bootstrap, _) = channel.receive(Phase::Bootstrap, Some(UNAUTHORIZED))?;
+        channel.remaining()?;
+        Ok(BootstrappedWorker { channel, bootstrap })
+    }
+}
+
+impl<'a> BootstrappedWorker<'a> {
+    pub(crate) fn bootstrap(&self) -> &[u8] {
+        self.bootstrap.bytes()
+    }
+
     /// Await the supervisor's acknowledgement before continuing native prove.
     pub(crate) fn admit(
         self,
         inventory: &[u8],
     ) -> Result<AcknowledgedWorker<'a>, ChannelError<'a>> {
-        let mut channel = self.0;
+        let Self {
+            mut channel,
+            bootstrap,
+        } = self;
+        drop(bootstrap);
         channel.send(Phase::Admission, UNAUTHORIZED, inventory)?;
         let (_, authorization) = channel.receive(Phase::Acknowledged, None)?;
         channel.require_eof()?;
@@ -162,16 +255,24 @@ impl<'a> Worker<'a> {
             authorization,
         })
     }
+
+    /// Return the bytes of an FSL refusal when the request could not be opened
+    /// or admitted. This path consumes the worker without an acknowledgement.
+    pub(crate) fn refuse(self, refusal: &[u8]) -> Result<(), ChannelError<'a>> {
+        let Self {
+            mut channel,
+            bootstrap,
+        } = self;
+        drop(bootstrap);
+        channel.send_terminal(Phase::EarlyRefusal, UNAUTHORIZED, refusal)
+    }
 }
 
 impl<'a> AcknowledgedWorker<'a> {
     /// Send the one terminal outcome emitted by FSL, then close the write side.
     pub(crate) fn finish(self, terminal: &[u8]) -> Result<(), ChannelError<'a>> {
         let mut channel = self.channel;
-        channel.send(Phase::Terminal, self.authorization, terminal)?;
-        channel.stream.shutdown(Shutdown::Write)?;
-        channel.remaining()?;
-        Ok(())
+        channel.send_terminal(Phase::Terminal, self.authorization, terminal)
     }
 }
 
@@ -196,9 +297,10 @@ impl<'a> Channel<'a> {
 
     fn limit(&self, phase: Phase) -> usize {
         match phase {
+            Phase::Bootstrap => self.limits.bootstrap_bytes,
             Phase::Admission => self.limits.admission_bytes,
             Phase::Acknowledged => 0,
-            Phase::Terminal => self.limits.terminal_bytes,
+            Phase::Terminal | Phase::EarlyRefusal => self.limits.terminal_bytes,
         }
     }
 
@@ -218,26 +320,61 @@ impl<'a> Channel<'a> {
         Ok(())
     }
 
+    fn send_terminal(
+        &mut self,
+        phase: Phase,
+        authorization: Authorization,
+        bytes: &[u8],
+    ) -> Result<(), ChannelError<'a>> {
+        self.send(phase, authorization, bytes)?;
+        self.stream.shutdown(Shutdown::Write)?;
+        self.remaining()?;
+        Ok(())
+    }
+
     fn receive(
         &mut self,
         phase: Phase,
         expected_authorization: Option<Authorization>,
     ) -> Result<(Packet, Authorization), ChannelError<'a>> {
-        let mut header = [0; HEADER_BYTES];
-        self.read_exact(&mut header)?;
-        if header[..4] != MAGIC || header[4..36] != self.run || header[36] != phase as u8 {
+        let header = self.receive_header()?;
+        if header.phase != phase {
             return Err(ChannelError::Frame);
         }
-        let authorization = header[37..69]
-            .try_into()
-            .expect("fixed authorization field");
+        self.receive_payload(header, expected_authorization)
+    }
+
+    fn receive_header(&mut self) -> Result<FrameHeader, ChannelError<'a>> {
+        let mut header = [0; HEADER_BYTES];
+        self.read_exact(&mut header)?;
+        if header[..4] != MAGIC || header[4..36] != self.run {
+            return Err(ChannelError::Frame);
+        }
+        Ok(FrameHeader {
+            phase: Phase::from_wire(header[36]).ok_or(ChannelError::Frame)?,
+            authorization: header[37..69]
+                .try_into()
+                .expect("fixed authorization field"),
+            length: u64::from_be_bytes(header[69..].try_into().expect("fixed frame header")),
+        })
+    }
+
+    fn receive_payload(
+        &mut self,
+        header: FrameHeader,
+        expected_authorization: Option<Authorization>,
+    ) -> Result<(Packet, Authorization), ChannelError<'a>> {
+        let FrameHeader {
+            phase,
+            authorization,
+            length,
+        } = header;
         if !expected_authorization.map_or_else(
             || authorization != UNAUTHORIZED,
             |expected| authorization == expected,
         ) {
             return Err(ChannelError::Frame);
         }
-        let length = u64::from_be_bytes(header[69..].try_into().expect("fixed frame header"));
         let size = usize::try_from(length).map_err(|_| ChannelError::TooLarge)?;
         if size > self.limit(phase) {
             return Err(ChannelError::TooLarge);

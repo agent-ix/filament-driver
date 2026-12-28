@@ -10,6 +10,7 @@ use super::*;
 
 const RUN: [u8; 32] = [7; 32];
 const TOKEN: Authorization = [6; 32];
+const BOOTSTRAP: &[u8] = b"caller controls\0path\xff";
 
 fn limits<'a>(
     deadline: Instant,
@@ -21,8 +22,24 @@ fn limits<'a>(
         cancel,
         first_stop: &|| None,
         storage,
+        bootstrap_bytes: 32,
         admission_bytes: 32,
         terminal_bytes: 32,
+    }
+}
+
+fn write_bootstrap(parent: &mut UnixStream) {
+    let frame = header(RUN, Phase::Bootstrap, UNAUTHORIZED, BOOTSTRAP.len() as u64);
+    parent.write_all(&frame).unwrap();
+    parent.write_all(BOOTSTRAP).unwrap();
+}
+
+fn expect_acknowledged<Inventory>(
+    outcome: WorkerAdmission<'_, Inventory>,
+) -> AcknowledgedSupervisor<'_, Inventory> {
+    match outcome {
+        WorkerAdmission::Acknowledged(worker) => worker,
+        WorkerAdmission::EarlyRefusal(_) => panic!("expected acknowledged worker"),
     }
 }
 
@@ -38,13 +55,18 @@ fn worker_needs_acknowledgement_to_run_and_terminal_retains_its_lease() {
             scope.spawn(|| {
                 let cancel = Cancel::new();
                 let storage = StorageBudget::new(StorageClass::Workspace, 64);
-                let admitted = Worker::new(child, RUN, limits(deadline, &cancel, &storage))
-                    .admit(b"checked inventory");
+                let worker = Worker::new(child, RUN, limits(deadline, &cancel, &storage))
+                    .receive_bootstrap()
+                    .unwrap();
+                assert_eq!(worker.bootstrap(), BOOTSTRAP);
+                assert_eq!(storage.live(), BOOTSTRAP.len() as u64);
+                let admitted = worker.admit(b"checked inventory");
                 if !accept {
                     assert!(matches!(admitted, Err(ChannelError::Truncated)));
                     return;
                 }
                 let admitted = admitted.expect("the supervisor acknowledged exactly once");
+                assert_eq!(storage.live(), 0);
                 launches.fetch_add(1, Ordering::SeqCst);
                 admitted.finish(b"opaque FSL outcome").unwrap();
             });
@@ -52,11 +74,12 @@ fn worker_needs_acknowledgement_to_run_and_terminal_retains_its_lease() {
             let accepted = Cell::new(false);
             let outcome = Supervisor::new(parent, RUN, limits(deadline, &cancel, &storage))
                 .receive(
+                    BOOTSTRAP,
                     |inventory| {
                         assert_eq!(inventory, b"checked inventory");
                         assert_eq!(launches.load(Ordering::SeqCst), 0);
                         accepted.set(accept);
-                        accept
+                        accept.then_some("accepted inventory")
                     },
                     || {
                         assert!(accepted.get());
@@ -64,7 +87,10 @@ fn worker_needs_acknowledgement_to_run_and_terminal_retains_its_lease() {
                     },
                 );
             if accept {
-                let terminal = outcome.unwrap();
+                let (inventory, terminal) =
+                    expect_acknowledged(outcome.unwrap()).receive_terminal();
+                assert_eq!(inventory, "accepted inventory");
+                let terminal = terminal.unwrap();
                 assert_eq!(terminal.bytes(), b"opaque FSL outcome");
                 assert_eq!(storage.live(), terminal.bytes().len() as u64);
                 drop(terminal);
@@ -74,6 +100,147 @@ fn worker_needs_acknowledgement_to_run_and_terminal_retains_its_lease() {
             }
         });
         assert_eq!(launches.load(Ordering::SeqCst), usize::from(accept));
+    }
+}
+
+#[test]
+fn the_worker_requires_a_bounded_bootstrap_before_admission() {
+    for (frame, body, budget, expected) in [
+        (
+            header(RUN, Phase::Acknowledged, TOKEN, 0),
+            &b""[..],
+            64,
+            "frame",
+        ),
+        (
+            header([8; 32], Phase::Bootstrap, UNAUTHORIZED, 0),
+            &b""[..],
+            64,
+            "frame",
+        ),
+        (
+            header(RUN, Phase::Bootstrap, TOKEN, 0),
+            &b""[..],
+            64,
+            "frame",
+        ),
+        (
+            header(RUN, Phase::Bootstrap, UNAUTHORIZED, 33),
+            &b""[..],
+            64,
+            "large",
+        ),
+        (
+            header(RUN, Phase::Bootstrap, UNAUTHORIZED, 2),
+            &b"x"[..],
+            64,
+            "truncated",
+        ),
+        (
+            header(RUN, Phase::Bootstrap, UNAUTHORIZED, 1),
+            &b"x"[..],
+            0,
+            "storage",
+        ),
+    ] {
+        let (mut parent, child) = UnixStream::pair().unwrap();
+        parent.write_all(&frame).unwrap();
+        parent.write_all(body).unwrap();
+        parent.shutdown(Shutdown::Write).unwrap();
+        let cancel = Cancel::new();
+        let storage = StorageBudget::new(StorageClass::Workspace, budget);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let result =
+            Worker::new(child, RUN, limits(deadline, &cancel, &storage)).receive_bootstrap();
+        assert!(matches!(
+            (result, expected),
+            (Err(ChannelError::Frame), "frame")
+                | (Err(ChannelError::TooLarge), "large")
+                | (Err(ChannelError::Truncated), "truncated")
+                | (Err(ChannelError::Storage(_)), "storage")
+        ));
+        assert_eq!(storage.live(), 0);
+    }
+
+    let (parent, mut child) = UnixStream::pair().unwrap();
+    let cancel = Cancel::new();
+    let storage = StorageBudget::new(StorageClass::Workspace, 64);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let result = Supervisor::new(parent, RUN, limits(deadline, &cancel, &storage)).receive(
+        &[0; 33],
+        |_| -> Option<()> { panic!("oversized bootstrap cannot reach admission") },
+        || panic!("oversized bootstrap cannot issue authorization"),
+    );
+    assert!(matches!(result, Err(ChannelError::TooLarge)));
+    assert_eq!(child.read(&mut [0]).unwrap(), 0);
+}
+
+#[test]
+fn early_refusal_keeps_opaque_bytes_and_skips_admission_and_ack() {
+    let (parent, child) = UnixStream::pair().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let cancel = Cancel::new();
+    let storage = StorageBudget::new(StorageClass::Workspace, 64);
+    let refusal = b"opaque refusal\0\xff";
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let cancel = Cancel::new();
+            let storage = StorageBudget::new(StorageClass::Workspace, 64);
+            let worker = Worker::new(child, RUN, limits(deadline, &cancel, &storage))
+                .receive_bootstrap()
+                .unwrap();
+            assert_eq!(worker.bootstrap(), BOOTSTRAP);
+            worker.refuse(refusal).unwrap();
+            assert_eq!(storage.live(), 0);
+        });
+        let outcome = Supervisor::new(parent, RUN, limits(deadline, &cancel, &storage))
+            .receive(
+                BOOTSTRAP,
+                |_| -> Option<()> { panic!("an early refusal cannot supply an inventory") },
+                || panic!("an early refusal cannot issue authorization"),
+            )
+            .unwrap();
+        let WorkerAdmission::EarlyRefusal(packet) = outcome else {
+            panic!("an early refusal cannot become an acknowledged terminal");
+        };
+        assert_eq!(packet.bytes(), refusal);
+        assert_eq!(storage.live(), refusal.len() as u64);
+        drop(packet);
+        assert_eq!(storage.live(), 0);
+    });
+}
+
+#[test]
+fn early_refusal_requires_unauthorized_bounded_payload_and_eof() {
+    for (token, size, body, budget, expected) in [
+        (TOKEN, 0, &b""[..], 64, "frame"),
+        (UNAUTHORIZED, 1, &b"xy"[..], 64, "frame"),
+        (UNAUTHORIZED, 33, &b""[..], 64, "large"),
+        (UNAUTHORIZED, 2, &b"x"[..], 64, "truncated"),
+        (UNAUTHORIZED, 1, &b"x"[..], 0, "storage"),
+    ] {
+        let (parent, mut child) = UnixStream::pair().unwrap();
+        child
+            .write_all(&header(RUN, Phase::EarlyRefusal, token, size))
+            .unwrap();
+        child.write_all(body).unwrap();
+        child.shutdown(Shutdown::Write).unwrap();
+        let cancel = Cancel::new();
+        let storage = StorageBudget::new(StorageClass::Workspace, budget);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let result = Supervisor::new(parent, RUN, limits(deadline, &cancel, &storage)).receive(
+            BOOTSTRAP,
+            |_| -> Option<()> { panic!("a refusal frame cannot supply an inventory") },
+            || panic!("a refusal frame cannot issue authorization"),
+        );
+        assert!(matches!(
+            (result, expected),
+            (Err(ChannelError::Frame), "frame")
+                | (Err(ChannelError::TooLarge), "large")
+                | (Err(ChannelError::Truncated), "truncated")
+                | (Err(ChannelError::Storage(_)), "storage")
+        ));
+        assert_eq!(storage.live(), 0);
     }
 }
 
@@ -113,7 +280,8 @@ fn rejects_wrong_run_phase_size_and_truncation_before_admission() {
         );
         let deadline = Instant::now() + Duration::from_secs(5);
         let result = Supervisor::new(parent, RUN, limits(deadline, &cancel, &storage)).receive(
-            |_| panic!("a rejected frame cannot reach the admission callback"),
+            BOOTSTRAP,
+            |_| -> Option<()> { panic!("a rejected frame cannot reach the admission callback") },
             || panic!("a rejected frame cannot obtain authorization"),
         );
         assert!(matches!(
@@ -142,6 +310,10 @@ fn rejects_duplicate_terminal_and_trailing_acknowledgement_bytes() {
                 run: RUN,
                 limits: limits(deadline, &cancel, &storage),
             };
+            let (bootstrap, _) = channel
+                .receive(Phase::Bootstrap, Some(UNAUTHORIZED))
+                .unwrap();
+            assert_eq!(bootstrap.bytes(), BOOTSTRAP);
             channel
                 .send(Phase::Admission, UNAUTHORIZED, b"inventory")
                 .unwrap();
@@ -150,19 +322,25 @@ fn rejects_duplicate_terminal_and_trailing_acknowledgement_bytes() {
             let _ = channel.send(Phase::Terminal, token, b"two");
         });
         let result = Supervisor::new(parent, RUN, limits(deadline, &cancel, &storage))
-            .receive(|_| true, || Ok(TOKEN));
-        assert!(matches!(result, Err(ChannelError::Frame)));
+            .receive(BOOTSTRAP, |_| Some(()), || Ok(TOKEN))
+            .unwrap();
+        let (_, terminal) = expect_acknowledged(result).receive_terminal();
+        assert!(matches!(terminal, Err(ChannelError::Frame)));
         assert_eq!(storage.live(), 0);
     });
 
     let (mut parent, child) = UnixStream::pair().unwrap();
+    write_bootstrap(&mut parent);
     parent
         .write_all(&header(RUN, Phase::Acknowledged, TOKEN, 0))
         .unwrap();
     parent.write_all(&[0]).unwrap();
     parent.shutdown(Shutdown::Write).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    let result = Worker::new(child, RUN, limits(deadline, &cancel, &storage)).admit(b"inventory");
+    let result = Worker::new(child, RUN, limits(deadline, &cancel, &storage))
+        .receive_bootstrap()
+        .unwrap()
+        .admit(b"inventory");
     assert!(matches!(result, Err(ChannelError::Frame)));
 }
 
@@ -172,15 +350,19 @@ fn caller_stop_prevents_admission_or_terminal_publication() {
     let cancel = Cancel::new();
     let storage = StorageBudget::new(StorageClass::Workspace, 64);
     let result = Supervisor::new(parent, RUN, limits(Instant::now(), &cancel, &storage)).receive(
-        |_| panic!("the original deadline has expired"),
+        BOOTSTRAP,
+        |_| -> Option<()> { panic!("the original deadline has expired") },
         || Ok(TOKEN),
     );
     assert!(matches!(result, Err(ChannelError::Deadline)));
 
     let (parent, _child) = UnixStream::pair().unwrap();
     let deadline = Instant::now() + Duration::from_millis(30);
-    let result = Supervisor::new(parent, RUN, limits(deadline, &cancel, &storage))
-        .receive(|_| panic!("an idle peer cannot admit"), || Ok(TOKEN));
+    let result = Supervisor::new(parent, RUN, limits(deadline, &cancel, &storage)).receive(
+        BOOTSTRAP,
+        |_| -> Option<()> { panic!("an idle peer cannot admit") },
+        || Ok(TOKEN),
+    );
     assert!(matches!(result, Err(ChannelError::Deadline)));
 
     let (parent, mut child) = UnixStream::pair().unwrap();
@@ -190,9 +372,10 @@ fn caller_stop_prevents_admission_or_terminal_publication() {
     child.write_all(b"x").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     let result = Supervisor::new(parent, RUN, limits(deadline, &cancel, &storage)).receive(
+        BOOTSTRAP,
         |_| {
             cancel.cancel(CancelCause::Requested);
-            true
+            Some(())
         },
         || panic!("cancellation before acknowledgment prevents token issue"),
     );
@@ -200,20 +383,32 @@ fn caller_stop_prevents_admission_or_terminal_publication() {
         result,
         Err(ChannelError::Cancelled(CancelCause::Requested))
     ));
-    let mut acknowledgement = [0];
-    assert_eq!(child.read(&mut acknowledgement).unwrap(), 0);
+    let mut received = Vec::new();
+    child.read_to_end(&mut received).unwrap();
+    assert_eq!(
+        received,
+        [
+            header(RUN, Phase::Bootstrap, UNAUTHORIZED, BOOTSTRAP.len() as u64).as_slice(),
+            BOOTSTRAP
+        ]
+        .concat()
+    );
 }
 
 #[test]
 fn a_terminal_buffered_before_ack_cannot_supply_its_authorization() {
-    for early_token in [UNAUTHORIZED, [8; 32]] {
+    for (phase, early_token) in [
+        (Phase::Terminal, UNAUTHORIZED),
+        (Phase::Terminal, [8; 32]),
+        (Phase::EarlyRefusal, UNAUTHORIZED),
+    ] {
         let (parent, mut child) = UnixStream::pair().unwrap();
         child
             .write_all(&header(RUN, Phase::Admission, UNAUTHORIZED, 1))
             .unwrap();
         child.write_all(b"x").unwrap();
         child
-            .write_all(&header(RUN, Phase::Terminal, early_token, 1))
+            .write_all(&header(RUN, phase, early_token, 1))
             .unwrap();
         child.write_all(b"y").unwrap();
         child.shutdown(Shutdown::Write).unwrap();
@@ -222,8 +417,14 @@ fn a_terminal_buffered_before_ack_cannot_supply_its_authorization() {
         let storage = StorageBudget::new(StorageClass::Workspace, 64);
         let deadline = Instant::now() + Duration::from_secs(5);
         let result = Supervisor::new(parent, RUN, limits(deadline, &cancel, &storage))
-            .receive(|inventory| inventory == b"x", || Ok(TOKEN));
-        assert!(matches!(result, Err(ChannelError::Frame)));
+            .receive(
+                BOOTSTRAP,
+                |inventory| (inventory == b"x").then_some(()),
+                || Ok(TOKEN),
+            )
+            .unwrap();
+        let (_, terminal) = expect_acknowledged(result).receive_terminal();
+        assert!(matches!(terminal, Err(ChannelError::Frame)));
         assert_eq!(storage.live(), 0);
     }
 }
@@ -231,6 +432,7 @@ fn a_terminal_buffered_before_ack_cannot_supply_its_authorization() {
 #[test]
 fn worker_rejects_acknowledgement_without_a_token() {
     let (mut parent, child) = UnixStream::pair().unwrap();
+    write_bootstrap(&mut parent);
     parent
         .write_all(&header(RUN, Phase::Acknowledged, UNAUTHORIZED, 0))
         .unwrap();
@@ -238,7 +440,10 @@ fn worker_rejects_acknowledgement_without_a_token() {
     let cancel = Cancel::new();
     let storage = StorageBudget::new(StorageClass::Workspace, 64);
     let deadline = Instant::now() + Duration::from_secs(5);
-    let result = Worker::new(child, RUN, limits(deadline, &cancel, &storage)).admit(b"inventory");
+    let result = Worker::new(child, RUN, limits(deadline, &cancel, &storage))
+        .receive_bootstrap()
+        .unwrap()
+        .admit(b"inventory");
     assert!(matches!(result, Err(ChannelError::Frame)));
 }
 
@@ -266,6 +471,10 @@ fn first_non_clock_stop_wins_with_terminal_payload_in_flight() {
                 run: RUN,
                 limits: limits(deadline, &cancel, &storage),
             };
+            let (bootstrap, _) = worker
+                .receive(Phase::Bootstrap, Some(UNAUTHORIZED))
+                .unwrap();
+            assert_eq!(bootstrap.bytes(), BOOTSTRAP);
             worker.send(Phase::Admission, UNAUTHORIZED, b"x").unwrap();
             let (_, token) = worker.receive(Phase::Acknowledged, None).unwrap();
             worker.require_eof().unwrap();
@@ -282,8 +491,15 @@ fn first_non_clock_stop_wins_with_terminal_payload_in_flight() {
                 ..limits(deadline, &cancel, &storage)
             },
         )
-        .receive(|inventory| inventory == b"x", || Ok(TOKEN));
-        let Err(ChannelError::Stopped(actual)) = result else {
+        .receive(
+            BOOTSTRAP,
+            |inventory| (inventory == b"x").then_some("accepted"),
+            || Ok(TOKEN),
+        )
+        .unwrap();
+        let (inventory, terminal) = expect_acknowledged(result).receive_terminal();
+        assert_eq!(inventory, "accepted");
+        let Err(ChannelError::Stopped(actual)) = terminal else {
             panic!("the original proof stop must suppress the incomplete terminal frame");
         };
         assert!(std::ptr::eq(actual, &original));
