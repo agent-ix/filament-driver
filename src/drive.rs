@@ -26,7 +26,7 @@ use fsl_command::command::{
     GenerateAdmittedInputs, GenerateArtifact, GenerateClaimContext, GenerateDispositionDiagnostic,
     GenerateExecution, GenerateExecutor, GeneratePackageItemError, GeneratePackageRequirementRows,
     GeneratePreparation, GeneratePrepared, GenerateRegistryEntry, GenerateRequestItem,
-    GenerateSelection, GenerateSettlement, GenerateSourceInputs, GenerateSourceMapEntry,
+    GenerateSelection, GenerateSettlement, GenerateSourceMapEntry,
     GenerateTarget, GenerateTerminal,
 };
 use fsl_foundation::{BackendId, SourceIdentity};

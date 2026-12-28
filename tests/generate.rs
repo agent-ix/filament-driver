@@ -447,6 +447,92 @@ fn a_boolean_function_claim_writes_a_kani_harness_from_source_and_package() {
     assert!(source.contains("#[kani::proof]"), "{harness}");
 }
 
+#[test]
+#[trace("FSpec-FR-834-AC-6", "FSpec-FR-834-AC-25")]
+fn generate_refuses_a_protocol_reference_without_a_checked_function_clause() {
+    let directory = TestDirectory::new();
+    let root = directory.path();
+    let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "example/counter";
+function Decoy using v(): Boolean pure { protocol Other }
+function Selected using v(): Boolean pure { protocol Wanted }
+protocol Wanted using p over (input: M::Counter) on origin {
+    role Actor on M::Counter;
+    run sequence Main { }
+    finish End as (outcome: Boolean) { true };
+}
+protocol Other using p over (input: M::Counter) on origin {
+    role Actor on M::Counter;
+    run sequence Main { }
+    finish End as (outcome: Boolean) { true };
+}
+"#;
+    std::fs::write(root.join("unit.native"), unit).unwrap();
+    std::fs::write(
+        root.join("counter.json"),
+        include_str!("../fsl-cli/tests/fixtures/export-counter.semantic-ir.json"),
+    )
+    .unwrap();
+    let models = json!([{
+        "format":"semantic-ir/2.0.0",
+        "source":{"file":"counter.json","authority":"test","identity":"example/counter",
+                  "document":"Counter","formal_revision":1}
+    }]);
+    let compile = root.join("compile.json");
+    std::fs::write(
+        &compile,
+        json!({"format":"native-compile/1","request":{
+            "models":models,
+            "program":{"source":source_reference()},
+            "handoff":{"directory":"handoff","package_name":"test:protocol-target",
+                       "native_join":{"storage":16777216_u64}}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    command::compile(&command::CompileRequest::new(&compile))
+        .expect("compile the original protocol targets");
+    let linked = value_validity_registry();
+    let path = request_path(
+        root,
+        "generate.json",
+        json!({
+            "models":models,
+            "package":{"directory":"handoff"},
+            "kani":{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1},
+            "items":[{"claim":"Selected","kind":"value-validity","backend":"kani","target":"proof-harness"}]
+        }),
+    );
+    let output = root.join("generate-out");
+    let generated = generate_to(&path, linked.registry(), Some(&output));
+    let item = &generated.outcome.items()[0];
+    assert_eq!(generated.exit_code, 21, "{item}");
+    assert_eq!(item["result"], "unsupported", "{item}");
+    assert_eq!(item["artifacts"], json!([]), "{item}");
+    assert!(!output.join("item-000000").exists(), "{item}");
+    let diagnostic = &item["diagnostics"][0];
+    assert_eq!(
+        diagnostic["cause"], "unsupported-requested-capability",
+        "{item}"
+    );
+    assert_eq!(diagnostic["code"], "unsupported_projection", "{item}");
+    assert_eq!(diagnostic["details"]["claim"], "Selected", "{item}");
+    assert_eq!(
+        diagnostic["details"]["claim_occurrence"]["role"], "declaration",
+        "{item}"
+    );
+    assert!(
+        diagnostic["details"].get("protocol_target").is_none(),
+        "{item}"
+    );
+    let selected_node: Value =
+        serde_json::from_str(diagnostic["details"]["claim_occurrence"]["node"].as_str().unwrap())
+            .expect("the original declaration node is retained");
+    assert_eq!(selected_node["path"], json!(["Selected"]), "{item}");
+}
+
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile ep = \"filament.temporal.event-position.false-extension/v1\";\n\
     record Sample { ok: Boolean; }\n\

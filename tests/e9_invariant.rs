@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Driver-owned invariant E-9 dispatch control over an admitted FSL package.
 
-use std::collections::BTreeMap;
-
 use filament_contract_codegen as cg;
 use filament_contract_codegen::replay::state_clause::{
     DocumentLabel, StateClauseReplay, StateObjectAddress,
@@ -148,7 +146,7 @@ fn invariant_fixture() -> (
             dependencies: Vec::new(),
             bounds: bounds.clone(),
             storage: storage.clone(),
-            stage_limits: BTreeMap::new(),
+            stage_limits: fsl_replay::StageLimits::default(),
             supplied_limits: None,
             declared_domains: Vec::new(),
             replay_limits: ReplayLimits::default(),
