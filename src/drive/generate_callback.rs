@@ -4,7 +4,8 @@ use super::*;
 
 use fsl_analyze::analyze::document::{SubjectSelection, ValueClaim};
 use fsl_command::command::{
-    ClaimRoute, GenerateDispatch, GeneratePackageInputs, GenerateProofTarget, GenerateSourceHandoff,
+    ClaimRoute, GenerateDispatch, GeneratePackageInputs, GenerateProofTarget,
+    GenerateSourceAcquisitionRefusal, GenerateSourceHandoff,
 };
 
 use filament_exact::{Bounds, Stop, StorageBudget, StorageClass, ValueLimits};
@@ -133,7 +134,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let (prepared, requirement_map, package_projection, monitor_digest, source_handoff) =
             match inputs {
                 GenerateAdmittedInputs::Source(source) => {
-                    let handoff = self.prepare_source(source, cancel, &bounds, &storage)?;
+                    let handoff = source.acquire().map_err(source_acquisition_settlement)?;
                     let requirements = handoff
                         .source_unit()
                         .package()
@@ -1248,90 +1249,26 @@ impl GenerateDriver<'_> {
             function_claims,
         })
     }
+}
 
-    #[implements("FSpec-FR-834-AC-1")]
-    fn prepare_source(
-        &self,
-        source: &mut GenerateSourceInputs,
-        cancel: &Cancel,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<GenerateSourceHandoff, GenerateSettlement> {
-        let parsed = match source.take_parsed_program() {
-            Some(Ok(parsed)) => parsed,
-            Some(Err(failure)) => return Err(front_end_failure_settlement(failure)),
-            None => {
-                return Err(internal_generate_settlement(
-                    GenerateInvariant::ParsedProgramNotRetained,
-                ));
-            }
-        };
-        if cancel.poll() {
-            return Err(incomplete_settlement(
-                cancel
-                    .cause()
-                    .unwrap_or(filament_exact::CancelCause::Requested),
-            ));
+fn source_acquisition_settlement(refusal: GenerateSourceAcquisitionRefusal) -> GenerateSettlement {
+    use GenerateSourceAcquisitionRefusal as Refusal;
+
+    match refusal {
+        Refusal::ParseUnavailable => {
+            internal_generate_settlement(GenerateInvariant::ParsedProgramNotRetained)
         }
-        let models = fsl_replay_spine::spine::select(
-            &parsed,
-            source.model_packages(),
-            source.spine_limits().model,
-            bounds,
-            storage,
-        )
-        .map_err(front_end_failure_settlement)?
-        .into_value();
-        let temporal_selections = source
-            .clocks()
-            .map(|clocks| fsl_replay_engine::spine::request_check_selections(clocks, &parsed))
-            .unwrap_or_default();
-        let mut check_options = fsl_replay_spine::spine::UnitCheckOptions::new(
-            source.package_name().to_owned(),
-            &models,
-            source.dependency_input(),
-            *source.spine_limits(),
-            bounds,
-            storage,
-        );
-        check_options.refinement_internals = source.refinement_internals();
-        check_options.temporal_selections = &temporal_selections;
-        check_options.clocks = source.clocks();
-        check_options.check_mode = Some(source.check_mode());
-        check_options.integer_division = source.integer_division().copied();
-        let checked = fsl_replay_engine::spine::check_with_profile_catalog(
-            &parsed,
-            fsl_replay_spine::spine::ProfileCatalogInput {
-                catalog: source.extension_catalog(),
-                limits: *source.profile_limits(),
-            },
-            check_options,
-        )
-        .map_err(|failure| {
-            GenerateSettlement::from_profile_check_failure(failure).unwrap_or_else(|_| {
+        Refusal::FrontEnd(failure) => front_end_failure_settlement(failure),
+        Refusal::Profile(failure) => GenerateSettlement::from_profile_check_failure(failure)
+            .unwrap_or_else(|_| {
                 internal_generate_settlement(
                     GenerateInvariant::ProfileCheckFailureCouldNotBeWritten,
                 )
-            })
-        })?
-        .into_value();
-        let package_selections = match source.clocks() {
-            Some(clocks) => {
-                fsl_replay_engine::spine::request_package_selections(clocks, &checked, &[&parsed])
-                    .map_err(|refusal| compile_refusal_settlement(&refusal))?
-            }
-            None => Vec::new(),
-        };
-        let emitted = fsl_replay_engine::spine::package_with_temporal_selections(
-            &checked,
-            &package_selections,
-            source.spine_limits().package,
-            cancel,
-        )
-        .map_err(front_end_failure_settlement)?
-        .into_value();
-        crate::handoff::read_generate_source(checked, emitted, bounds, storage)
-            .map_err(driver_refusal_settlement)
+            }),
+        Refusal::PackageSelections(refusal) => compile_refusal_settlement(&refusal),
+        Refusal::Handoff(refusal) => {
+            driver_refusal_settlement(crate::handoff::generate_source_refusal(refusal))
+        }
     }
 }
 

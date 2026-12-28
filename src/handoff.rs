@@ -7,7 +7,7 @@ use filament_contract_model::{
     CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
 use filament_exact::{Bounds, Stop, StorageBudget};
-use fsl_command::command::{GenerateSourceHandoff, GenerateSourceHandoffRefusal};
+use fsl_command::command::GenerateSourceHandoffRefusal;
 use fsl_replay_base::outcome::spine_stage::SpineStage;
 use ix_trace_rs::implements;
 
@@ -75,38 +75,30 @@ fn handoff_stop(stop: Stop) -> DriverRefusal {
     }
 }
 
-/// Read the source emission through the sealed FSL handoff used by Generate.
-#[implements("FR-001-AC-9", "FSpec-FR-834-AC-1")]
-pub(crate) fn read_generate_source(
-    checked: CheckedUnit,
-    emitted: EmittedUnit,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<GenerateSourceHandoff, DriverRefusal> {
+/// Project the sealed source acquisition's handoff failure through the Driver's
+/// existing typed reader and stop diagnostics.
+pub(crate) fn generate_source_refusal(refusal: GenerateSourceHandoffRefusal) -> DriverRefusal {
     use GenerateSourceHandoffRefusal as Refusal;
 
-    GenerateSourceHandoff::read(checked, emitted, bounds, storage).map_err(|refusal| {
-        let fault = |rule| {
-            DriverRefusal::Fault(DriverFault::Spine {
-                stage: SpineStage::Emit,
-                fault: InternalFault::new("E5", rule),
-            })
-        };
-        match refusal {
-            Refusal::Stopped(stop)
-            | Refusal::Dependencies(EmittedDependencyRefusal::Stopped(stop)) => handoff_stop(stop),
-            Refusal::Admission(result) => match admit_result(result) {
-                Err(refusal) => refusal,
-                Ok(_) => fault("generate-source-refusal-contains-admitted-package"),
-            },
-            Refusal::ForeignEmission => fault("generate-source-emission-belongs-to-checked-unit"),
-            Refusal::ForeignDependencies => {
-                fault("generate-source-dependencies-belong-to-checked-unit")
-            }
-            Refusal::ModelEvidence(_) => fault("domain-package-documents-do-not-conflict"),
-            Refusal::Dependencies(_) => {
-                fault("dependency-evidence-belongs-to-original-acquisition")
-            }
+    let fault = |rule| {
+        DriverRefusal::Fault(DriverFault::Spine {
+            stage: SpineStage::Emit,
+            fault: InternalFault::new("E5", rule),
+        })
+    };
+    match refusal {
+        Refusal::Stopped(stop) | Refusal::Dependencies(EmittedDependencyRefusal::Stopped(stop)) => {
+            handoff_stop(stop)
         }
-    })
+        Refusal::Admission(result) => match admit_result(result) {
+            Err(refusal) => refusal,
+            Ok(_) => fault("generate-source-refusal-contains-admitted-package"),
+        },
+        Refusal::ForeignEmission => fault("generate-source-emission-belongs-to-checked-unit"),
+        Refusal::ForeignDependencies => {
+            fault("generate-source-dependencies-belong-to-checked-unit")
+        }
+        Refusal::ModelEvidence(_) => fault("domain-package-documents-do-not-conflict"),
+        Refusal::Dependencies(_) => fault("dependency-evidence-belongs-to-original-acquisition"),
+    }
 }
