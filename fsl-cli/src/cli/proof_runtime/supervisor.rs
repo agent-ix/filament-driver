@@ -2,9 +2,10 @@
 //! The original proof owner and the only native proof publication path.
 
 use std::ffi::OsString;
-use std::fs::File;
+use std::fs::{File, Permissions};
 use std::io::{self, Read};
 use std::num::{NonZeroU64, NonZeroUsize};
+use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -138,6 +139,7 @@ fn launch<'budget>(
     let current_exe = std::env::current_exe().map_err(setup_failure)?;
     let staging = tempfile::Builder::new()
         .prefix("fsl-proof-")
+        .permissions(Permissions::from_mode(0o700))
         .tempdir()
         .map_err(setup_failure)?;
     let confinement =
