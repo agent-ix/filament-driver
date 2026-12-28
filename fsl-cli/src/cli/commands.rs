@@ -2092,7 +2092,6 @@ pub(super) fn generate(options: &GenerateOptions, format: OutputFormat) -> Comma
     let path = options.path.clone();
     let output = options.output.clone();
     let value_limits = options.limits.value_limits();
-    let outcome_bytes = caller.emit_output_bytes();
     let ran = with_started_generation_providers(
         config,
         &options.providers,
@@ -2112,7 +2111,7 @@ pub(super) fn generate(options: &GenerateOptions, format: OutputFormat) -> Comma
     );
     let result = match ran {
         Ok(Ok(Ok(Ok(result)))) => result,
-        Ok(Ok(Ok(Err(failure)))) => return generate_failure(failure, format, outcome_bytes),
+        Ok(Ok(Ok(Err(failure)))) => return generate_failure(failure, format),
         Ok(Ok(Err(GenerateSetupError::Internal(message)))) => {
             return CommandResult::failure(Category::InternalFailure, message);
         }
@@ -2191,11 +2190,7 @@ fn generate_registration_refusal(refusal: &filament_driver::DriverRefusal) -> Co
 }
 
 #[implements("FR-002-AC-28")]
-fn generate_failure(
-    failure: command::GenerateRunFailure,
-    format: OutputFormat,
-    outcome_bytes: u64,
-) -> CommandResult {
+fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) -> CommandResult {
     use fsl_package_read::proof::ProofSelectionRefusal;
 
     let result = match failure {
@@ -2212,9 +2207,12 @@ fn generate_failure(
         command::GenerateRunFailure::ProofSelection(ProofSelectionRefusal::Stopped(stop)) => {
             generate_stopped(stop)
         }
+        command::GenerateRunFailure::ProofSelection(ProofSelectionRefusal::Allocation(error)) => {
+            CommandResult::failure(Category::Incomplete, error.to_string())
+        }
         command::GenerateRunFailure::ProofSelection(
             ProofSelectionRefusal::MissingOperationResult(missing),
-        ) => match missing_operation_result_diagnostic(&missing, outcome_bytes) {
+        ) => match missing_operation_result_diagnostic(&missing) {
             Ok(diagnostic) => CommandResult::document(
                 OutcomeDocument::new(Operation::Generate, None, Category::Refusal)
                     .with_diagnostics(vec![diagnostic]),
@@ -2263,14 +2261,13 @@ fn generate_failure(
 #[implements("FSpec-FR-610-AC-13")]
 fn missing_operation_result_diagnostic(
     missing: &fsl_package_read::proof::MissingOperationResult,
-    outcome_bytes: u64,
 ) -> Result<OutcomeDiagnostic, filament_canonical::Error> {
     use filament_canonical::{to_vec, Limits};
     use fsl_replay::OutcomeLocus;
     use serde_json::{json, Map};
 
     let encode_key = |node| {
-        to_vec(node, Limits::new(outcome_bytes))
+        to_vec(node, Limits::new(u64::MAX))
             .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
     };
     let declaring = encode_key(missing.declaring.as_ref())?;
