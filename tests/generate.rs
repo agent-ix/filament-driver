@@ -386,6 +386,7 @@ fn a_boolean_function_claim_writes_a_kani_harness_from_source_and_package() {
         written.contains("the selected checked proof assertion holds"),
         "{written}"
     );
+    assert_small_value_scope(item, &output);
     let admitted = fsl_command::checked_handoff::compile(&package_directory.path().join("handoff"))
         .expect("the emitted handoff strictly reads back");
     let owner = units::RequestOwner::generous();
@@ -452,6 +453,25 @@ fn a_boolean_function_claim_writes_a_kani_harness_from_source_and_package() {
     assert!(
         source.contains("the selected checked proof assertion holds"),
         "{source}"
+    );
+    assert_small_value_scope(item, &source_output);
+}
+
+fn assert_small_value_scope(item: &Value, output: &std::path::Path) {
+    let (index, _) = item["artifacts"]
+        .as_array()
+        .expect("generated artifacts")
+        .iter()
+        .enumerate()
+        .find(|(_, artifact)| artifact["kind"] == "proof-harness-record")
+        .expect("the proof record accompanies the emitted harness");
+    let bytes = std::fs::read(output.join(format!("item-000000/artifact-{index:06}")))
+        .expect("read the proof harness record");
+    let record: Value = serde_json::from_slice(&bytes).expect("decode the proof harness record");
+    let scope = &record["identity"]["valueClause"];
+    assert_eq!(
+        scope["parameters"],
+        json!([{"identifier": "n", "bounds": {"domain": "integer", "minimum": 0, "maximum": 9}}])
     );
 }
 
