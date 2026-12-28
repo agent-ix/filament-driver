@@ -238,10 +238,9 @@ fn linked_smt_finds_large_operation_parameter_through_analyze() {
             .is_some_and(|operation| operation.ends_with("/Gadget/widen")),
         "the witness names the fixture's widen operation: {outcome}"
     );
-    assert!(
-        step["transition"]["arguments"]
-            .to_string()
-            .contains("70000"),
+    assert_eq!(
+        step["transition"]["arguments"][0]["integer"].as_str(),
+        Some("70000"),
         "the transition argument is the solver-selected value outside the old range: {outcome}"
     );
 }

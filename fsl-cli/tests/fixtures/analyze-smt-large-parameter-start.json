@@ -5,5 +5,5 @@
   "model": {"identity": "test/wide-transition"},
   "anchor": {"kind": "initialization", "name": "start"},
   "populations": [{"population": "ix://test/wide-transition/gadgets", "complete": true,
-    "objects": [{"key": "g", "type": "ix://test/wide-transition/Gadget", "fields": {"value": {"integer": "0"}}}]}]
+    "objects": [{"key": "g", "type": "ix://test/wide-transition/Gadget", "fields": {"hit": {"boolean": false}}}]}]
 }
