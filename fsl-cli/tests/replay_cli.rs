@@ -1168,7 +1168,16 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
     let path = persist(&pair.wire, &pair.packet);
     let original = std::fs::read(&path).expect("original retained input bytes");
 
-    let output = replay_configured(&path, &config);
+    let output = fsl(&[
+        "replay",
+        path.to_str().expect("a UTF-8 path"),
+        "--provider-config",
+        config.to_str().expect("a UTF-8 config path"),
+        "--limit",
+        "s1.input_bytes=16777216",
+        "--format",
+        "json",
+    ]);
     assert_eq!(output.status.code(), Some(10), "{output:?}");
     let projected = document(&output);
     assert_eq!(projected["operation"], "replay", "{projected}");
@@ -1221,7 +1230,16 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
         identifier("withdraw", &bounds, exec.storage().budget())
     };
     let crossed_path = persist(&crossed_wire, &refused_pair.packet);
-    let refusal_output = replay_configured(&crossed_path, &config);
+    let refusal_output = fsl(&[
+        "replay",
+        crossed_path.to_str().expect("a UTF-8 path"),
+        "--provider-config",
+        config.to_str().expect("a UTF-8 config path"),
+        "--limit",
+        "s1.input_bytes=16777216",
+        "--format",
+        "json",
+    ]);
     assert_eq!(
         refusal_output.status.code(),
         Some(refusal_code()),
@@ -1269,7 +1287,16 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
     );
     let tampered_path = path.with_file_name("tampered-request.json");
     std::fs::write(&tampered_path, &tampered).unwrap();
-    let tampered_output = replay_configured(&tampered_path, &config);
+    let tampered_output = fsl(&[
+        "replay",
+        tampered_path.to_str().expect("a UTF-8 path"),
+        "--provider-config",
+        config.to_str().expect("a UTF-8 config path"),
+        "--limit",
+        "s1.input_bytes=16777216",
+        "--format",
+        "json",
+    ]);
     assert_eq!(
         tampered_output.status.code(),
         Some(refusal_code()),
