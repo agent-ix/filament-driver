@@ -137,6 +137,7 @@ fn run_opened(
         options,
         signals,
         cancel,
+        storage,
         &mut |admission| exchange.admit(admission, run, recovery, &exec),
     );
     match result {

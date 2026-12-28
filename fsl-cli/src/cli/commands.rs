@@ -800,9 +800,31 @@ pub(super) fn prove_in_worker(
     options: &RequestOptions,
     signals: &crate::signals::SignalContext,
     cancel: &Cancel,
+    storage: &filament_exact::StorageBudget,
     observe: &mut dyn FnMut(command::ProveAdmission<'_, '_>) -> bool,
 ) -> Result<Result<command::ProveResult, Box<command::RunError>>, Box<CommandResult>> {
-    let config = load_routed_provider_config(&options.providers, Operation::Prove)?;
+    let (config, config_storage) = match options.providers.config.as_deref() {
+        None => (
+            load_provider_config(&options.providers, Operation::Prove)?,
+            None,
+        ),
+        Some(path) => match crate::provider_config::load_for_proof(path, cancel, storage) {
+            Ok((config, storage)) => (config, Some(storage)),
+            Err(crate::provider_config::ProviderConfigError::Stopped(stop)) => {
+                return Err(Box::new(CommandResult::document(
+                    OutcomeDocument::from_stopped(
+                        Operation::Prove,
+                        fsl_foundation::diagnostic::Stopped::Kernel(stop),
+                    ),
+                )));
+            }
+            Err(error) => {
+                let mut refusal = provider_configuration_refusal(error);
+                refusal.output = CommandOutput::ConfigurationPreflight;
+                return Err(refusal);
+            }
+        },
+    };
     enter_with_providers(
         config,
         &options.providers.limits,
@@ -810,6 +832,7 @@ pub(super) fn prove_in_worker(
         signals,
         cancel,
         |negotiation, engines, provider_options, _cancel, _signals| {
+            drop(config_storage);
             opened.settle_with_admission_observer(
                 caller,
                 negotiation,
@@ -883,15 +906,19 @@ pub(super) fn load_provider_config(
             linked_smt: None,
         });
     };
-    crate::provider_config::load(path, operation).map_err(|error| {
-        let message = match error {
-            crate::provider_config::ProviderConfigError::UnsupportedFormat { .. } => {
-                format!("unknown_wire/unsupported-wire: {error}")
-            }
-            _ => format!("invalid-request: invalid provider configuration: {error}"),
-        };
-        Box::new(CommandResult::failure(Category::Refusal, message))
-    })
+    crate::provider_config::load(path, operation).map_err(provider_configuration_refusal)
+}
+
+fn provider_configuration_refusal(
+    error: crate::provider_config::ProviderConfigError,
+) -> Box<CommandResult> {
+    let message = match error {
+        crate::provider_config::ProviderConfigError::UnsupportedFormat { .. } => {
+            format!("unknown_wire/unsupported-wire: {error}")
+        }
+        _ => format!("invalid-request: invalid provider configuration: {error}"),
+    };
+    Box::new(CommandResult::failure(Category::Refusal, message))
 }
 
 /// FR-006's FR-561 preflight exception for routed `prove` and `generate`:
