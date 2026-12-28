@@ -2269,13 +2269,13 @@ fn missing_operation_result_diagnostic(
     use fsl_replay::OutcomeLocus;
     use serde_json::{json, Map};
 
-    let encode_key = |node: &filament_contract_model::CheckedNodeId| {
+    let encode_key = |node| {
         to_vec(node, Limits::new(outcome_bytes))
             .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
     };
-    let declaring = encode_key(&missing.declaring)?;
+    let declaring = encode_key(missing.declaring.as_ref())?;
     let claim = json!({
-        "node": encode_key(&missing.claim)?,
+        "node": encode_key(missing.claim.as_ref())?,
         "role": missing.occurrence.role.as_wire(),
         "ordinal": missing.occurrence.ordinal,
     });
