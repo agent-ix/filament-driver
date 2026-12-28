@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "linux")]
+use filament_exact::{Cancel, Stop, StorageBudget, StorageLease};
 use fsl_analyze::provider::ProviderLimits;
 use fsl_replay_base::outcome::label::Operation;
 use ix_trace_rs::implements;
@@ -206,6 +208,9 @@ pub(crate) enum ProviderConfigError {
         #[source]
         source: std::io::Error,
     },
+    #[cfg(target_os = "linux")]
+    #[error("provider configuration custody stopped: {0:?}")]
+    Stopped(Stop),
     #[error("`{path}` has invalid provider configuration at `{member}`: {source}")]
     Json {
         path: String,
@@ -247,12 +252,94 @@ pub(crate) fn load(
     path: &Path,
     operation: Operation,
 ) -> Result<ProviderConfig, ProviderConfigError> {
-    let display_path = path.display().to_string();
     let contents = fs::read_to_string(path).map_err(|source| ProviderConfigError::Read {
-        path: display_path.clone(),
+        path: path.display().to_string(),
         source,
     })?;
-    let mut deserializer = serde_json::Deserializer::from_str(&contents);
+    parse(path, operation, &contents)
+}
+
+/// Read and decode configuration under the existing proof worker account.
+/// The returned reservation funds the decoded configuration through startup.
+#[cfg(target_os = "linux")]
+#[implements("FSpec-FR-833-AC-27", "FSpec-FR-833-AC-28", "FSpec-FR-561-AC-4")]
+pub(crate) fn load_for_proof(
+    path: &Path,
+    cancel: &Cancel,
+    storage: &StorageBudget,
+) -> Result<(ProviderConfig, StorageLease), ProviderConfigError> {
+    use std::io::{self, Read};
+
+    const CHUNK_BYTES: usize = 8192;
+    let read_error = |source| ProviderConfigError::Read {
+        path: path.display().to_string(),
+        source,
+    };
+    let poll = || {
+        cancel.poll();
+        cancel.cause().map_or(Ok(()), |cause| {
+            Err(ProviderConfigError::Stopped(Stop::Cancelled { cause }))
+        })
+    };
+    poll()?;
+    let _scratch = storage
+        .reserve(CHUNK_BYTES as u64)
+        .map_err(ProviderConfigError::Stopped)?;
+    let mut file = fs::File::open(path).map_err(read_error)?;
+    let mut lease = storage.reserve(0).map_err(ProviderConfigError::Stopped)?;
+    let mut contents: Vec<u8> = Vec::new();
+    let mut scratch = [0; CHUNK_BYTES];
+    loop {
+        poll()?;
+        let count = match file.read(&mut scratch) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(read_error(error)),
+        };
+        let required = contents
+            .len()
+            .checked_add(count)
+            .ok_or_else(|| read_error(io::Error::from(io::ErrorKind::OutOfMemory)))?;
+        if required > contents.capacity() {
+            let doubled = contents.capacity().saturating_mul(2).max(required);
+            let capacity = if lease.resize(filament_exact::length_amount(doubled)).is_ok() {
+                doubled
+            } else {
+                lease
+                    .resize(filament_exact::length_amount(required))
+                    .map_err(ProviderConfigError::Stopped)?;
+                required
+            };
+            contents
+                .try_reserve_exact(capacity - contents.len())
+                .map_err(|error| read_error(io::Error::new(io::ErrorKind::OutOfMemory, error)))?;
+            lease
+                .resize(filament_exact::length_amount(contents.capacity()))
+                .map_err(ProviderConfigError::Stopped)?;
+        }
+        contents.extend_from_slice(&scratch[..count]);
+    }
+    poll()?;
+    let text = std::str::from_utf8(&contents)
+        .map_err(|error| read_error(io::Error::new(io::ErrorKind::InvalidData, error)))?;
+    // Compact entries expand into typed vector slots, paths and String
+    // owners. Fund that representation before passing bytes to Serde.
+    let retained = storage
+        .reserve(filament_exact::length_amount(contents.len()).saturating_mul(32))
+        .map_err(ProviderConfigError::Stopped)?;
+    let config = parse(path, Operation::Prove, text)?;
+    poll()?;
+    Ok((config, retained))
+}
+
+fn parse(
+    path: &Path,
+    operation: Operation,
+    contents: &str,
+) -> Result<ProviderConfig, ProviderConfigError> {
+    let display_path = path.display().to_string();
+    let mut deserializer = serde_json::Deserializer::from_str(contents);
     let Object(mut config): Object<ProviderConfig> =
         serde_path_to_error::deserialize(&mut deserializer).map_err(|error| {
             ProviderConfigError::Json {
@@ -354,6 +441,33 @@ mod tests {
         "format":"filament.provider-config/v1",
         "providers":[{"path":"/tmp/provider", "arguments":["--mode", "test"]}]
     }"#;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[trace("FSpec-FR-833-AC-27", "FSpec-FR-833-AC-28")]
+    fn proof_config_funds_custody_and_refuses_over_limit_before_decode() {
+        let directory = tempfile::tempdir().expect("private config fixture");
+        let path = directory.path().join("config.json");
+        fs::write(
+            &path,
+            r#"{"format":"filament.provider-config/v1","providers":[]}"#,
+        )
+        .expect("small provider configuration");
+        let budget = StorageBudget::new(filament_exact::StorageClass::Workspace, 16 * 1024);
+        let cancel = Cancel::new();
+        let (config, lease) = load_for_proof(&path, &cancel, &budget).expect("bounded config");
+        assert!(config.providers.is_empty());
+        assert_eq!(budget.live(), lease.bytes());
+        drop(lease);
+        assert_eq!(budget.live(), 0);
+
+        fs::write(&path, vec![b'x'; 16 * 1024]).expect("oversized configuration");
+        assert!(matches!(
+            load_for_proof(&path, &cancel, &budget),
+            Err(ProviderConfigError::Stopped(Stop::Physical(_)))
+        ));
+        assert_eq!(budget.live(), 0);
+    }
 
     #[test]
     fn parses_optional_arguments_and_empty_provider_list() {

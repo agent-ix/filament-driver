@@ -1285,6 +1285,8 @@ fn export_partition_withholds_b_and_preserves_a_and_c_indices() {
                     proof_phase: None,
                     shadow_size: None,
                     value_clause: None,
+                    caller_text: None,
+                    selected_harness_path: None,
                 }),
             )
             .terminal_record()

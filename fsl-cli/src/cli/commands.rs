@@ -774,6 +774,86 @@ impl RequestOptions {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn open_proof_in_worker(
+    options: &RequestOptions,
+    cancel: &Cancel,
+    storage: &filament_exact::StorageBudget,
+) -> Result<(CommandLimits, command::OpenedProve), Box<CommandResult>> {
+    let caller = apply_command_limits(&options.limits, base_command_limits(Verb::Prove))
+        .map_err(|message| Box::new(CommandResult::input_refusal(Operation::Prove, message)))?;
+    let opened = command::OpenedProve::open(
+        &options.path,
+        RunLimits::default(),
+        &caller,
+        cancel,
+        storage,
+    )
+    .map_err(|failure| Box::new(CommandResult::document(failure.outcome_document())))?;
+    Ok((caller, opened))
+}
+
+#[cfg(target_os = "linux")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Retain the held request, worker account and private admission together."
+)]
+pub(super) fn prove_in_worker(
+    opened: command::OpenedProve,
+    caller: &CommandLimits,
+    options: &RequestOptions,
+    signals: &crate::signals::SignalContext,
+    cancel: &Cancel,
+    storage: &filament_exact::StorageBudget,
+    observe: &mut dyn FnMut(command::ProveAdmission<'_, '_>) -> Option<command::RecoveryCommitment>,
+    recovery: command::RecoveryLimits,
+    exec: &fsl_analyze::analyze::document::EvalContext<'_>,
+) -> Result<Result<command::NativeProofTerminal, command::NativeProofError>, Box<CommandResult>> {
+    let (config, config_storage) = match options.providers.config.as_deref() {
+        None => (
+            load_provider_config(&options.providers, Operation::Prove)?,
+            None,
+        ),
+        Some(path) => match crate::provider_config::load_for_proof(path, cancel, storage) {
+            Ok((config, storage)) => (config, Some(storage)),
+            Err(crate::provider_config::ProviderConfigError::Stopped(stop)) => {
+                return Err(Box::new(CommandResult::document(
+                    OutcomeDocument::from_stopped(
+                        Operation::Prove,
+                        fsl_foundation::diagnostic::Stopped::Kernel(stop),
+                    ),
+                )));
+            }
+            Err(error) => {
+                let mut refusal = provider_configuration_refusal(error);
+                refusal.output = CommandOutput::ConfigurationPreflight;
+                return Err(refusal);
+            }
+        },
+    };
+    enter_with_providers(
+        config,
+        &options.providers.limits,
+        options.providers.memory_limit_requested(),
+        signals,
+        cancel,
+        |negotiation, engines, provider_options, _cancel, _signals| {
+            drop(config_storage);
+            opened.settle_native_terminal(
+                caller,
+                negotiation,
+                engines,
+                provider_options,
+                options.require_certified.then_some(true),
+                observe,
+                recovery,
+                exec,
+            )
+        },
+    )
+    .map_err(|failure| Box::new(failure.into_result(Operation::Prove)))
+}
+
 /// The operands of `fsl generate`: an admitted native-generate/1 request,
 /// the optional atomically published artifact directory, process-provider
 /// configuration and caller stage limits.
@@ -834,15 +914,19 @@ pub(super) fn load_provider_config(
             linked_smt: None,
         });
     };
-    crate::provider_config::load(path, operation).map_err(|error| {
-        let message = match error {
-            crate::provider_config::ProviderConfigError::UnsupportedFormat { .. } => {
-                format!("unknown_wire/unsupported-wire: {error}")
-            }
-            _ => format!("invalid-request: invalid provider configuration: {error}"),
-        };
-        Box::new(CommandResult::failure(Category::Refusal, message))
-    })
+    crate::provider_config::load(path, operation).map_err(provider_configuration_refusal)
+}
+
+fn provider_configuration_refusal(
+    error: crate::provider_config::ProviderConfigError,
+) -> Box<CommandResult> {
+    let message = match error {
+        crate::provider_config::ProviderConfigError::UnsupportedFormat { .. } => {
+            format!("unknown_wire/unsupported-wire: {error}")
+        }
+        _ => format!("invalid-request: invalid provider configuration: {error}"),
+    };
+    Box::new(CommandResult::failure(Category::Refusal, message))
 }
 
 /// FR-006's FR-561 preflight exception for routed `prove` and `generate`:
@@ -1350,55 +1434,26 @@ fn analyze_flow_report_file(options: &RequestOptions, format: OutputFormat) -> C
     "FSpec-FR-833-AC-16",
     "FR-865-AC-27"
 )]
-pub(super) fn prove(options: &RequestOptions, format: OutputFormat) -> CommandResult {
+pub(super) fn prove(
+    options: &RequestOptions,
+    format: OutputFormat,
+    raw_arguments: &[OsString],
+) -> CommandResult {
     let caller = match apply_command_limits(&options.limits, base_command_limits(Verb::Prove)) {
         Ok(limits) => limits,
         Err(message) => return CommandResult::input_refusal(Operation::Prove, message),
     };
-    let config = match load_routed_provider_config(&options.providers, Operation::Prove) {
-        Ok(config) => config,
-        Err(refusal) => return *refusal,
-    };
-    let path = options.path.clone();
-    let require_certified = options.require_certified.then_some(true);
-    let ran = with_started_providers(
-        config,
-        &options.providers,
-        true,
-        move |negotiation, engines, provider_options, cancel, _signals| {
-            command::prove_with_providers_and_limits_and_certification(
-                &path,
-                RunLimits::default(),
-                &caller,
-                negotiation,
-                engines,
-                provider_options,
-                command::ProveRunControls {
-                    require_certified,
-                    cancel,
-                },
-            )
-        },
-    );
-    let written = match ran {
-        Ok(Ok(written)) => written,
-        Ok(Err(failure)) => return failure.into_result(Operation::Prove),
-        Err(error) => {
-            return CommandResult::failure(
-                Category::InternalFailure,
-                format!("could not initialize process signal handling: {error}"),
-            );
-        }
-    };
-    match written {
-        Ok(result) => lifecycle_result(
-            result.outcome.as_json(),
-            result.exit_code,
-            format,
-            "prove",
-            &result.sources,
-        ),
-        Err(error) => CommandResult::document(error.outcome_document()),
+    #[cfg(target_os = "linux")]
+    {
+        super::proof_runtime::supervise(&caller, &options.providers, format, raw_arguments)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (caller, format, raw_arguments);
+        CommandResult::failure(
+            Category::Unsupported,
+            "containment-unavailable: native prove requires a verified proof process boundary",
+        )
     }
 }
 
