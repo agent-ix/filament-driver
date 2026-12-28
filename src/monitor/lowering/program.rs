@@ -763,7 +763,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             } => self.application(frame, node, operation, arguments, result_type)?,
             CheckedTerm::Aggregate { members, .. } => {
                 if let Some((name, level)) = parameter_shape(members) {
-                    self.variable(frame, node, &name, level)?
+                    self.variable(frame, node, name, level)?
                 } else {
                     self.value(frame, node, members)?
                 }

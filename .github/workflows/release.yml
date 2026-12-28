@@ -198,9 +198,43 @@ jobs:
           path: release/
           if-no-files-found: error
 
+  # FR-034: the `ix fsl` module, from the archives that the build job smoked.
+  module:
+    name: Package the ix module
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Package the released programs
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(cargo metadata --no-deps --format-version 1 | jq -r --arg p "$CARGO_PACKAGE" '.packages[] | select(.name == $p) | .version')"
+          for archive in release/"${BINARY}-v${VERSION}"-*.tar.gz; do
+            target="${archive#release/"${BINARY}-v${VERSION}"-}"
+            mkdir -p "dist/bin/${target%.tar.gz}"
+            tar -C "dist/bin/${target%.tar.gz}" -xzf "$archive"
+          done
+          make module-package VERSION="$VERSION"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ix-module
+          path: dist/ix-module/
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, module]
     if: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -230,7 +264,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release
-          sha256sum -- *.tar.gz > SHA256SUMS.txt
+          sha256sum -- *.tar.gz *.tar ix-index.json > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create the GitHub Release

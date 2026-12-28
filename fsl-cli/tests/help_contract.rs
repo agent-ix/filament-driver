@@ -389,8 +389,6 @@ fn run_help_limits_for_selected_engine() {
         assert!(message.contains("names no setting"), "{message}");
         let expected = usize::from(engine == Some("jit"));
         assert_eq!(message.matches("prepare (").count(), expected, "{message}");
-        for name in ["code_bytes"] {
-            assert_eq!(message.matches(name).count(), expected, "{message}");
-        }
+        assert_eq!(message.matches("code_bytes").count(), expected, "{message}");
     }
 }

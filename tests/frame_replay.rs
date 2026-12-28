@@ -418,7 +418,7 @@ impl Fixture {
                 function_observation: None,
                 dependencies: Vec::new(),
                 bounds: std::sync::Arc::new(filament_exact::Bounds::new(
-                    owner.bounds.limits().clone(),
+                    *owner.bounds.limits(),
                     owner.cancel.clone(),
                 )),
                 storage: std::sync::Arc::new(owner.storage.clone()),
@@ -509,7 +509,7 @@ fn driver_frame_dispatch_calls_fsl_and_returns_the_frame_result_family() {
         .driven
         .prepare_frame_replay(fixture.inputs())
         .unwrap();
-    let result = replay_frame_e9(prepared);
+    let result = replay_frame_e9(prepared).map_err(|refusal| *refusal);
     assert!(matches!(
         result,
         Err(fsl_replay::ReplayRefusal::Admission(_))
@@ -527,7 +527,7 @@ fn frame_dispatch_forwards_the_callers_cancel_owner() {
         .unwrap();
     owner.cancel.cancel(CancelCause::Requested);
     assert!(matches!(
-        replay_frame_e9(frame),
+        replay_frame_e9(frame).map_err(|refusal| *refusal),
         Err(fsl_replay::ReplayRefusal::Request(
             fsl_replay::ReplayRequestRefusal::Stopped(filament_exact::Stop::Cancelled {
                 cause: CancelCause::Requested
@@ -588,7 +588,7 @@ fn driver_state_clause_dispatch_calls_fsl_and_preserves_typed_refusal() {
             .with_derived_witness(Ok(None))
             .expect("Codegen finalizes the request with no separating witness");
 
-    let result = filament_driver::replay_state_clause_e9(request);
+    let result = filament_driver::replay_state_clause_e9(request).map_err(|refusal| *refusal);
     assert!(matches!(
         result,
         Err(fsl_replay::ReplayRefusal::Admission(_))

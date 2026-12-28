@@ -829,13 +829,13 @@ fn clock_entry_member_type_and_collections_pass_through_admission() {
         "the producer emits a clock entry with a member type"
     );
     let admitted = admit_source_records(
-        &emission,
+        emission,
         emission.evidence(),
         CheckedPackageReadLimits::bounded(),
         JOIN_LIMITS,
     )
     .unwrap();
-    assert_complete_producer_rows(&admitted, &emission);
+    assert_complete_producer_rows(&admitted, emission);
 }
 
 /// A bounded stop is classified by the phase that raised it: during the strict read it

@@ -237,7 +237,7 @@ fn frame_preparation_stops_are_incomplete_not_invalid_requests() {
 #[test]
 #[trace("FR-026-AC-6", "FR-026-AC-7")]
 fn bounded_frame_leaf_stop_keeps_typed_fsl_replay_diagnostic() {
-    let error = crate::frame_replay::IntakeError::Leaf(
+    let error = crate::frame_replay::IntakeError::from(
         fsl_command::replay_request::ReplayLeafReadError::Stopped {
             pointer: "/request/value".to_owned(),
             stop: filament_exact::Stop::Cancelled {

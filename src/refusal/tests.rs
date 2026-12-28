@@ -161,18 +161,19 @@ fn package_item_stop_records_keep_code_kind_category_and_stage() {
     use filament_exact::CancelCause;
     use fsl_foundation::stop_record::StopRecord;
 
-    let limit = DriverRefusal::PackageItemStopped(StopRecord::search_limit(
+    let limit = DriverRefusal::PackageItemStopped(Box::new(StopRecord::search_limit(
         "expansion.max_candidates",
         4,
         9,
-    ));
+    )));
     assert_eq!(limit.code(), "stage_limit_exceeded");
     assert_eq!(limit.kind(), OutcomeKind::Limit);
     assert_eq!(limit.fsl_category(), Some(Category::Incomplete));
     assert_eq!(limit.stage(), DriverStage::Generation);
 
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let interrupted = DriverRefusal::PackageItemStopped(StopRecord::interruption(cause));
+        let interrupted =
+            DriverRefusal::PackageItemStopped(Box::new(StopRecord::interruption(cause)));
         assert_eq!(interrupted.code(), "cancelled");
         assert_eq!(interrupted.kind(), OutcomeKind::Cancelled);
         assert_eq!(interrupted.fsl_category(), Some(Category::Incomplete));

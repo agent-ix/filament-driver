@@ -28,12 +28,14 @@ use ix_trace_rs::implements;
 pub fn replay_function_e9(
     request: FunctionReplayRequest,
     output_owner: &mut OutputAdmission,
-) -> Result<ReplayE9Result, ReplayRefusal> {
+) -> Result<ReplayE9Result, Box<ReplayRefusal>> {
     let (wire, model_packages, bounds, storage, replay_limits, _envelope) = request.into_parts();
     let decoded = fsl_replay::decode_replay_request(wire, replay_limits);
     let mut context =
         fsl_replay_spine::route::route_ctx_with_owner(&bounds, (*storage).clone(), bounds.cancel());
-    context.poll().map_err(ReplayRefusal::Stopped)?;
+    context
+        .poll()
+        .map_err(|stop| Box::new(ReplayRefusal::Stopped(stop)))?;
     let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
         decoded,
         &model_packages,
@@ -50,7 +52,7 @@ pub fn replay_function_e9(
 /// # Errors
 /// Returns FSL's typed replay refusal unchanged.
 #[implements("FR-009-AC-31")]
-pub fn replay_frame_e9(request: FrameReplayRequest) -> Result<ReplayE9Result, ReplayRefusal> {
+pub fn replay_frame_e9(request: FrameReplayRequest) -> Result<ReplayE9Result, Box<ReplayRefusal>> {
     let (wire, model_packages, envelope, bounds, storage, replay_limits, _unranged) =
         request.into_parts();
     fsl_replay::replay_frame(
@@ -63,6 +65,7 @@ pub fn replay_frame_e9(request: FrameReplayRequest) -> Result<ReplayE9Result, Re
         bounds.cancel(),
     )
     .map(|result| ReplayE9Result::Frame(Box::new(result)))
+    .map_err(Box::new)
 }
 
 /// Prepares a retained frame replay request under the caller's selected grants.
@@ -80,7 +83,7 @@ pub fn prepare_retained_frame_e9(
 #[implements("FR-009-AC-31")]
 pub fn replay_retained_frame_e9(
     request: RetainedFrameReplayRequest,
-) -> Result<ReplayE9Result, ReplayRefusal> {
+) -> Result<ReplayE9Result, Box<ReplayRefusal>> {
     let (wire, model_packages, envelope, replay_limits, bounds, storage) = request.into_parts();
     fsl_replay::replay_frame(
         wire,
@@ -92,6 +95,7 @@ pub fn replay_retained_frame_e9(
         bounds.cancel(),
     )
     .map(|result: FrameReplayResult| ReplayE9Result::Frame(Box::new(result)))
+    .map_err(Box::new)
 }
 
 /// Runs FSL's state-clause witness derivation and returns Codegen's validated E-9 request.
@@ -127,7 +131,7 @@ pub fn derive_state_clause_e9_request(
 #[implements("FR-009-AC-31")]
 pub fn replay_state_clause_e9(
     request: StateClauseReplayRequest,
-) -> Result<ReplayE9Result, ReplayRefusal> {
+) -> Result<ReplayE9Result, Box<ReplayRefusal>> {
     let (wire, model_packages, envelope, bounds, storage, replay_limits) = request.into_parts();
     fsl_replay::replay_state_clause(
         wire,
@@ -139,6 +143,7 @@ pub fn replay_state_clause_e9(
         bounds.cancel(),
     )
     .map(|result| ReplayE9Result::StateClause(Box::new(result)))
+    .map_err(Box::new)
 }
 
 /// Runs a Codegen-prepared invariant request through the shared FSL E-9 clause entrypoint.
@@ -148,6 +153,6 @@ pub fn replay_state_clause_e9(
 #[implements("FR-009-AC-31")]
 pub fn replay_invariant_e9(
     request: StateClauseReplayRequest,
-) -> Result<ReplayE9Result, ReplayRefusal> {
+) -> Result<ReplayE9Result, Box<ReplayRefusal>> {
     replay_state_clause_e9(request)
 }

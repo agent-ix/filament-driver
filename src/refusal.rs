@@ -146,7 +146,7 @@ pub enum DriverRefusal {
     LoweringStopped(Stop),
     /// E7: a package item stopped with the common FR-286 stop record.
     #[error("package item stopped: {0:?}")]
-    PackageItemStopped(StopRecord),
+    PackageItemStopped(Box<StopRecord>),
     /// CG generation refused the routed items as a whole.
     #[error("CG generation refused the routed items: {}", generation_message(.0))]
     Generation(RoutedGenerationError),

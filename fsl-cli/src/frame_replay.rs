@@ -14,6 +14,7 @@ use ix_trace_rs::implements;
 pub(crate) mod decode;
 
 #[cfg(test)]
+#[allow(dead_code)] // the capture tests in `tests/` persist; the unit tests here do not
 #[path = "frame_replay/persist.rs"]
 pub(crate) mod persist;
 
@@ -55,7 +56,7 @@ pub(crate) enum IntakeError {
         source: fsl_package_base::wire_id::WireGraphError,
     },
     #[error(transparent)]
-    Leaf(#[from] fsl_command::replay_request::ReplayLeafReadError),
+    Leaf(Box<fsl_command::replay_request::ReplayLeafReadError>),
     #[error("invalid retained witness transcript: {0}")]
     Transcript(#[from] fsl_replay_base::witness::MalformedTranscript),
     #[error(transparent)]
@@ -64,6 +65,12 @@ pub(crate) enum IntakeError {
     BoundedStop(Stop),
     #[error("{0} at /envelope")]
     EnvelopeBound(fsl_replay::BoundExceeded),
+}
+
+impl From<fsl_command::replay_request::ReplayLeafReadError> for IntakeError {
+    fn from(error: fsl_command::replay_request::ReplayLeafReadError) -> Self {
+        Self::Leaf(Box::new(error))
+    }
 }
 
 impl From<fsl_package_base::wire_id::BoundedWireGraphError> for IntakeError {

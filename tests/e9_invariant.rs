@@ -198,7 +198,7 @@ fn driver_invariant_dispatch_stops_on_the_callers_cancel_owner() {
     let (request, owner) = invariant_fixture();
     owner.cancel.cancel(CancelCause::Requested);
     assert!(matches!(
-        replay_invariant_e9(request),
+        replay_invariant_e9(request).map_err(|refusal| *refusal),
         Err(fsl_replay::ReplayRefusal::Request(
             fsl_replay::ReplayRequestRefusal::Stopped(filament_exact::Stop::Cancelled {
                 cause: CancelCause::Requested
