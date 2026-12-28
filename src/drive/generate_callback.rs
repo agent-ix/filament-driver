@@ -459,8 +459,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let Some(job) = dispatch.proof() else {
             return internal_generate_execution(GenerateInvariant::SelectedClaimOccurrenceMismatch);
         };
-        let target = match dispatch.proof_target() {
-            Some(GenerateProofTarget::Checked(target)) => target,
+        match dispatch.proof_target() {
+            Some(GenerateProofTarget::Checked(_)) => {}
             Some(GenerateProofTarget::NativeInvariant(_)) => {
                 let (bounds, storage) = dispatch.owner();
                 return GenerateExecution {
@@ -485,7 +485,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
                     GenerateInvariant::SelectedClaimOccurrenceMismatch,
                 );
             }
-        };
+        }
         let Some(lowered) = prepared.lowered.as_ref() else {
             return internal_generate_execution(
                 GenerateInvariant::CheckedPackageRouteMissingSourceLowering,
@@ -575,7 +575,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         };
         let routed = routed.with_requirement(requirement);
         let protocol_targets =
-            match routed.check_proof_job(&prepared.checked, job, target, dispatch.owner()) {
+            match routed.check_proof_job(&prepared.checked, job, dispatch.owner()) {
                 Ok(targets) => targets,
                 Err(cg::RoutedProofRefusal::Selection(
                     fsl_package_read::proof::ProofSelectionRefusal::Stopped(stop),
