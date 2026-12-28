@@ -3,7 +3,10 @@
 use super::*;
 
 use fsl_analyze::analyze::document::{SubjectSelection, ValueClaim};
-use fsl_command::command::{ClaimRoute, GeneratePackageInputs};
+use fsl_command::command::{
+    ClaimRoute, GenerateDispatch, GeneratePackageInputs, GenerateProofTarget,
+    GenerateSourceAcquisitionRefusal, GenerateSourceHandoff,
+};
 
 use filament_exact::{Bounds, Stop, StorageBudget, StorageClass, ValueLimits};
 use fsl_foundation::{Setting, SettingLimits};
@@ -79,8 +82,10 @@ impl<'a> GenerateDriver<'a> {
 /// Driver-owned lowering and negotiation state for FSL generation callbacks.
 pub struct GeneratePreparedState {
     checked: Arc<CheckedPackageV2>,
+    source_handoff: Option<GenerateSourceHandoff>,
     lowered: Option<LoweredDriverRequest>,
     descriptors: Vec<cg::NegotiationDescriptor>,
+    routed: Vec<Routed>,
     items: Vec<RequirementItem>,
     request_indexes: Vec<usize>,
     /// A function claim carries its checked callable when it has a clause.
@@ -100,6 +105,10 @@ struct PreparedPackageItems {
 impl GeneratePrepared for GeneratePreparedState {
     fn checked_package(&self) -> &CheckedPackageV2 {
         &self.checked
+    }
+
+    fn source_handoff(&self) -> Option<&GenerateSourceHandoff> {
+        self.source_handoff.as_ref()
     }
 }
 
@@ -122,32 +131,44 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let needs_monitor_digest = requested
             .iter()
             .any(|item| item.target == GenerateTarget::RuntimeMonitor && item.backend.is_none());
-        let (prepared, requirement_map, package_projection, monitor_digest) = match inputs {
-            GenerateAdmittedInputs::Source(source) => {
-                let (checked, requirements, emitted) =
-                    self.prepare_source(source, cancel, &bounds, &storage)?;
-                let digest = needs_monitor_digest
-                    .then(|| crate::monitor::emit::package_digest(emitted.package().bytes()));
-                let prepared = select_source_generate_items(
-                    self.registry,
-                    checked,
-                    emitted.emission(),
-                    source.subject(),
-                    &requirements,
-                    requested,
-                    &bounds,
-                    &storage,
-                )?;
-                (prepared, Some(requirements), None, digest)
-            }
-            GenerateAdmittedInputs::Package(package) => {
-                let prepared =
-                    self.prepare_package_items(package, requested, cancel, &bounds, &storage)?;
-                let digest = needs_monitor_digest
-                    .then(|| crate::monitor::emit::package_digest(package.package_bytes()));
-                (prepared, None, Some(package), digest)
-            }
-        };
+        let (prepared, requirement_map, package_projection, monitor_digest, source_handoff) =
+            match inputs {
+                GenerateAdmittedInputs::Source(source) => {
+                    let handoff = source.acquire().map_err(source_acquisition_settlement)?;
+                    let requirements = handoff
+                        .source_unit()
+                        .package()
+                        .checker_record()
+                        .requirements();
+                    let emitted = handoff.emitted();
+                    let digest = needs_monitor_digest
+                        .then(|| crate::monitor::emit::package_digest(emitted.package().bytes()));
+                    let prepared = select_source_generate_items(
+                        self.registry,
+                        Arc::clone(handoff.checked_package()),
+                        emitted.emission(),
+                        source.subject(),
+                        requirements,
+                        requested,
+                        &bounds,
+                        &storage,
+                    )?;
+                    (
+                        prepared,
+                        Some(requirements.clone()),
+                        None,
+                        digest,
+                        Some(handoff),
+                    )
+                }
+                GenerateAdmittedInputs::Package(package) => {
+                    let prepared =
+                        self.prepare_package_items(package, requested, cancel, &bounds, &storage)?;
+                    let digest = needs_monitor_digest
+                        .then(|| crate::monitor::emit::package_digest(package.package_bytes()));
+                    (prepared, None, Some(package), digest, None)
+                }
+            };
 
         if let Some(cause) = cancel.cause() {
             return Err(incomplete_settlement(cause));
@@ -170,8 +191,10 @@ impl GenerateExecutor for GenerateDriver<'_> {
             return Ok((
                 GeneratePreparedState {
                     checked,
+                    source_handoff,
                     lowered: None,
                     descriptors: Vec::new(),
+                    routed: Vec::new(),
                     items: Vec::new(),
                     request_indexes,
                     function_claims,
@@ -213,16 +236,13 @@ impl GenerateExecutor for GenerateDriver<'_> {
             &lowered,
         )
         .map_err(driver_refusal_settlement)?;
-        // Functions without a checked clause still go through candidate
-        // selection so that an ambiguous backend has precedence.
+        // Negotiate the backend for checked function declarations. Their
+        // original body and target are selected by the proof job at dispatch.
         for (request_index, envelope_item) in request_indexes
             .iter()
             .zip(&mut prepared_envelope.envelope.items)
         {
-            if function_claims
-                .get(request_index)
-                .is_some_and(Option::is_none)
-            {
+            if function_claims.contains_key(request_index) {
                 envelope_item.kani_input = Some(cg::KaniRequestInput::CheckedRuleByLinkedProvider);
             }
         }
@@ -356,17 +376,19 @@ impl GenerateExecutor for GenerateDriver<'_> {
         }
         // An FR-290 `supported` disposition is selected only after the route
         // step confirms it belongs to this item's admitted candidate set.
-        for routed in routed {
-            let index = request_indexes[routed.request_index];
+        for route in &routed {
+            let index = request_indexes[route.request_index];
             selections[index] = GenerateSelection::Selected {
-                backend: routed.candidate.id().as_str().to_owned(),
+                backend: route.backend().as_str().to_owned(),
             };
         }
         Ok((
             GeneratePreparedState {
                 checked,
+                source_handoff,
                 lowered: Some(lowered),
                 descriptors: prepared_envelope.generation_descriptors,
+                routed,
                 items: packed_items,
                 request_indexes,
                 function_claims,
@@ -384,12 +406,13 @@ impl GenerateExecutor for GenerateDriver<'_> {
     #[implements("FSpec-FR-834-AC-23")]
     fn generate_item(
         &mut self,
-        prepared: &mut Self::Prepared,
-        request_index: usize,
-        item: &GenerateRequestItem,
-        backend: &str,
-        claim: &GenerateClaimContext,
+        prepared: &Self::Prepared,
+        dispatch: &GenerateDispatch<'_>,
     ) -> GenerateExecution {
+        let request_index = dispatch.request().get();
+        let item = dispatch.item();
+        let backend = dispatch.backend();
+        let claim = dispatch.claim();
         if item.target == GenerateTarget::RuntimeMonitor {
             return generate_runtime_monitor(prepared, request_index, item, claim);
         }
@@ -430,6 +453,36 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 artifacts: Vec::new(),
             };
         }
+        let Some(job) = dispatch.proof() else {
+            return internal_generate_execution(GenerateInvariant::SelectedClaimOccurrenceMismatch);
+        };
+        match dispatch.proof_target() {
+            Some(GenerateProofTarget::Checked(_)) => {}
+            Some(GenerateProofTarget::NativeInvariant(_)) => {
+                let (bounds, storage) = dispatch.owner();
+                return GenerateExecution {
+                    settlement: selected_unsupported_diagnostic(
+                        request_index,
+                        item,
+                        claim,
+                        backend,
+                        "the selected generator has no complete native invariant renderer for the initial and preservation members",
+                        bounds,
+                        storage,
+                    )
+                    .map(GenerateSettlement::unsupported)
+                    .unwrap_or_else(|stop| {
+                        driver_refusal_settlement(DriverRefusal::LoweringStopped(stop))
+                    }),
+                    artifacts: Vec::new(),
+                };
+            }
+            _ => {
+                return internal_generate_execution(
+                    GenerateInvariant::SelectedClaimOccurrenceMismatch,
+                );
+            }
+        }
         let Some(lowered) = prepared.lowered.as_ref() else {
             return internal_generate_execution(
                 GenerateInvariant::CheckedPackageRouteMissingSourceLowering,
@@ -449,10 +502,20 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 GenerateInvariant::SelectedGenerateItemMissingLoweredRequirement,
             );
         };
+        let route = match selected_route(
+            &prepared.routed,
+            packed_index,
+            backend,
+            request_item.occurrence(),
+            claim.occurrence(),
+        ) {
+            Ok(route) => route,
+            Err(error) => return internal_generate_execution(error),
+        };
         let Some(descriptor) = prepared
             .descriptors
             .iter()
-            .find(|entry| entry.identity() == backend)
+            .find(|entry| entry.identity() == route.backend().as_str())
         else {
             return internal_generate_execution(GenerateInvariant::SelectedBackendAbsentManifest);
         };
@@ -473,7 +536,7 @@ impl GenerateExecutor for GenerateDriver<'_> {
         let routed = match cg::RoutedGenerationItem::from_descriptor(
             packed_index,
             node_id,
-            Candidate::new(BackendId::new(backend)),
+            route.candidate.clone(),
             descriptor,
         ) {
             Ok(routed) => routed,
@@ -502,14 +565,34 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 lowered.result_selections[packed_index].clone(),
             ),
         };
-        let routed = match lowered.requirements.get(packed_index).cloned().flatten() {
-            Some(requirement) => routed.with_requirement(requirement),
-            None => {
-                return internal_generate_execution(
-                    GenerateInvariant::SelectedValueValidityMissingProjection,
-                );
-            }
+        let Some(requirement) = lowered.requirements.get(packed_index).cloned().flatten() else {
+            return internal_generate_execution(
+                GenerateInvariant::SelectedValueValidityMissingProjection,
+            );
         };
+        let routed = routed.with_requirement(requirement);
+        let protocol_targets =
+            match routed.check_proof_job(&prepared.checked, job, dispatch.owner()) {
+                Ok(targets) => targets,
+                Err(cg::RoutedProofRefusal::Selection(
+                    fsl_package_read::proof::ProofSelectionRefusal::Stopped(stop),
+                )) => {
+                    return caller_generation_refusal(
+                        request_index,
+                        item,
+                        claim.occurrence(),
+                        DriverRefusal::LoweringStopped(stop),
+                    );
+                }
+                Err(refusal) => {
+                    return internal_generate_execution(GenerateInvariant::FslStageFault(
+                        refusal.to_string(),
+                    ));
+                }
+            };
+        if let Some(target) = protocol_targets.as_slice().first() {
+            return unsupported_protocol_target(dispatch, target);
+        }
         let Some(memory_bytes) = std::num::NonZeroU64::new(kani.memory_bytes) else {
             return internal_generate_execution(GenerateInvariant::AdmittedKaniMemoryCeilingZero);
         };
@@ -524,8 +607,8 @@ impl GenerateExecutor for GenerateDriver<'_> {
                 requirement_records: &lowered.records,
             }),
         };
-        let mut context =
-            cg::GenerationContext::new(prepared.bounds.clone(), prepared.storage.clone());
+        let (_, storage) = dispatch.owner();
+        let mut context = cg::GenerationContext::new(prepared.bounds.clone(), storage.clone());
         let generation = match cg::generate_routed(
             &mut context,
             &prepared.checked,
@@ -669,6 +752,88 @@ impl GenerateExecutor for GenerateDriver<'_> {
             }
         }
     }
+}
+
+/// Refuse an admitted protocol target before the legacy renderer can skip it.
+#[implements("FSpec-FR-834-AC-6")]
+fn unsupported_protocol_target(
+    dispatch: &GenerateDispatch<'_>,
+    target: &fsl_package_read::proof::ProtocolTarget<'_>,
+) -> GenerateExecution {
+    let (bounds, storage) = dispatch.owner();
+    let carrier = target.carrier();
+    let package = carrier.package();
+    let mut carrier_position = None;
+    let mut target_position = None;
+    for (index, node) in package.resolved_graph().nodes.iter().enumerate() {
+        if let Err(stop) = bounds.poll() {
+            return caller_generation_refusal(
+                dispatch.request().get(),
+                dispatch.item(),
+                dispatch.claim().occurrence(),
+                DriverRefusal::LoweringStopped(stop),
+            );
+        }
+        if std::ptr::eq(node, carrier.original()) {
+            carrier_position = Some(index);
+        }
+        if std::ptr::eq(node, target.target()) {
+            target_position = Some(index);
+        }
+        if carrier_position.is_some() && target_position.is_some() {
+            break;
+        }
+    }
+    let (Some(carrier_position), Some(target_position)) = (carrier_position, target_position)
+    else {
+        return internal_generate_execution(GenerateInvariant::SelectedClaimOccurrenceMismatch);
+    };
+    let settlement = selected_unsupported_diagnostic(
+        dispatch.request().get(),
+        dispatch.item(),
+        dispatch.claim(),
+        dispatch.backend(),
+        "the selected generator has no renderer for the reached protocol target",
+        bounds,
+        storage,
+    )
+    .map(|diagnostic| {
+        let mut details = diagnostic.details().cloned().unwrap_or_default();
+        details.insert(
+            "protocol_target".to_owned(),
+            serde_json::json!({
+                "package": package.name(),
+                "carrier_pointer": format!("/semantic_graph/nodes/{carrier_position}/body/target"),
+                "role": carrier.site().role.as_wire(),
+                "ordinal": carrier.site().ordinal,
+                "target_pointer": format!("/semantic_graph/nodes/{target_position}"),
+                "target_name": target.target().declaration.as_ref().map(|name| &name.qualified_name),
+            }),
+        );
+        GenerateSettlement::unsupported(diagnostic.with_details(Some(details)))
+    })
+    .unwrap_or_else(|stop| driver_refusal_settlement(DriverRefusal::LoweringStopped(stop)));
+    GenerateExecution {
+        settlement,
+        artifacts: Vec::new(),
+    }
+}
+
+#[implements("FSpec-FR-834-AC-6")]
+fn selected_route<'a>(
+    routes: &'a [Routed],
+    packed_index: usize,
+    backend: &str,
+    expected: &OccurrenceKey,
+    selected: &OccurrenceKey,
+) -> Result<&'a Routed, GenerateInvariant> {
+    if expected != selected {
+        return Err(GenerateInvariant::SelectedClaimOccurrenceMismatch);
+    }
+    routes
+        .iter()
+        .find(|route| route.request_index == packed_index && route.backend().as_str() == backend)
+        .ok_or(GenerateInvariant::SelectedBackendRouteMismatch)
 }
 
 fn generation_error_execution(
@@ -1036,7 +1201,7 @@ impl GenerateDriver<'_> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<PreparedPackageItems, GenerateSettlement> {
-        let checked = Arc::new(package.package().clone());
+        let checked = Arc::clone(package.shared_package());
         let mut items = Vec::with_capacity(requested.len());
         let mut selections = Vec::with_capacity(requested.len());
         let subject = package.subject().clone();
@@ -1150,108 +1315,26 @@ impl GenerateDriver<'_> {
             function_claims,
         })
     }
+}
 
-    #[implements("FSpec-FR-834-AC-1")]
-    fn prepare_source(
-        &self,
-        source: &mut GenerateSourceInputs,
-        cancel: &Cancel,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<
-        (
-            Arc<CheckedPackageV2>,
-            RequirementMap,
-            fsl_replay_spine::spine::EmittedUnit,
-        ),
-        GenerateSettlement,
-    > {
-        let parsed = match source.take_parsed_program() {
-            Some(Ok(parsed)) => parsed,
-            Some(Err(failure)) => return Err(front_end_failure_settlement(failure)),
-            None => {
-                return Err(internal_generate_settlement(
-                    GenerateInvariant::ParsedProgramNotRetained,
-                ));
-            }
-        };
-        if cancel.poll() {
-            return Err(incomplete_settlement(
-                cancel
-                    .cause()
-                    .unwrap_or(filament_exact::CancelCause::Requested),
-            ));
+fn source_acquisition_settlement(refusal: GenerateSourceAcquisitionRefusal) -> GenerateSettlement {
+    use GenerateSourceAcquisitionRefusal as Refusal;
+
+    match refusal {
+        Refusal::ParseUnavailable => {
+            internal_generate_settlement(GenerateInvariant::ParsedProgramNotRetained)
         }
-        let models = fsl_replay_spine::spine::select(
-            &parsed,
-            source.model_packages(),
-            source.spine_limits().model,
-            bounds,
-            storage,
-        )
-        .map_err(front_end_failure_settlement)?
-        .into_value();
-        let temporal_selections = source
-            .clocks()
-            .map(|clocks| fsl_replay_engine::spine::request_check_selections(clocks, &parsed))
-            .unwrap_or_default();
-        let mut check_options = fsl_replay_spine::spine::UnitCheckOptions::new(
-            source.package_name().to_owned(),
-            &models,
-            source.dependency_input(),
-            *source.spine_limits(),
-            bounds,
-            storage,
-        );
-        check_options.refinement_internals = source.refinement_internals();
-        check_options.temporal_selections = &temporal_selections;
-        check_options.clocks = source.clocks();
-        check_options.check_mode = Some(source.check_mode());
-        check_options.integer_division = source.integer_division().copied();
-        let checked = fsl_replay_engine::spine::check_with_profile_catalog(
-            &parsed,
-            fsl_replay_spine::spine::ProfileCatalogInput {
-                catalog: source.extension_catalog(),
-                limits: *source.profile_limits(),
-            },
-            check_options,
-        )
-        .map_err(|failure| {
-            GenerateSettlement::from_profile_check_failure(failure).unwrap_or_else(|_| {
+        Refusal::FrontEnd(failure) => front_end_failure_settlement(failure),
+        Refusal::Profile(failure) => GenerateSettlement::from_profile_check_failure(failure)
+            .unwrap_or_else(|_| {
                 internal_generate_settlement(
                     GenerateInvariant::ProfileCheckFailureCouldNotBeWritten,
                 )
-            })
-        })?
-        .into_value();
-        let package_selections = match source.clocks() {
-            Some(clocks) => {
-                fsl_replay_engine::spine::request_package_selections(clocks, &checked, &[&parsed])
-                    .map_err(|refusal| compile_refusal_settlement(&refusal))?
-            }
-            None => Vec::new(),
-        };
-        let emitted = fsl_replay_engine::spine::package_with_temporal_selections(
-            &checked,
-            &package_selections,
-            source.spine_limits().package,
-            cancel,
-        )
-        .map_err(front_end_failure_settlement)?
-        .into_value();
-        let strict = handoff(
-            &FslCg,
-            &models,
-            &checked,
-            &emitted,
-            source.spine_limits().imports,
-            source.spine_limits().package.emit(),
-            bounds,
-            storage,
-        )
-        .map_err(driver_refusal_settlement)?;
-        let requirements = checked.package().checker_record().requirements().clone();
-        Ok((Arc::new(strict), requirements, emitted))
+            }),
+        Refusal::PackageSelections(refusal) => compile_refusal_settlement(&refusal),
+        Refusal::Handoff(refusal) => {
+            driver_refusal_settlement(crate::handoff::generate_source_refusal(refusal))
+        }
     }
 }
 
@@ -1701,6 +1784,45 @@ mod generation_error_tests {
 
     use super::*;
     use crate::{build_registry, ProviderManifest};
+
+    #[ix_trace_rs::trace("FSpec-FR-834-AC-6")]
+    #[test]
+    fn generation_uses_the_backend_routed_for_the_same_packed_request() {
+        let fixture = fixture();
+        let occurrence = &fixture.occurrence;
+        let routes = [Routed {
+            request_index: 3,
+            candidate: fixture.candidate,
+            kind: cg::BackendKind::Kani,
+        }];
+        let Ok(routed) = selected_route(&routes, 3, "kani", occurrence, occurrence) else {
+            panic!("the exact negotiated route is preserved");
+        };
+        assert!(std::ptr::eq(routed, &routes[0]));
+        for (position, backend) in [(2, "kani"), (3, "other-kani")] {
+            assert!(matches!(
+                selected_route(&routes, position, backend, occurrence, occurrence),
+                Err(GenerateInvariant::SelectedBackendRouteMismatch)
+            ));
+        }
+        let bounds = Bounds::new(
+            fsl_foundation::setting::default_value_limits(),
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+        let changed_origin = filament_exact::Origin::construct(
+            filament_exact::Role::construct("expression".into(), &bounds, &storage).unwrap(),
+            u64::MAX,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+        let changed = OccurrenceKey::new(occurrence.node().clone(), changed_origin);
+        assert!(matches!(
+            selected_route(&routes, 3, "kani", occurrence, &changed),
+            Err(GenerateInvariant::SelectedClaimOccurrenceMismatch)
+        ));
+    }
 
     struct Fixture {
         checked: Arc<CheckedPackageV2>,

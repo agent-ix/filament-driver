@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Driver-owned function E-9 dispatch controls.
 
-use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
@@ -131,7 +130,7 @@ fn prepared_function() -> (
         dependencies: Vec::new(),
         bounds: std::sync::Arc::new(owner.bounds.clone()),
         storage: std::sync::Arc::new(owner.storage.clone()),
-        stage_limits: BTreeMap::new(),
+        stage_limits: fsl_replay::StageLimits::default(),
         supplied_limits: None,
         declared_domains: Vec::new(),
         replay_limits: ReplayLimits::default(),

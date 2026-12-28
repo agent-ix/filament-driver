@@ -2191,6 +2191,8 @@ fn generate_registration_refusal(refusal: &filament_driver::DriverRefusal) -> Co
 
 #[implements("FR-002-AC-28")]
 fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) -> CommandResult {
+    use fsl_package_read::proof::ProofSelectionRefusal;
+
     let result = match failure {
         command::GenerateRunFailure::Admission(error) => {
             CommandResult::input_refusal(Operation::Generate, error.to_string())
@@ -2202,6 +2204,29 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
             CommandResult::document(error.outcome_document())
         }
         command::GenerateRunFailure::Stopped(stop) => generate_stopped(stop),
+        command::GenerateRunFailure::ProofSelection(ProofSelectionRefusal::Stopped(stop)) => {
+            generate_stopped(stop)
+        }
+        command::GenerateRunFailure::ProofSelection(ProofSelectionRefusal::Allocation(error)) => {
+            CommandResult::failure(Category::Incomplete, error.to_string())
+        }
+        command::GenerateRunFailure::ProofSelection(
+            ProofSelectionRefusal::MissingOperationResult(missing),
+        ) => match missing_operation_result_diagnostic(&missing) {
+            Ok(diagnostic) => CommandResult::document(
+                OutcomeDocument::new(Operation::Generate, None, Category::Refusal)
+                    .with_diagnostics(vec![diagnostic]),
+            ),
+            Err(
+                error @ (filament_canonical::Error::Limit(_)
+                | filament_canonical::Error::Allocation { .. }),
+            ) => CommandResult::failure(Category::Incomplete, error.to_string()),
+            Err(error) => CommandResult::failure(Category::InternalFailure, error.to_string()),
+        },
+        command::GenerateRunFailure::ProofSelection(failure) => CommandResult::failure(
+            Category::InternalFailure,
+            format!("the checked proof selection could not be prepared: {failure}"),
+        ),
         command::GenerateRunFailure::PackageItem(error) => match error {
             command::GeneratePackageItemError::Stopped(record) => generate_stopped_record(&record),
             error => CommandResult::failure(
@@ -2231,6 +2256,41 @@ fn generate_failure(failure: command::GenerateRunFailure, format: OutputFormat) 
         ),
     };
     with_format(result, format)
+}
+
+#[implements("FSpec-FR-610-AC-13")]
+fn missing_operation_result_diagnostic(
+    missing: &fsl_package_read::proof::MissingOperationResult,
+) -> Result<OutcomeDiagnostic, filament_canonical::Error> {
+    use filament_canonical::{to_vec, Limits};
+    use fsl_replay::OutcomeLocus;
+    use serde_json::{json, Map};
+
+    let encode_key = |node| {
+        to_vec(node, Limits::new(u64::MAX))
+            .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+    };
+    let declaring = encode_key(missing.declaring.as_ref())?;
+    let claim = json!({
+        "node": encode_key(missing.claim.as_ref())?,
+        "role": missing.occurrence.role.as_wire(),
+        "ordinal": missing.occurrence.ordinal,
+    });
+    Ok(OutcomeDiagnostic::new(
+        Some("unsupported-requested-capability"),
+        "unsupported_projection",
+        Some(OutcomeLocus::Occurrence {
+            occurrence: claim.to_string(),
+        }),
+        missing.to_string(),
+    )
+    .with_details(Some(Map::from_iter([
+        ("reason".to_owned(), json!(format!("{:?}", missing.code()))),
+        ("declaring".to_owned(), json!(declaring)),
+        ("operation".to_owned(), json!(missing.operation)),
+        ("operation_ordinal".to_owned(), json!(missing.ordinal)),
+        ("claim_occurrence".to_owned(), claim),
+    ]))))
 }
 
 fn generate_stopped(stop: filament_exact::Stop) -> CommandResult {
