@@ -204,6 +204,7 @@ fn receive(
         .ok()?;
     let bootstrap = serde_json::to_vec(&Bootstrap {
         deadline_nanos: budget.root_worker_deadline().ok()?.monotonic_nanos(),
+        intake_nanos: budget.root_worker_intake().ok()?.monotonic_nanos(),
         confirmed_hard_cap: hard_cap,
     })
     .ok()?;

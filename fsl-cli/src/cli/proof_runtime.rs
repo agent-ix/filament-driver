@@ -12,7 +12,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use filament_exact::{Cancel, StorageBudget, StorageClass};
 use filament_process_runner::confined_phase::{
-    ConfinedPhaseRunner, ConfinedWorkerChannel, RootWorkerDeadline,
+    ConfinedPhaseRunner, ConfinedWorkerChannel, RootWorkerDeadline, RootWorkerIntake,
 };
 use filament_process_runner::proof::PROOF_WALL_CLOCK;
 use fsl_command::command::{NativeProofError, RecoveryRefusal, RunCause};
@@ -72,10 +72,12 @@ fn worker(run: [u8; 32], args: Vec<OsString>) -> Option<()> {
     .ok()?;
     let bootstrap: Bootstrap = serde_json::from_slice(worker.bootstrap()).ok()?;
     let absolute = RootWorkerDeadline::from_monotonic_nanos(bootstrap.deadline_nanos);
+    let intake = RootWorkerIntake::from_monotonic_nanos(bootstrap.intake_nanos);
     let signal_cancel = Cancel::new();
-    let mut phase_runner = ConfinedPhaseRunner::from_authenticated_bootstrap_with_hard_cap(
+    let mut phase_runner = ConfinedPhaseRunner::from_authenticated_bootstrap_with_intake(
         trusted,
         absolute,
+        intake,
         &signal_cancel,
         bootstrap.confirmed_hard_cap,
         bootstrap.confirmed_hard_cap,

@@ -31,6 +31,7 @@ pub(crate) fn custody_bytes() -> usize {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Bootstrap {
     pub(crate) deadline_nanos: u64,
+    pub(crate) intake_nanos: u64,
     pub(crate) confirmed_hard_cap: NonZeroU64,
 }
 
@@ -264,4 +265,31 @@ fn split_segment(bytes: &[u8], ceiling: usize) -> Option<(&[u8], &[u8])> {
         return None;
     }
     body.split_at_checked(length)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bootstrap, BOOTSTRAP_BYTES};
+    use ix_trace_rs::trace;
+    use std::num::NonZeroU64;
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-28")]
+    fn bootstrap_requires_and_preserves_the_original_intake_timestamp() {
+        let bootstrap = Bootstrap {
+            deadline_nanos: 12_000_000_001_000_001,
+            intake_nanos: 12_000_000_000_000_001,
+            confirmed_hard_cap: NonZeroU64::new(4096).unwrap(),
+        };
+        let bytes = serde_json::to_vec(&bootstrap).unwrap();
+        assert!(bytes.len() <= BOOTSTRAP_BYTES);
+        let decoded: Bootstrap = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(decoded.intake_nanos, bootstrap.intake_nanos);
+        assert_eq!(decoded.deadline_nanos, bootstrap.deadline_nanos);
+        assert_eq!(decoded.confirmed_hard_cap, bootstrap.confirmed_hard_cap);
+        assert!(serde_json::from_slice::<Bootstrap>(
+            br#"{"deadline_nanos":12000000001000001,"confirmed_hard_cap":4096}"#,
+        )
+        .is_err());
+    }
 }
