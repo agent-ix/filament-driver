@@ -205,6 +205,7 @@ fn fixture() -> Fixture {
         &evidence,
         &MonitorPlanWire {
             clause: clause.identity(),
+            clause_occurrence: clause.claim().ordinal(),
             formula: clause.clause().formula(),
             counter: "diagnostic-counter",
             counter_width_bits: 16,
