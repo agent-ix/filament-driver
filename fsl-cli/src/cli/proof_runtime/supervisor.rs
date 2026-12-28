@@ -38,8 +38,7 @@ use crate::proof_worker::{ChannelError, ChannelLimits, Packet, Supervisor, Worke
 use crate::provider_config::ProviderArguments;
 
 const ROOT_LOG_BYTES: NonZeroUsize = NonZeroUsize::new(1024 * 1024).unwrap();
-// Leave rounded pages and runner capture scratch outside the worker ledger.
-const ROOT_WORKING_BYTES: u64 = 2 * 1024 * 1024;
+const SUPERVISOR_STACK_BYTES: usize = 2 * 1024 * 1024;
 
 pub(in crate::cli) fn supervise(
     caller: &CommandLimits,
@@ -122,27 +121,11 @@ fn launch<'budget>(
     };
     budget.poll().map_err(stopped)?;
     let run = random_token().map_err(setup_failure)?;
-    let host_bytes = NonZeroU64::new((budget.memory().bound() / 4).min(HOST_BYTES.get()))
-        .ok_or_else(|| unavailable(None))?;
-    let worker_bytes = NonZeroU64::new(
-        budget
-            .memory()
-            .bound()
-            .saturating_sub(host_bytes.get() + ROOT_WORKING_BYTES),
-    )
-    .ok_or_else(|| unavailable(None))?;
-    let bootstrap = Bootstrap {
-        deadline_nanos: budget
-            .root_worker_deadline()
-            .map_err(setup_failure)?
-            .monotonic_nanos(),
-        memory_bytes: worker_bytes,
-    };
-    let bootstrap = serde_json::to_vec(&bootstrap).map_err(|error| {
-        fault(format!(
-            "could not encode the private proof controls: {error}"
-        ))
-    })?;
+    let _supervisor_stack = budget
+        .retain(filament_exact::length_amount(SUPERVISOR_STACK_BYTES))
+        .map_err(stopped)?;
+    let host_bytes = NonZeroU64::new((budget.memory().bound() / 4).max(1).min(HOST_BYTES.get()))
+        .unwrap_or(NonZeroU64::MIN);
     let (handoff, activation) = budget
         .prepare_root_worker(host_bytes)
         .map_err(|_| budget.stopped().map_or_else(|| unavailable(None), stopped))?;
@@ -162,7 +145,8 @@ fn launch<'budget>(
     let (launched, received) = thread::scope(|scope| {
         let transport = thread::Builder::new()
             .name("fsl-proof-supervisor".to_owned())
-            .spawn_scoped(scope, || receive(activation, budget, run, &bootstrap));
+            .stack_size(SUPERVISOR_STACK_BYTES)
+            .spawn_scoped(scope, || receive(activation, budget, run));
         let transport = match transport {
             Ok(transport) => transport,
             Err(error) => return (Err(RootScopeLaunchError::Launch(error)), None),
@@ -204,12 +188,21 @@ fn receive(
     activation: RootWorkerActivation<'_>,
     budget: &ProofBudget,
     run: [u8; 32],
-    bootstrap: &[u8],
 ) -> Option<Received> {
     let abort = activation.abort_handle();
-    let (stream, headroom) = activation.wait().ok()?.into_parts();
+    let peer = activation.wait().ok()?;
+    let hard_cap = peer.confirmed_memory_ceiling()?.effective_bytes();
+    let (stream, headroom) = peer.into_parts();
     let backing = headroom.reserve(headroom.bound()).ok()?;
     let storage = StorageBudget::new(StorageClass::Workspace, headroom.bound());
+    let _controls = storage
+        .reserve(filament_exact::length_amount(BOOTSTRAP_BYTES))
+        .ok()?;
+    let bootstrap = serde_json::to_vec(&Bootstrap {
+        deadline_nanos: budget.root_worker_deadline().ok()?.monotonic_nanos(),
+        confirmed_hard_cap: hard_cap,
+    })
+    .ok()?;
     let first_stop = || budget.stopped();
     let bounds = budget.scoped_bounds(fsl_replay_base::limits::default_value_limits());
     let exec =
@@ -230,7 +223,7 @@ fn receive(
     );
     let recovery = recovery_limits(headroom.bound());
     let transport = supervisor.receive_owned(
-        bootstrap,
+        &bootstrap,
         |request| {
             let _reader = reserve_projection(request.len(), &storage, budget)?;
             if let Some(milliseconds) = RecoveryRequest::request_milliseconds(request).ok()? {

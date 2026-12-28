@@ -27,7 +27,7 @@ pub(crate) fn custody_bytes() -> usize {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Bootstrap {
     pub(crate) deadline_nanos: u64,
-    pub(crate) memory_bytes: NonZeroU64,
+    pub(crate) confirmed_hard_cap: NonZeroU64,
 }
 
 pub(crate) fn recovery_limits(workspace_bytes: u64) -> RecoveryLimits {

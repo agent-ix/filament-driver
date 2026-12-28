@@ -71,11 +71,12 @@ fn worker(run: [u8; 32], args: Vec<OsString>) -> Option<()> {
     let bootstrap: Bootstrap = serde_json::from_slice(worker.bootstrap()).ok()?;
     let absolute = RootWorkerDeadline::from_monotonic_nanos(bootstrap.deadline_nanos);
     let signal_cancel = Cancel::new();
-    let mut phase_runner = ConfinedPhaseRunner::from_authenticated_bootstrap(
+    let mut phase_runner = ConfinedPhaseRunner::from_authenticated_bootstrap_with_hard_cap(
         trusted,
         absolute,
         &signal_cancel,
-        bootstrap.memory_bytes,
+        bootstrap.confirmed_hard_cap,
+        bootstrap.confirmed_hard_cap,
     )
     .ok()?;
     let cancel = phase_runner.cancel().clone();
