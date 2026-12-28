@@ -210,7 +210,7 @@ fn function_dispatch_calls_fsl_and_preserves_caller_cancellation() {
     );
 }
 
-#[trace("FR-024-AC-79", "TC-017")]
+#[trace("FR-009-AC-31", "TC-016")]
 #[test]
 fn function_intake_rejects_trailing_transcript_data_and_applies_both_bounds() {
     let (package, harness, transcript, _owner) = prepared_function();

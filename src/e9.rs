@@ -47,7 +47,7 @@ pub enum FunctionReplayIntakeError {
 /// The caller supplies the harness path recorded with the execution evidence. The typed
 /// `KaniObligationHarness` and `ReplayPackage` are retained from the same checked operation; Codegen
 /// rechecks their identity and its own decode limits before constructing the replay request.
-#[implements("FR-024-AC-79")]
+#[implements("FR-009-AC-31")]
 pub fn replay_falsified_function_e9(
     outcome: &KaniRunOutcome,
     recorded_harness_path: &str,
