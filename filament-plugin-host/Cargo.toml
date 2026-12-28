@@ -17,7 +17,7 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.157"
 thiserror = "=2.0.20"
 filament-exact = { version = "0.3.1", git = "https://github.com/agent-ix/filament-exact", rev = "3591332f5a2b053d5194cb1f9d03aab26348a895" }
-filament-process-runner = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "d5733de4473c3ee383d0df67a80b560fc01c4487", default-features = false }
+filament-process-runner = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "ee32465ccf47116c9235e60a7858d9c0f06926f5", default-features = false }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 fsl-test-provider = { path = "../fsl-test-provider", optional = true }
 
