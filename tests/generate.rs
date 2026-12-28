@@ -517,7 +517,8 @@ protocol Other using p over (input: M::Counter) on origin {
         diagnostic["cause"], "unsupported-requested-capability",
         "{item}"
     );
-    assert_eq!(diagnostic["details"]["function"], "Selected", "{item}");
+    assert_eq!(diagnostic["code"], "unsupported_projection", "{item}");
+    assert_eq!(diagnostic["details"]["claim"], "Selected", "{item}");
     assert_eq!(
         diagnostic["details"]["claim_occurrence"]["role"], "declaration",
         "{item}"
@@ -526,13 +527,10 @@ protocol Other using p over (input: M::Counter) on origin {
         diagnostic["details"].get("protocol_target").is_none(),
         "{item}"
     );
-    assert!(
-        diagnostic["message"]
-            .as_str()
-            .unwrap()
-            .contains("no claim occurrence"),
-        "{item}"
-    );
+    let selected_node: Value =
+        serde_json::from_str(diagnostic["details"]["claim_occurrence"]["node"].as_str().unwrap())
+            .expect("the original declaration node is retained");
+    assert_eq!(selected_node["path"], json!(["Selected"]), "{item}");
 }
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
