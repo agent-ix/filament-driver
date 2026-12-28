@@ -684,6 +684,8 @@ mod tests {
                     },
                 }],
                 value_clause: None,
+                caller_text: None,
+                selected_harness_path: None,
                 kind: None,
                 harness_path: "generated::claim".to_owned(),
                 launcher_path: "/tools/cargo-kani".to_owned(),
