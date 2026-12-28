@@ -517,9 +517,17 @@ protocol Other using p over (input: M::Counter) on origin {
         assert_eq!(item["artifacts"], json!([]), "{item}");
         assert!(!output.join("item-000000").exists(), "{item}");
         let diagnostic = &item["diagnostics"][0];
+        assert_eq!(
+            diagnostic["cause"], "unsupported-requested-capability",
+            "{item}"
+        );
         assert_eq!(diagnostic["details"]["function"], "Selected", "{item}");
         assert_eq!(
             diagnostic["details"]["claim_occurrence"]["role"], "declaration",
+            "{item}"
+        );
+        assert!(
+            diagnostic["details"].get("protocol_target").is_none(),
             "{item}"
         );
         assert!(
