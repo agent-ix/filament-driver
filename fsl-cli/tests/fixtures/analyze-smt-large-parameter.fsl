@@ -1,0 +1,11 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile ep = "filament.temporal.event-position.false-extension/v1";
+model M = "test/wide-transition";
+
+post Widen using v on M::Gadget::widen { self.value = n }
+operation M::Gadget::widen to "Gadget::widen" receiver "self" (n to "n" means Int[0,70000]);
+
+temporal Fault using ep over (g: M::Gadget) clock "model-steps" on origin {
+    always[0,1] holds(g.value < 70000)
+}

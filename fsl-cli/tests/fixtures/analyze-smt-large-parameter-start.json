@@ -1,0 +1,9 @@
+{
+  "format": "filament.state.snapshot/v1",
+  "identity": {"authority": "test", "identity": "wide-transition-start"},
+  "observation": "current",
+  "model": {"identity": "test/wide-transition"},
+  "anchor": {"kind": "initialization", "name": "start"},
+  "populations": [{"population": "ix://test/wide-transition/gadgets", "complete": true,
+    "objects": [{"key": "g", "type": "ix://test/wide-transition/Gadget", "fields": {"value": {"integer": "0"}}}]}]
+}

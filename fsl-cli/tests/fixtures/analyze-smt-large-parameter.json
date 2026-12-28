@@ -1,0 +1,9 @@
+{
+  "format": "native-analyze/1",
+  "request": {
+    "program": {"source": {"file": "analyze-smt-large-parameter.fsl", "authority": "test", "identity": "analyze-smt-large-parameter", "document": "LargeParameterTransition", "formal_revision": 1}},
+    "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "analyze-smt-large-parameter.semantic-ir.json", "authority": "test", "identity": "wide-transition-model", "document": "WideTransition", "formal_revision": 1}}],
+    "documents": [{"file": "analyze-smt-large-parameter-start.json"}],
+    "items": [{"claim": "Fault", "kind": "temporal-satisfaction", "backend": "smt", "temporal": {"item_kind": "formula", "max_depth": 1}}]
+  }
+}

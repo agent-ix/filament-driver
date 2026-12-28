@@ -213,6 +213,39 @@ fn linked_smt_checks_unlimited_integer_invariant_and_replays_refutation() {
     );
 }
 
+/// IR-1709 AC-71: the public CLI returns a replayable one-step witness whose
+/// operation argument is outside the old small enumeration ranges.
+#[cfg(unix)]
+#[trace("TC-900", "FR-315-AC-71")]
+#[test]
+#[ignore = "requires FILAMENT_CVC5_BIN and a host with solver memory enforcement"]
+fn linked_smt_finds_large_operation_parameter_through_analyze() {
+    let cvc5 = executable("FILAMENT_CVC5_BIN");
+    let (code, outcome) = analyze("analyze-smt-large-parameter.json", &cvc5, None);
+    assert_eq!(code, Some(10), "{outcome}");
+    let item = &outcome["items"][0];
+    assert_eq!(item["record"]["backend"], "smt", "{outcome}");
+    assert_eq!(item["record"]["result"], "refuted", "{outcome}");
+    assert_eq!(item["replay"]["reproduced"], true, "{outcome}");
+    let prefix = item["counterexample"]["prefix"]
+        .as_array()
+        .expect("the solver witness carries a native transition prefix");
+    assert_eq!(prefix.len(), 1, "{outcome}");
+    let step = &prefix[0];
+    assert!(
+        step["transition"]["operation"]
+            .as_str()
+            .is_some_and(|operation| operation.ends_with("/Gadget/widen")),
+        "the witness names the fixture's widen operation: {outcome}"
+    );
+    assert!(
+        step["transition"]["arguments"]
+            .to_string()
+            .contains("70000"),
+        "the transition argument is the solver-selected value outside the old range: {outcome}"
+    );
+}
+
 #[cfg(unix)]
 fn assert_tool_identity(value: &Value, name: &str) {
     assert_eq!(value["name"], name, "{value}");

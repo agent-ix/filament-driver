@@ -1,0 +1,32 @@
+{
+  "contractVersion": "2.0.0",
+  "canonicalization": {"algorithm": "rfc8785-v1"},
+  "source": {"identity": "ix://test/wide-transition/spec", "version": "1.0.0", "dialect": "spec-bundle"},
+  "package": {"identity": "test/wide-transition", "version": "1.0.0", "mappingVersions": [], "profileVersions": []},
+  "occurrences": [],
+  "extensions": [],
+  "constructs": [
+    {"kind": {"module": "test/wide-transition", "name": "object_type"}, "moduleVersion": "1.0.0", "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "filament.meaning.model.object-type/v1"}},
+    {"kind": {"module": "test/wide-transition", "name": "population"}, "moduleVersion": "1.0.0", "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "filament.meaning.model.population/v1"}},
+    {"kind": {"module": "test/wide-transition", "name": "value_type"}, "moduleVersion": "1.0.0", "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "filament.meaning.model.value-type/v1"}}
+  ],
+  "types": [
+    {
+      "identity": "ix://test/wide-transition/Wide", "displayName": "Wide", "kind": {"module": "test/wide-transition", "name": "value_type"}, "roles": [],
+      "origin": {"generated": {"generatorIdentity": "ix://test/wide-transition/Wide", "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/wide-transition/Wide"]}},
+      "extensions": [], "unknownPolicy": "reject", "scalar": "integer",
+      "constraints": [
+        {"identity": "ix://test/wide-transition/Wide/min", "keyword": "min", "operands": {"value": "0"}, "appliesTo": "ix://filament/native/Integer", "diagnosticCode": "wide.min", "origin": {"generated": {"generatorIdentity": "ix://test/wide-transition/Wide", "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/wide-transition/Wide"]}}},
+        {"identity": "ix://test/wide-transition/Wide/max", "keyword": "max", "operands": {"value": "70000"}, "appliesTo": "ix://filament/native/Integer", "diagnosticCode": "wide.max", "origin": {"generated": {"generatorIdentity": "ix://test/wide-transition/Wide", "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/wide-transition/Wide"]}}}
+      ]
+    },
+    {
+      "identity": "ix://test/wide-transition/Gadget", "displayName": "Gadget", "kind": {"module": "test/wide-transition", "name": "object_type"}, "roles": [],
+      "origin": {"generated": {"generatorIdentity": "ix://test/wide-transition/Gadget", "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/wide-transition/Gadget"]}},
+      "constraints": [], "extensions": [], "unknownPolicy": "reject", "supertypes": [], "relationships": [],
+      "fields": [{"identity": "ix://test/wide-transition/Gadget/value", "name": "value", "typeRef": "ix://test/wide-transition/Wide", "presence": "required", "nullable": false, "defaultKind": "none", "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}, "origin": {"generated": {"generatorIdentity": "ix://test/wide-transition/Gadget/value", "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/wide-transition/Gadget/value"]}}}],
+      "operations": [{"identity": "ix://test/wide-transition/Gadget/widen", "name": "widen", "params": [{"identity": "ix://test/wide-transition/Gadget/widen/n", "name": "n", "typeRef": "ix://test/wide-transition/Wide", "presence": "required", "nullable": false, "defaultKind": "none", "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}, "origin": {"generated": {"generatorIdentity": "ix://test/wide-transition/Gadget/widen/n", "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/wide-transition/Gadget/widen/n"]}}}], "pre": [], "post": [], "origin": {"generated": {"generatorIdentity": "ix://test/wide-transition/Gadget/widen", "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/wide-transition/Gadget/widen"]}}, "frame": {"modifies": [], "modifies_receiver": ["ix://test/wide-transition/Gadget/value"], "creates": [], "deletes": []}}]
+    }
+  ],
+  "populations": [{"identity": "ix://test/wide-transition/gadgets", "displayName": "gadgets", "kind": {"module": "test/wide-transition", "name": "population"}, "members": ["ix://test/wide-transition/Gadget"], "extent": "closed", "origin": {"generated": {"generatorIdentity": "ix://test/wide-transition/gadgets", "generatorVersion": "1.0.0", "inputIdentities": ["ix://test/wide-transition/gadgets"]}}}]
+}
