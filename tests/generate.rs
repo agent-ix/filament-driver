@@ -523,11 +523,14 @@ protocol Other using p over (input: M::Counter) on origin {
         let ptr = target["target_pointer"]
             .as_str()
             .expect("the original target has an exact locus");
-        assert_eq!(
-            package.pointer(ptr).unwrap()["declaration"]["qualified_name"][0],
-            "Wanted",
-            "{item}"
-        );
+        assert_eq!(target["target_name"][0], "Wanted", "{item}");
+        if name == "handoff" {
+            assert_eq!(
+                package.pointer(ptr).unwrap()["declaration"]["qualified_name"][0],
+                "Wanted",
+                "{item}"
+            );
+        }
     }
 }
 

@@ -810,6 +810,7 @@ fn unsupported_protocol_target(
                 "role": carrier.site().role.as_wire(),
                 "ordinal": carrier.site().ordinal,
                 "target_pointer": format!("/semantic_graph/nodes/{target_position}"),
+                "target_name": target.target().declaration.as_ref().map(|name| &name.qualified_name),
             }),
         );
         GenerateSettlement::unsupported(diagnostic.with_details(Some(details)))
