@@ -724,13 +724,9 @@ impl command::GenerateExecutor for AotHandoffProbe<'_> {
     fn generate_item(
         &mut self,
         prepared: &mut Self::Prepared,
-        index: usize,
-        item: &command::GenerateRequestItem,
-        backend: &str,
-        claim: &command::GenerateClaimContext,
+        dispatch: &command::GenerateDispatch<'_>,
     ) -> command::GenerateExecution {
-        self.driver
-            .generate_item(prepared, index, item, backend, claim)
+        self.driver.generate_item(prepared, dispatch)
     }
 }
 
@@ -768,10 +764,9 @@ fn native_aot_input_uses_the_original_checked_package_and_witnesses() {
     )
     .expect("checked package generates a typed disposition");
     assert!(probe.selected);
-    assert!(result.outcome.items()[0]["artifacts"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    let item = &result.outcome.items()[0];
+    assert_eq!(item["result"], "unsupported", "{item}");
+    assert!(item["artifacts"].as_array().unwrap().is_empty());
 }
 
 fn package_request(target: &str, backend: Option<&str>) -> Value {
