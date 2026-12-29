@@ -723,7 +723,7 @@ impl command::GenerateExecutor for AotHandoffProbe<'_> {
 
     fn generate_item(
         &mut self,
-        prepared: &mut Self::Prepared,
+        prepared: &Self::Prepared,
         dispatch: &command::GenerateDispatch<'_>,
     ) -> command::GenerateExecution {
         self.driver.generate_item(prepared, dispatch)
