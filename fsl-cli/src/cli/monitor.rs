@@ -200,10 +200,12 @@ pub(super) fn monitor_summary_text(summary: &serde_json::Value) -> String {
             line
         })
         .collect();
-    lines.push(format!(
+    let mut totals = format!(
         "records {} refused {}",
         summary["records"], summary["refused"]
-    ));
+    );
+    append_checking(&mut totals, summary);
+    lines.push(totals);
     if let (Some(checked), Some(violations), Some(gaps)) = (
         summary["checked"].as_u64(),
         summary["violations"].as_u64(),
