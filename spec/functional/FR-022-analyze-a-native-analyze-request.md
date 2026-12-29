@@ -231,8 +231,10 @@ under QSL-2234.
   for an `invalid-request` disposition record (one with no `result`, or whose
   cause code is `invalid-request`) and the record's `result` otherwise, and `claim_name` is `-`
   when the item has no name, followed by the first present of the record's
-  diagnostic `code/cause`, its cause and its proof-basis type; then one line
-  with the document category. A cause object with a `kind` is written as that
+  diagnostic `code/cause`, its cause and its proof-basis type. When the
+  item reports independent checking status, the driver SHALL include its
+  `checking=checked` or `checking=not-checked` label. The last line carries
+  the document category. A cause object with a `kind` is written as that
   kind followed by ` <member>=<value>` for each member in name order: a
   scalar as its value, a list of scalars as its values joined by `,`, a
   nested object member by member as ` <member>.<inner>=<value>` and a list

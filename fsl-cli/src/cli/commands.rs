@@ -1403,13 +1403,11 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
         }
     };
     match written {
-        Ok(result) => lifecycle_result(
-            result.value.as_value().clone(),
-            result.exit_code,
-            format,
-            "analyze",
-            result.sources(),
-        ),
+        Ok(result) => {
+            let exit_code = result.exit_code;
+            let (document, sources) = result.into_document_and_sources();
+            lifecycle_result(document, exit_code, format, "analyze", &sources)
+        }
         Err(error) => CommandResult::document(error.outcome_document()),
     }
 }

@@ -1567,6 +1567,7 @@ fn analyze_text(
             ("capability", &record["diagnostic"]["detail"]["kind"]),
             ("backend", &record["backend"]),
             ("certification", &record["certification"]),
+            ("checking", &item["checking"]),
             ("extent", &item["request"]["extent"]),
         ] {
             if !value.is_null() {
