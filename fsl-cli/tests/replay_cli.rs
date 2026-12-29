@@ -1167,8 +1167,23 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
 
     let path = persist(&pair.wire, &pair.packet);
     let original = std::fs::read(&path).expect("original retained input bytes");
+    let replay_with_input_limit = |request: &Path, extra_limit: Option<&str>| {
+        let mut arguments = vec![
+            "replay",
+            request.to_str().expect("a UTF-8 path"),
+            "--provider-config",
+            config.to_str().expect("a UTF-8 config path"),
+            "--limit",
+            "s1.input_bytes=16777216",
+        ];
+        if let Some(limit) = extra_limit {
+            arguments.extend(["--limit", limit]);
+        }
+        arguments.extend(["--format", "json"]);
+        fsl(&arguments)
+    };
 
-    let output = replay_configured(&path, &config);
+    let output = replay_with_input_limit(&path, None);
     assert_eq!(output.status.code(), Some(10), "{output:?}");
     let projected = document(&output);
     assert_eq!(projected["operation"], "replay", "{projected}");
@@ -1194,14 +1209,7 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
     );
 
     // The caller's deadline is a command setting, not a retained-replay grant.
-    let limited = fsl(&[
-        "replay",
-        path.to_str().expect("a UTF-8 path"),
-        "--limit",
-        "evaluation.deadline_ms=59000",
-        "--format",
-        "json",
-    ]);
+    let limited = replay_with_input_limit(&path, Some("evaluation.deadline_ms=59000"));
     assert_eq!(limited.status.code(), Some(10), "{limited:?}");
     assert_eq!(document(&limited)["category"], "violation", "{limited:?}");
 
@@ -1221,7 +1229,7 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
         identifier("withdraw", &bounds, exec.storage().budget())
     };
     let crossed_path = persist(&crossed_wire, &refused_pair.packet);
-    let refusal_output = replay_configured(&crossed_path, &config);
+    let refusal_output = replay_with_input_limit(&crossed_path, None);
     assert_eq!(
         refusal_output.status.code(),
         Some(refusal_code()),
@@ -1269,7 +1277,7 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
     );
     let tampered_path = path.with_file_name("tampered-request.json");
     std::fs::write(&tampered_path, &tampered).unwrap();
-    let tampered_output = replay_configured(&tampered_path, &config);
+    let tampered_output = replay_with_input_limit(&tampered_path, None);
     assert_eq!(
         tampered_output.status.code(),
         Some(refusal_code()),
