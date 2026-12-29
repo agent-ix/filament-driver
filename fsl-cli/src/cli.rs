@@ -2709,6 +2709,31 @@ mod outcome_tests {
         assert!(!CommandLimits::analyze().exposes(Setting::MonitorPreparationSteps));
     }
 
+    #[trace("FR-022-AC-7")]
+    #[test]
+    fn analyze_text_retains_the_reported_checking_status() {
+        for (checking, certification) in [
+            ("not-checked", "uncertified"),
+            ("checked", "certified"),
+        ] {
+            let document = serde_json::json!({"items": [{
+                "request_index": 0,
+                "claim_name": "TypeSafety",
+                "record": {"result": "proved", "certification": certification},
+                "checking": checking
+            }]});
+            let text = analyze_text(
+                &document,
+                Category::Success,
+                &fsl_inspect::RenderSources::from_sources([]),
+            );
+            assert_eq!(
+                text,
+                format!("0 TypeSafety proved certification={certification} checking={checking}\nsuccess\n")
+            );
+        }
+    }
+
     /// FR-022-AC-13: FSL's typed diagnostic prints one line with the fixed
     /// phrase of its reason and nothing else of the document.
     #[trace("TC-036", "FR-022-AC-13")]
