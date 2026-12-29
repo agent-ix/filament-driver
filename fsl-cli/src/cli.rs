@@ -1598,6 +1598,12 @@ fn analyze_text(
             }
         }
         text.push('\n');
+        if record["result"] == "proved" && record["basis"]["type"] == "finite-induction" {
+            text.push_str(
+                "  The invariant holds for every reachable state of this finite model. \
+                 No state-space exploration was performed. Independent verification was not requested.\n",
+            );
+        }
         for diagnostic in item["diagnostics"].as_array().into_iter().flatten() {
             if let Some(line) = unusable_counterexample_line(diagnostic) {
                 text.push_str(&line);
@@ -1700,7 +1706,7 @@ fn analyze_detail(record: &serde_json::Value) -> Option<String> {
     }
     let basis = record.get("basis").filter(|basis| !basis.is_null())?;
     if basis["type"] == "finite-induction" {
-        return Some("by finite induction (no state-space exploration)".to_owned());
+        return Some("by finite induction".to_owned());
     }
     Some(compact_json(basis))
 }
@@ -2757,7 +2763,7 @@ mod outcome_tests {
         );
         assert_eq!(
             text,
-            "0 TypeSafety proved by finite induction (no state-space exploration) certification=uncertified checking=not-checked\nsuccess\n"
+            "0 TypeSafety proved by finite induction certification=uncertified checking=not-checked\n  The invariant holds for every reachable state of this finite model. No state-space exploration was performed. Independent verification was not requested.\nsuccess\n"
         );
     }
 
