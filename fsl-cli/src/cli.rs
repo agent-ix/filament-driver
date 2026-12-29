@@ -1699,6 +1699,9 @@ fn analyze_detail(record: &serde_json::Value) -> Option<String> {
         return Some(native_text::cause_text(cause));
     }
     let basis = record.get("basis").filter(|basis| !basis.is_null())?;
+    if basis["type"] == "finite-induction" {
+        return Some("by finite induction (no state-space exploration)".to_owned());
+    }
     Some(compact_json(basis))
 }
 
@@ -2732,6 +2735,30 @@ mod outcome_tests {
                 format!("0 TypeSafety proved certification={certification} checking={checking}\nsuccess\n")
             );
         }
+    }
+
+    #[trace("FR-022-AC-7")]
+    #[test]
+    fn analyze_text_names_finite_induction() {
+        let document = serde_json::json!({"items": [{
+            "request_index": 0,
+            "claim_name": "TypeSafety",
+            "record": {
+                "result": "proved",
+                "basis": {"type": "finite-induction"},
+                "certification": "uncertified"
+            },
+            "checking": "not-checked"
+        }]});
+        let text = analyze_text(
+            &document,
+            Category::Success,
+            &fsl_inspect::RenderSources::from_sources([]),
+        );
+        assert_eq!(
+            text,
+            "0 TypeSafety proved by finite induction (no state-space exploration) certification=uncertified checking=not-checked\nsuccess\n"
+        );
     }
 
     /// FR-022-AC-13: FSL's typed diagnostic prints one line with the fixed
