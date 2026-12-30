@@ -10,14 +10,14 @@ publish = false
 
 [dependencies]
 filament-driver = { path = ".." }
-fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", rev = "6d04ea665a6b920463471ec290d6385a018a2c14" }
+fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", rev = "41850c2987671c1587f0e39a078f04bcf870e0b5" }
 filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", tag = "filament-canonical-v0.3.3", features = ["serde_json"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.157"
 thiserror = "=2.0.20"
 
 [dev-dependencies]
-fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", rev = "6d04ea665a6b920463471ec290d6385a018a2c14" }
+fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", rev = "41850c2987671c1587f0e39a078f04bcf870e0b5" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.191"
