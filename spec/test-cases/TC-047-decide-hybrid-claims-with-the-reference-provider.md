@@ -23,8 +23,7 @@ Scope: FR-022-AC-11.
    `--provider-config`.
 3. Run `fsl analyze too-slow.analyze.json --format json` with no
    `--provider-config`.
-4. Depends on FSL's `Engine::hybrid_process` (FSL FR-750; tracked by QSL-2532);
-   ignored until it lands. Write a `--provider-config` starting a fixture
+4. Write a `--provider-config` starting a fixture
    process provider whose `hello` advertises (`temporal-satisfaction`,
    `unbounded`) with `dynamics` `["hybrid"]` and that answers `delta-complete`
    `unsat` covering horizon 10 with certification `trusted`. Run three variants
@@ -32,23 +31,23 @@ Scope: FR-022-AC-11.
    `fsl-hybrid-reference`, and the item naming no backend. Then run the
    request with a fixture whose `hello` advertises only
    (`temporal-satisfaction`, `bounded`).
+5. Request `"evidence": "checked"` for the reference provider's `SlowEnough` claim.
 
-Test: `fsl-cli/tests/cli_contract.rs`
-`analyze_decides_hybrid_claims_with_the_reference_provider`.
+Test the reference and process provider cases in `fsl-cli/tests/frontend_cli.rs`.
 
 ## Expected Results
 
-- Step 2: one item `proved`, certification `certified`, backend
-  `fsl-hybrid-reference`, category `success`, exit 0; `registry` lists
-  `fsl-hybrid-reference` and `en-1`. Fails today: the driver registers only
-  `Engines::fsl()`, so the item settles `unsupported`, `HybridProviderAbsent`,
-  exit 21.
-- Step 3: one item `refuted`, backend `fsl-hybrid-reference`, category
-  `violation`, exit 10.
+- Step 2 returns one `proved` item with `uncertified`, `not-checked`, backend
+  `fsl-hybrid-reference`, category `success` and exit 0. The registry lists
+  `fsl-hybrid-reference` and `en-1`.
+- Step 3 returns one `refuted` item with its concrete counterexample, `not-checked`,
+  backend `fsl-hybrid-reference`, category `violation` and exit 10. Both ordinary
+  requests omit independent evidence.
 - Step 4: the fixture-named item is sent to the provider as one FR-447 request
   and settles `proved`, `bounded-solver`, `trusted`, naming the fixture
   backend, exit 0, with no `ambiguous-backend`;
-  the reference-named item settles `proved`, `certified`, exit 0; the unnamed
+  the reference-named item settles `proved`, `uncertified`, exit 0; the unnamed
   item settles `invalid-request`, `invalid_capability`/`ambiguous-backend`,
   naming both backends, exit 20; the `bounded`-only fixture refuses with exit
   20 before any item runs.
+- Step 5 returns `proved`, `certified`, `checked`, and the accepted certificate.

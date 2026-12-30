@@ -1672,7 +1672,11 @@ fn analyze_finite_hyper_preserves_population_results_and_declared_bound() {
 #[trace("TC-2184", "FR-621-AC-8")]
 #[test]
 fn analyze_refuted_prints_counterexample() {
-    let request = AnalyzeRequest::new("refuted", one_item("BelowThree"), serde_json::json!({}));
+    let request = AnalyzeRequest::new(
+        "refuted",
+        one_item("BelowThree"),
+        serde_json::json!({"evidence": "checked"}),
+    );
     let (document, exit) = request.json();
     assert_eq!(exit, Some(10), "{document}");
     assert_eq!(document["category"], "violation");
@@ -4008,7 +4012,10 @@ fn text_command_first_lines_cover_run_check_analyze_and_monitor() {
         String::from_utf8_lossy(&analyze_output.stdout)
             .lines()
             .next(),
-        Some(format!("0 BelowThree refuted backend=en-1 extent={extent}").as_str())
+        Some(
+            format!("0 BelowThree refuted backend=en-1 checking=not-checked extent={extent}")
+                .as_str()
+        )
     );
 
     let monitor_source_path = directory.0.join("monitor.native");
@@ -5346,7 +5353,7 @@ fn provider_document(output: &Output, code: i32) -> serde_json::Value {
 
 #[trace("TC-047", "FR-022-AC-11")]
 #[test]
-fn hybrid_braking_default_proof_and_refutation_have_real_evidence() {
+fn hybrid_braking_default_proof_and_refutation_omit_independent_evidence() {
     for (request, code, result) in [
         ("slow-enough.analyze.json", 0, "proved"),
         ("too-slow.analyze.json", 10, "refuted"),
@@ -5366,11 +5373,12 @@ fn hybrid_braking_default_proof_and_refutation_have_real_evidence() {
             item["record"]["backend"], "fsl-hybrid-reference",
             "{document}"
         );
+        assert_eq!(item["checking"], "not-checked", "{document}");
+        assert!(item.get("certificate").is_none(), "{document}");
+        assert!(item.get("replay").is_none(), "{document}");
         if result == "proved" {
-            assert_eq!(item["record"]["certification"], "certified", "{document}");
-            assert_eq!(item["certificate"]["accepted"], true, "{document}");
+            assert_eq!(item["record"]["certification"], "uncertified", "{document}");
         } else {
-            assert_eq!(item["replay"]["reproduced"], true, "{document}");
             assert!(!item["counterexample"].is_null(), "{document}");
         }
         let registry = document["registry"].as_array().expect("registry");
@@ -5381,6 +5389,28 @@ fn hybrid_braking_default_proof_and_refutation_have_real_evidence() {
             );
         }
     }
+}
+
+#[trace("TC-047", "FR-022-AC-11")]
+#[test]
+fn hybrid_braking_writes_a_certificate_when_checking_is_requested() {
+    let request = hybrid_braking_request(
+        "hybrid-checked",
+        serde_json::json!([{"claim": "SlowEnough"}]),
+    );
+    let path = request.path();
+    let mut input: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    input["request"]["evidence"] = serde_json::json!("checked");
+    std::fs::write(&path, input.to_string()).unwrap();
+
+    let (document, exit) = request.json();
+    assert_eq!(exit, Some(0), "{document}");
+    let item = &document["items"][0];
+    assert_eq!(item["record"]["result"], "proved", "{document}");
+    assert_eq!(item["record"]["certification"], "certified", "{document}");
+    assert_eq!(item["checking"], "checked", "{document}");
+    assert_eq!(item["certificate"]["accepted"], true, "{document}");
 }
 
 #[trace("TC-047", "FR-022-AC-11")]
@@ -5428,7 +5458,7 @@ fn hybrid_process_selection_transports_fsl_request_and_keeps_trusted_proof() {
         "{document}"
     );
     assert_eq!(
-        document["items"][1]["record"]["certification"], "certified",
+        document["items"][1]["record"]["certification"], "uncertified",
         "{document}"
     );
     assert!(
