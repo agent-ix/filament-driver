@@ -42,7 +42,7 @@ fn binding(
 
 #[implements("FR-019-AC-2")]
 fn integer(text: &str, budget: &mut Budget<'_>) -> Result<Integer, Error> {
-    Integer::parse_canonical(text, budget.bounds(), budget.native_storage()).map_err(|stop| {
+    Integer::parse_canonical(text, budget.bounds()).map_err(|stop| {
         match stop {
             filament_exact::Stop::Semantic(_) => Error::Rational,
             stop => Error::BoundedStop(stop),
