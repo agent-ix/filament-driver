@@ -24,8 +24,8 @@ runs that binary.
 - `ix` starts the module with a fixed list of environment variables
   ([ix-cli FR-049](ix://agent-ix/ix-cli/FR-049)). A variable that the host does not
   pass on is therefore absent from `fsl` and from the programs that it starts.
-- The platforms are those of the release: `linux/x86_64`, `linux/aarch64`,
-  `macos/x86_64` and `macos/aarch64`.
+- The platforms are those of the release: `linux/x86_64`, `linux/aarch64` and
+  `macos/aarch64`.
 - `make module-package VERSION=<X.Y.Z>` SHALL write each package and
   `ix-index.json` with the `ix-module-release` tool of quire-cli at a full commit,
   so that one package format and one digest exist. It SHALL stop when no version is
@@ -42,7 +42,7 @@ runs that binary.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-034-AC-1 | The checked-in manifest parses as a module manifest, claims `fsl` with one passthrough route to `bin/fsl` at the root, and names the four platforms. | Test |
+| FR-034-AC-1 | The checked-in manifest parses as a module manifest, claims `fsl` with one passthrough route to `bin/fsl` at the root, and names the three platforms. | Test |
 | FR-034-AC-2 | `make module-package` installs `ix-module-release` at a full commit and runs `package` with one binary for each platform of the manifest, and no other. It stops when no version is given. | Test |
 | FR-034-AC-3 | The release workflow packages the module from the uploaded archives with the packaged version, and `publish` waits for it and lists the packages and the index in `SHA256SUMS.txt`. | Test |
 | FR-034-AC-4 | `ix fsl <arguments>` and `fsl <arguments>` give the same streams and exit status, except for a help flag before any subcommand and a variable that the host does not pass on. | Demonstration |
