@@ -1646,11 +1646,9 @@ fn analyze_finite_hyper_preserves_population_results_and_declared_bound() {
             assert_eq!(item["record"]["result"], result, "{name}: {document}");
             assert_eq!(exit, expected_exit, "{name}: {document}");
             if result == "refuted" {
-                assert_eq!(item["replay"]["reproduced"], true, "{document}");
-                assert_eq!(
-                    item["replay"]["target"]["hyperproperty"], "Det",
-                    "{document}"
-                );
+                assert_eq!(item["checking"], "not-checked", "{document}");
+                assert_eq!(item["axes"]["settlement"], "engine-finding", "{document}");
+                assert!(item.get("replay").is_none(), "{document}");
                 assert!(
                     item["counterexample"]["false_tuples"]
                         .as_array()
@@ -5665,7 +5663,8 @@ fn hybrid_process_refutation_requires_exact_native_replay() {
         assert_eq!(item["record"]["result"], terminal, "{document}");
         if result == "refuted" {
             assert_eq!(output.status.code(), Some(10), "{document}");
-            assert_eq!(item["replay"]["reproduced"], true, "{document}");
+            assert_eq!(item["checking"], "not-checked", "{document}");
+            assert!(item.get("replay").is_none(), "{document}");
             assert!(!item["counterexample"].is_null(), "{document}");
         } else {
             assert_ne!(output.status.code(), Some(10), "{document}");
@@ -6145,17 +6144,18 @@ const REVIEW_START: &str = r#"{
 #[trace("FR-865-AC-26", "FR-865-AC-27")]
 #[test]
 fn prove_text_of_a_refuted_claim_lists_the_counterexample_steps() {
-    assert_named_counterexample_steps("prove");
+    assert_named_counterexample_steps("prove", false);
+    assert_named_counterexample_steps("prove", true);
 }
 
 /// Analyze text uses the checked names from the analysis result.
 #[trace("FR-865-AC-27")]
 #[test]
 fn analyze_text_of_a_refuted_claim_names_counterexample_arguments() {
-    assert_named_counterexample_steps("analyze");
+    assert_named_counterexample_steps("analyze", false);
 }
 
-fn assert_named_counterexample_steps(verb: &str) {
+fn assert_named_counterexample_steps(verb: &str, checked: bool) {
     let directory = tempfile::tempdir().expect("a request folder");
     let dir = directory.path();
     std::fs::write(dir.join("model.fsl"), REVIEW_MODEL).expect("model");
@@ -6165,11 +6165,14 @@ fn assert_named_counterexample_steps(verb: &str) {
         serde_json::json!({"file": file, "authority": "agent-ix",
             "identity": format!("test:review:{file}"), "document": file, "formal_revision": 1})
     };
-    let request = serde_json::json!({"format": format!("native-{verb}/1"), "request": {
+    let mut request = serde_json::json!({"format": format!("native-{verb}/1"), "request": {
         "models": [{"format": "native-model-unit/1", "source": source("model.fsl")}],
         "documents": [{"file": "start.json"}],
         "program": {"source": source("program.fsl")},
         "items": [{"claim": "NeverInReview"}]}});
+    if checked {
+        request["request"]["evidence"] = "checked".into();
+    }
     let path = dir.join(format!("{verb}.json"));
     std::fs::write(&path, request.to_string()).expect("request");
     let output = Command::new(FSL)
@@ -6181,6 +6184,11 @@ fn assert_named_counterexample_steps(verb: &str) {
     let text = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(10), "{verb}: {text}");
     assert!(text.contains("NeverInReview refuted"), "{verb}: {text}");
+    let checking = if checked { "checked" } else { "not-checked" };
+    assert!(
+        text.contains(&format!("checking={checking}")),
+        "{verb}: {text}"
+    );
     let (_, steps) = text
         .split_once("counterexample:")
         .unwrap_or_else(|| panic!("{verb}: {text}"));

@@ -380,7 +380,7 @@ fn run_text_mode_renders_model_based_test() {
     assert_eq!(
         text,
         "run: violation (exit 10)\n\
-         model-based test Small: refuted\n\
+         model-based test Small: refuted checking=not-checked\n\
          \x20 cases: 3 generated, 1 passed, 1 failed, 1 discarded\n\
          \x20 discarded domain-refusal: 1 (first case 0)\n\
          \x20 checks: 2 evaluated\n\

@@ -215,6 +215,18 @@ pub(super) fn monitor_summary_text(summary: &serde_json::Value) -> String {
             "checked {checked} violations {violations} gaps {gaps}"
         ));
     }
+    for item in summary["items"].as_array().into_iter().flatten() {
+        let mut line = format!(
+            "item {}: {} {}",
+            item["request_index"],
+            item["claim_name"].as_str().unwrap_or("-"),
+            item["record"]["result"]
+                .as_str()
+                .unwrap_or_else(|| { item["category"].as_str().unwrap_or("-") }),
+        );
+        append_checking(&mut line, item);
+        lines.push(line);
+    }
     lines.join("\n")
 }
 

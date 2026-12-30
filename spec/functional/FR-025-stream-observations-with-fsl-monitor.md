@@ -151,6 +151,10 @@ consumed, not re-raised.
 
 ## Acceptance Criteria
 
+The text summary SHALL report each routed item's claim, outcome and own checking
+status after the stream totals. Checking status on the stream totals applies to
+the streaming clauses.
+
 The fixture is a record `Reading { level: Int[0, 9] }` with the infinite-trace
 clauses `Reaches` (`eventually holds(r.level = 2)`) and `Never`
 (`always holds(r.level < 2)`) over a `finite` trace.
