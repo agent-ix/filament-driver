@@ -1029,8 +1029,7 @@ fn analyze_preserves_evidence_choice_and_optional_route_sidecar() {
         "{}",
         String::from_utf8_lossy(&observed.stderr)
     );
-    let observed_document: serde_json::Value = serde_json::from_slice(&observed.stdout).unwrap();
-    assert_eq!(observed_document, ordinary_document);
+    assert_eq!(observed.stdout, ordinary.stdout);
     let sidecar: serde_json::Value = serde_json::from_slice(&observed.stderr).unwrap();
     assert_eq!(sidecar["format"], "fsl-analyze-route-observation/1");
     let observations = sidecar["observations"].as_array().unwrap();
@@ -1061,6 +1060,18 @@ fn analyze_preserves_evidence_choice_and_optional_route_sidecar() {
     let checked_document: serde_json::Value = serde_json::from_slice(&checked_output.stdout).unwrap();
     assert_eq!(checked_document["items"][0]["checking"], "checked");
     assert!(checked_document["items"][0].get("certificate").is_some());
+
+    let checked_observed = checked.run_with_options("json", &["--observe-routes"]);
+    assert_eq!(
+        checked_observed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&checked_observed.stderr)
+    );
+    assert_eq!(checked_observed.stdout, checked_output.stdout);
+    let checked_observations: serde_json::Value =
+        serde_json::from_slice(&checked_observed.stderr).unwrap();
+    assert_eq!(checked_observations["format"], "fsl-analyze-route-observation/1");
 }
 
 /// FR-833 source admission returns the FSL prove document and its terminal

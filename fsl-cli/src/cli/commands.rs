@@ -1379,20 +1379,8 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
             "format": "fsl-analyze-route-observation/1",
             "observations": route_observations,
         });
-        let encoded = match ix_cli_kit::json::encode_canonical(&sidecar, false) {
-            Ok(encoded) => encoded,
-            Err(error) => {
-                return CommandResult::failure(
-                    Category::InternalFailure,
-                    format!("could not encode analyze route observations: {error}"),
-                );
-            }
-        };
-        if let Err(error) = writeln!(std::io::stderr().lock(), "{encoded}") {
-            return CommandResult::failure(
-                Category::InternalFailure,
-                format!("could not write analyze route observations: {error}"),
-            );
+        if let Ok(encoded) = ix_cli_kit::json::encode_canonical(&sidecar, false) {
+            let _ = writeln!(std::io::stderr().lock(), "{encoded}");
         }
     }
     let written = match ran {
