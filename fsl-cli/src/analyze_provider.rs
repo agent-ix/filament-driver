@@ -211,7 +211,7 @@ fn answered_results(
 /// exact request-owned value and cancellation handle.
 fn provider_route_exec<'a>(
     bounds: &'a Bounds,
-    _storage: &StorageBudget,
+    storage: &StorageBudget,
 ) -> fsl_foundation::exec::Exec<'a> {
     fsl_foundation::exec::Exec::route_root(
         bounds,
@@ -681,7 +681,7 @@ fn assignment_values(
 fn value(
     value: &WitnessValue,
     bounds: &Bounds,
-    storage: &StorageBudget,
+    _storage: &StorageBudget,
 ) -> Result<Option<Value>, filament_exact::Stop> {
     match value {
         WitnessValue::Integer(integer) => Ok(Some(Value::Integer(Integer::from(*integer)))),
