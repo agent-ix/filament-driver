@@ -211,7 +211,7 @@ fn answered_results(
 /// exact request-owned value and cancellation handle.
 fn provider_route_exec<'a>(
     bounds: &'a Bounds,
-    storage: &StorageBudget,
+    _storage: &StorageBudget,
 ) -> fsl_foundation::exec::Exec<'a> {
     fsl_foundation::exec::Exec::route_root(
         bounds,
