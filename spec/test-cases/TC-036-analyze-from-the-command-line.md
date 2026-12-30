@@ -16,7 +16,8 @@ with its exit code, for each outcome a user meets: proved, refuted with a
 replayable counterexample, incomplete under a limit or a deadline,
 unsupported or refused per item, and a refused request.
 
-Scope: FR-022-AC-1 through FR-022-AC-10, and FR-022-AC-12 through FR-022-AC-13.
+Scope: FR-022-AC-1 through FR-022-AC-10, FR-022-AC-12 through FR-022-AC-13,
+and FR-022-AC-19 through FR-022-AC-20.
 
 ## Test Procedure
 
@@ -59,6 +60,14 @@ Scope: FR-022-AC-1 through FR-022-AC-10, and FR-022-AC-12 through FR-022-AC-13.
     line and uses FR-022's fixed phrase and typed reason spelling, with no
     provider-supplied message. Also run a mapped assignment that replays to a
     violation and assert it remains `refuted` (AC-13).
+12. Run the `Bounded` request without route observation and confirm stderr is
+    empty. Run it again with `--observe-routes`; confirm stdout is byte-equal
+    to the ordinary FR-621 document and stderr is one JSON sidecar containing
+    request 0/backend `en-1` at `native_entry` and non-refusing
+    `native_returned` observations (AC-19).
+13. Run paired `Bounded` requests with `evidence` omitted and explicitly set
+    to `checked`. Confirm the ordinary item is `not-checked` without a
+    certificate and the checked item is `checked` with a certificate (AC-20).
 
 ## Expected Results
 
@@ -72,3 +81,7 @@ Scope: FR-022-AC-1 through FR-022-AC-10, and FR-022-AC-12 through FR-022-AC-13.
   replayable mapped assignment continues to yield `refuted`.
 - A refusal outcome is written only to stdout in the selected output format;
   stderr is empty.
+- Route observations appear only when explicitly requested, on stderr, and
+  do not change the FR-621 stdout document.
+- The CLI preserves explicit evidence selection: the ordinary request does
+  not perform checking, and the checked request does.

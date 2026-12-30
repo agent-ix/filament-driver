@@ -37,8 +37,9 @@ pub fn analyze(
     engines: Vec<fsl_analyze::analyze::Engine>,
     options: &fsl_analyze::provider::ProviderOptions,
     cancel: &filament_exact::Cancel,
+    route_observer: Option<fsl_command::command::AnalyzeRouteObserver<'_>>,
 ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
-    fsl_command::command::analyze_with_providers_and_limits(
+    fsl_command::command::with_analyze_execution(
         path,
         limits,
         caller,
@@ -46,7 +47,11 @@ pub fn analyze(
         engines,
         options,
         cancel,
-    )
+        |execution| match route_observer {
+            Some(observer) => execution.execute_observing_routes_and_phases(observer, &|_| {}),
+            None => execution.execute(),
+        },
+    )?
 }
 
 /// The settlement the driver gives each `analyze` item: CG's `negotiate_item`
