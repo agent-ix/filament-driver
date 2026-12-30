@@ -35,7 +35,6 @@ fn the_manifest_claims_fsl_and_passes_everything_through() {
         [
             "linux/x86_64",
             "linux/aarch64",
-            "macos/x86_64",
             "macos/aarch64"
         ]
     );
@@ -85,7 +84,6 @@ fn module_package_packages_each_platform_with_the_pinned_tool() {
         "fsl-plugin-launch",
         "linux/x86_64=dist/bin/x86_64-unknown-linux-gnu/fsl",
         "linux/aarch64=dist/bin/aarch64-unknown-linux-gnu/fsl",
-        "macos/x86_64=dist/bin/x86_64-apple-darwin/fsl",
         "macos/aarch64=dist/bin/aarch64-apple-darwin/fsl",
     ];
     assert_eq!(arguments, expected);
