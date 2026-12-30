@@ -19,7 +19,7 @@ exit code.
 
 Download the archive for your platform and `SHA256SUMS.txt` from the
 [latest release](https://github.com/agent-ix/filament-driver/releases/latest).
-Archives exist for Linux x86_64 and aarch64 and for macOS arm64 and x86_64.
+Archives exist for Linux x86_64 and aarch64 and for macOS arm64.
 Each holds `fsl` and the `fsl-plugin-launch` launcher. With the GitHub CLI, on
 macOS arm64:
 

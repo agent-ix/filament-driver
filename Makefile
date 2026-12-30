@@ -243,5 +243,4 @@ module-package:
 	$(MODULE_TOOLS)/bin/ix-module-release package --version "$(VERSION)" --module module --out $(MODULE_OUT) --beside fsl-plugin-launch \
 		linux/x86_64=$(MODULE_BINARIES)/x86_64-unknown-linux-gnu/fsl \
 		linux/aarch64=$(MODULE_BINARIES)/aarch64-unknown-linux-gnu/fsl \
-		macos/x86_64=$(MODULE_BINARIES)/x86_64-apple-darwin/fsl \
 		macos/aarch64=$(MODULE_BINARIES)/aarch64-apple-darwin/fsl
