@@ -1090,7 +1090,11 @@ fn analyze_preserves_evidence_choice_and_optional_route_sidecar() {
 )]
 #[test]
 fn prove_source_preserves_the_native_prove_document() {
-    let request = AnalyzeRequest::new("prove-source", one_item("Bounded"), serde_json::json!({}));
+    let request = AnalyzeRequest::new(
+        "prove-source",
+        one_item("Bounded"),
+        serde_json::json!({"evidence": "checked"}),
+    );
     let output = request.run_prove_with_options("json", &["--require-certified"]);
     let document: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("prove outcome document");
@@ -1104,12 +1108,13 @@ fn prove_source_preserves_the_native_prove_document() {
     assert_eq!(item["record"]["settled_by"], "result");
     assert_eq!(item["record"]["result"], "proved");
     assert_eq!(item["record"]["basis"]["type"], "exhaustive");
+    assert_eq!(item["checking"], "checked");
     assert_eq!(document["items"].as_array().unwrap().len(), 1);
 
     let explicit = AnalyzeRequest::new(
         "prove-source-explicit-certification",
         one_item("Bounded"),
-        serde_json::json!({"require_certified": true}),
+        serde_json::json!({"require_certified": true, "evidence": "checked"}),
     );
     let (explicit_document, explicit_exit) = explicit.prove_json();
     assert_eq!(exit, explicit_exit);
@@ -1178,6 +1183,7 @@ fn prove_package_reads_the_compiled_handoff() {
     assert_eq!(item["record"]["result"], "proved");
     assert!(item["record"]["basis"].is_object(), "{item}");
     assert!(item["record"]["certification"].is_string(), "{item}");
+    assert_eq!(item["checking"], "not-checked", "{item}");
 
     let text = request.run_prove("text");
     assert_eq!(text.status.code(), Some(0));
