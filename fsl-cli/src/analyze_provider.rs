@@ -681,12 +681,12 @@ fn assignment_values(
 fn value(
     value: &WitnessValue,
     bounds: &Bounds,
-    storage: &StorageBudget,
+    _storage: &StorageBudget,
 ) -> Result<Option<Value>, filament_exact::Stop> {
     match value {
         WitnessValue::Integer(integer) => Ok(Some(Value::Integer(Integer::from(*integer)))),
         WitnessValue::ExactInteger(integer) => {
-            Ok(Some(Value::Integer(integer.checked_copy(bounds, storage)?)))
+            Ok(Some(Value::Integer(integer.checked_copy(bounds)?)))
         }
         WitnessValue::Boolean(boolean) => Ok(Some(Value::Boolean(*boolean))),
         _ => Ok(None),

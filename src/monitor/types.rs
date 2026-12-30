@@ -86,7 +86,7 @@ pub(super) fn rational(
     budget: &mut Budget<'_>,
 ) -> Result<Rational, Error> {
     let part = |text: &str| {
-        Integer::parse_canonical(text, budget.bounds(), budget.native_storage()).map_err(|stop| {
+        Integer::parse_canonical(text, budget.bounds()).map_err(|stop| {
             match stop {
                 filament_exact::Stop::Semantic(_) => Error::Rational,
                 stop => Error::BoundedStop(stop),
@@ -97,7 +97,6 @@ pub(super) fn rational(
         &part(&value.numerator)?,
         &part(&value.denominator)?,
         budget.bounds(),
-        budget.native_storage(),
     )
     .map_err(|stop| match stop {
         filament_exact::Stop::Semantic(_) => Error::Rational,
@@ -117,7 +116,7 @@ fn units(
         let mut terms = Vec::with_capacity(dimension.terms.len());
         for term in &dimension.terms {
             let exponent =
-                Integer::parse_canonical(&term.exponent, budget.bounds(), budget.native_storage())
+                Integer::parse_canonical(&term.exponent, budget.bounds())
                     .map_err(|stop| match stop {
                         filament_exact::Stop::Semantic(_) => Error::Rational,
                         stop => Error::BoundedStop(stop),

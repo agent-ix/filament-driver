@@ -1649,7 +1649,6 @@ fn run_request_with_route_options<'a>(
     request.overrides = run_request_overrides(clocks, limits);
     request.providers = providers;
     request.options = provider_options;
-    request.stop_at_step = options.stop_at_step;
     request
 }
 

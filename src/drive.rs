@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! [`drive`]: the driver's steps, in ADR-011 T-13 order.
 
+mod aot_input;
 mod generate_callback;
 mod generate_error;
+pub use aot_input::{AdmittedAotFunction, AotInputRefusal};
 pub use generate_callback::{GenerateDriver, GeneratePreparedState};
 
 use generate_error::{

@@ -685,7 +685,6 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                     Integer::parse_canonical(
                         text,
                         self.budget.bounds(),
-                        self.budget.native_storage(),
                     )
                     .map_err(|stop| match stop {
                         filament_exact::Stop::Semantic(_) => self.invalid(node),

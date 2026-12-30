@@ -10,7 +10,10 @@
 
 use std::sync::Arc;
 
-use filament_driver::{build_linked_providers, build_registry, GenerateDriver, ProviderManifest};
+use filament_driver::{
+    build_linked_providers, build_registry, AdmittedAotFunction, AotInputRefusal, GenerateDriver,
+    GeneratePreparedState, ProviderManifest,
+};
 use filament_exact::{Cancel, NodeKey};
 use fsl_command::command::{self, CommandLimits, GenerateRunFailure, RunLimits};
 use ix_trace_rs::trace;
@@ -656,6 +659,114 @@ fn compile_monitor_handoff(directory: &std::path::Path, unit: &str, clocks: Opti
         .expect("write compile request");
     command::compile(&command::CompileRequest::new(&compile_path))
         .expect("source compiles to strict handoff");
+}
+
+struct AotHandoffProbe<'a> {
+    driver: GenerateDriver<'a>,
+    original_package: Vec<u8>,
+    selected: bool,
+}
+
+impl command::GenerateExecutor for AotHandoffProbe<'_> {
+    type Prepared = GeneratePreparedState;
+
+    fn prepare(
+        &mut self,
+        inputs: &mut command::GenerateAdmittedInputs,
+        requested: &[command::GenerateRequestItem],
+        cancel: &Cancel,
+    ) -> command::GeneratePreparation<Self::Prepared> {
+        use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+        use fsl_package_read::input_preparation::InputPreparation;
+
+        let handoff = inputs.package_mut().expect("strict package-only input");
+        let owner = units::RequestOwner::generous();
+        let input = AdmittedAotFunction::select(handoff, "Measure", &owner.bounds, &owner.storage)
+            .expect("select the checked non-Boolean function");
+        assert_eq!(
+            input.package.canonical_bytes(),
+            Some(self.original_package.as_slice())
+        );
+        assert!(std::ptr::eq(input.handoff(), handoff));
+        let mut preparation = InputPreparation::new(
+            &owner.bounds,
+            &owner.storage,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "driver-aot-handoff",
+            },
+        );
+        let projected = input
+            .package
+            .project_value_function_in_world(
+                &input.function,
+                &input.occurrence,
+                &input.world,
+                &mut preparation,
+            )
+            .expect("prepare with the original witness authority")
+            .expect("admitted body");
+        assert_eq!(
+            projected
+                .selected_function()
+                .expect("selected function")
+                .node,
+            input.occurrence.node()
+        );
+        assert!(
+            matches!(AdmittedAotFunction::select(handoff, "Absent", &owner.bounds, &owner.storage),
+            Err(AotInputRefusal::UnknownFunction(name)) if name == "Absent")
+        );
+        self.selected = true;
+        self.driver.prepare(inputs, requested, cancel)
+    }
+
+    fn generate_item(
+        &mut self,
+        prepared: &Self::Prepared,
+        dispatch: &command::GenerateDispatch<'_>,
+    ) -> command::GenerateExecution {
+        self.driver.generate_item(prepared, dispatch)
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-834-AC-32", "FR-1059-AC-9")]
+fn native_aot_input_uses_the_original_checked_package_and_witnesses() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    compile_monitor_handoff(
+        directory.path(),
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         function Measure using v(n: Int[0, 9]): Int[1, 10] pure { n + 1 }",
+        None,
+    );
+    std::fs::remove_file(directory.path().join("unit.native")).expect("remove source");
+    let mut document = package_request("aot-crate", None);
+    document["request"]["items"][0]["claim"] = json!("Measure");
+    document["request"]["items"][0]["kind"] = json!("value-validity");
+    let path = request_path(directory.path(), "generate.json", document);
+    let registry = build_registry(&[]).expect("unregistered AOT");
+    let limits = CommandLimits::generate();
+    let mut probe = AotHandoffProbe {
+        driver: GenerateDriver::new(&registry, &limits),
+        original_package: std::fs::read(directory.path().join("handoff/checked-package.json"))
+            .expect("exact admitted E5 bytes"),
+        selected: false,
+    };
+    let result = command::generate_from_path(
+        &path,
+        None,
+        &mut probe,
+        &limits,
+        RunLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("checked package generates a typed disposition");
+    assert!(probe.selected);
+    let item = &result.outcome.items()[0];
+    assert_eq!(item["result"], "unsupported", "{item}");
+    assert!(item["artifacts"].as_array().unwrap().is_empty());
 }
 
 fn package_request(target: &str, backend: Option<&str>) -> Value {
