@@ -1349,11 +1349,20 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
                         ("native_returned", Some(refused))
                     }
                 };
+                let execution_class = match receipt.execution_class {
+                    Some(fsl_command::command::ExecutedRouteClass::General) => Some("general"),
+                    Some(fsl_command::command::ExecutedRouteClass::Compiled) => {
+                        Some("compiled")
+                    }
+                    Some(fsl_command::command::ExecutedRouteClass::Mixed) => Some("mixed"),
+                    None => None,
+                };
                 route_observations.push(serde_json::json!({
                     "request_index": receipt.request_index.get(),
                     "backend": receipt.backend.map(|backend| backend.as_str()),
                     "stage": stage,
                     "refused": refused,
+                    "execution_class": execution_class,
                 }));
             };
             let route_observer: Option<fsl_command::command::AnalyzeRouteObserver<'_>> =

@@ -1033,6 +1033,12 @@ fn analyze_preserves_evidence_choice_and_optional_route_sidecar() {
     let sidecar: serde_json::Value = serde_json::from_slice(&observed.stderr).unwrap();
     assert_eq!(sidecar["format"], "fsl-analyze-route-observation/1");
     let observations = sidecar["observations"].as_array().unwrap();
+    assert!(observations.iter().all(|observation| {
+        matches!(
+            observation["execution_class"].as_str(),
+            Some("general" | "compiled" | "mixed")
+        ) || observation["execution_class"].is_null()
+    }), "{sidecar}");
     assert!(
         observations.iter().any(|observation| {
             observation["request_index"] == 0
