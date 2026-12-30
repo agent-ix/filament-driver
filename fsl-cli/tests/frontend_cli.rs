@@ -4064,7 +4064,7 @@ fn text_command_first_lines_cover_run_check_analyze_and_monitor() {
     );
     assert_eq!(
         String::from_utf8_lossy(&monitor.stdout).lines().next(),
-        Some("0 Reaches pending pending")
+        Some("0 Reaches pending pending checking=not-checked")
     );
 }
 
@@ -5615,11 +5615,15 @@ fn hybrid_process_deadline_settles_incomplete_instead_of_accepting_a_late_proof(
         "{document}"
     );
     assert_eq!(
-        document["items"][1]["record"]["certification"], "certified",
+        document["items"][1]["record"]["certification"], "uncertified",
         "{document}"
     );
     assert_eq!(
-        document["items"][1]["certificate"]["accepted"], true,
+        document["items"][1]["checking"], "not-checked",
+        "{document}"
+    );
+    assert!(
+        document["items"][1].get("certificate").is_none(),
         "{document}"
     );
 }
