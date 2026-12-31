@@ -26,7 +26,7 @@ dependencies = [
 [[package]]
 name = "agent-ix-semantic-schema"
 version = "0.3.1"
-source = "git+https://github.com/agent-ix/filament-core-data?rev=0a4747df98b0a293c34ec81a56e400b3d8209e8c#d77a620a688af58067dceb03f7dd7c106ee191ff"
+source = "git+https://github.com/agent-ix/filament-core-data?rev=0a4747df98b0a293c34ec81a56e400b3d8209e8c#0a4747df98b0a293c34ec81a56e400b3d8209e8c"
 
 [[package]]
 name = "ahash"
@@ -810,7 +810,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -892,7 +892,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-core"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-canonical",
  "filament-contract-model",
@@ -912,12 +912,12 @@ dependencies = [
 [[package]]
 name = "filament-codegen-function-runner"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-codegen-rule-function",
  "filament-codegen-user-source",
  "filament-exact",
- "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e)",
+ "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee)",
  "fsl-semantics",
  "ix-trace-rs 0.1.3",
  "serde",
@@ -929,7 +929,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-kani-gen"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-canonical",
  "filament-codegen-core",
@@ -957,7 +957,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-kani-run"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-codegen-core",
  "filament-codegen-kani-gen",
@@ -967,8 +967,8 @@ dependencies = [
  "filament-contract-model",
  "filament-eval",
  "filament-exact",
+ "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee)",
  "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-ir?rev=664a41e86ba85e0e723e27b4f1b953145eb62d2e)",
- "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e)",
  "filament-semantic-value",
  "fsl-foundation",
  "fsl-package",
@@ -988,7 +988,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-oracle"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-canonical",
  "filament-codegen-core",
@@ -1017,7 +1017,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-replay"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-canonical",
  "filament-codegen-core",
@@ -1044,7 +1044,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-routed"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -1058,8 +1058,8 @@ dependencies = [
  "filament-contract-model",
  "filament-eval",
  "filament-exact",
+ "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee)",
  "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-ir?rev=664a41e86ba85e0e723e27b4f1b953145eb62d2e)",
- "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e)",
  "filament-semantic-value",
  "fsl-analyze",
  "fsl-eval",
@@ -1083,7 +1083,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-rule-function"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-codegen-core",
  "filament-exact",
@@ -1101,7 +1101,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-strategy"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-codegen-core",
  "filament-codegen-oracle",
@@ -1114,10 +1114,10 @@ dependencies = [
 [[package]]
 name = "filament-codegen-user-source"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-exact",
- "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e)",
+ "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee)",
  "ix-trace-rs 0.1.3",
  "rustix",
  "serde_json",
@@ -1130,7 +1130,7 @@ dependencies = [
 [[package]]
 name = "filament-codegen-verus-gen"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-checked",
  "filament-codegen-core",
@@ -1151,7 +1151,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-codegen"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-canonical",
  "filament-codegen-core",
@@ -1167,7 +1167,7 @@ dependencies = [
  "filament-contract-runtime",
  "filament-eval",
  "filament-exact",
- "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e)",
+ "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee)",
  "filament-semantic-value",
  "fsl-analyze",
  "fsl-cst",
@@ -1352,7 +1352,7 @@ version = "0.1.0"
 dependencies = [
  "filament-canonical",
  "filament-exact",
- "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e)",
+ "filament-process-runner 0.1.0 (git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee)",
  "fsl-test-provider",
  "ix-module",
  "ix-trace-rs 0.1.3",
@@ -1366,7 +1366,7 @@ dependencies = [
 [[package]]
 name = "filament-process-runner"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=664a41e86ba85e0e723e27b4f1b953145eb62d2e#664a41e86ba85e0e723e27b4f1b953145eb62d2e"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=5bd7180c339db8ab8a15501534aae309f54185ee#5bd7180c339db8ab8a15501534aae309f54185ee"
 dependencies = [
  "filament-exact",
  "ix-trace-rs 0.1.3",
@@ -1379,7 +1379,7 @@ dependencies = [
 [[package]]
 name = "filament-process-runner"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=ee64ea011e3722afc42b247e44fcfb620ec9b34e#ee64ea011e3722afc42b247e44fcfb620ec9b34e"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=664a41e86ba85e0e723e27b4f1b953145eb62d2e#664a41e86ba85e0e723e27b4f1b953145eb62d2e"
 dependencies = [
  "filament-exact",
  "ix-trace-rs 0.1.3",
@@ -1555,7 +1555,7 @@ checksum = "7faf4684e58845f735514afb09ff7404ab7c26faf9f4d84dbc783a691256ee07"
 dependencies = [
  "io-lifetimes 2.0.4",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3097,7 +3097,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "174362052ac8354d7e0c8be593872c476f204f83e6c4987d9ba760a3d801de26"
 dependencies = [
  "io-lifetimes 3.0.2",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -4120,7 +4120,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4514,7 +4514,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5050,7 +5050,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5347,7 +5347,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "18e241e21bf0690cf99541caedf959c02c24f36f0bafec8f142ed4e6505ba774"
 dependencies = [
  "bitflags 2.13.2",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
