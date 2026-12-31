@@ -185,20 +185,10 @@ fn fixture() -> Fixture {
         .collect::<Vec<_>>();
     assert_eq!(operators.len(), 1);
     let buffers = [(operators[0].0, 7)];
-    let max_event_rate = Rational::from_parts(
-        &Integer::from(2_u64),
-        &Integer::one(),
-        &owner.bounds,
-        &owner.storage,
-    )
-    .unwrap();
-    let uncertainty = Rational::from_parts(
-        &Integer::one(),
-        &Integer::from(2_u64),
-        &owner.bounds,
-        &owner.storage,
-    )
-    .unwrap();
+    let max_event_rate =
+        Rational::from_parts(&Integer::from(2_u64), &Integer::one(), &owner.bounds).unwrap();
+    let uncertainty =
+        Rational::from_parts(&Integer::one(), &Integer::from(2_u64), &owner.bounds).unwrap();
     let emission = emit_monitor_plan_over(
         base.emission(),
         LibraryName::new("agent-ix/monitor-diagnostic").unwrap(),
