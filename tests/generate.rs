@@ -742,10 +742,10 @@ fn native_aot_input_uses_the_original_checked_package_and_witnesses() {
         None,
     );
     std::fs::remove_file(directory.path().join("unit.native")).expect("remove source");
-    let mut document = package_request("aot-crate", None);
-    document["request"]["items"][0]["claim"] = json!("Measure");
-    document["request"]["items"][0]["kind"] = json!("value-validity");
-    let path = request_path(directory.path(), "generate.json", document);
+    let mut request = package_request("aot-crate", None);
+    request["items"][0]["claim"] = json!("Measure");
+    request["items"][0]["kind"] = json!("value-validity");
+    let path = request_path(directory.path(), "generate.json", request);
     let registry = build_registry(&[]).expect("unregistered AOT");
     let limits = CommandLimits::generate();
     let mut probe = AotHandoffProbe {
