@@ -40,7 +40,7 @@ pub fn analyze(
     route_observer: Option<fsl_command::command::AnalyzeRouteObserver<'_>>,
 ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
     match route_observer {
-        Some(observer) => fsl_command::command::with_analyze_execution(
+        Some(observer) => fsl_command::command::analyze_with_providers_and_limits_observing_routes(
             path,
             limits,
             caller,
@@ -48,7 +48,7 @@ pub fn analyze(
             engines,
             options,
             cancel,
-            |execution| execution.execute_observing_routes_and_phases(observer, &|_| {}),
+            Some(observer),
         )?,
         None => fsl_command::command::analyze_with_providers_and_limits(
             path,
