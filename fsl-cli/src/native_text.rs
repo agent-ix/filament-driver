@@ -172,11 +172,16 @@ fn verification_plan_lines(plan: &Value, lines: &mut Vec<String>) {
 /// diagnostic, the case and check counts, the partition coverage and a
 /// refuted record's retained counterexample.
 fn model_based_test_lines(test: &Value, lines: &mut Vec<String>) {
-    lines.push(format!(
+    let mut heading = format!(
         "model-based test {}: {}",
         node_name(&test["clause"]),
         test["result"].as_str().unwrap_or("-")
-    ));
+    );
+    if let Some(checking) = test["checking"].as_str() {
+        heading.push_str(" checking=");
+        heading.push_str(checking);
+    }
+    lines.push(heading);
     if test["cause"].is_object() {
         lines.push(format!("  cause: {}", tagged_text(&test["cause"], "type")));
     }

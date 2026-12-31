@@ -1567,6 +1567,7 @@ fn analyze_text(
             ("capability", &record["diagnostic"]["detail"]["kind"]),
             ("backend", &record["backend"]),
             ("certification", &record["certification"]),
+            ("checking", &item["checking"]),
             ("extent", &item["request"]["extent"]),
         ] {
             if !value.is_null() {
@@ -2688,6 +2689,31 @@ mod outcome_tests {
         );
         assert!(CommandLimits::replay().exposes(Setting::ReplayInputBytes));
         assert!(!CommandLimits::analyze().exposes(Setting::MonitorPreparationSteps));
+    }
+
+    #[trace("FR-022-AC-7")]
+    #[test]
+    fn analyze_text_retains_the_reported_checking_status() {
+        for (checking, certification) in [
+            ("not-checked", "uncertified"),
+            ("checked", "certified"),
+        ] {
+            let document = serde_json::json!({"items": [{
+                "request_index": 0,
+                "claim_name": "TypeSafety",
+                "record": {"result": "proved", "certification": certification},
+                "checking": checking
+            }]});
+            let text = analyze_text(
+                &document,
+                Category::Success,
+                &fsl_inspect::RenderSources::from_sources([]),
+            );
+            assert_eq!(
+                text,
+                format!("0 TypeSafety proved certification={certification} checking={checking}\nsuccess\n")
+            );
+        }
     }
 
     /// FR-022-AC-13: FSL's typed diagnostic prints one line with the fixed

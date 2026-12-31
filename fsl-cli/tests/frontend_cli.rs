@@ -1090,7 +1090,11 @@ fn analyze_preserves_evidence_choice_and_optional_route_sidecar() {
 )]
 #[test]
 fn prove_source_preserves_the_native_prove_document() {
-    let request = AnalyzeRequest::new("prove-source", one_item("Bounded"), serde_json::json!({}));
+    let request = AnalyzeRequest::new(
+        "prove-source",
+        one_item("Bounded"),
+        serde_json::json!({"evidence": "checked"}),
+    );
     let output = request.run_prove_with_options("json", &["--require-certified"]);
     let document: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("prove outcome document");
@@ -1104,12 +1108,13 @@ fn prove_source_preserves_the_native_prove_document() {
     assert_eq!(item["record"]["settled_by"], "result");
     assert_eq!(item["record"]["result"], "proved");
     assert_eq!(item["record"]["basis"]["type"], "exhaustive");
+    assert_eq!(item["checking"], "checked");
     assert_eq!(document["items"].as_array().unwrap().len(), 1);
 
     let explicit = AnalyzeRequest::new(
         "prove-source-explicit-certification",
         one_item("Bounded"),
-        serde_json::json!({"require_certified": true}),
+        serde_json::json!({"require_certified": true, "evidence": "checked"}),
     );
     let (explicit_document, explicit_exit) = explicit.prove_json();
     assert_eq!(exit, explicit_exit);
@@ -1178,6 +1183,7 @@ fn prove_package_reads_the_compiled_handoff() {
     assert_eq!(item["record"]["result"], "proved");
     assert!(item["record"]["basis"].is_object(), "{item}");
     assert!(item["record"]["certification"].is_string(), "{item}");
+    assert_eq!(item["checking"], "not-checked", "{item}");
 
     let text = request.run_prove("text");
     assert_eq!(text.status.code(), Some(0));
@@ -1646,11 +1652,9 @@ fn analyze_finite_hyper_preserves_population_results_and_declared_bound() {
             assert_eq!(item["record"]["result"], result, "{name}: {document}");
             assert_eq!(exit, expected_exit, "{name}: {document}");
             if result == "refuted" {
-                assert_eq!(item["replay"]["reproduced"], true, "{document}");
-                assert_eq!(
-                    item["replay"]["target"]["hyperproperty"], "Det",
-                    "{document}"
-                );
+                assert_eq!(item["checking"], "not-checked", "{document}");
+                assert_eq!(item["axes"]["settlement"], "engine-finding", "{document}");
+                assert!(item.get("replay").is_none(), "{document}");
                 assert!(
                     item["counterexample"]["false_tuples"]
                         .as_array()
@@ -1672,7 +1676,11 @@ fn analyze_finite_hyper_preserves_population_results_and_declared_bound() {
 #[trace("TC-2184", "FR-621-AC-8")]
 #[test]
 fn analyze_refuted_prints_counterexample() {
-    let request = AnalyzeRequest::new("refuted", one_item("BelowThree"), serde_json::json!({}));
+    let request = AnalyzeRequest::new(
+        "refuted",
+        one_item("BelowThree"),
+        serde_json::json!({"evidence": "checked"}),
+    );
     let (document, exit) = request.json();
     assert_eq!(exit, Some(10), "{document}");
     assert_eq!(document["category"], "violation");
@@ -4008,7 +4016,10 @@ fn text_command_first_lines_cover_run_check_analyze_and_monitor() {
         String::from_utf8_lossy(&analyze_output.stdout)
             .lines()
             .next(),
-        Some(format!("0 BelowThree refuted backend=en-1 extent={extent}").as_str())
+        Some(
+            format!("0 BelowThree refuted backend=en-1 checking=not-checked extent={extent}")
+                .as_str()
+        )
     );
 
     let monitor_source_path = directory.0.join("monitor.native");
@@ -4057,7 +4068,7 @@ fn text_command_first_lines_cover_run_check_analyze_and_monitor() {
     );
     assert_eq!(
         String::from_utf8_lossy(&monitor.stdout).lines().next(),
-        Some("0 Reaches pending pending")
+        Some("0 Reaches pending pending checking=not-checked")
     );
 }
 
@@ -5346,7 +5357,7 @@ fn provider_document(output: &Output, code: i32) -> serde_json::Value {
 
 #[trace("TC-047", "FR-022-AC-11")]
 #[test]
-fn hybrid_braking_default_proof_and_refutation_have_real_evidence() {
+fn hybrid_braking_default_proof_and_refutation_omit_independent_evidence() {
     for (request, code, result) in [
         ("slow-enough.analyze.json", 0, "proved"),
         ("too-slow.analyze.json", 10, "refuted"),
@@ -5366,11 +5377,12 @@ fn hybrid_braking_default_proof_and_refutation_have_real_evidence() {
             item["record"]["backend"], "fsl-hybrid-reference",
             "{document}"
         );
+        assert_eq!(item["checking"], "not-checked", "{document}");
+        assert!(item.get("certificate").is_none(), "{document}");
+        assert!(item.get("replay").is_none(), "{document}");
         if result == "proved" {
-            assert_eq!(item["record"]["certification"], "certified", "{document}");
-            assert_eq!(item["certificate"]["accepted"], true, "{document}");
+            assert_eq!(item["record"]["certification"], "uncertified", "{document}");
         } else {
-            assert_eq!(item["replay"]["reproduced"], true, "{document}");
             assert!(!item["counterexample"].is_null(), "{document}");
         }
         let registry = document["registry"].as_array().expect("registry");
@@ -5381,6 +5393,28 @@ fn hybrid_braking_default_proof_and_refutation_have_real_evidence() {
             );
         }
     }
+}
+
+#[trace("TC-047", "FR-022-AC-11")]
+#[test]
+fn hybrid_braking_writes_a_certificate_when_checking_is_requested() {
+    let request = hybrid_braking_request(
+        "hybrid-checked",
+        serde_json::json!([{"claim": "SlowEnough"}]),
+    );
+    let path = request.path();
+    let mut input: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    input["request"]["evidence"] = serde_json::json!("checked");
+    std::fs::write(&path, input.to_string()).unwrap();
+
+    let (document, exit) = request.json();
+    assert_eq!(exit, Some(0), "{document}");
+    let item = &document["items"][0];
+    assert_eq!(item["record"]["result"], "proved", "{document}");
+    assert_eq!(item["record"]["certification"], "certified", "{document}");
+    assert_eq!(item["checking"], "checked", "{document}");
+    assert_eq!(item["certificate"]["accepted"], true, "{document}");
 }
 
 #[trace("TC-047", "FR-022-AC-11")]
@@ -5428,7 +5462,7 @@ fn hybrid_process_selection_transports_fsl_request_and_keeps_trusted_proof() {
         "{document}"
     );
     assert_eq!(
-        document["items"][1]["record"]["certification"], "certified",
+        document["items"][1]["record"]["certification"], "uncertified",
         "{document}"
     );
     assert!(
@@ -5585,11 +5619,15 @@ fn hybrid_process_deadline_settles_incomplete_instead_of_accepting_a_late_proof(
         "{document}"
     );
     assert_eq!(
-        document["items"][1]["record"]["certification"], "certified",
+        document["items"][1]["record"]["certification"], "uncertified",
         "{document}"
     );
     assert_eq!(
-        document["items"][1]["certificate"]["accepted"], true,
+        document["items"][1]["checking"], "not-checked",
+        "{document}"
+    );
+    assert!(
+        document["items"][1].get("certificate").is_none(),
         "{document}"
     );
 }
@@ -5631,7 +5669,8 @@ fn hybrid_process_refutation_requires_exact_native_replay() {
         assert_eq!(item["record"]["result"], terminal, "{document}");
         if result == "refuted" {
             assert_eq!(output.status.code(), Some(10), "{document}");
-            assert_eq!(item["replay"]["reproduced"], true, "{document}");
+            assert_eq!(item["checking"], "not-checked", "{document}");
+            assert!(item.get("replay").is_none(), "{document}");
             assert!(!item["counterexample"].is_null(), "{document}");
         } else {
             assert_ne!(output.status.code(), Some(10), "{document}");
@@ -6111,17 +6150,18 @@ const REVIEW_START: &str = r#"{
 #[trace("FR-865-AC-26", "FR-865-AC-27")]
 #[test]
 fn prove_text_of_a_refuted_claim_lists_the_counterexample_steps() {
-    assert_named_counterexample_steps("prove");
+    assert_named_counterexample_steps("prove", false);
+    assert_named_counterexample_steps("prove", true);
 }
 
 /// Analyze text uses the checked names from the analysis result.
 #[trace("FR-865-AC-27")]
 #[test]
 fn analyze_text_of_a_refuted_claim_names_counterexample_arguments() {
-    assert_named_counterexample_steps("analyze");
+    assert_named_counterexample_steps("analyze", false);
 }
 
-fn assert_named_counterexample_steps(verb: &str) {
+fn assert_named_counterexample_steps(verb: &str, checked: bool) {
     let directory = tempfile::tempdir().expect("a request folder");
     let dir = directory.path();
     std::fs::write(dir.join("model.fsl"), REVIEW_MODEL).expect("model");
@@ -6131,11 +6171,14 @@ fn assert_named_counterexample_steps(verb: &str) {
         serde_json::json!({"file": file, "authority": "agent-ix",
             "identity": format!("test:review:{file}"), "document": file, "formal_revision": 1})
     };
-    let request = serde_json::json!({"format": format!("native-{verb}/1"), "request": {
+    let mut request = serde_json::json!({"format": format!("native-{verb}/1"), "request": {
         "models": [{"format": "native-model-unit/1", "source": source("model.fsl")}],
         "documents": [{"file": "start.json"}],
         "program": {"source": source("program.fsl")},
         "items": [{"claim": "NeverInReview"}]}});
+    if checked {
+        request["request"]["evidence"] = "checked".into();
+    }
     let path = dir.join(format!("{verb}.json"));
     std::fs::write(&path, request.to_string()).expect("request");
     let output = Command::new(FSL)
@@ -6147,6 +6190,11 @@ fn assert_named_counterexample_steps(verb: &str) {
     let text = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(10), "{verb}: {text}");
     assert!(text.contains("NeverInReview refuted"), "{verb}: {text}");
+    let checking = if checked { "checked" } else { "not-checked" };
+    assert!(
+        text.contains(&format!("checking={checking}")),
+        "{verb}: {text}"
+    );
     let (_, steps) = text
         .split_once("counterexample:")
         .unwrap_or_else(|| panic!("{verb}: {text}"));

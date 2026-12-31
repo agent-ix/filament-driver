@@ -1185,7 +1185,7 @@ mod tests {
                         path: vec![2, 0],
                     },
                     Some(DomainKind::Integer),
-                    FiniteBound::integer_range((-3_i64).into(), 9_i64.into(), &bounds, &storage)
+                    FiniteBound::integer_range((-3_i64).into(), 9_i64.into(), &bounds)
                         .unwrap(),
                 )
                 .unwrap(),

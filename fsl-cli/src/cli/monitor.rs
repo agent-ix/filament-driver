@@ -172,13 +172,15 @@ fn monitor_status(settled: &serde_json::Value) -> &'static str {
 
 #[implements("FR-025-AC-8", "FR-002-AC-42")]
 pub(super) fn monitor_event_text(event: &serde_json::Value) -> String {
-    format!(
+    let mut line = format!(
         "{} {} {} {}",
         event["record"],
         event["clause"].as_str().unwrap_or("-"),
         event["category"].as_str().unwrap_or("-"),
         monitor_status(&event["settled"]),
-    )
+    );
+    append_checking(&mut line, event);
+    line
 }
 
 #[implements("FR-025-AC-8", "FR-002-AC-42")]
@@ -188,18 +190,22 @@ pub(super) fn monitor_summary_text(summary: &serde_json::Value) -> String {
         .into_iter()
         .flatten()
         .map(|clause| {
-            format!(
+            let mut line = format!(
                 "{} {} {}",
                 clause["clause"].as_str().unwrap_or("-"),
                 clause["category"].as_str().unwrap_or("-"),
                 monitor_status(&clause["settled"]),
-            )
+            );
+            append_checking(&mut line, clause);
+            line
         })
         .collect();
-    lines.push(format!(
+    let mut totals = format!(
         "records {} refused {}",
         summary["records"], summary["refused"]
-    ));
+    );
+    append_checking(&mut totals, summary);
+    lines.push(totals);
     if let (Some(checked), Some(violations), Some(gaps)) = (
         summary["checked"].as_u64(),
         summary["violations"].as_u64(),
@@ -209,7 +215,26 @@ pub(super) fn monitor_summary_text(summary: &serde_json::Value) -> String {
             "checked {checked} violations {violations} gaps {gaps}"
         ));
     }
+    for item in summary["items"].as_array().into_iter().flatten() {
+        let mut line = format!(
+            "item {}: {} {}",
+            item["request_index"],
+            item["claim_name"].as_str().unwrap_or("-"),
+            item["record"]["result"]
+                .as_str()
+                .unwrap_or_else(|| { item["category"].as_str().unwrap_or("-") }),
+        );
+        append_checking(&mut line, item);
+        lines.push(line);
+    }
     lines.join("\n")
+}
+
+fn append_checking(line: &mut String, item: &serde_json::Value) {
+    if let Some(checking) = item["checking"].as_str() {
+        line.push_str(" checking=");
+        line.push_str(checking);
+    }
 }
 
 /// The monitor's record stream, read on its own thread so a cancelled run

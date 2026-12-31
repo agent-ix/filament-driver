@@ -50,9 +50,8 @@ fn exact_provider_integer_copy_uses_and_releases_request_storage() {
     let storage = StorageBudget::new(StorageClass::Workspace, 4096);
     // 10^40 lies outside the inline i64 and i128 forms, so a copy allocates.
     // It is built under its own owner so `storage` counts only the copy.
-    let source_storage = StorageBudget::new(StorageClass::Workspace, 4096);
     let large =
-        || Integer::power_of_ten(40, &bounds, &source_storage).expect("the source is admitted");
+        || Integer::power_of_ten(40, &bounds).expect("the source is admitted");
     let source = fsl_replay_base::witness::WitnessValue::ExactInteger(large());
 
     let copied = value(&source, &bounds, &storage)

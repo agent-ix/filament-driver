@@ -266,7 +266,7 @@ fn text_mode_renders_every_event_then_every_clause_and_final_record_counts() -> 
         .iter()
         .map(|event| {
             format!(
-                "{} {} {} {}",
+                "{} {} {} {} checking=not-checked",
                 event["record"],
                 event["clause"].as_str().expect("clause"),
                 event["category"].as_str().expect("category"),
@@ -285,7 +285,7 @@ fn text_mode_renders_every_event_then_every_clause_and_final_record_counts() -> 
             .iter()
             .map(|item| {
                 format!(
-                    "{} {} {}",
+                    "{} {} {} checking=not-checked",
                     item["clause"].as_str().expect("clause"),
                     item["category"].as_str().expect("category"),
                     if item["settled"] == true {
@@ -296,7 +296,7 @@ fn text_mode_renders_every_event_then_every_clause_and_final_record_counts() -> 
                 )
             }),
     );
-    expected.push("records 5 refused 0".to_owned());
+    expected.push("records 5 refused 0 checking=not-checked".to_owned());
     expected.push(format!(
         "checked {} violations {} gaps {}",
         summary["checked"], summary["violations"], summary["gaps"]

@@ -506,24 +506,24 @@ fn provider_config_routes_the_request_items_to_the_started_plugin() {
     .expect("the provider configuration");
     let input = folder.path("records.jsonl");
     std::fs::write(&input, records(&[0, 1, 2, 1, 0]).join("\n")).expect("the records");
-    let run = |request: &Path, options: &[&str]| {
+    let run = |request: &Path, options: &[&str], format| {
         Command::new(FSL)
             .arg("monitor")
             .arg(request)
             .args(options)
             .arg("--input")
             .arg(&input)
-            .args(["--format", "json"])
+            .args(["--format", format])
             .output()
             .expect("run fsl monitor")
     };
     let config_arguments = ["--provider-config", config.to_str().unwrap()];
-    let bare = run(&plain, &[]);
+    let bare = run(&plain, &[], "json");
     assert_eq!(bare.status.code(), Some(10), "{bare:?}");
     let bare_lines = json_lines(&bare);
     let (_, bare_events) = bare_lines.split_last().expect("a summary line");
 
-    let output = run(&routed, &config_arguments);
+    let output = run(&routed, &config_arguments, "json");
     assert_eq!(output.status.code(), Some(10), "{output:?}");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("QSL-2132"));
     assert!(!String::from_utf8_lossy(&output.stderr).contains("QSL-2132"));
@@ -538,6 +538,7 @@ fn provider_config_routes_the_request_items_to_the_started_plugin() {
         assert_eq!(item["record"]["result"], "proved", "{item}");
         assert_eq!(item["record"]["backend"], PROVIDER_BACKEND, "{item}");
         assert_eq!(item["record"]["certification"], "trusted", "{item}");
+        assert_eq!(item["checking"], "not-checked", "{item}");
     }
     assert!(
         summary["registry"]
@@ -551,6 +552,12 @@ fn provider_config_routes_the_request_items_to_the_started_plugin() {
         .expect("the plugin logged its request")
         .is_empty());
 
+    let text = run(&routed, &config_arguments, "text");
+    assert_eq!(text.status.code(), Some(10), "{text:?}");
+    assert!(stdout_lines(&text)
+        .iter()
+        .any(|line| line == "item 0: Even proved checking=not-checked"));
+
     std::fs::remove_file(&log).expect("the request log");
     let limited = run(
         &routed,
@@ -560,6 +567,7 @@ fn provider_config_routes_the_request_items_to_the_started_plugin() {
             "--provider-limit",
             "deadline_ms=4096",
         ],
+        "json",
     );
     assert_eq!(limited.status.code(), Some(10), "{limited:?}");
     let logged = std::fs::read_to_string(&log).expect("the plugin logged its request");
@@ -567,7 +575,7 @@ fn provider_config_routes_the_request_items_to_the_started_plugin() {
     assert_eq!(sent["request"]["deadline_ms"], 4096, "{sent}");
 
     std::fs::remove_file(&log).expect("the request log");
-    let without = run(&plain, &config_arguments);
+    let without = run(&plain, &config_arguments, "json");
     assert_eq!(without.status.code(), Some(10), "{without:?}");
     assert!(
         !std::fs::read_to_string(&log).is_ok_and(|requests| !requests.is_empty()),
@@ -735,7 +743,7 @@ fn a_fifo_receives_a_text_alert_with_stdout_closed() {
         .recv_timeout(Duration::from_secs(60))
         .expect("alert while stdin is open")
         .expect("read the alert");
-    assert_eq!(line, "0 Never violation settled\n");
+    assert_eq!(line, "0 Never violation settled checking=not-checked\n");
     drop(stdin);
     assert_eq!(child.wait_with_output().unwrap().status.code(), Some(10));
 }
@@ -971,13 +979,13 @@ fn text_mode_writes_event_lines_then_clause_lines_and_the_counts() {
     assert_eq!(
         stdout_lines(&output),
         [
-            "0 Reaches pending pending",
-            "0 Never pending pending",
-            "2 Reaches success settled",
-            "2 Never violation settled",
-            "Reaches success settled",
-            "Never violation settled",
-            "records 5 refused 0",
+            "0 Reaches pending pending checking=not-checked",
+            "0 Never pending pending checking=not-checked",
+            "2 Reaches success settled checking=not-checked",
+            "2 Never violation settled checking=not-checked",
+            "Reaches success settled checking=not-checked",
+            "Never violation settled checking=not-checked",
+            "records 5 refused 0 checking=not-checked",
             "checked 4 violations 1 gaps 0",
         ]
     );
@@ -1052,7 +1060,7 @@ fn a_signal_in_text_mode_appends_the_original_summary_after_the_events() {
             let observed = levels.len();
             assert_eq!(
                 lines[lines.len() - 2],
-                format!("records {observed} refused 0")
+                format!("records {observed} refused 0 checking=not-checked")
             );
             let violations = usize::from(exit == 10);
             assert_eq!(
