@@ -37,8 +37,9 @@ pub fn analyze(
     engines: Vec<fsl_analyze::analyze::Engine>,
     options: &fsl_analyze::provider::ProviderOptions,
     cancel: &filament_exact::Cancel,
+    route_observer: Option<fsl_command::command::AnalyzeRouteObserver<'_>>,
 ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
-    fsl_command::command::analyze_with_providers_and_limits(
+    fsl_command::command::analyze_with_providers_and_limits_observing_routes(
         path,
         limits,
         caller,
@@ -46,6 +47,7 @@ pub fn analyze(
         engines,
         options,
         cancel,
+        route_observer,
     )
 }
 

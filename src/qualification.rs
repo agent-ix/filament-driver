@@ -100,6 +100,7 @@ impl fsl_qualification::qualify::NativeAnalysis for DriverAnalysis {
             engines,
             &self.options,
             cancel,
+            None,
         )
     }
 

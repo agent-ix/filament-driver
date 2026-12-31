@@ -922,9 +922,14 @@ impl AnalyzeRequest {
     }
 
     fn run(&self, format: &str) -> Output {
+        self.run_with_options(format, &[])
+    }
+
+    fn run_with_options(&self, format: &str, options: &[&str]) -> Output {
         Command::new(FSL)
             .arg("analyze")
             .arg(self.path())
+            .args(options)
             .args(["--format", format])
             .output()
             .expect("run fsl analyze")
@@ -995,6 +1000,84 @@ fn analyze_holds_prints_result_and_exit_zero() {
     assert_eq!(item["record"]["result"], "proved", "{item}");
     assert_eq!(item["record"]["basis"]["type"], "exhaustive", "{item}");
     assert!(item.get("counterexample").is_none(), "{item}");
+}
+
+/// FR-022-AC-19/20: route observation is opt-in, passive and separate from the
+/// unchanged FR-621 stdout document. Evidence selection remains request
+/// controlled. The sidecar records only the stages exposed by FSL's C3 route
+/// observer.
+#[trace("TC-036", "FR-022-AC-19")]
+#[trace("TC-036", "FR-022-AC-20")]
+#[test]
+fn analyze_preserves_evidence_choice_and_optional_route_sidecar() {
+    let request = AnalyzeRequest::new(
+        "route-observation",
+        one_item("Bounded"),
+        serde_json::json!({}),
+    );
+    let ordinary = request.run("json");
+    assert_eq!(ordinary.status.code(), Some(0));
+    assert!(ordinary.stderr.is_empty());
+    let ordinary_document: serde_json::Value = serde_json::from_slice(&ordinary.stdout).unwrap();
+    assert_eq!(ordinary_document["items"][0]["checking"], "not-checked");
+    assert!(ordinary_document["items"][0].get("certificate").is_none());
+
+    let observed = request.run_with_options("json", &["--observe-routes"]);
+    assert_eq!(
+        observed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&observed.stderr)
+    );
+    assert_eq!(observed.stdout, ordinary.stdout);
+    let sidecar: serde_json::Value = serde_json::from_slice(&observed.stderr).unwrap();
+    assert_eq!(sidecar["format"], "fsl-analyze-route-observation/1");
+    let observations = sidecar["observations"].as_array().unwrap();
+    assert!(observations.iter().all(|observation| {
+        matches!(
+            observation["execution_class"].as_str(),
+            Some("general" | "compiled" | "mixed")
+        ) || observation["execution_class"].is_null()
+    }), "{sidecar}");
+    assert!(
+        observations.iter().any(|observation| {
+            observation["request_index"] == 0
+                && observation["backend"] == "en-1"
+                && observation["stage"] == "native_entry"
+        }),
+        "{sidecar}"
+    );
+    assert!(
+        observations.iter().any(|observation| {
+            observation["request_index"] == 0
+                && observation["backend"] == "en-1"
+                && observation["stage"] == "native_returned"
+                && observation["refused"] == false
+        }),
+        "{sidecar}"
+    );
+    let checked = AnalyzeRequest::new(
+        "evidence-checked",
+        one_item("Bounded"),
+        serde_json::json!({"evidence": "checked"}),
+    );
+    let checked_output = checked.run("json");
+    assert_eq!(checked_output.status.code(), Some(0));
+    let checked_document: serde_json::Value = serde_json::from_slice(&checked_output.stdout).unwrap();
+    assert_eq!(checked_document["items"][0]["checking"], "checked");
+    assert!(checked_document["items"][0].get("certificate").is_some());
+
+    let checked_observed = checked.run_with_options("json", &["--observe-routes"]);
+    assert_eq!(
+        checked_observed.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&checked_observed.stderr)
+    );
+    assert_eq!(checked_observed.stdout, checked_output.stdout);
+    let checked_observations: serde_json::Value =
+        serde_json::from_slice(&checked_observed.stderr).unwrap();
+    assert_eq!(checked_observations["format"], "fsl-analyze-route-observation/1");
 }
 
 /// FR-833 source admission returns the FSL prove document and its terminal

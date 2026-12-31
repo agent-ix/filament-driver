@@ -732,6 +732,7 @@ pub(super) fn read_source(path: impl AsRef<Path>, source_limit: usize) -> std::i
 pub(super) struct RequestOptions {
     path: PathBuf,
     flow_report: bool,
+    observe_routes: bool,
     providers: ProviderArguments,
     /// Each `--limit name=value` (FR-003).
     limits: LimitOverrides,
@@ -745,6 +746,14 @@ impl RequestOptions {
         let mut providers = ProviderArguments::default();
         providers.take_all(scanned)?;
         let flow_report = scanned.value(options::FLOW_REPORT);
+        let observe_routes = scanned.has(options::OBSERVE_ROUTES);
+        if flow_report.is_some() && observe_routes {
+            return Err(OptionRefusal::Usage(format!(
+                "{} cannot be combined with {}",
+                options::FLOW_REPORT,
+                options::OBSERVE_ROUTES
+            )));
+        }
         if flow_report.is_some() && (providers.given() || scanned.has(options::LIMIT)) {
             return Err(OptionRefusal::Usage(format!(
                 "{} cannot be combined with --provider-config, --provider-limit or --limit",
@@ -767,6 +776,7 @@ impl RequestOptions {
         Ok(Self {
             path: PathBuf::from(path),
             flow_report: scanned.has(options::FLOW_REPORT),
+            observe_routes,
             providers,
             limits,
             require_certified: verb == Verb::Prove && scanned.has(options::REQUIRE_CERTIFIED),
@@ -1322,11 +1332,45 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
         Err(refusal) => return *refusal,
     };
     let path = options.path.clone();
+    let mut route_observations = Vec::new();
     let ran = with_started_providers(
         config,
         &options.providers,
         true,
-        move |negotiation, engines, provider_options, cancel, _signals| {
+        |negotiation, engines, provider_options, cancel, _signals| {
+            let mut observe = |receipt: fsl_command::command::AnalyzeRouteObservation<'_>| {
+                use fsl_command::command::AnalyzeRouteStage;
+
+                let (stage, refused) = match receipt.stage {
+                    AnalyzeRouteStage::Attempted => ("attempted", None),
+                    AnalyzeRouteStage::Admitted => ("admitted", None),
+                    AnalyzeRouteStage::NativeEntry => ("native_entry", None),
+                    AnalyzeRouteStage::NativeReturned { refused } => {
+                        ("native_returned", Some(refused))
+                    }
+                };
+                let execution_class = match receipt.execution_class {
+                    Some(fsl_command::command::ExecutedRouteClass::General) => Some("general"),
+                    Some(fsl_command::command::ExecutedRouteClass::Compiled) => {
+                        Some("compiled")
+                    }
+                    Some(fsl_command::command::ExecutedRouteClass::Mixed) => Some("mixed"),
+                    None => None,
+                };
+                route_observations.push(serde_json::json!({
+                    "request_index": receipt.request_index.get(),
+                    "backend": receipt.backend.map(|backend| backend.as_str()),
+                    "stage": stage,
+                    "refused": refused,
+                    "execution_class": execution_class,
+                }));
+            };
+            let route_observer: Option<fsl_command::command::AnalyzeRouteObserver<'_>> =
+                if options.observe_routes {
+                    Some(&mut observe)
+                } else {
+                    None
+                };
             filament_driver::analyze(
                 &path,
                 RunLimits::default(),
@@ -1335,9 +1379,19 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
                 engines,
                 provider_options,
                 cancel,
+                route_observer,
             )
         },
     );
+    if options.observe_routes {
+        let sidecar = serde_json::json!({
+            "format": "fsl-analyze-route-observation/1",
+            "observations": route_observations,
+        });
+        if let Ok(encoded) = ix_cli_kit::json::encode_canonical(&sidecar, false) {
+            let _ = writeln!(std::io::stderr().lock(), "{encoded}");
+        }
+    }
     let written = match ran {
         Ok(Ok(written)) => written,
         Ok(Err(failure)) => return failure.into_result(Operation::Analyze),
