@@ -2663,9 +2663,10 @@ fn tc_006_x_plus_1_settles_supported() {
     // The declared result bound, `Int[0, 10]`: not in `ScalarObligationIdentity`
     // itself, only rendered into the harness source's non-vacuity assertion.
     assert!(
-        harness.rust.contents.contains(
-            "integer(\"0\", bounds, storage)), bounded!(integer(\"10\", bounds, storage)"
-        ),
+        harness
+            .rust
+            .contents
+            .contains("integer(\"0\", storage)), bounded!(integer(\"10\", storage)"),
         "{}",
         harness.rust.contents
     );
@@ -2725,9 +2726,10 @@ fn tc_006_x_plus_y_settles_supported_with_independent_argument_bounds() {
     // `ScalarObligationIdentity` itself, only rendered into the harness
     // source's non-vacuity assertion.
     assert!(
-        harness.rust.contents.contains(
-            "integer(\"10\", bounds, storage)), bounded!(integer(\"29\", bounds, storage)"
-        ),
+        harness
+            .rust
+            .contents
+            .contains("integer(\"10\", storage)), bounded!(integer(\"29\", storage)"),
         "{}",
         harness.rust.contents
     );

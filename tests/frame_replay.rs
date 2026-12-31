@@ -536,7 +536,7 @@ fn frame_dispatch_forwards_the_callers_cancel_owner() {
     ));
 }
 
-#[trace("FR-009-AC-31", "TC-016")]
+#[trace("FR-009-AC-31", "FR-009-AC-32", "TC-016")]
 #[test]
 fn state_clause_derivation_stops_on_the_callers_cancel_owner() {
     let fixture = Fixture::new(false);
@@ -548,9 +548,15 @@ fn state_clause_derivation_stops_on_the_callers_cancel_owner() {
             .expect("Codegen validates the state-clause preparation");
     owner.cancel.cancel(CancelCause::Requested);
     let derived = filament_driver::derive_state_clause_e9_request(preparation);
+    let Err(cg::replay::state_clause::StateClauseReplayError::Refused(refusal)) = derived else {
+        panic!(
+            "FSL cancellation must remain a typed replay refusal: {:?}",
+            derived.err()
+        );
+    };
     assert!(matches!(
-        derived,
-        Err(cg::replay::state_clause::StateClauseReplayError::Stopped(
+        *refusal,
+        fsl_replay::ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::Stopped(
             filament_exact::Stop::Cancelled {
                 cause: CancelCause::Requested
             }
