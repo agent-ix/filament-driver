@@ -79,8 +79,7 @@ impl ReadContext<'_> {
         )?;
         let role = Role::construct(role.to_owned(), self.bounds, self.storage)
             .map_err(IntakeError::BoundedStop)?;
-        let origin = Origin::construct(role, ordinal, self.bounds, self.storage)
-            .map_err(IntakeError::BoundedStop)?;
+        let origin = Origin::construct(role, ordinal);
         Ok(OccurrenceKey::new(node, origin))
     }
 

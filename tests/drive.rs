@@ -243,8 +243,7 @@ fn fixture_origin(role: &str) -> filament_exact::Origin {
     let owner = shared_units::RequestOwner::generous();
     let role = filament_exact::Role::construct(role.to_owned(), &owner.bounds, &owner.storage)
         .expect("a fixture role");
-    filament_exact::Origin::construct(role, 0, &owner.bounds, &owner.storage)
-        .expect("a fixture origin")
+    filament_exact::Origin::construct(role, 0)
 }
 
 fn fixture_node(segment: &str) -> filament_exact::NodeKey {

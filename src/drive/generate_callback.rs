@@ -1813,10 +1813,7 @@ mod generation_error_tests {
         let changed_origin = filament_exact::Origin::construct(
             filament_exact::Role::construct("expression".into(), &bounds, &storage).unwrap(),
             u64::MAX,
-            &bounds,
-            &storage,
-        )
-        .unwrap();
+        );
         let changed = OccurrenceKey::new(occurrence.node().clone(), changed_origin);
         assert!(matches!(
             selected_route(&routes, 3, "kani", occurrence, &changed),

@@ -445,10 +445,7 @@ mod tests {
             type_identity,
             filament_exact::ObjectId::construct("g1".to_owned(), &bounds, &storage)
                 .expect("fixture object id is valid"),
-            &bounds,
-            &storage,
-        )
-        .expect("the fixture reference is admitted");
+        );
         let world = ObjectClosure::new(
             checked.package().checked().scope().types(),
             [(reference.clone(), Vec::new())],

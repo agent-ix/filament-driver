@@ -651,10 +651,7 @@ fn frame_projection_rejects_missing_changed_and_caller_populated_associations() 
                 filament_exact::Role::construct(role.to_owned(), &owner.bounds, &owner.storage)
                     .expect("test occurrence role fits its owner"),
                 ordinal,
-                &owner.bounds,
-                &owner.storage,
-            )
-            .expect("test occurrence fits its owner"),
+            ),
         );
         let mut inputs = fixture.inputs();
         inputs.selected_item.occurrence = &changed;

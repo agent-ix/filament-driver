@@ -60,8 +60,7 @@ fn test_occurrence(
             &storage,
         )
         .expect("the bounded fixture node is admitted"),
-        Origin::construct(role, 0, &bounds, &storage)
-            .expect("the bounded fixture origin is admitted"),
+        Origin::construct(role, 0),
     )
 }
 
