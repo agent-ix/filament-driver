@@ -124,7 +124,7 @@ fn native_analysis_fixture(refusal: bool) -> Fixture {
         "items":if refusal { json!([{
             "request_index":0, "claim_name":"Missing", "request":null,
             "accounting":{"request_index":0, "settled_by":"disposition"},
-            "category":"refusal", "record":{
+            "category":"refusal", "checking":"not-checked", "record":{
                 "diagnostic":{"code":"invalid_capability", "cause":"unknown-claim", "detail":{"name":"Missing"}},
                 "settled_by":"disposition"
             }

@@ -43,8 +43,7 @@ fn value_limits() -> ValueLimits {
 fn rational_integer(value: Integer) -> Rational {
     let cancel = Cancel::new();
     let bounds = Bounds::new(value_limits(), cancel);
-    let storage = StorageBudget::new(StorageClass::Workspace, 1024);
-    Rational::from_parts(&value, &Integer::one(), &bounds, &storage)
+    Rational::from_parts(&value, &Integer::one(), &bounds)
         .expect("small fixture rational is admitted")
 }
 

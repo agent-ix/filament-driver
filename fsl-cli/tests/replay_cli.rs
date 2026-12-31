@@ -1144,6 +1144,13 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
             .expect("current Codegen producer creates a retained frame pair");
     assert_eq!(pre, (5, 0));
     assert_eq!(post.1, 1, "forbidden fixture reproduces the audit write");
+    let setting = fsl_foundation::Setting::S1InputBytes.name();
+    let requested = pair
+        .wire
+        .stage_limits
+        .get(setting)
+        .expect("producer records its S1 input bound");
+    let input_limit = format!("{setting}={requested}");
     let caller = CallerLimits::default();
     let persist = |wire: &ReplayRequestWire,
                    packet: &fsl_replay_base::witness::WitnessPacket<
@@ -1174,7 +1181,7 @@ fn retained_frame_cli_dispatch_projects_result_and_keeps_typed_refusal() {
             "--provider-config",
             config.to_str().expect("a UTF-8 config path"),
             "--limit",
-            "s1.input_bytes=16777216",
+            input_limit.as_str(),
         ];
         if let Some(limit) = extra_limit {
             arguments.extend(["--limit", limit]);

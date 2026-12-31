@@ -437,8 +437,7 @@ mod tests {
         .expect("the bounded fixture node is admitted");
         let role = Role::construct(role_name.to_owned(), &bounds, &storage)
             .expect("the bounded fixture role is admitted");
-        let origin =
-            Origin::construct(role, 0, &bounds, &storage).expect("the fixture origin is admitted");
+        let origin = Origin::construct(role, 0);
         OccurrenceKey::new(node, origin)
     }
 

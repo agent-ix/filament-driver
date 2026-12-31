@@ -87,8 +87,7 @@ impl<'a> AdmittedAotFunction<'a> {
             storage,
         )
         .map_err(AotInputRefusal::Stopped)?;
-        let origin = Origin::construct(role, function.declaration.ordinal, bounds, storage)
-            .map_err(AotInputRefusal::Stopped)?;
+        let origin = Origin::construct(role, function.declaration.ordinal);
         let world = package
             .world_with_source_objects(bounds, storage)
             .map_err(|error| AotInputRefusal::World(Box::new(error)))?;

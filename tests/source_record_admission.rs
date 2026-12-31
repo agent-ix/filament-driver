@@ -577,21 +577,10 @@ temporal SelectedMonitor using timed over (candidate: Selected::ConfigVersion) c
         counter: "counter".to_owned(),
         unit: "ms".to_owned(),
         width_bits: 16,
-        uncertainty: Rational::from_parts(
-            &Integer::zero(),
-            &Integer::one(),
-            &owner.bounds,
-            &owner.storage,
-        )
-        .unwrap(),
-        max_event_rate: Some(
-            Rational::from_parts(
-                &Integer::from(2_u64),
-                &Integer::one(),
-                &owner.bounds,
-                &owner.storage,
-            )
+        uncertainty: Rational::from_parts(&Integer::zero(), &Integer::one(), &owner.bounds)
             .unwrap(),
+        max_event_rate: Some(
+            Rational::from_parts(&Integer::from(2_u64), &Integer::one(), &owner.bounds).unwrap(),
         ),
         max_reading_gap: 100,
         max_activations: 8,

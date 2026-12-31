@@ -1639,8 +1639,7 @@ mod tests {
                 fsl_foundation::setting::default_value_limits(),
                 Cancel::new(),
             );
-            let storage = StorageBudget::new(StorageClass::Workspace, 4096);
-            Rational::from_parts(&Integer::one(), &Integer::from(2_i64), &bounds, &storage)
+            Rational::from_parts(&Integer::one(), &Integer::from(2_i64), &bounds)
                 .expect("one-half is a valid bounded rational")
         };
         let confidence = StatisticalConfidence::new(half(), half(), half())
