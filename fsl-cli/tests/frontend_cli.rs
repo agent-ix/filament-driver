@@ -1041,6 +1041,18 @@ probabilistic Reaches using t0 on M over (c: M::Counter) under Walk on origin {
         receipt["storage"], "product_state_edge_vectors",
         "{receipt}"
     );
+    assert!(
+        receipt["work"]["states"]
+            .as_u64()
+            .is_some_and(|states| states >= 4),
+        "{receipt}"
+    );
+    assert!(
+        receipt["work"]["transitions"]
+            .as_u64()
+            .is_some_and(|edges| edges >= 3),
+        "{receipt}"
+    );
 }
 
 /// FR-022-AC-19/20: route observation is opt-in, passive and separate from the

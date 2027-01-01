@@ -1342,7 +1342,7 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
     };
     let path = options.path.clone();
     let mut route_observations = Vec::new();
-    let exact_product = std::cell::Cell::new(false);
+    let exact_product = std::cell::Cell::new(None);
     let ran = with_started_providers(
         config,
         &options.providers,
@@ -1361,9 +1361,7 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
                 };
                 let execution_class = match receipt.execution_class {
                     Some(fsl_command::command::ExecutedRouteClass::General) => Some("general"),
-                    Some(fsl_command::command::ExecutedRouteClass::Compiled) => {
-                        Some("compiled")
-                    }
+                    Some(fsl_command::command::ExecutedRouteClass::Compiled) => Some("compiled"),
                     Some(fsl_command::command::ExecutedRouteClass::Mixed) => Some("mixed"),
                     None => None,
                 };
@@ -1383,7 +1381,7 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
                 };
             let observe_phase = |receipt: command::AnalyzePhaseObservation| {
                 if receipt.phase == command::AnalyzePhase::ExactProductConstruction {
-                    exact_product.set(true);
+                    exact_product.set(receipt.exact_product);
                 }
             };
             let phases = options
@@ -1417,10 +1415,14 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
             "format": "fsl-analyze-route-observation/1",
             "observations": route_observations,
         });
-        if completed && unique_exact && exact_product.get() {
+        if let Some(work) = exact_product.get().filter(|_| completed && unique_exact) {
             let route = command::RequestRouteEvidence::ExactProbabilityProduct;
             sidecar["method"] = route.method().into();
             sidecar["storage"] = route.storage().into();
+            sidecar["work"] = serde_json::json!({
+                "states": work.states,
+                "transitions": work.transitions,
+            });
         }
         if let Ok(encoded) = ix_cli_kit::json::encode_canonical(&sidecar, false) {
             let _ = writeln!(std::io::stderr().lock(), "{encoded}");
