@@ -9,7 +9,7 @@ make fmt            # format with rustfmt
 make fmt-check      # verify formatting (CI gate)
 make lint           # clippy with -D warnings
 make test           # cargo test
-make build          # release build
+make build          # build with the source-install profile
 make clean          # cargo clean
 make tools          # install/check rustfmt, clippy, cargo-deny, and quire
 make deny           # cargo deny check licenses sources

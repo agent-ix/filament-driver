@@ -81,7 +81,7 @@ fn process_exit_code(category: Category) -> ExitCode {
 }
 
 #[cfg(all(feature = "tc018-test-adapter", not(debug_assertions)))]
-compile_error!("the TC-018 test adapter is unavailable in release builds");
+compile_error!("the TC-018 test adapter requires debug assertions");
 
 /// Return FSL's exit result, with a test-only seam for the reserved-code case.
 fn category_exit_result(category: Category) -> u8 {

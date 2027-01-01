@@ -304,8 +304,21 @@ make ci          # every gate above plus size-ratchet, examples-check and docs
 `make cli-contracts FSL=/absolute/path/to/fsl` tests a prebuilt `fsl` through
 real subprocesses; see [cli-contracts](cli-contracts/README.md).
 
-`make build` makes a release build. Requirements live in
+`make build` uses the same profile as the source install. Requirements live in
 [`spec/`](spec/spec.md).
+
+For timing or a product comparison, use the benchmark profile. It keeps
+opt-level 3, thin LTO, and one codegen unit. Include the build and the timing
+command in the same centrally admitted job so both run on the same host.
+Use the executable from that worker's Cargo target directory. This example
+builds it and prints its version before any timed launch.
+
+```sh
+ix-build run --require-central -- sh -ec '
+  cargo build --locked --profile benchmark -j 4 -p fsl-cli --bin fsl
+  "${CARGO_TARGET_DIR:-target}/benchmark/fsl" --version
+'
+```
 
 ## Contributing
 

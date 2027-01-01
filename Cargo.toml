@@ -119,6 +119,9 @@ test = false
 lto = "thin"
 codegen-units = 1
 
+[profile.benchmark]
+inherits = "release"
+
 [lints]
 workspace = true
 

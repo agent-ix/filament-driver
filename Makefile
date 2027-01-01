@@ -16,7 +16,7 @@ help:
 	@echo "  make lint             - Clippy with -D warnings"
 	@echo "  make test             - cargo test"
 	@echo "  make cli-contracts    - Test a prebuilt FSL (and its sibling fsl-test-provider) through real subprocesses"
-	@echo "  make build            - Release build"
+	@echo "  make build            - Build with the source-install profile"
 	@echo "  make clean            - cargo clean"
 	@echo "  make tools            - Install/check rustfmt, clippy, cargo-deny, and quire"
 	@echo "  make deny             - cargo deny check licenses sources"
