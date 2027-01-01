@@ -164,6 +164,45 @@ fn run_binary(request: &Path, format: Option<&str>) -> Output {
     command.output().expect("run the fsl binary")
 }
 
+#[test]
+#[trace("FR-002-AC-46")]
+fn run_and_monitor_route_observation_preserves_public_output() {
+    let folder = Folder::new("route-observation");
+    let trace = records(&[0, 1, 2]).join("\n");
+    std::fs::write(folder.path("records.jsonl"), &trace).expect("records");
+    let request = folder.request("monitor.json", &["Reaches"]);
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(&request).expect("request bytes")).expect("request");
+    document["request"]["records"] = json!("records.jsonl");
+    std::fs::write(&request, document.to_string()).expect("batch record path");
+    let request = request.to_str().expect("request path");
+
+    for operation in ["run", "monitor"] {
+        let plain = fsl_with_stdin(&[operation, request, "--format", "json"], &trace);
+        let diagnostic = fsl_with_stdin(
+            &[operation, request, "--format", "json", "--observe-routes"],
+            &trace,
+        );
+        assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+        assert!(plain.stderr.is_empty(), "{plain:?}");
+        assert_eq!(
+            diagnostic.status.code(),
+            plain.status.code(),
+            "{diagnostic:?}"
+        );
+        assert_eq!(diagnostic.stdout, plain.stdout);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&diagnostic.stderr).expect("one route receipt"),
+            json!({
+                "format": "filament-command-route-observation/1",
+                "operation": operation,
+                "method": "monitor_session",
+                "storage": "clause_state_journal",
+            })
+        );
+    }
+}
+
 #[trace("FR-002-AC-42")]
 #[test]
 fn run_batch_keeps_every_event_and_summary_for_success_violation_pending_and_refusal() {

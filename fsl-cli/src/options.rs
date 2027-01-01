@@ -39,7 +39,7 @@ pub const REQUEST_BYTES: &str = "--request-bytes";
 pub const LIMIT: &str = "--limit";
 /// `analyze --flow-report <file>` accepts a Quire flow report.
 pub const FLOW_REPORT: &str = "--flow-report";
-/// `analyze --observe-routes` writes passive route observations to stderr.
+/// Write passive route observations to stderr.
 pub const OBSERVE_ROUTES: &str = "--observe-routes";
 /// `check --integer-division <law>`.
 pub const INTEGER_DIVISION: &str = "--integer-division";
@@ -336,6 +336,7 @@ fn build() -> Vec<VerbEntry> {
                 provider_config(),
                 provider_limit(),
                 OptionSpec::valued(CLOCKS, "<json-file>", PATH),
+                OptionSpec::flag(OBSERVE_ROUTES),
                 example(),
                 format(),
             ],
@@ -377,6 +378,7 @@ fn build() -> Vec<VerbEntry> {
             options: vec![
                 OptionSpec::valued(INPUT, "<file>", PATH),
                 OptionSpec::valued(ALERTS, "<path>", PATH),
+                OptionSpec::flag(OBSERVE_ROUTES),
                 limit(),
                 provider_config(),
                 provider_limit(),

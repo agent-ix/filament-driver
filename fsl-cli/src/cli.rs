@@ -556,6 +556,7 @@ struct RunOptions {
     limits: LimitOverrides,
     engine: ExecutionEngine,
     clocks: Option<PathBuf>,
+    observe_routes: bool,
     /// `--provider-config` and `--provider-limit` (FSL FR-287; FR-006).
     providers: crate::provider_config::ProviderArguments,
 }
@@ -1130,6 +1131,7 @@ impl RunOptions {
                 .map_err(|error| limit_usage_message(&error, "run", &run_setting_names(engine)))?,
             engine,
             clocks,
+            observe_routes: scanned.has(options::OBSERVE_ROUTES),
             providers,
         })
     }

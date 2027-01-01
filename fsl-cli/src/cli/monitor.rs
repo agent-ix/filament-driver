@@ -15,7 +15,7 @@ use fsl_replay_base::outcome::label::Operation;
 use ix_cli_kit::streams;
 use ix_trace_rs::implements;
 
-use super::commands::{load_provider_config, with_started_providers};
+use super::commands::{load_provider_config, with_started_providers, write_command_route};
 use super::{
     apply_command_limits, base_command_limits, command_setting_names, entry_usage, limit_operands,
     limit_usage_message, CommandOutput, CommandResult, OutputFormat, Verb,
@@ -31,6 +31,7 @@ pub(super) struct MonitorOptions {
     path: PathBuf,
     input: Option<PathBuf>,
     alerts: Option<PathBuf>,
+    observe_routes: bool,
     /// Each `--limit name=value` (FR-003).
     limits: LimitOverrides,
     /// `--provider-config` and `--provider-limit`, as every provider-routing
@@ -59,6 +60,7 @@ impl MonitorOptions {
             path: PathBuf::from(path),
             input,
             alerts,
+            observe_routes: scanned.has(options::OBSERVE_ROUTES),
             limits,
             providers,
         })
@@ -420,6 +422,9 @@ pub(super) fn run(options: &MonitorOptions, format: OutputFormat) -> CommandResu
             Category::InternalFailure,
             format!("could not write the monitor stream: {error}"),
         );
+    }
+    if options.observe_routes {
+        write_command_route("monitor", summary.route_evidence());
     }
     let Some(category) = Category::ALL
         .into_iter()

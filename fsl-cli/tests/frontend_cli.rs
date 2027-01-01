@@ -1002,6 +1002,47 @@ fn analyze_holds_prints_result_and_exit_zero() {
     assert!(item.get("counterexample").is_none(), "{item}");
 }
 
+#[test]
+#[trace("FR-002-AC-46")]
+fn analyze_route_observation_identifies_the_exact_probability_product() {
+    let program = br#"language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile t0 = "filament.temporal.infinite-trace/v1";
+model M = "test/counter";
+
+pre CanInc using v on M::Counter::inc { self.value < 3 }
+post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }
+workload Walk on M { weight Counter::inc = 1; }
+
+probabilistic Reaches using t0 on M over (c: M::Counter) under Walk on origin {
+  probability >= rational(999,1000) [ eventually holds(c.value = 3) ]
+}
+"#;
+    let request = AnalyzeRequest::new(
+        "exact-probability-route",
+        serde_json::json!([{"claim": "Reaches", "kind": "probabilistic-satisfaction"}]),
+        serde_json::json!({}),
+    )
+    .with_file("/request/program/source/file", "probability.fsl", program);
+    let plain = request.run("json");
+    let diagnostic = request.run_with_options("json", &["--observe-routes"]);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    assert!(plain.stderr.is_empty(), "{plain:?}");
+    assert_eq!(
+        diagnostic.status.code(),
+        plain.status.code(),
+        "{diagnostic:?}"
+    );
+    assert_eq!(diagnostic.stdout, plain.stdout);
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&diagnostic.stderr).expect("one diagnostic receipt");
+    assert_eq!(receipt["method"], "exact_probability_product", "{receipt}");
+    assert_eq!(
+        receipt["storage"], "product_state_edge_vectors",
+        "{receipt}"
+    );
+}
+
 /// FR-022-AC-19/20: route observation is opt-in, passive and separate from the
 /// unchanged FR-621 stdout document. Evidence selection remains request
 /// controlled. The sidecar records only the stages exposed by FSL's C3 route

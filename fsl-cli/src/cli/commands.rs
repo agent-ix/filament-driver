@@ -54,7 +54,7 @@ fn run_in_session(
     let selected =
         match command::preflight_execution(backend, &options.path, options.intake_limits, cancel) {
             Ok(selected) => selected,
-            Err(error) => return run_result(Err(error)),
+            Err(error) => return run_result(Err(error), options.observe_routes),
         };
     let config = match load_provider_config(&options.providers, Operation::Execute) {
         Ok(config) => config,
@@ -104,7 +104,10 @@ fn run_in_session(
         &request_limits,
         engines,
     );
-    run_result(run_selected(request, &selected, cancel))
+    run_result(
+        run_selected(request, &selected, cancel),
+        options.observe_routes,
+    )
 }
 
 /// Run with the one caller-owned cancellation handle from intake onward.
@@ -121,9 +124,15 @@ fn run_selected<'a>(
 
 /// Retain the coordinator's outcome, native value, exit category and sources.
 #[implements("FR-002-AC-3", "FR-002-AC-42")]
-fn run_result(result: Result<command::RunResult, Box<command::RunError>>) -> CommandResult {
+fn run_result(
+    result: Result<command::RunResult, Box<command::RunError>>,
+    observe_routes: bool,
+) -> CommandResult {
     match result {
         Ok(result) => {
+            if observe_routes {
+                write_command_route("run", result.value.route_evidence());
+            }
             let sources = fsl_command::render_sources(result.sources());
             if result.value.as_value()["format"] == WireFormat::MonitorRun.as_str() {
                 let category = result
@@ -188,7 +197,7 @@ pub(super) fn write_fence_package(
     ));
     match result {
         Ok(written) if written.exit_code == 0 => None,
-        refused => Some(run_result(refused)),
+        refused => Some(run_result(refused, false)),
     }
 }
 
@@ -1333,6 +1342,7 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
     };
     let path = options.path.clone();
     let mut route_observations = Vec::new();
+    let exact_product = std::cell::Cell::new(false);
     let ran = with_started_providers(
         config,
         &options.providers,
@@ -1371,6 +1381,14 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
                 } else {
                     None
                 };
+            let observe_phase = |receipt: command::AnalyzePhaseObservation| {
+                if receipt.phase == command::AnalyzePhase::ExactProductConstruction {
+                    exact_product.set(true);
+                }
+            };
+            let phases = options
+                .observe_routes
+                .then_some(&observe_phase as command::AnalyzePhaseObserver<'_>);
             filament_driver::analyze(
                 &path,
                 RunLimits::default(),
@@ -1380,14 +1398,30 @@ pub(super) fn analyze(options: &RequestOptions, format: OutputFormat) -> Command
                 provider_options,
                 cancel,
                 route_observer,
+                phases,
             )
         },
     );
     if options.observe_routes {
-        let sidecar = serde_json::json!({
+        let completed = ran
+            .as_ref()
+            .ok()
+            .and_then(|result| result.as_ref().ok())
+            .is_some_and(|result| matches!(result.exit_code, 0 | 10));
+        let mut returned = route_observations
+            .iter()
+            .filter(|row| row["stage"] == "native_returned");
+        let unique_exact = returned.next().is_some_and(|row| row["backend"] == "en-5")
+            && returned.next().is_none();
+        let mut sidecar = serde_json::json!({
             "format": "fsl-analyze-route-observation/1",
             "observations": route_observations,
         });
+        if completed && unique_exact && exact_product.get() {
+            let route = command::RequestRouteEvidence::ExactProbabilityProduct;
+            sidecar["method"] = route.method().into();
+            sidecar["storage"] = route.storage().into();
+        }
         if let Ok(encoded) = ix_cli_kit::json::encode_canonical(&sidecar, false) {
             let _ = writeln!(std::io::stderr().lock(), "{encoded}");
         }
@@ -1642,8 +1676,27 @@ fn run_with_providers(
         },
     );
     match ran {
-        Ok(written) => run_result(written),
+        Ok(written) => run_result(written, options.observe_routes),
         Err(failure) => failure.into_result(Operation::Execute),
+    }
+}
+
+#[implements("FR-002-AC-46")]
+pub(super) fn write_command_route(
+    operation: &'static str,
+    route: Option<command::RequestRouteEvidence>,
+) {
+    let Some(route) = route else {
+        return;
+    };
+    let observation = serde_json::json!({
+        "format": "filament-command-route-observation/1",
+        "operation": operation,
+        "method": route.method(),
+        "storage": route.storage(),
+    });
+    if let Ok(encoded) = ix_cli_kit::json::encode_canonical(&observation, false) {
+        let _ = writeln!(std::io::stderr().lock(), "{encoded}");
     }
 }
 
